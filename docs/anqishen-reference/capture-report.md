@@ -39,3 +39,7 @@
 - BS 顶部菜单截图：`images/bs/`
 - BS 路由截图：`images/bs_routes/`
 - 元数据：`metadata/`
+
+## 新增总结文档
+
+- 产品总结与模块分析：`product-summary.md`

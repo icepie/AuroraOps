@@ -9,6 +9,7 @@ BS 入口：`https://127.0.0.1:21102/admin/`
 
 - [CS 控制台完整截图](cs-console.md)
 - [BS Web 控制台完整截图](bs-console.md)
+- [产品功能总结与参考分析](product-summary.md)
 - [功能索引](feature-index.md)
 - [采集报告](capture-report.md)
 
@@ -27,3 +28,9 @@ BS 入口：`https://127.0.0.1:21102/admin/`
 - 本文档面向产品参考、竞品功能梳理和信息架构分析。
 - 截图可能包含终端名、IP、组织名、公司名等真实信息；对外发布前建议脱敏。
 - CS 部分的“深度按钮”按坐标穷举采集，少数截图可能是重复区域或空点击结果，但保留用于完整复核。
+
+## 推荐阅读顺序
+
+1. 先看 [`product-summary.md`](product-summary.md) 获取整体产品能力总结。
+2. 再看 [`feature-index.md`](feature-index.md) 查看功能/路由清单。
+3. 最后按需查阅 [`cs-console.md`](cs-console.md) 与 [`bs-console.md`](bs-console.md) 中的原始截图。
