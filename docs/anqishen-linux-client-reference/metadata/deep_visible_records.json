@@ -1,0 +1,97 @@
+[
+  {
+    "name": "00_focus",
+    "screenshot": "/home/kylin/aqs_linux_capture/screenshots_deep/00_focus.png",
+    "windows": "0x02c0000b -1 1044775 0    0    1600 900  kylin-pc 桌面\n0x01000012 -1 1044770 0    854  1600 46   kylin-pc UKUI Panel\n0x02600004  0 427069 0    0    1600 854  kylin-pc r.feidu.fit - 开天浏览器\n0x0ba00006  0 472603 657  206  652  440  kylin-pc kylin@kylin-pc: ~\n0x0bc00003  0 578046 203  147  900  600  kylin-pc 终端管理助手\n"
+  },
+  {
+    "name": "home",
+    "label": "首页",
+    "click": [
+      244,
+      264
+    ],
+    "screenshot": "/home/kylin/aqs_linux_capture/screenshots_deep/visible_home.png",
+    "windows": "0x02c0000b -1 1044775 0    0    1600 900  kylin-pc 桌面\n0x01000012 -1 1044770 0    854  1600 46   kylin-pc UKUI Panel\n0x02600004  0 427069 0    0    1600 854  kylin-pc r.feidu.fit - 开天浏览器\n0x0ba00006  0 472603 657  206  652  440  kylin-pc kylin@kylin-pc: ~\n0x0bc00003  0 578046 203  147  900  600  kylin-pc 终端管理助手\n"
+  },
+  {
+    "name": "remote_assist_from_home",
+    "label": "远程协助",
+    "click": [
+      354,
+      666
+    ],
+    "screenshot": "/home/kylin/aqs_linux_capture/screenshots_deep/visible_remote_assist_from_home.png",
+    "windows": "0x02c0000b -1 1044775 0    0    1600 900  kylin-pc 桌面\n0x01000012 -1 1044770 0    854  1600 46   kylin-pc UKUI Panel\n0x02600004  0 427069 0    0    1600 854  kylin-pc r.feidu.fit - 开天浏览器\n0x0ba00006  0 472603 657  206  652  440  kylin-pc kylin@kylin-pc: ~\n0x0bc00003  0 578046 203  147  900  600  kylin-pc 终端管理助手\n0x0c200003  0 834116 320  120  960  660  kylin-pc 远程协助\n"
+  },
+  {
+    "name": "tools",
+    "label": "工具",
+    "click": [
+      244,
+      336
+    ],
+    "screenshot": "/home/kylin/aqs_linux_capture/screenshots_deep/visible_tools.png",
+    "windows": "0x02c0000b -1 1044775 0    0    1600 900  kylin-pc 桌面\n0x01000012 -1 1044770 0    854  1600 46   kylin-pc UKUI Panel\n0x02600004  0 427069 0    0    1600 854  kylin-pc r.feidu.fit - 开天浏览器\n0x0ba00006  0 472603 657  206  652  440  kylin-pc kylin@kylin-pc: ~\n0x0bc00003  0 578046 203  147  900  600  kylin-pc 终端管理助手\n0x0c200003  0 834116 320  120  960  660  kylin-pc 远程协助\n"
+  },
+  {
+    "name": "usb_device",
+    "label": "USB设备",
+    "click": [
+      357,
+      303
+    ],
+    "screenshot": "/home/kylin/aqs_linux_capture/screenshots_deep/visible_usb_device.png",
+    "windows": "0x02c0000b -1 1044775 0    0    1600 900  kylin-pc 桌面\n0x01000012 -1 1044770 0    854  1600 46   kylin-pc UKUI Panel\n0x02600004  0 427069 0    0    1600 854  kylin-pc r.feidu.fit - 开天浏览器\n0x0ba00006  0 472603 657  206  652  440  kylin-pc kylin@kylin-pc: ~\n0x0bc00003  0 578046 203  147  900  600  kylin-pc 终端管理助手\n0x0c200003  0 834116 320  120  960  660  kylin-pc 远程协助\n0x0c800022  0 837126 400  240  800  420  kylin-pc USB设备\n"
+  },
+  {
+    "name": "tools_again",
+    "label": "工具",
+    "click": [
+      244,
+      336
+    ],
+    "screenshot": "/home/kylin/aqs_linux_capture/screenshots_deep/visible_tools_again.png",
+    "windows": "0x02c0000b -1 1044775 0    0    1600 900  kylin-pc 桌面\n0x01000012 -1 1044770 0    854  1600 46   kylin-pc UKUI Panel\n0x02600004  0 427069 0    0    1600 854  kylin-pc r.feidu.fit - 开天浏览器\n0x0ba00006  0 472603 657  206  652  440  kylin-pc kylin@kylin-pc: ~\n0x0bc00003  0 578046 203  147  900  600  kylin-pc 终端管理助手\n0x0c200003  0 834116 320  120  960  660  kylin-pc 远程协助\n0x0c800022  0 837126 400  240  800  420  kylin-pc USB设备\n"
+  },
+  {
+    "name": "old_helper",
+    "label": "旧版助手",
+    "click": [
+      594,
+      303
+    ],
+    "screenshot": "/home/kylin/aqs_linux_capture/screenshots_deep/visible_old_helper.png",
+    "windows": "0x02c0000b -1 1044775 0    0    1600 900  kylin-pc 桌面\n0x01000012 -1 1044770 0    854  1600 46   kylin-pc UKUI Panel\n0x02600004  0 427069 0    0    1600 854  kylin-pc r.feidu.fit - 开天浏览器\n0x0ba00006  0 472603 657  206  652  440  kylin-pc kylin@kylin-pc: ~\n0x0bc00003  0 578046 203  147  900  600  kylin-pc 终端管理助手\n0x0c200003  0 834116 320  120  960  660  kylin-pc 远程协助\n0x0c800022  0 837126 400  240  800  420  kylin-pc USB设备\n0x0120002e  0 577129 475  150  650  600  kylin-pc 安全终端\n"
+  },
+  {
+    "name": "tools_after_old",
+    "label": "工具",
+    "click": [
+      244,
+      336
+    ],
+    "screenshot": "/home/kylin/aqs_linux_capture/screenshots_deep/visible_tools_after_old.png",
+    "windows": "0x02c0000b -1 1044775 0    0    1600 900  kylin-pc 桌面\n0x01000012 -1 1044770 0    854  1600 46   kylin-pc UKUI Panel\n0x02600004  0 427069 0    0    1600 854  kylin-pc r.feidu.fit - 开天浏览器\n0x0ba00006  0 472603 657  206  652  440  kylin-pc kylin@kylin-pc: ~\n0x0bc00003  0 578046 203  147  900  600  kylin-pc 终端管理助手\n0x0c200003  0 834116 320  120  960  660  kylin-pc 远程协助\n0x0c800022  0 837126 400  240  800  420  kylin-pc USB设备\n0x0120002e  0 577129 475  150  650  600  kylin-pc 安全终端\n"
+  },
+  {
+    "name": "add_personal_tool",
+    "label": "个人工具添加",
+    "click": [
+      407,
+      378
+    ],
+    "screenshot": "/home/kylin/aqs_linux_capture/screenshots_deep/visible_add_personal_tool.png",
+    "windows": "0x02c0000b -1 1044775 0    0    1600 900  kylin-pc 桌面\n0x01000012 -1 1044770 0    854  1600 46   kylin-pc UKUI Panel\n0x02600004  0 427069 0    0    1600 854  kylin-pc r.feidu.fit - 开天浏览器\n0x0ba00006  0 472603 657  206  652  440  kylin-pc kylin@kylin-pc: ~\n0x0bc00003  0 578046 203  147  900  600  kylin-pc 终端管理助手\n0x0c200003  0 834116 320  120  960  660  kylin-pc 远程协助\n0x0c800022  0 837126 400  240  800  420  kylin-pc USB设备\n0x0120002e  0 577129 475  150  650  600  kylin-pc 安全终端\n"
+  },
+  {
+    "name": "menu_top",
+    "label": "右上菜单",
+    "click": [
+      992,
+      164
+    ],
+    "screenshot": "/home/kylin/aqs_linux_capture/screenshots_deep/visible_menu_top.png",
+    "windows": "0x02c0000b -1 1044775 0    0    1600 900  kylin-pc 桌面\n0x01000012 -1 1044770 0    854  1600 46   kylin-pc UKUI Panel\n0x02600004  0 427069 0    0    1600 854  kylin-pc r.feidu.fit - 开天浏览器\n0x0ba00006  0 472603 657  206  652  440  kylin-pc kylin@kylin-pc: ~\n0x0bc00003  0 578046 203  147  900  600  kylin-pc 终端管理助手\n0x0c200003  0 834116 320  120  960  660  kylin-pc 远程协助\n0x0c800022  0 837126 400  240  800  420  kylin-pc USB设备\n0x0120002e  0 577129 475  150  650  600  kylin-pc 安全终端\n"
+  }
+]
