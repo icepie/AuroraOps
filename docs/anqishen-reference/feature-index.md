@@ -1,0 +1,319 @@
+# 功能索引
+## CS 页签能力
+- **首页**：产品首页、快捷入口、常用操作和总体状态概览。
+- **终端信息**：终端资产与实时信息查询，包括窗口、进程、服务、启动项、计划任务、账户、注册表、软件、设备、文件系统、网络状态等。
+- **安全策略**：集中配置和下发终端管控策略，覆盖终端管理、设备管控、网络管理、文档安全、安全检查、零信任等策略项。
+- **终端安全**：系统补丁、硬件资产、资产变更、安全检查和风险日志等安全运维能力。
+- **应用管理**：软件/应用清单、应用分发、应用管控或应用策略相关入口。
+- **本地审计**：文件操作、剪贴板、U盘、打印、刻录、进程、屏幕记录等本机行为审计入口。
+- **网络审计**：URL、网页搜索、邮件、IM、文件传输、钉钉/飞书/企业微信等网络行为审计入口。
+- **行为分析**：工作效率、离职风险、开关机、加班等行为分析与统计能力。
+- **文档安全**：文档水印、文档权限、外发控制、云备份、敏感文件和防泄密相关功能。
+- **工具箱**：运维、诊断、辅助管理工具入口。
+- **系统管理**：组织架构、账号权限、授权、系统状态、配置、管理日志等系统管理功能。
+
+## BS 路由能力
+- `/`：根路径
+- `/client-info`：终端管理
+- `/client-info/manage`：终端管理 / 管理操作
+- `/client-info/manage/file-distribute`：终端管理 / 管理操作 / file-distribute
+- `/client-info/manage/message-notify`：终端管理 / 管理操作 / message-notify
+- `/client-info/manage/reset-password`：终端管理 / 管理操作 / reset-password
+- `/client-info/realtime`：终端管理 / 实时信息
+- `/client-info/realtime/account`：终端管理 / 实时信息 / account
+- `/client-info/realtime/file`：终端管理 / 实时信息 / file
+- `/client-info/realtime/process`：终端管理 / 实时信息 / process
+- `/client-info/realtime/screen`：终端管理 / 实时信息 / screen
+- `/client-info/realtime/screenshot`：终端管理 / 实时信息 / screenshot
+- `/client-info/realtime/serve`：终端管理 / 实时信息 / serve
+- `/client-info/realtime/software`：终端管理 / 实时信息 / software
+- `/client-info/realtime/start-item`：终端管理 / 实时信息 / start-item
+- `/file-cloud-backup`：文档云备份
+- `/file-cloud-backup/backups-view`：文档云备份 / backups-view
+- `/file-cloud-backup/config`：文档云备份 / config
+- `/file-cloud-backup/file-search`：文档云备份 / file-search
+- `/file-cloud-backup/log`：文档云备份 / log
+- `/file-cloud-backup/operation-log`：文档云备份 / operation-log
+- `/file-cloud-backup/overview`：文档云备份 / overview
+- `/home`：首页
+- `/home/client`：首页 / client
+- `/home/client-apply`：首页 / client-apply
+- `/home/dashboard`：首页 / dashboard
+- `/home/tactic-set`：首页 / tactic-set
+- `/home/tactic-use`：首页 / tactic-use
+- `/logs`：日志列表
+- `/logs/docsecurity`：日志列表 / 文档安全日志
+- `/logs/docsecurity/backup`：日志列表 / 文档安全日志 / backup
+- `/logs/docsecurity/bansendfile`：日志列表 / 文档安全日志 / bansendfile
+- `/logs/docsecurity/docoppermission`：日志列表 / 文档安全日志 / docoppermission
+- `/logs/docsecurity/docwm`：日志列表 / 文档安全日志 / docwm
+- `/logs/docsecurity/externalconnect`：日志列表 / 文档安全日志 / externalconnect
+- `/logs/docsecurity/forbidedfile`：日志列表 / 文档安全日志 / forbidedfile
+- `/logs/localaudit`：日志列表 / 本地审计日志
+- `/logs/localaudit/burn`：日志列表 / 本地审计日志 / burn
+- `/logs/localaudit/clipboard`：日志列表 / 本地审计日志 / clipboard
+- `/logs/localaudit/deviceuse`：日志列表 / 本地审计日志 / deviceuse
+- `/logs/localaudit/fileop`：日志列表 / 本地审计日志 / fileop
+- `/logs/localaudit/fileprint`：日志列表 / 本地审计日志 / fileprint
+- `/logs/localaudit/process`：日志列表 / 本地审计日志 / process
+- `/logs/localaudit/scrnrcrd`：日志列表 / 本地审计日志 / scrnrcrd
+- `/logs/localaudit/usbfileop`：日志列表 / 本地审计日志 / usbfileop
+- `/logs/localaudit/usbstorage`：日志列表 / 本地审计日志 / usbstorage
+- `/logs/netaudit`：日志列表 / 网络审计日志
+- `/logs/netaudit/dingtalk`：日志列表 / 网络审计日志 / dingtalk
+- `/logs/netaudit/email`：日志列表 / 网络审计日志 / email
+- `/logs/netaudit/feishu`：日志列表 / 网络审计日志 / feishu
+- `/logs/netaudit/filetransfer`：日志列表 / 网络审计日志 / filetransfer
+- `/logs/netaudit/url`：日志列表 / 网络审计日志 / url
+- `/logs/netaudit/web`：日志列表 / 网络审计日志 / web
+- `/logs/netaudit/wxwork`：日志列表 / 网络审计日志 / wxwork
+- `/safety-tactic`：安全策略
+- `/safety-tactic/device-manage`：安全策略 / device-manage
+- `/safety-tactic/device-manage/peripheral`：安全策略 / device-manage / peripheral
+- `/safety-tactic/device-manage/print`：安全策略 / device-manage / print
+- `/safety-tactic/device-manage/usb`：安全策略 / device-manage / usb
+- `/safety-tactic/doc-safety`：安全策略 / doc-safety
+- `/safety-tactic/doc-safety/doc`：安全策略 / doc-safety / doc
+- `/safety-tactic/doc-safety/watermark`：安全策略 / doc-safety / watermark
+- `/safety-tactic/network-manage`：安全策略 / network-manage
+- `/safety-tactic/network-manage/firewall`：安全策略 / network-manage / firewall
+- `/safety-tactic/network-manage/mail`：安全策略 / network-manage / mail
+- `/safety-tactic/network-manage/website`：安全策略 / network-manage / website
+- `/safety-tactic/other`：安全策略 / other
+- `/safety-tactic/other/common`：安全策略 / other / common
+- `/safety-tactic/other/workflow`：安全策略 / other / workflow
+- `/safety-tactic/safe-check`：安全策略 / safe-check
+- `/safety-tactic/safe-check/android`：安全策略 / safe-check / android
+- `/safety-tactic/safe-check/mac`：安全策略 / safe-check / mac
+- `/safety-tactic/safe-check/windows`：安全策略 / safe-check / windows
+- `/safety-tactic/safe-check/xinchuang`：安全策略 / safe-check / xinchuang
+- `/safety-tactic/terminal-audit`：安全策略 / terminal-audit
+- `/safety-tactic/terminal-audit/local`：安全策略 / terminal-audit / local
+- `/safety-tactic/terminal-audit/network`：安全策略 / terminal-audit / network
+- `/safety-tactic/terminal-manage`：安全策略 / terminal-manage
+- `/safety-tactic/terminal-manage/android`：安全策略 / terminal-manage / android
+- `/safety-tactic/terminal-manage/app`：安全策略 / terminal-manage / app
+- `/safety-tactic/terminal-manage/client-safety`：安全策略 / terminal-manage / client-safety
+- `/safety-tactic/terminal-manage/desktop`：安全策略 / terminal-manage / desktop
+- `/safety-tactic/zero-trust`：安全策略 / zero-trust
+- `/system-manager`：系统管理
+- `/system-manager/manage-log`：系统管理 / 管理日志
+- `/system-manager/manage-log/account-action`：系统管理 / 管理日志 / account-action
+- `/system-manager/manage-log/apply`：系统管理 / 管理日志 / apply
+- `/system-manager/manage-log/approval`：系统管理 / 管理日志 / approval
+- `/system-manager/manage-log/basic-event`：系统管理 / 管理日志 / basic-event
+- `/system-manager/manage-log/cluster-alarm`：系统管理 / 管理日志 / cluster-alarm
+- `/system-manager/manage-log/face-auth`：系统管理 / 管理日志 / face-auth
+- `/system-manager/manage-log/system-event`：系统管理 / 管理日志 / system-event
+- `/system-manager/manage-log/user-activation`：系统管理 / 管理日志 / user-activation
+- `/system-manager/manager`：系统管理 / 系统配置
+- `/system-manager/manager/config`：系统管理 / 系统配置 / config
+- `/system-manager/manager/face-recognition`：系统管理 / 系统配置 / face-recognition
+- `/system-manager/manager/license`：系统管理 / 系统配置 / license
+- `/system-manager/manager/status`：系统管理 / 系统配置 / status
+- `/system-manager/organization`：系统管理 / 组织架构
+- `/system-manager/organization/account-manager`：系统管理 / 组织架构 / account-manager
+- `/system-manager/organization/dep-manager`：系统管理 / 组织架构 / dep-manager
+- `/system-manager/organization/user-manager`：系统管理 / 组织架构 / user-manager
+
+## BS 静态资源提取的高频中文功能词
+- 取消
+- 确认
+- 替换
+- 清除
+-  不存在
+- 区分大小写
+- 参数 
+- 搜索
+- 中午
+- 暂无数据
+- 关闭
+- 冻结列
+- 查找
+- 下午
+- 全部
+- 凌晨
+- 列设置
+- 导入
+- 文件名
+- 标题
+- 冻结分组
+- 包含
+- 参数设置
+- 取消冻结
+- 大于
+- 导出
+- 小于
+- 开头是
+- 报警时提醒用户
+- 排序
+- 等于
+- 结尾是
+- 编辑
+- 重置
+- 首页
+- 上午
+- 全选
+- 序号
+- 恢复默认
+- 操作
+- 晚上
+- 确定
+- 详情
+-  与 
+- (空值)
+- (空白)
+- 上一页
+- 上传失败
+- 上传成功
+- 下一页
+- 下拉选择
+- 不包含
+- 不区分大小写
+- 不支持的参数 
+- 不等于
+- 今天
+- 介于
+- 低于平均值
+- 保存
+- 允许多选
+- 全屏
+- 全词匹配
+- 冻结右侧
+- 冻结左侧
+- 列标题
+- 列表字段
+- 删除
+- 刷新
+- 前10项
+- 加粗
+- 升序
+- 单元格
+- 向上跳页
+- 向下跳页
+- 夜间
+- 大于或等于
+- 客户端
+- 对齐方式
+- 小于或等于
+- 居右
+- 居左
+- 常规
+- 底部追加（在表格的底部追加新数据）
+- 开头不是
+- 当使用 
+- 所有部门
+- 打印
+- 找不到匹配的单元格
+- 数值筛选
+- 文件
+- 文本域
+- 文本筛选
+- 文档安全
+- 方法 
+- 无匹配项
+- 无效的正则表达式
+- 无法对合并单元格进行该操作
+- 无法对多重选择区域进行该操作
+- 日期筛选
+- 早晨
+- 显示
+- 替换全部
+- 末页
+- 查找下一个
+- 查找全部
+- 查找和替换
+- 正则表达式
+- 清除排序
+- 清除筛选
+- 点击并拖动图标可以调整顺序
+- 点击或拖拽上传
+- 结尾不是
+- 缺少 
+- 自定义筛选
+- 自定义筛选的方式
+- 请输入
+- 请选择
+- 输入框
+- 还原
+- 选择文件
+- 降序
+- 隐藏
+- 高于平均值
+- IP地址
+- 一月
+- 七月
+- 三月
+- 下载
+- 九月
+- 二月
+- 五月
+- 八月
+- 公元
+- 六月
+- 分组
+- 加载中
+- 十一月
+- 十二月
+- 十月
+- 名称
+- 向右旋转
+- 向左旋转
+- 周一
+- 周三
+- 周二
+- 周五
+- 周六
+- 周四
+- 周日
+- 四月
+- 图片
+- 客户端名
+- 布局
+- 所属部门
+- 放大
+- 明天
+- 昨天
+- 未分组
+- 本地审计
+- 用户名
+- 第一季度
+- 第三季度
+- 第二季度
+- 第四季度
+- 类型
+- 系统授权
+- 终端管理
+- 缩小
+- 网络审计
+- 警告
+- 账户名
+- 重置密码
+- 预览
+-  不允许为空
+-  不是一个方法
+-  提升渲染速度
+-  时不支持 
+-  有冲突
+-  模块
+-  的参数 
+-  的方式已不建议使用
+-  而不是 
+- 01 月
+- 02 月
+- 03 月
+- 04 月
+- 05 月
+- 06 月
+- 07 月
+- 08 月
+- 09 月
+- 1 个月
+- 1 分钟
+- 1 天
+- 1 小时
+- 1 年
+- 10 月
+- 11 月
+- 12 月
+- Linux加密

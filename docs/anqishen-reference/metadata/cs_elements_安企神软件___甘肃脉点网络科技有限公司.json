@@ -1,0 +1,1550 @@
+[
+  {
+    "name": "",
+    "type": "Pane",
+    "automation_id": "",
+    "class": "WindowsForms10.Window.0.app.0.2804c64_r24_ad1",
+    "rect": [
+      206,
+      42,
+      1574,
+      890
+    ]
+  },
+  {
+    "name": "",
+    "type": "Pane",
+    "automation_id": "o01011010",
+    "class": "WindowsForms10.Window.8.app.0.2804c64_r24_ad1",
+    "rect": [
+      211,
+      208,
+      1569,
+      862
+    ]
+  },
+  {
+    "name": "",
+    "type": "Pane",
+    "automation_id": "327980",
+    "class": "WindowsForms10.Window.8.app.0.2804c64_r24_ad1",
+    "rect": [
+      211,
+      208,
+      466,
+      862
+    ]
+  },
+  {
+    "name": "",
+    "type": "Pane",
+    "automation_id": "o10111",
+    "class": "WindowsForms10.Window.8.app.0.2804c64_r24_ad1",
+    "rect": [
+      212,
+      208,
+      466,
+      861
+    ]
+  },
+  {
+    "name": "",
+    "type": "Tab",
+    "automation_id": "o1010001",
+    "class": "WindowsForms10.Window.8.app.0.2804c64_r24_ad1",
+    "rect": [
+      213,
+      208,
+      465,
+      860
+    ]
+  },
+  {
+    "name": "客户端",
+    "type": "Pane",
+    "automation_id": "o00001",
+    "class": "WindowsForms10.Window.8.app.0.2804c64_r24_ad1",
+    "rect": [
+      214,
+      209,
+      464,
+      832
+    ]
+  },
+  {
+    "name": "",
+    "type": "Tree",
+    "automation_id": "o1100000",
+    "class": "WindowsForms10.Window.8.app.0.2804c64_r24_ad1",
+    "rect": [
+      214,
+      231,
+      464,
+      832
+    ]
+  },
+  {
+    "name": "滚动条",
+    "type": "ScrollBar",
+    "automation_id": "131856",
+    "class": "WindowsForms10.Window.8.app.0.2804c64_r24_ad1",
+    "rect": [
+      214,
+      815,
+      464,
+      832
+    ]
+  },
+  {
+    "name": "向左一列",
+    "type": "Button",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      214,
+      815,
+      231,
+      832
+    ]
+  },
+  {
+    "name": "向左一页",
+    "type": "Button",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  {
+    "name": "位置",
+    "type": "Thumb",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      231,
+      815,
+      388,
+      832
+    ]
+  },
+  {
+    "name": "向右一页",
+    "type": "Button",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      388,
+      815,
+      447,
+      832
+    ]
+  },
+  {
+    "name": "向右一列",
+    "type": "Button",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      447,
+      815,
+      464,
+      832
+    ]
+  },
+  {
+    "name": "表头面板",
+    "type": "Custom",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  {
+    "name": "text",
+    "type": "Header",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  {
+    "name": "data_text",
+    "type": "Header",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  {
+    "name": "数据面板",
+    "type": "Group",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      214,
+      231,
+      464,
+      351
+    ]
+  },
+  {
+    "name": "节点0",
+    "type": "TreeItem",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      214,
+      231,
+      556,
+      251
+    ]
+  },
+  {
+    "name": "text row 0",
+    "type": "DataItem",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      250,
+      231,
+      536,
+      251
+    ]
+  },
+  {
+    "name": "节点1",
+    "type": "TreeItem",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      214,
+      251,
+      556,
+      271
+    ]
+  },
+  {
+    "name": "text row 1",
+    "type": "DataItem",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      268,
+      251,
+      536,
+      271
+    ]
+  },
+  {
+    "name": "节点2",
+    "type": "TreeItem",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      214,
+      271,
+      556,
+      291
+    ]
+  },
+  {
+    "name": "text row 2",
+    "type": "DataItem",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      286,
+      271,
+      536,
+      291
+    ]
+  },
+  {
+    "name": "节点3",
+    "type": "TreeItem",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      214,
+      291,
+      556,
+      311
+    ]
+  },
+  {
+    "name": "text row 3",
+    "type": "DataItem",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      268,
+      291,
+      536,
+      311
+    ]
+  },
+  {
+    "name": "节点4",
+    "type": "TreeItem",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      214,
+      311,
+      556,
+      331
+    ]
+  },
+  {
+    "name": "text row 4",
+    "type": "DataItem",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      268,
+      311,
+      536,
+      331
+    ]
+  },
+  {
+    "name": "节点5",
+    "type": "TreeItem",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      214,
+      331,
+      556,
+      351
+    ]
+  },
+  {
+    "name": "text row 5",
+    "type": "DataItem",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      286,
+      331,
+      536,
+      351
+    ]
+  },
+  {
+    "name": "",
+    "type": "Edit",
+    "automation_id": "o000111101",
+    "class": "WindowsForms10.Window.b.app.0.2804c64_r24_ad1",
+    "rect": [
+      214,
+      209,
+      464,
+      231
+    ]
+  },
+  {
+    "name": "",
+    "type": "Edit",
+    "automation_id": "131862",
+    "class": "WindowsForms10.EDIT.app.0.2804c64_r24_ad1",
+    "rect": [
+      217,
+      211,
+      445,
+      229
+    ]
+  },
+  {
+    "name": "",
+    "type": "Edit",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      217,
+      211,
+      445,
+      229
+    ]
+  },
+  {
+    "name": "打开",
+    "type": "Button",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  {
+    "name": "",
+    "type": "Button",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      448,
+      208,
+      465,
+      232
+    ]
+  },
+  {
+    "name": "客户端",
+    "type": "TabItem",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      213,
+      832,
+      292,
+      858
+    ]
+  },
+  {
+    "name": "客户端",
+    "type": "Window",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      214,
+      209,
+      464,
+      832
+    ]
+  },
+  {
+    "name": "客户端",
+    "type": "Custom",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      214,
+      209,
+      464,
+      832
+    ]
+  },
+  {
+    "name": "",
+    "type": "Pane",
+    "automation_id": "262308",
+    "class": "WindowsForms10.Window.8.app.0.2804c64_r24_ad1",
+    "rect": [
+      470,
+      208,
+      1569,
+      862
+    ]
+  },
+  {
+    "name": "",
+    "type": "Pane",
+    "automation_id": "o100100110",
+    "class": "WindowsForms10.Window.8.app.0.2804c64_r24_ad1",
+    "rect": [
+      470,
+      208,
+      1569,
+      862
+    ]
+  },
+  {
+    "name": "",
+    "type": "Pane",
+    "automation_id": "o001000",
+    "class": "WindowsForms10.Window.8.app.0.2804c64_r24_ad1",
+    "rect": [
+      470,
+      208,
+      1568,
+      861
+    ]
+  },
+  {
+    "name": "",
+    "type": "Pane",
+    "automation_id": "o011110101",
+    "class": "WindowsForms10.Window.8.app.0.2804c64_r24_ad1",
+    "rect": [
+      471,
+      248,
+      1567,
+      860
+    ]
+  },
+  {
+    "name": "设备信息变更日志",
+    "type": "Window",
+    "automation_id": "o0100001",
+    "class": "WindowsForms10.Window.8.app.0.2804c64_r24_ad1",
+    "rect": [
+      471,
+      248,
+      1567,
+      860
+    ]
+  },
+  {
+    "name": "",
+    "type": "Pane",
+    "automation_id": "o11100110",
+    "class": "WindowsForms10.Window.8.app.0.2804c64_r24_ad1",
+    "rect": [
+      471,
+      248,
+      1567,
+      814
+    ]
+  },
+  {
+    "name": "",
+    "type": "Pane",
+    "automation_id": "o001000",
+    "class": "WindowsForms10.Window.8.app.0.2804c64_r24_ad1",
+    "rect": [
+      471,
+      248,
+      1567,
+      815
+    ]
+  },
+  {
+    "name": "",
+    "type": "Table",
+    "automation_id": "o0110111",
+    "class": "WindowsForms10.Window.8.app.0.2804c64_r24_ad1",
+    "rect": [
+      471,
+      248,
+      1567,
+      793
+    ]
+  },
+  {
+    "name": "未检索到数据",
+    "type": "Text",
+    "automation_id": "o00111110",
+    "class": "WindowsForms10.Window.b.app.0.2804c64_r24_ad1",
+    "rect": [
+      956,
+      506,
+      1082,
+      534
+    ]
+  },
+  {
+    "name": "表头面板",
+    "type": "Custom",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      471,
+      248,
+      1567,
+      272
+    ]
+  },
+  {
+    "name": "客户端",
+    "type": "Header",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      471,
+      248,
+      576,
+      272
+    ]
+  },
+  {
+    "name": "所属部门",
+    "type": "Header",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      576,
+      248,
+      681,
+      272
+    ]
+  },
+  {
+    "name": "更改来源",
+    "type": "Header",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      681,
+      248,
+      801,
+      272
+    ]
+  },
+  {
+    "name": "摘要信息",
+    "type": "Header",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      801,
+      248,
+      981,
+      272
+    ]
+  },
+  {
+    "name": "详细信息",
+    "type": "Header",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      981,
+      248,
+      1416,
+      272
+    ]
+  },
+  {
+    "name": "审计时间",
+    "type": "Header",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      1416,
+      248,
+      1568,
+      272
+    ]
+  },
+  {
+    "name": "数据面板",
+    "type": "Custom",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      471,
+      272,
+      1567,
+      793
+    ]
+  },
+  {
+    "name": "",
+    "type": "Pane",
+    "automation_id": "o100001111",
+    "class": "WindowsForms10.Window.8.app.0.2804c64_r24_ad1",
+    "rect": [
+      471,
+      792,
+      1567,
+      814
+    ]
+  },
+  {
+    "name": "",
+    "type": "Pane",
+    "automation_id": "o00111010",
+    "class": "WindowsForms10.Window.b.app.0.2804c64_r24_ad1",
+    "rect": [
+      471,
+      792,
+      621,
+      813
+    ]
+  },
+  {
+    "name": "第一个",
+    "type": "Button",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      471,
+      792,
+      485,
+      813
+    ]
+  },
+  {
+    "name": "前一个",
+    "type": "Button",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      485,
+      792,
+      499,
+      813
+    ]
+  },
+  {
+    "name": "下一个",
+    "type": "Button",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      593,
+      792,
+      607,
+      813
+    ]
+  },
+  {
+    "name": "最后一个",
+    "type": "Button",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      607,
+      792,
+      621,
+      813
+    ]
+  },
+  {
+    "name": "",
+    "type": "Pane",
+    "automation_id": "o000101",
+    "class": "WindowsForms10.Window.8.app.0.2804c64_r24_ad1",
+    "rect": [
+      471,
+      814,
+      1567,
+      860
+    ]
+  },
+  {
+    "name": "",
+    "type": "Edit",
+    "automation_id": "o000110",
+    "class": "WindowsForms10.Window.b.app.0.2804c64_r24_ad1",
+    "rect": [
+      487,
+      825,
+      787,
+      849
+    ]
+  },
+  {
+    "name": "",
+    "type": "Edit",
+    "automation_id": "2163756",
+    "class": "WindowsForms10.EDIT.app.0.2804c64_r24_ad1",
+    "rect": [
+      491,
+      828,
+      767,
+      846
+    ]
+  },
+  {
+    "name": "",
+    "type": "Edit",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      491,
+      828,
+      767,
+      846
+    ]
+  },
+  {
+    "name": "打开",
+    "type": "Button",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  {
+    "name": "",
+    "type": "Button",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      770,
+      825,
+      787,
+      849
+    ]
+  },
+  {
+    "name": "近 7 天",
+    "type": "ComboBox",
+    "automation_id": "o011111100",
+    "class": "WindowsForms10.Window.b.app.0.2804c64_r24_ad1",
+    "rect": [
+      1343,
+      825,
+      1553,
+      849
+    ]
+  },
+  {
+    "name": "近 7 天",
+    "type": "Text",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      1347,
+      828,
+      1533,
+      846
+    ]
+  },
+  {
+    "name": "打开",
+    "type": "Button",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      1536,
+      825,
+      1553,
+      849
+    ]
+  },
+  {
+    "name": "近 7 天",
+    "type": "List",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      1343,
+      825,
+      1553,
+      849
+    ]
+  },
+  {
+    "name": "当天",
+    "type": "ListItem",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      1343,
+      825,
+      1553,
+      849
+    ]
+  },
+  {
+    "name": "24 小时内",
+    "type": "ListItem",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      1343,
+      825,
+      1553,
+      849
+    ]
+  },
+  {
+    "name": "近 3 天",
+    "type": "ListItem",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      1343,
+      825,
+      1553,
+      849
+    ]
+  },
+  {
+    "name": "近 7 天",
+    "type": "ListItem",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      1343,
+      825,
+      1553,
+      849
+    ]
+  },
+  {
+    "name": "近 30 天",
+    "type": "ListItem",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      1343,
+      825,
+      1553,
+      849
+    ]
+  },
+  {
+    "name": "近半年",
+    "type": "ListItem",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      1343,
+      825,
+      1553,
+      849
+    ]
+  },
+  {
+    "name": "全部时间段",
+    "type": "ListItem",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      1343,
+      825,
+      1553,
+      849
+    ]
+  },
+  {
+    "name": "自定义时间段",
+    "type": "ListItem",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      1343,
+      825,
+      1553,
+      849
+    ]
+  },
+  {
+    "name": "",
+    "type": "Pane",
+    "automation_id": "o1100011",
+    "class": "WindowsForms10.Window.8.app.0.2804c64_r24_ad1",
+    "rect": [
+      471,
+      209,
+      1567,
+      248
+    ]
+  },
+  {
+    "name": "位于 kylin-pc (192.168.200.131) 上的设备信息变更日志",
+    "type": "Pane",
+    "automation_id": "o10100000",
+    "class": "WindowsForms10.Window.8.app.0.2804c64_r24_ad1",
+    "rect": [
+      471,
+      209,
+      1567,
+      248
+    ]
+  },
+  {
+    "name": "位于 kylin-pc (192.168.200.131) 上的设备信息变更日志",
+    "type": "Text",
+    "automation_id": "o10100000",
+    "class": "WindowsForms10.Window.b.app.0.2804c64_r24_ad1",
+    "rect": [
+      477,
+      219,
+      779,
+      236
+    ]
+  },
+  {
+    "name": "",
+    "type": "Text",
+    "automation_id": "ul_refresh",
+    "class": "WindowsForms10.Window.b.app.0.2804c64_r24_ad1",
+    "rect": [
+      1477,
+      218,
+      1497,
+      238
+    ]
+  },
+  {
+    "name": "",
+    "type": "Text",
+    "automation_id": "ul_export",
+    "class": "WindowsForms10.Window.b.app.0.2804c64_r24_ad1",
+    "rect": [
+      1507,
+      218,
+      1527,
+      238
+    ]
+  },
+  {
+    "name": "",
+    "type": "Text",
+    "automation_id": "ul_export_page",
+    "class": "WindowsForms10.Window.b.app.0.2804c64_r24_ad1",
+    "rect": [
+      1537,
+      218,
+      1557,
+      238
+    ]
+  },
+  {
+    "name": "Status Bar",
+    "type": "Pane",
+    "automation_id": "o01100101",
+    "class": "WindowsForms10.Window.8.app.0.2804c64_r24_ad1",
+    "rect": [
+      211,
+      862,
+      1569,
+      885
+    ]
+  },
+  {
+    "name": "通知中心",
+    "type": "Button",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      1487,
+      862,
+      1568,
+      886
+    ]
+  },
+  {
+    "name": "就绪",
+    "type": "Button",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      211,
+      862,
+      268,
+      886
+    ]
+  },
+  {
+    "name": "The Ribbon",
+    "type": "Pane",
+    "automation_id": "o01100",
+    "class": "WindowsForms10.Window.8.app.0.2804c64_r24_ad1",
+    "rect": [
+      211,
+      46,
+      1569,
+      208
+    ]
+  },
+  {
+    "name": "",
+    "type": "Button",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  {
+    "name": "Quick Access Toolbar",
+    "type": "ToolBar",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      238,
+      49,
+      1385,
+      75
+    ]
+  },
+  {
+    "name": "Ribbon Tabs",
+    "type": "Tab",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      211,
+      78,
+      1569,
+      104
+    ]
+  },
+  {
+    "name": "首页",
+    "type": "TabItem",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      215,
+      78,
+      265,
+      104
+    ]
+  },
+  {
+    "name": "终端信息",
+    "type": "TabItem",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      265,
+      78,
+      339,
+      104
+    ]
+  },
+  {
+    "name": "安全策略",
+    "type": "TabItem",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      339,
+      78,
+      413,
+      104
+    ]
+  },
+  {
+    "name": "终端安全",
+    "type": "TabItem",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      413,
+      78,
+      487,
+      104
+    ]
+  },
+  {
+    "name": "应用管理",
+    "type": "TabItem",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      487,
+      78,
+      561,
+      104
+    ]
+  },
+  {
+    "name": "本地审计",
+    "type": "TabItem",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      561,
+      78,
+      635,
+      104
+    ]
+  },
+  {
+    "name": "网络审计",
+    "type": "TabItem",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      635,
+      78,
+      709,
+      104
+    ]
+  },
+  {
+    "name": "行为分析",
+    "type": "TabItem",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      709,
+      78,
+      783,
+      104
+    ]
+  },
+  {
+    "name": "文档安全",
+    "type": "TabItem",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      783,
+      78,
+      857,
+      104
+    ]
+  },
+  {
+    "name": "工具箱",
+    "type": "TabItem",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      857,
+      78,
+      919,
+      104
+    ]
+  },
+  {
+    "name": "系统管理",
+    "type": "TabItem",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      919,
+      78,
+      993,
+      104
+    ]
+  },
+  {
+    "name": "Lower Ribbon",
+    "type": "Pane",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      211,
+      103,
+      1569,
+      208
+    ]
+  },
+  {
+    "name": "终端信息",
+    "type": "Pane",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      211,
+      103,
+      1569,
+      208
+    ]
+  },
+  {
+    "name": "窗口",
+    "type": "ToolBar",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      212,
+      104,
+      281,
+      206
+    ]
+  },
+  {
+    "name": "窗口列表",
+    "type": "Button",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      216,
+      106,
+      276,
+      182
+    ]
+  },
+  {
+    "name": "任务管理器",
+    "type": "ToolBar",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      281,
+      104,
+      631,
+      206
+    ]
+  },
+  {
+    "name": "进程列表",
+    "type": "Button",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      285,
+      106,
+      345,
+      182
+    ]
+  },
+  {
+    "name": "服务列表",
+    "type": "Button",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      346,
+      106,
+      406,
+      182
+    ]
+  },
+  {
+    "name": "启动项",
+    "type": "Button",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      407,
+      106,
+      455,
+      182
+    ]
+  },
+  {
+    "name": "计划任务",
+    "type": "Button",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      456,
+      106,
+      516,
+      182
+    ]
+  },
+  {
+    "name": "账户列表",
+    "type": "Button",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      517,
+      106,
+      577,
+      182
+    ]
+  },
+  {
+    "name": "注册表",
+    "type": "Button",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      578,
+      106,
+      626,
+      182
+    ]
+  },
+  {
+    "name": "软硬件信息",
+    "type": "ToolBar",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      631,
+      104,
+      761,
+      206
+    ]
+  },
+  {
+    "name": "软件列表",
+    "type": "Button",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      635,
+      106,
+      695,
+      182
+    ]
+  },
+  {
+    "name": "设备列表",
+    "type": "Button",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      696,
+      106,
+      756,
+      182
+    ]
+  },
+  {
+    "name": "文件系统",
+    "type": "ToolBar",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      761,
+      104,
+      952,
+      206
+    ]
+  },
+  {
+    "name": "共享列表",
+    "type": "Button",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      765,
+      106,
+      825,
+      182
+    ]
+  },
+  {
+    "name": "磁盘信息",
+    "type": "Button",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      826,
+      106,
+      886,
+      182
+    ]
+  },
+  {
+    "name": "远程文件",
+    "type": "Button",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      887,
+      106,
+      947,
+      182
+    ]
+  },
+  {
+    "name": "网络状态",
+    "type": "ToolBar",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      952,
+      104,
+      1082,
+      206
+    ]
+  },
+  {
+    "name": "实时流量",
+    "type": "Button",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      956,
+      106,
+      1016,
+      182
+    ]
+  },
+  {
+    "name": "通信列表",
+    "type": "Button",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      1017,
+      106,
+      1077,
+      182
+    ]
+  },
+  {
+    "name": "",
+    "type": "TitleBar",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      240,
+      54,
+      1562,
+      77
+    ]
+  },
+  {
+    "name": "系统",
+    "type": "MenuBar",
+    "automation_id": "MenuBar",
+    "class": "",
+    "rect": [
+      218,
+      54,
+      240,
+      76
+    ]
+  },
+  {
+    "name": "系统",
+    "type": "MenuItem",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      218,
+      54,
+      240,
+      76
+    ]
+  },
+  {
+    "name": "最小化",
+    "type": "Button",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      1495,
+      53,
+      1519,
+      77
+    ]
+  },
+  {
+    "name": "最大化",
+    "type": "Button",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      1517,
+      53,
+      1541,
+      77
+    ]
+  },
+  {
+    "name": "关闭",
+    "type": "Button",
+    "automation_id": "",
+    "class": "",
+    "rect": [
+      1539,
+      53,
+      1563,
+      77
+    ]
+  }
+]

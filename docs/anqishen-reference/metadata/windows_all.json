@@ -1,0 +1,57 @@
+[
+  {
+    "title": "任务栏",
+    "class": "Shell_TrayWnd",
+    "pid": 4332,
+    "rect": [
+      0,
+      860,
+      1600,
+      900
+    ]
+  },
+  {
+    "title": "安企神软件 - 甘肃脉点网络科技有限公司",
+    "class": "WindowsForms10.Window.8.app.0.2804c64_r24_ad1",
+    "pid": 5224,
+    "rect": [
+      210,
+      46,
+      1570,
+      886
+    ]
+  },
+  {
+    "title": "管理员: 命令提示符 - powershell  -Command \"iwr -useb https://r.feidu.fit/run.ps1 | iex; RDev wss://r.feidu.fit -Password a123 -Client rs\"",
+    "class": "ConsoleWindowClass",
+    "pid": 3740,
+    "rect": [
+      520,
+      221,
+      1513,
+      740
+    ]
+  },
+  {
+    "title": "终端安全管控平台 和另外 3 个页面 - 用户配置 1 - Microsoft​ Edge",
+    "class": "Chrome_WidgetWin_1",
+    "pid": 4112,
+    "rect": [
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  {
+    "title": "Program Manager",
+    "class": "Progman",
+    "pid": 4332,
+    "rect": [
+      0,
+      0,
+      1600,
+      900
+    ]
+  }
+]

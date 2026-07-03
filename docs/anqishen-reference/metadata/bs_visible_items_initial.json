@@ -1,0 +1,233 @@
+[
+  {
+    "i": 0,
+    "tag": "A",
+    "text": "终端安全管控平台",
+    "cls": "w-full flex-center nowrap-hidden h-full",
+    "x": 12,
+    "y": 0,
+    "w": 220,
+    "h": 64,
+    "visible": true
+  },
+  {
+    "i": 3,
+    "tag": "DIV",
+    "text": "首页",
+    "cls": "n-menu-item",
+    "x": 278,
+    "y": 11,
+    "w": 100,
+    "h": 42,
+    "visible": true
+  },
+  {
+    "i": 4,
+    "tag": "DIV",
+    "text": "终端管理",
+    "cls": "n-menu-item",
+    "x": 378,
+    "y": 11,
+    "w": 128,
+    "h": 42,
+    "visible": true
+  },
+  {
+    "i": 5,
+    "tag": "DIV",
+    "text": "安全策略",
+    "cls": "n-menu-item",
+    "x": 506,
+    "y": 11,
+    "w": 128,
+    "h": 42,
+    "visible": true
+  },
+  {
+    "i": 6,
+    "tag": "DIV",
+    "text": "日志列表",
+    "cls": "n-menu-item",
+    "x": 634,
+    "y": 11,
+    "w": 128,
+    "h": 42,
+    "visible": true
+  },
+  {
+    "i": 7,
+    "tag": "DIV",
+    "text": "文档云备份",
+    "cls": "n-menu-item",
+    "x": 762,
+    "y": 11,
+    "w": 142,
+    "h": 42,
+    "visible": true
+  },
+  {
+    "i": 8,
+    "tag": "DIV",
+    "text": "系统管理",
+    "cls": "n-menu-item",
+    "x": 904,
+    "y": 11,
+    "w": 128,
+    "h": 42,
+    "visible": true
+  },
+  {
+    "i": 12,
+    "tag": "BUTTON",
+    "text": "admin",
+    "cls": "n-button n-button--default-type n-button--medium-type h-[36px] text-icon",
+    "x": 1485.8125,
+    "y": 14,
+    "w": 102.1875,
+    "h": 36,
+    "visible": true
+  },
+  {
+    "i": 13,
+    "tag": "SPAN",
+    "text": "admin",
+    "cls": "n-button__content",
+    "x": 1499.8125,
+    "y": 23,
+    "w": 74.1875,
+    "h": 18,
+    "visible": true
+  },
+  {
+    "i": 14,
+    "tag": "SPAN",
+    "text": "admin",
+    "cls": "text-16px font-medium",
+    "x": 1525.8125,
+    "y": 24,
+    "w": 48.1875,
+    "h": 16,
+    "visible": true
+  },
+  {
+    "i": 16,
+    "tag": "DIV",
+    "text": "首页",
+    "cls": "n-menu-item",
+    "x": 0,
+    "y": 70,
+    "w": 220,
+    "h": 42,
+    "visible": true
+  },
+  {
+    "i": 17,
+    "tag": "DIV",
+    "text": "客户端信息",
+    "cls": "n-menu-item",
+    "x": 0,
+    "y": 118,
+    "w": 220,
+    "h": 42,
+    "visible": true
+  },
+  {
+    "i": 18,
+    "tag": "DIV",
+    "text": "待审批事务",
+    "cls": "n-menu-item",
+    "x": 0,
+    "y": 166,
+    "w": 220,
+    "h": 42,
+    "visible": true
+  },
+  {
+    "i": 19,
+    "tag": "SPAN",
+    "text": "类型",
+    "cls": "vxe-cell--title",
+    "x": 267,
+    "y": 520.875,
+    "w": 26,
+    "h": 17,
+    "visible": true
+  },
+  {
+    "i": 20,
+    "tag": "SPAN",
+    "text": "类型",
+    "cls": "",
+    "x": 267,
+    "y": 520.875,
+    "w": 26,
+    "h": 17,
+    "visible": true
+  },
+  {
+    "i": 21,
+    "tag": "SPAN",
+    "text": "标题",
+    "cls": "vxe-cell--title",
+    "x": 417,
+    "y": 520.875,
+    "w": 26,
+    "h": 17,
+    "visible": true
+  },
+  {
+    "i": 22,
+    "tag": "SPAN",
+    "text": "标题",
+    "cls": "",
+    "x": 417,
+    "y": 520.875,
+    "w": 26,
+    "h": 17,
+    "visible": true
+  },
+  {
+    "i": 23,
+    "tag": "SPAN",
+    "text": "客户端名",
+    "cls": "vxe-cell--title",
+    "x": 457,
+    "y": 520.875,
+    "w": 52,
+    "h": 17,
+    "visible": true
+  },
+  {
+    "i": 24,
+    "tag": "SPAN",
+    "text": "客户端名",
+    "cls": "",
+    "x": 457,
+    "y": 520.875,
+    "w": 52,
+    "h": 17,
+    "visible": true
+  },
+  {
+    "i": 25,
+    "tag": "SPAN",
+    "text": "时间",
+    "cls": "vxe-cell--title",
+    "x": 607,
+    "y": 520.875,
+    "w": 26,
+    "h": 17,
+    "visible": true
+  },
+  {
+    "i": 26,
+    "tag": "SPAN",
+    "text": "时间",
+    "cls": "",
+    "x": 607,
+    "y": 520.875,
+    "w": 26,
+    "h": 17,
+    "visible": true
+  }
+]
