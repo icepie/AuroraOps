@@ -18,3 +18,4 @@ new-client/target/
 new-client/agent-service-lite/target/
 new-client/dist/
 new-client/deps/x264/
+.worktrees/
