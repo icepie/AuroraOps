@@ -13,7 +13,7 @@ DISPLAY_VALUE="${DISPLAY_VALUE:-:0}"
 LOGIN_USER="${LOGIN_USER:-${SUDO_USER:-$(logname 2>/dev/null || id -un)}}"
 XAUTHORITY_VALUE="${XAUTHORITY_VALUE:-/home/$LOGIN_USER/.Xauthority}"
 BUILD_ROOT="${BUILD_ROOT:-$HOME/auroraops-agent-build}"
-SRC_DIR="${SRC_DIR:-$BUILD_ROOT/new-client}"
+SRC_DIR="${SRC_DIR:-$BUILD_ROOT/client}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LOG_FILE="${LOG_FILE:-$HOME/auroraops-agent-install-$(date +%Y%m%d-%H%M%S).log}"
 
@@ -116,28 +116,28 @@ say "准备源码目录：$SRC_DIR"
 mkdir -p "$BUILD_ROOT"
 if [ -f "$SCRIPT_DIR/auroraops-new-client-full.tgz" ]; then
   if [ -d "$SRC_DIR/target" ]; then
-    mv "$SRC_DIR/target" "$BUILD_ROOT/.new-client-target-cache"
+    mv "$SRC_DIR/target" "$BUILD_ROOT/.client-target-cache"
   fi
   rm -rf "$SRC_DIR"
   tar -xzf "$SCRIPT_DIR/auroraops-new-client-full.tgz" -C "$BUILD_ROOT"
-  if [ -d "$BUILD_ROOT/.new-client-target-cache" ]; then
+  if [ -d "$BUILD_ROOT/.client-target-cache" ]; then
     rm -rf "$SRC_DIR/target"
-    mv "$BUILD_ROOT/.new-client-target-cache" "$SRC_DIR/target"
+    mv "$BUILD_ROOT/.client-target-cache" "$SRC_DIR/target"
   fi
 elif [ -f "/tmp/auroraops-new-client-full.tgz" ]; then
   if [ -d "$SRC_DIR/target" ]; then
-    mv "$SRC_DIR/target" "$BUILD_ROOT/.new-client-target-cache"
+    mv "$SRC_DIR/target" "$BUILD_ROOT/.client-target-cache"
   fi
   rm -rf "$SRC_DIR"
   tar -xzf /tmp/auroraops-new-client-full.tgz -C "$BUILD_ROOT"
-  if [ -d "$BUILD_ROOT/.new-client-target-cache" ]; then
+  if [ -d "$BUILD_ROOT/.client-target-cache" ]; then
     rm -rf "$SRC_DIR/target"
-    mv "$BUILD_ROOT/.new-client-target-cache" "$SRC_DIR/target"
+    mv "$BUILD_ROOT/.client-target-cache" "$SRC_DIR/target"
   fi
-elif [ -f "/tmp/auroraops-full-build/new-client/Cargo.toml" ]; then
-  SRC_DIR="/tmp/auroraops-full-build/new-client"
+elif [ -f "/tmp/auroraops-full-build/client/Cargo.toml" ]; then
+  SRC_DIR="/tmp/auroraops-full-build/client"
 elif [ ! -f "$SRC_DIR/Cargo.toml" ]; then
-  echo "找不到 new-client 源码。请把 auroraops-new-client-full.tgz 放到脚本同目录后重试。" >&2
+  echo "找不到 client 源码。请把 auroraops-new-client-full.tgz 放到脚本同目录后重试。" >&2
   exit 1
 fi
 
@@ -164,7 +164,7 @@ fi
 say "停止旧服务并释放本轮调试进程"
 run_sudo systemctl stop auroraops-agent.service >/dev/null 2>&1 || true
 pkill -u "$(id -u)" -f 'auroraops-agent-service.*--config' >/dev/null 2>&1 || true
-pkill -u "$(id -u)" -f '/tmp/auroraops-build/new-client/agent-service-lite' >/dev/null 2>&1 || true
+pkill -u "$(id -u)" -f '/tmp/auroraops-build/client/agent-service-lite' >/dev/null 2>&1 || true
 
 say "开始编译完整 agent"
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-$(nproc)}"

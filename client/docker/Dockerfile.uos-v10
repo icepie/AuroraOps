@@ -92,8 +92,8 @@ RUN set -eux; \
     rustc --version; \
     cargo --version
 
-WORKDIR /work/new-client
+WORKDIR /work/client
 
-COPY . /work/new-client
+COPY . /work/client
 
 CMD ["bash", "-lc", "set -euxo pipefail; jobs=\"${CARGO_BUILD_JOBS}\"; if [ \"$jobs\" = 0 ]; then jobs=$(nproc); fi; export CARGO_BUILD_JOBS=\"$jobs\"; cargo build --release --features ffmpeg-system --bin auroraops-agent; mkdir -p /output; cp -av target/release/auroraops-agent /output/; if command -v dpkg-deb >/dev/null 2>&1; then FEATURES=ffmpeg-system BUILD_MODE=release ./package-linux.sh --skip-build --deb-only; cp -av dist/*.deb /output/; elif command -v rpmbuild >/dev/null 2>&1; then FEATURES=ffmpeg-system BUILD_MODE=release ./package-linux.sh --skip-build --rpm-only; cp -av dist/*.rpm /output/; fi; file /output/auroraops-agent; ldd /output/auroraops-agent | tee /output/auroraops-agent.ldd.txt"]

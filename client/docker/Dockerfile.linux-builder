@@ -175,8 +175,8 @@ RUN set -eux; \
     esac; \
     rustc --version; cargo --version
 
-WORKDIR /work/new-client
-COPY . /work/new-client
+WORKDIR /work/client
+COPY . /work/client
 
 CMD ["bash", "-lc", "set -euxo pipefail; \
   if [ -f /opt/rh/devtoolset-11/enable ]; then source /opt/rh/devtoolset-11/enable; fi; \

@@ -1,6 +1,6 @@
 # AuroraOps 客户端构建与部署
 
-`new-client` 是 AuroraOps 的 Rust 客户端，负责设备注册、心跳上报、远程终端、远程桌面代理和本机管理页。当前主程序名为 `auroraops-agent`。
+`client` 是 AuroraOps 的 Rust 客户端，负责设备注册、心跳上报、远程终端、远程桌面代理和本机管理页。当前主程序名为 `auroraops-agent`。
 
 ## 能力概览
 
@@ -13,14 +13,14 @@
 ## 本地构建
 
 ```bash
-cd new-client
+cd client
 cargo build --release --bin auroraops-agent
 ```
 
 构建产物：
 
 ```text
-new-client/target/release/auroraops-agent
+client/target/release/auroraops-agent
 ```
 
 Windows 交叉检查或构建：
@@ -34,7 +34,7 @@ cargo build --release --target x86_64-pc-windows-gnu --bin auroraops-agent
 Windows 产物：
 
 ```text
-new-client/target/x86_64-pc-windows-gnu/release/auroraops-agent.exe
+client/target/x86_64-pc-windows-gnu/release/auroraops-agent.exe
 ```
 
 macOS 构建：
@@ -48,8 +48,8 @@ cargo build --release --target aarch64-apple-darwin --bin auroraops-agent
 macOS 产物：
 
 ```text
-new-client/target/x86_64-apple-darwin/release/auroraops-agent
-new-client/target/aarch64-apple-darwin/release/auroraops-agent
+client/target/x86_64-apple-darwin/release/auroraops-agent
+client/target/aarch64-apple-darwin/release/auroraops-agent
 ```
 
 说明：macOS 依赖 Apple SDK 和系统 frameworks，建议在 macOS 原生环境或 GitHub Actions `macos-latest` runner 上构建，不建议从 Linux 直接交叉编译。
@@ -71,7 +71,7 @@ new-client/target/aarch64-apple-darwin/release/auroraops-agent
 常用命令：
 
 ```bash
-cd new-client
+cd client
 
 # 全部目标，当前机器架构
 ./docker-build-linux.sh
@@ -95,7 +95,7 @@ cd new-client
 产物位置：
 
 ```text
-new-client/dist/linux-matrix/<target>-<arch>/
+client/dist/linux-matrix/<target>-<arch>/
 ```
 
 每个目录一般包含：
@@ -112,7 +112,7 @@ auroraops-agent.ldd.txt
 如果目标是统信/UOS V10、麒麟 V10，优先使用这个兼容构建入口。默认基础镜像是 `macrosan/kylin:v10-sp3-2403`。
 
 ```bash
-cd new-client
+cd client
 ./docker-build-uos-v10.sh
 ```
 
@@ -128,9 +128,9 @@ cd new-client
 产物位置：
 
 ```text
-new-client/dist/uos-v10/auroraops-agent
-new-client/dist/uos-v10/auroraops-agent_<version>-<release>_<arch>.deb
-new-client/dist/uos-v10/auroraops-agent.ldd.txt
+client/dist/uos-v10/auroraops-agent
+client/dist/uos-v10/auroraops-agent_<version>-<release>_<arch>.deb
+client/dist/uos-v10/auroraops-agent.ldd.txt
 ```
 
 说明：远程桌面依赖 X11、DBus、GStreamer、FFmpeg、DRM 等宿主桌面库，这些库不适合完全静态链接。Docker 构建主要解决 glibc 和编译环境兼容问题，目标机器仍需要对应运行库。
@@ -291,15 +291,15 @@ http://127.0.0.1:18765/
 单独验证 `fastfetch-sys`：
 
 ```bash
-cargo check --manifest-path new-client/vendor/fastfetch-sys/Cargo.toml
-cargo check --manifest-path new-client/vendor/fastfetch-sys/Cargo.toml --target x86_64-pc-windows-gnu
+cargo check --manifest-path client/vendor/fastfetch-sys/Cargo.toml
+cargo check --manifest-path client/vendor/fastfetch-sys/Cargo.toml --target x86_64-pc-windows-gnu
 ```
 
 macOS 验证请在 macOS 环境中运行：
 
 ```bash
-cargo check --manifest-path new-client/vendor/fastfetch-sys/Cargo.toml --target x86_64-apple-darwin
-cargo check --manifest-path new-client/vendor/fastfetch-sys/Cargo.toml --target aarch64-apple-darwin
+cargo check --manifest-path client/vendor/fastfetch-sys/Cargo.toml --target x86_64-apple-darwin
+cargo check --manifest-path client/vendor/fastfetch-sys/Cargo.toml --target aarch64-apple-darwin
 ```
 
 ## 验证命令
@@ -307,13 +307,13 @@ cargo check --manifest-path new-client/vendor/fastfetch-sys/Cargo.toml --target 
 Linux 主目标：
 
 ```bash
-cargo check --manifest-path new-client/Cargo.toml --bin auroraops-agent
+cargo check --manifest-path client/Cargo.toml --bin auroraops-agent
 ```
 
 Lite 服务：
 
 ```bash
-cargo check --manifest-path new-client/Cargo.toml \
+cargo check --manifest-path client/Cargo.toml \
   --bin auroraops-agent-service \
   --no-default-features \
   --features agent-service-lite
@@ -322,7 +322,7 @@ cargo check --manifest-path new-client/Cargo.toml \
 Windows 目标：
 
 ```bash
-cargo check --manifest-path new-client/Cargo.toml \
+cargo check --manifest-path client/Cargo.toml \
   --target x86_64-pc-windows-gnu \
   --bin auroraops-agent
 ```
@@ -330,10 +330,10 @@ cargo check --manifest-path new-client/Cargo.toml \
 macOS 目标：
 
 ```bash
-cargo check --manifest-path new-client/Cargo.toml \
+cargo check --manifest-path client/Cargo.toml \
   --target x86_64-apple-darwin \
   --bin auroraops-agent
-cargo check --manifest-path new-client/Cargo.toml \
+cargo check --manifest-path client/Cargo.toml \
   --target aarch64-apple-darwin \
   --bin auroraops-agent
 ```

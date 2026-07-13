@@ -3,7 +3,7 @@
 ## 本地构建
 
 ```bash
-cd new-client
+cd client
 cargo build --release --bin auroraops-agent
 ```
 
@@ -102,7 +102,7 @@ Windows 服务进程运行在 Session 0；登录用户桌面控制由服务自�
 ## Docker Linux 矩阵构建
 
 ```bash
-cd new-client
+cd client
 ./docker-build-linux.sh
 ```
 
@@ -141,13 +141,13 @@ dist/linux-matrix/<target>-<arch>/
 ## 验证
 
 ```bash
-cargo fmt --manifest-path new-client/Cargo.toml --check
-cargo check --manifest-path new-client/Cargo.toml --bin auroraops-agent
-cargo check --manifest-path new-client/Cargo.toml --no-default-features --bin auroraops-agent
-cargo check --manifest-path new-client/Cargo.toml --no-default-features --bin auroraops-agent-service --features agent-service-lite
-cargo check --manifest-path new-client/Cargo.toml --target x86_64-pc-windows-gnu --bin auroraops-agent
-cargo check --manifest-path new-client/vendor/fastfetch-sys/Cargo.toml
-cargo check --manifest-path new-client/vendor/fastfetch-sys/Cargo.toml --target x86_64-pc-windows-gnu
+cargo fmt --manifest-path client/Cargo.toml --check
+cargo check --manifest-path client/Cargo.toml --bin auroraops-agent
+cargo check --manifest-path client/Cargo.toml --no-default-features --bin auroraops-agent
+cargo check --manifest-path client/Cargo.toml --no-default-features --bin auroraops-agent-service --features agent-service-lite
+cargo check --manifest-path client/Cargo.toml --target x86_64-pc-windows-gnu --bin auroraops-agent
+cargo check --manifest-path client/vendor/fastfetch-sys/Cargo.toml
+cargo check --manifest-path client/vendor/fastfetch-sys/Cargo.toml --target x86_64-pc-windows-gnu
 ```
 
 `fastfetch-sys` 已接入 Linux、Windows 和 macOS。Windows 构建内置 fastfetch native detection，并在缺失资产类型时用 PowerShell CIM fallback；macOS 通过 macOS runner 链接 Apple frameworks。
