@@ -13,9 +13,9 @@ web/.npmrc
 .run/
 logs/
 storage/
-new-client/.git/
-new-client/target/
-new-client/agent-service-lite/target/
-new-client/dist/
-new-client/deps/x264/
+client/.git/
+client/target/
+client/agent-service-lite/target/
+client/dist/
+client/deps/x264/
 .worktrees/

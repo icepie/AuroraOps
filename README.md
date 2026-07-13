@@ -14,7 +14,7 @@ AuroraOps 是一个面向运维设备管理、远程终端和远程桌面控制�
 
 - `server/`：GoFrame 服务端，默认 HTTP 端口 `8000`，TCP 设备通道端口 `8099`。
 - `web/`：Vue3 管理后台前端，构建后资源嵌入或同步到服务端静态目录。
-- `new-client/`：Rust 客户端，负责设备常驻服务、远程终端、远程桌面代理和本机配置。
+- `client/`：Rust 客户端，负责设备常驻服务、远程终端、远程桌面代理和本机配置。
 - `docs/`：中文使用文档和开发文档。
 
 ## 本地开发
@@ -38,7 +38,7 @@ pnpm run dev
 客户端：
 
 ```bash
-cd new-client
+cd client
 cargo build --release
 ```
 
@@ -48,7 +48,7 @@ Windows 客户端可注册为系统服务，非管理员运行安装命令时会
 .\auroraops-agent.exe --install-service
 ```
 
-Windows 服务运行在 Session 0，并会自动在当前登录用户桌面会话中拉起 `--session-agent` 进程用于远程桌面和终端。详细说明见 [`new-client/docs/WINDOWS_SERVICE.md`](new-client/docs/WINDOWS_SERVICE.md)。
+Windows 服务运行在 Session 0，并会自动在当前登录用户桌面会话中拉起 `--session-agent` 进程用于远程桌面和终端。详细说明见 [`client/docs/WINDOWS_SERVICE.md`](client/docs/WINDOWS_SERVICE.md)。
 
 ## 构建
 

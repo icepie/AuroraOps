@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-AGENT_DIR="${ROOT_DIR}/new-client"
+AGENT_DIR="${ROOT_DIR}/client"
 AGENT_BIN="${AGENT_BIN:-${AGENT_DIR}/target/debug/auroraops-agent}"
 AGENT_PORT="${AGENT_PORT:-18766}"
 WEYLUS_PORT="${WEYLUS_PORT:-1702}"

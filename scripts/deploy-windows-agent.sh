@@ -8,7 +8,7 @@ Usage:
 
 Options:
   --exe PATH            Local agent exe path.
-                        Default: new-client/target/x86_64-pc-windows-gnu/release/auroraops-agent.exe
+                        Default: client/target/x86_64-pc-windows-gnu/release/auroraops-agent.exe
   --target PATH         Remote installed exe path.
                         Default: C:\Program Files\AuroraOps\auroraops-agent.exe
   --service NAME        Windows service name. Default: auroraops-agent
@@ -23,7 +23,7 @@ EOF
 host=""
 user=""
 password=""
-exe="new-client/target/x86_64-pc-windows-gnu/release/auroraops-agent.exe"
+exe="client/target/x86_64-pc-windows-gnu/release/auroraops-agent.exe"
 target='C:\Program Files\AuroraOps\auroraops-agent.exe'
 service="auroraops-agent"
 port="18765"

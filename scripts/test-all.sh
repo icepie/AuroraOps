@@ -23,7 +23,7 @@ if [ "${RUN_SERVER}" = "1" ]; then
 fi
 
 if [ "${RUN_NEW_CLIENT}" = "1" ]; then
-  run "new-client cargo check" "${ROOT_DIR}/new-client" cargo check --features ffmpeg-system --bin auroraops-agent
+  run "client cargo check" "${ROOT_DIR}/client" cargo check --features ffmpeg-system --bin auroraops-agent
 fi
 
 if [ "${RUN_WEB}" = "1" ]; then

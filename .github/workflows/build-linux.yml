@@ -82,7 +82,7 @@ jobs:
 
       - name: Build
         if: steps.filter.outputs.run == '1'
-        working-directory: new-client
+        working-directory: client
         env:
           RUSTUP_DIST_SERVER: https://static.rust-lang.org
           RUSTUP_UPDATE_ROOT: https://static.rust-lang.org/rustup
@@ -96,10 +96,10 @@ jobs:
       - name: Stage release files
         if: steps.filter.outputs.run == '1' && github.event_name != 'pull_request'
         id: stage
-        working-directory: new-client/dist/linux-matrix/${{ matrix.target }}-${{ matrix.arch }}
+        working-directory: client/dist/linux-matrix/${{ matrix.target }}-${{ matrix.arch }}
         run: |
           set -eux
-          version="$(awk -F '"' '/^version = / { print $2; exit }' "${GITHUB_WORKSPACE}/new-client/Cargo.toml")"
+          version="$(awk -F '"' '/^version = / { print $2; exit }' "${GITHUB_WORKSPACE}/client/Cargo.toml")"
           release="${RELEASE:-1}"
           package_version="${version}-${release}"
           target="${{ matrix.target }}"
@@ -209,6 +209,6 @@ jobs:
 
             The bare `auroraops-agent-${{ steps.stage.outputs.package_version }}-<target>-<arch>` binary and `.ldd.txt` files are for manual debugging. Use `.deb` or `.rpm` for normal installation.
           files: |
-            new-client/dist/linux-matrix/${{ matrix.target }}-${{ matrix.arch }}/${{ steps.stage.outputs.prefix }}*
+            client/dist/linux-matrix/${{ matrix.target }}-${{ matrix.arch }}/${{ steps.stage.outputs.prefix }}*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

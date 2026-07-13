@@ -18,10 +18,10 @@ web/dist
 web/node_modules
 web/.cache
 web/.vite
-new-client/target
-new-client/deps/dist_linux
-new-client/deps/dist_windows
-new-client/deps/dist_macos
-new-client/vendor/fastfetch-sys/fastfetch/build
+client/target
+client/deps/dist_linux
+client/deps/dist_windows
+client/deps/dist_macos
+client/vendor/fastfetch-sys/fastfetch/build
 **/.DS_Store
 **/*.log

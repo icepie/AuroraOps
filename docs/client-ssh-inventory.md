@@ -49,7 +49,7 @@ The Win7 client uses the normal Windows GNU release target plus PE import patchi
 Build the regular Windows GNU agent first:
 
 ```bash
-rtk cargo build --manifest-path new-client/Cargo.toml --release --target x86_64-pc-windows-gnu --bin auroraops-agent
+rtk cargo build --manifest-path client/Cargo.toml --release --target x86_64-pc-windows-gnu --bin auroraops-agent
 ```
 
 Patch the generated PE import strings into Win7-compatible shims and time fallback:
@@ -59,7 +59,7 @@ rtk python3 - <<'PY'
 from pathlib import Path
 import pefile
 
-src = Path("new-client/target/x86_64-pc-windows-gnu/release/auroraops-agent.exe")
+src = Path("client/target/x86_64-pc-windows-gnu/release/auroraops-agent.exe")
 dst = Path("/tmp/auroraops-agent-win7-patched.exe")
 data = bytearray(src.read_bytes())
 replacements = [
@@ -96,7 +96,7 @@ Verify the patched import table before upload:
 
 ```bash
 rtk bash -lc 'x86_64-w64-mingw32-objdump -p /tmp/auroraops-agent-win7-patched.exe | grep -i "DLL Name\|WaitOnAddress\|GetSystemTimePrecise\|GetSystemTimeAsFileTime\|bcryptprimitives\|auroraops-bcprng\|auroraops-waitonaddress"'
-rtk bash -lc 'sha256sum /tmp/auroraops-agent-win7-patched.exe new-client/target/x86_64-pc-windows-gnu/release/auroraops-bcprng.dll new-client/target/x86_64-pc-windows-gnu/release/auroraops-waitonaddress-shim.dll'
+rtk bash -lc 'sha256sum /tmp/auroraops-agent-win7-patched.exe client/target/x86_64-pc-windows-gnu/release/auroraops-bcprng.dll client/target/x86_64-pc-windows-gnu/release/auroraops-waitonaddress-shim.dll'
 ```
 
 The patched import table must show `auroraops-bcprng.dll`, `auroraops-waitonaddress-shim.dll`, `WaitOnAddress`, and two `GetSystemTimeAsFileTime` entries. It must not show `bcryptprimitives.dll`, `api-ms-win-core-synch-l1-2-0.dll`, or `GetSystemTimePreciseAsFileTime`.
