@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 
 ARG NODE_IMAGE=node:22-bookworm-slim
-ARG GO_IMAGE=golang:1.25.10-bookworm
+ARG GO_IMAGE=golang:1.26-bookworm
 ARG RUNTIME_IMAGE=debian:bookworm-slim
 ARG NPM_REGISTRY=https://registry.npmmirror.com
 ARG GOPROXY=https://goproxy.cn,direct
@@ -25,36 +25,31 @@ ENV CGO_ENABLED=0 \
 COPY server/go.mod server/go.sum ./
 RUN go mod download
 COPY server/ ./
-COPY --from=web-builder /src/web/dist/ ./resource/public/admin/
-RUN go build -trimpath -ldflags="-s -w" -o /out/auroraops-server ./main.go
+RUN go build -trimpath -ldflags="-s -w" -o /out/auroraops-server ./cmd/server
 
 FROM ${RUNTIME_IMAGE} AS runtime
 LABEL org.opencontainers.image.title="AuroraOps Server" \
-      org.opencontainers.image.description="AuroraOps management server with embedded admin frontend" \
+      org.opencontainers.image.description="AuroraOps lightweight Go management server with embedded admin frontend" \
       org.opencontainers.image.source="https://github.com/bufanyun/auroraops"
 
 WORKDIR /app
-ENV TZ=Asia/Shanghai \
-    GF_GCFG_PATH=/app/manifest/config \
-    GF_SERVER_ADDRESS=:8000 \
-    GF_TCP_SERVER_ADDRESS=:8099
+ENV TZ=Asia/Shanghai
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates tzdata netbase \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --system auroraops \
     && useradd --system --gid auroraops --home-dir /app --shell /usr/sbin/nologin auroraops \
-    && mkdir -p /app/manifest/config /app/logs /app/storage /app/resource/public \
+    && mkdir -p /app/configs /app/logs /app/storage /app/resource/public/admin \
     && chown -R auroraops:auroraops /app
 
 COPY --from=server-builder --chown=auroraops:auroraops /out/auroraops-server /app/auroraops-server
-COPY --from=server-builder --chown=auroraops:auroraops /src/server/manifest/config/ /app/manifest/config/
-COPY --from=server-builder --chown=auroraops:auroraops /src/server/resource/ /app/resource/
-COPY --from=server-builder --chown=auroraops:auroraops /src/server/storage/data/ /app/storage/data/
+COPY --from=server-builder --chown=auroraops:auroraops /src/server/configs/ /app/configs/
+COPY --from=web-builder --chown=auroraops:auroraops /src/web/dist/ /app/resource/public/admin/
 
 USER auroraops
 EXPOSE 8000 8099
-VOLUME ["/app/manifest/config", "/app/storage", "/app/logs", "/app/resource/public/upload"]
+VOLUME ["/app/configs", "/app/storage", "/app/logs"]
 
 ENTRYPOINT ["/app/auroraops-server"]
-CMD ["http"]
+CMD ["-config", "/app/configs/config.yaml"]

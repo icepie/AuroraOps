@@ -1,0 +1,36 @@
+server:
+  address: ":8000"
+  tcpAddress: ":8099"
+  mode: "release" # debug | release | test
+  adminPrefix: "/admin"
+  staticAdminDir: "resource/public/admin"
+  readTimeoutSec: 30
+  writeTimeoutSec: 60
+
+database:
+  driver: "mysql" # mysql | postgres | sqlite
+  dsn: "root:password@tcp(127.0.0.1:3306)/auroraops?charset=utf8mb4&parseTime=True&loc=Local"
+  tablePrefix: "hg_"
+  maxIdleConns: 10
+  maxOpenConns: 100
+  logLevel: "warn" # silent | error | warn | info
+
+redis:
+  enabled: false
+  addr: "127.0.0.1:6379"
+  password: ""
+  db: 0
+  keyPrefix: "auroraops:"
+
+jwt:
+  secret: "change-me-in-production-auroraops-secret"
+  issuer: "auroraops"
+  expireHours: 168 # 7 days
+
+rbac:
+  modelPath: "configs/casbin.conf"
+  superRoleKey: "super"
+
+log:
+  level: "info" # debug | info | warn | error
+  format: "text" # text | json

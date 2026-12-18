@@ -1,0 +1,136 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"auroraops/internal/config"
+	"auroraops/internal/module/auth"
+	"auroraops/internal/module/ops"
+	"auroraops/internal/module/system"
+	"auroraops/internal/module/tunnel"
+	"auroraops/internal/pkg/db"
+	jwtpkg "auroraops/internal/pkg/jwt"
+	"auroraops/internal/pkg/rbac"
+	"auroraops/internal/router"
+)
+
+func main() {
+	cfgPath := flag.String("config", "configs/config.yaml", "path to YAML config file")
+	autoMigrate := flag.Bool("migrate", false, "run GORM AutoMigrate for core RBAC & Ops tables on startup")
+	flag.Parse()
+
+	cfg, err := config.Load(*cfgPath)
+	if err != nil {
+		slog.Error("failed to load config", "error", err)
+		os.Exit(1)
+	}
+	initLogger(cfg.Log)
+
+	gdb, err := db.Open(cfg.Database)
+	if err != nil {
+		slog.Error("failed to connect database", "error", err)
+		os.Exit(1)
+	}
+	if *autoMigrate {
+		if err := system.AutoMigrate(gdb); err != nil {
+			slog.Error("system auto migrate failed", "error", err)
+			os.Exit(1)
+		}
+		if err := ops.AutoMigrate(gdb); err != nil {
+			slog.Error("ops auto migrate failed", "error", err)
+			os.Exit(1)
+		}
+	}
+
+	enforcer, err := rbac.New(gdb, cfg.RBAC.ModelPath, cfg.Database.TablePrefix, cfg.RBAC.SuperRoleKey)
+	if err != nil {
+		slog.Error("failed to initialize Casbin RBAC", "error", err)
+		os.Exit(1)
+	}
+
+	sysSvc := system.NewService(gdb, enforcer)
+	if err := sysSvc.SyncAllRolesCasbin(context.Background()); err != nil {
+		slog.Warn("sync role casbin policies on startup failed", "error", err)
+	}
+
+	tunnelMgr := tunnel.NewManager()
+	jwtMgr := jwtpkg.NewManager(cfg.JWT.Secret, cfg.JWT.Issuer, cfg.JWT.ExpireHours)
+
+	engine := router.New(router.Dependencies{
+		Config:   cfg,
+		JWT:      jwtMgr,
+		Enforcer: enforcer,
+		AuthH:    auth.NewHandler(sysSvc, jwtMgr),
+		SysH:     system.NewHandler(sysSvc),
+		OpsH:     ops.NewHandler(gdb, tunnelMgr),
+		Tunnel:   tunnelMgr,
+	})
+
+	runCtx, cancelRun := context.WithCancel(context.Background())
+	defer cancelRun()
+
+	if cfg.Server.TCPAddress != "" {
+		go func() {
+			if err := tunnelMgr.ServeTCP(runCtx, cfg.Server.TCPAddress); err != nil {
+				slog.Error("TCP channel server error", "error", err)
+			}
+		}()
+	}
+
+	srv := &http.Server{
+		Addr:         cfg.Server.Address,
+		Handler:      engine,
+		ReadTimeout:  time.Duration(cfg.Server.ReadTimeoutSec) * time.Second,
+		WriteTimeout: time.Duration(cfg.Server.WriteTimeoutSec) * time.Second,
+	}
+
+	go func() {
+		slog.Info("AuroraOps HTTP server starting", "addr", cfg.Server.Address, "adminPrefix", cfg.Server.AdminPrefix)
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			slog.Error("HTTP server error", "error", err)
+			os.Exit(1)
+		}
+	}()
+
+	quit := make(chan os.Signal, 1)
+	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
+	<-quit
+	slog.Info("shutting down AuroraOps server...")
+	cancelRun()
+
+	shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancelShutdown()
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		slog.Error("server forced to shutdown", "error", err)
+	}
+}
+
+func initLogger(cfg config.LogConfig) {
+	var level slog.Level
+	switch cfg.Level {
+	case "debug":
+		level = slog.LevelDebug
+	case "warn":
+		level = slog.LevelWarn
+	case "error":
+		level = slog.LevelError
+	default:
+		level = slog.LevelInfo
+	}
+	opts := &slog.HandlerOptions{Level: level}
+	var handler slog.Handler
+	if cfg.Format == "json" {
+		handler = slog.NewJSONHandler(os.Stdout, opts)
+	} else {
+		handler = slog.NewTextHandler(os.Stdout, opts)
+	}
+	slog.SetDefault(slog.New(handler))
+}

@@ -1,0 +1,145 @@
+package config
+
+import (
+	"fmt"
+	"os"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+)
+
+type Config struct {
+	Server   ServerConfig   `yaml:"server"`
+	Database DatabaseConfig `yaml:"database"`
+	Redis    RedisConfig    `yaml:"redis"`
+	JWT      JWTConfig      `yaml:"jwt"`
+	RBAC     RBACConfig     `yaml:"rbac"`
+	Log      LogConfig      `yaml:"log"`
+}
+
+type ServerConfig struct {
+	Address         string `yaml:"address"`
+	TCPAddress      string `yaml:"tcpAddress"`
+	Mode            string `yaml:"mode"`
+	AdminPrefix     string `yaml:"adminPrefix"`
+	StaticAdminDir  string `yaml:"staticAdminDir"`
+	ReadTimeoutSec  int    `yaml:"readTimeoutSec"`
+	WriteTimeoutSec int    `yaml:"writeTimeoutSec"`
+}
+
+type DatabaseConfig struct {
+	Driver       string `yaml:"driver"`
+	DSN          string `yaml:"dsn"`
+	TablePrefix  string `yaml:"tablePrefix"`
+	MaxIdleConns int    `yaml:"maxIdleConns"`
+	MaxOpenConns int    `yaml:"maxOpenConns"`
+	LogLevel     string `yaml:"logLevel"`
+}
+
+type RedisConfig struct {
+	Enabled   bool   `yaml:"enabled"`
+	Addr      string `yaml:"addr"`
+	Password  string `yaml:"password"`
+	DB        int    `yaml:"db"`
+	KeyPrefix string `yaml:"keyPrefix"`
+}
+
+type JWTConfig struct {
+	Secret      string `yaml:"secret"`
+	Issuer      string `yaml:"issuer"`
+	ExpireHours int    `yaml:"expireHours"`
+}
+
+type RBACConfig struct {
+	ModelPath    string `yaml:"modelPath"`
+	SuperRoleKey string `yaml:"superRoleKey"`
+}
+
+type LogConfig struct {
+	Level  string `yaml:"level"`
+	Format string `yaml:"format"`
+}
+
+// Default returns sensible defaults suitable for local development and tests.
+func Default() *Config {
+	return &Config{
+		Server: ServerConfig{
+			Address:         ":8000",
+			TCPAddress:      ":8099",
+			Mode:            "release",
+			AdminPrefix:     "/admin",
+			StaticAdminDir:  "resource/public/admin",
+			ReadTimeoutSec:  30,
+			WriteTimeoutSec: 60,
+		},
+		Database: DatabaseConfig{
+			Driver:       "sqlite",
+			DSN:          "file:auroraops.db?cache=shared",
+			TablePrefix:  "hg_",
+			MaxIdleConns: 10,
+			MaxOpenConns: 100,
+			LogLevel:     "warn",
+		},
+		JWT: JWTConfig{
+			Secret:      "change-me-in-production-auroraops-secret",
+			Issuer:      "auroraops",
+			ExpireHours: 168,
+		},
+		RBAC: RBACConfig{
+			ModelPath:    "configs/casbin.conf",
+			SuperRoleKey: "super",
+		},
+		Log: LogConfig{
+			Level:  "info",
+			Format: "text",
+		},
+	}
+}
+
+// Load reads YAML configuration from path and applies environment variable overrides.
+func Load(path string) (*Config, error) {
+	cfg := Default()
+	if path != "" {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return nil, fmt.Errorf("read config %q: %w", path, err)
+		}
+		if err := yaml.Unmarshal(raw, cfg); err != nil {
+			return nil, fmt.Errorf("parse config %q: %w", path, err)
+		}
+	}
+
+	applyEnvOverrides(cfg)
+	if cfg.Server.AdminPrefix == "" {
+		cfg.Server.AdminPrefix = "/admin"
+	}
+	if !strings.HasPrefix(cfg.Server.AdminPrefix, "/") {
+		cfg.Server.AdminPrefix = "/" + cfg.Server.AdminPrefix
+	}
+	if cfg.RBAC.SuperRoleKey == "" {
+		cfg.RBAC.SuperRoleKey = "super"
+	}
+	if cfg.JWT.ExpireHours <= 0 {
+		cfg.JWT.ExpireHours = 168
+	}
+	return cfg, nil
+}
+
+func applyEnvOverrides(cfg *Config) {
+	if v := os.Getenv("AURORA_SERVER_ADDR"); v != "" {
+		cfg.Server.Address = v
+	}
+	if v := os.Getenv("AURORA_DB_DRIVER"); v != "" {
+		cfg.Database.Driver = v
+	}
+	if v := os.Getenv("AURORA_DB_DSN"); v != "" {
+		cfg.Database.DSN = v
+	}
+	if v := os.Getenv("AURORA_JWT_SECRET"); v != "" {
+		cfg.JWT.Secret = v
+	}
+	if v := os.Getenv("AURORA_REDIS_ADDR"); v != "" {
+		cfg.Redis.Addr = v
+		cfg.Redis.Enabled = true
+	}
+}

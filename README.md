@@ -1,30 +1,29 @@
 # AuroraOps
 
-AuroraOps 是一个面向运维设备管理、远程终端和远程桌面控制的管理平台。项目由 GoFrame2 服务端、Vue3/Naive UI 管理前端和 Rust 客户端组成，目标是在服务端统一管理多台设备，并通过客户端提供终端、桌面代理和设备上报能力。
+AuroraOps 是一个面向运维设备管理、远程终端、远程桌面会话、Wake-on-LAN 和硬件资产管理的轻量运维平台。项目由 **Gin + GORM + Casbin v3** 轻量 Go 服务端与 **Vue 3 / Naive UI** 管理后台前端组成（原客户端已移除，计划独立重写）。
 
 ## 功能范围
 
-- 设备管理：设备注册、在线状态、分组和基础信息维护。
-- 远程终端：通过服务端转发到客户端终端会话，支持多设备标签页和重连。
-- 远程桌面：集成 Weylus 协议能力，通过服务端入口打开，不暴露固定公网桌面端口。
-- 硬件管理：采集和展示设备硬件信息。
-- 系统管理：用户、角色、菜单、日志、字典、定时任务、附件等后台基础能力。
+- **权限与系统管理**：JWT 认证、Casbin v3 动态 RBAC 鉴权、用户、角色、菜单（动态路由）、部门、岗位管理。
+- **设备与分组管理**：设备 CRUD、分组管理、在线状态、Wake-on-LAN 魔术包唤醒。
+- **远程终端与桌面通道**：TCP `:8099` 设备通道管理 + WebSocket 终端/桌面会话桥接。
+- **硬件与资产管理**：设备硬件资产（CPU/GPU/内存/磁盘等）录入与硬件概览聚合展示。
 
 ## 项目结构
 
-- `server/`：GoFrame 服务端，默认 HTTP 端口 `8000`，TCP 设备通道端口 `8099`。
-- `web/`：Vue3 管理后台前端，构建后资源嵌入或同步到服务端静态目录。
-- `client/`：Rust 客户端，负责设备常驻服务、远程终端、远程桌面代理和本机配置。
-- `docs/`：中文使用文档和开发文档。
+- `server/`：轻量 Go 服务端（Gin + GORM + Casbin v3），默认 HTTP 端口 `8000`，TCP 设备通道端口 `8099`。
+- `web/`：Vue 3 + Naive UI 管理后台前端，构建后静态资源自动挂载到服务端静态目录。
+- `scripts/`：一键测试与本地冒烟验证脚本。
+- `docs/`：文档与架构迁移方案。
+- `AGENTS.md`：AI 编程助手与协作者开发规范。
 
 ## 本地开发
 
-服务端：
+服务端（先复制 `server/configs/config.example.yaml` 为 `server/configs/config.yaml`）：
 
 ```bash
 cd server
-go mod download
-go run main.go
+go run ./cmd/server -config configs/config.yaml -migrate
 ```
 
 前端：
@@ -35,48 +34,25 @@ pnpm install
 pnpm run dev
 ```
 
-客户端：
+## 测试与构建
+
+一键运行服务端集成测试、服务端编译与前端生产构建：
 
 ```bash
-cd client
-cargo build --release
+./scripts/test-all.sh
 ```
 
-Windows 客户端可注册为系统服务，非管理员运行安装命令时会自动请求 UAC 提权：
-
-```powershell
-.\auroraops-agent.exe --install-service
-```
-
-Windows 服务运行在 Session 0，并会自动在当前登录用户桌面会话中拉起 `--session-agent` 进程用于远程桌面和终端。详细说明见 [`client/docs/WINDOWS_SERVICE.md`](client/docs/WINDOWS_SERVICE.md)。
-
-## 构建
-
-服务端默认构建产物命名为 `auroraops-server`：
+本地实时 HTTP + TCP 冒烟测试（使用临时 SQLite，无需启动 MySQL/Redis）：
 
 ```bash
-cd server
-go build -o temp/auroraops-server main.go
+./scripts/smoke-local-server.sh
 ```
 
-前端生产构建：
-
-```bash
-cd web
-pnpm run build
-```
-
-服务端 Docker 镜像：
+构建服务端 Docker 镜像：
 
 ```bash
 docker build -f Dockerfile.server -t your-dockerhub-user/auroraops-server:latest .
 ```
-
-Docker Hub 发布和运行教程见 [Docker 部署服务端](docs/guide-zh-CN/docker-server.md)。
-
-## 说明
-
-本项目基于 HotGo/GoFrame 生态做二次开发，保留上游源码授权和必要署名。面向用户展示的产品名称统一为 AuroraOps。
 
 ## License
 

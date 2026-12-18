@@ -1,0 +1,549 @@
+package ops
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"auroraops/internal/module/tunnel"
+	"auroraops/internal/pkg/response"
+	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
+)
+
+type Handler struct {
+	db     *gorm.DB
+	tunnel *tunnel.Manager
+}
+
+func NewHandler(db *gorm.DB, tm *tunnel.Manager) *Handler {
+	return &Handler{db: db, tunnel: tm}
+}
+
+func parsePage(c *gin.Context) (int, int) {
+	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
+	pageSize, _ := strconv.Atoi(c.DefaultQuery("pageSize", "10"))
+	if page <= 0 {
+		page = 1
+	}
+	if pageSize <= 0 || pageSize > 200 {
+		pageSize = 10
+	}
+	return page, pageSize
+}
+
+type optionItem struct {
+	Label string      `json:"label"`
+	Value interface{} `json:"value"`
+}
+
+// ---------- OpsDevice ----------
+
+type deviceListItem struct {
+	OpsDevice
+	Online    bool   `json:"online"`
+	GroupName string `json:"groupName"`
+}
+
+func (h *Handler) DeviceList(c *gin.Context) {
+	page, pageSize := parsePage(c)
+	q := h.db.WithContext(c.Request.Context()).Model(&OpsDevice{})
+	if name := strings.TrimSpace(c.Query("name")); name != "" {
+		q = q.Where("name LIKE ? OR hostname LIKE ? OR ip LIKE ?", "%"+name+"%", "%"+name+"%", "%"+name+"%")
+	}
+	if gid := strings.TrimSpace(c.Query("groupId")); gid != "" && gid != "0" {
+		q = q.Where("group_id = ?", gid)
+	}
+	if status := strings.TrimSpace(c.Query("status")); status != "" {
+		q = q.Where("status = ?", status)
+	}
+
+	var total int64
+	if err := q.Count(&total).Error; err != nil {
+		response.Fail(c, response.CodeInternal, err.Error())
+		return
+	}
+	var devices []OpsDevice
+	if err := q.Order("sort ASC, id DESC").Offset((page - 1) * pageSize).Limit(pageSize).Find(&devices).Error; err != nil {
+		response.Fail(c, response.CodeInternal, err.Error())
+		return
+	}
+
+	groupNames := h.loadGroupNames(c)
+	items := make([]deviceListItem, 0, len(devices))
+	for _, d := range devices {
+		online := h.tunnel != nil && h.tunnel.IsDeviceOnline(d.ID)
+		if !online && d.HeartbeatAt != nil && time.Since(*d.HeartbeatAt) <= 90*time.Second {
+			online = true
+		}
+		items = append(items, deviceListItem{
+			OpsDevice: d,
+			Online:    online,
+			GroupName: groupNames[d.GroupID],
+		})
+	}
+	response.OK(c, response.NewPageData(items, page, pageSize, total))
+}
+
+func (h *Handler) DeviceView(c *gin.Context) {
+	id, err := strconv.ParseUint(c.Query("id"), 10, 64)
+	if err != nil || id == 0 {
+		response.Fail(c, response.CodeBadRequest, "无效的设备ID")
+		return
+	}
+	var d OpsDevice
+	if err := h.db.WithContext(c.Request.Context()).First(&d, id).Error; err != nil {
+		response.Fail(c, response.CodeNotFound, "设备不存在")
+		return
+	}
+	response.OK(c, d)
+}
+
+func (h *Handler) DeviceEdit(c *gin.Context) {
+	var req OpsDevice
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.Fail(c, response.CodeBadRequest, err.Error())
+		return
+	}
+	if strings.TrimSpace(req.Name) == "" {
+		response.Fail(c, response.CodeBadRequest, "设备名称不能为空")
+		return
+	}
+	if req.Status == 0 {
+		req.Status = StatusEnabled
+	}
+	if req.ID == 0 {
+		if err := h.db.WithContext(c.Request.Context()).Create(&req).Error; err != nil {
+			response.Fail(c, response.CodeInternal, err.Error())
+			return
+		}
+	} else {
+		if err := h.db.WithContext(c.Request.Context()).Model(&OpsDevice{}).Where("id = ?", req.ID).Updates(map[string]interface{}{
+			"group_id":       req.GroupID,
+			"name":           req.Name,
+			"hostname":       req.Hostname,
+			"ip":             req.IP,
+			"mac_address":    req.MacAddress,
+			"device_type":    req.DeviceType,
+			"os_name":        req.OsName,
+			"architecture":   req.Architecture,
+			"kernel_version": req.KernelVersion,
+			"client_version": req.ClientVersion,
+			"location":       req.Location,
+			"sort":           req.Sort,
+			"remark":         req.Remark,
+			"status":         req.Status,
+		}).Error; err != nil {
+			response.Fail(c, response.CodeInternal, err.Error())
+			return
+		}
+	}
+	response.OK(c, gin.H{"id": req.ID})
+}
+
+type uintIDReq struct {
+	ID uint64 `json:"id" binding:"required"`
+}
+
+type statusReq struct {
+	ID     uint64 `json:"id" binding:"required"`
+	Status int    `json:"status" binding:"required"`
+}
+
+func (h *Handler) DeviceDelete(c *gin.Context) {
+	var req uintIDReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.Fail(c, response.CodeBadRequest, err.Error())
+		return
+	}
+	if err := h.db.WithContext(c.Request.Context()).Delete(&OpsDevice{}, req.ID).Error; err != nil {
+		response.Fail(c, response.CodeInternal, err.Error())
+		return
+	}
+	response.OK(c, nil)
+}
+
+func (h *Handler) DeviceMaxSort(c *gin.Context) {
+	var maxSort int
+	h.db.WithContext(c.Request.Context()).Model(&OpsDevice{}).Select("COALESCE(MAX(sort), 0)").Scan(&maxSort)
+	response.OK(c, gin.H{"sort": maxSort + 10})
+}
+
+func (h *Handler) DeviceStatus(c *gin.Context) {
+	var req statusReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.Fail(c, response.CodeBadRequest, err.Error())
+		return
+	}
+	if err := h.db.WithContext(c.Request.Context()).Model(&OpsDevice{}).Where("id = ?", req.ID).Update("status", req.Status).Error; err != nil {
+		response.Fail(c, response.CodeInternal, err.Error())
+		return
+	}
+	response.OK(c, nil)
+}
+
+func (h *Handler) DeviceOption(c *gin.Context) {
+	var devices []OpsDevice
+	h.db.WithContext(c.Request.Context()).Where("status = ?", StatusEnabled).Order("sort ASC, id ASC").Find(&devices)
+	opts := make([]optionItem, 0, len(devices))
+	for _, d := range devices {
+		opts = append(opts, optionItem{Label: d.Name, Value: d.ID})
+	}
+	response.OK(c, opts)
+}
+
+func (h *Handler) DeviceWake(c *gin.Context) {
+	var req uintIDReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.Fail(c, response.CodeBadRequest, err.Error())
+		return
+	}
+	var d OpsDevice
+	if err := h.db.WithContext(c.Request.Context()).First(&d, req.ID).Error; err != nil {
+		response.Fail(c, response.CodeNotFound, "设备不存在")
+		return
+	}
+	targets, err := SendWakeOnLAN(d.MacAddress, d.IP)
+	if err != nil {
+		response.Fail(c, response.CodeBadRequest, err.Error())
+		return
+	}
+	response.OK(c, gin.H{"deviceId": d.ID, "macAddress": d.MacAddress, "targets": targets})
+}
+
+type sessionCreateReq struct {
+	DeviceID uint64 `json:"deviceId" binding:"required"`
+	Cols     int    `json:"cols"`
+	Rows     int    `json:"rows"`
+}
+
+func (h *Handler) TerminalCreate(c *gin.Context) {
+	var req sessionCreateReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.Fail(c, response.CodeBadRequest, err.Error())
+		return
+	}
+	sess := h.tunnel.CreateSession(tunnel.SessionTerminal, req.DeviceID)
+	response.OK(c, gin.H{
+		"sessionId": sess.ID,
+		"deviceId":  sess.DeviceID,
+		"wsPath":    fmt.Sprintf("/admin/opsDevice/terminal/ws?sessionId=%s", sess.ID),
+	})
+}
+
+func (h *Handler) DesktopCreate(c *gin.Context) {
+	var req sessionCreateReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.Fail(c, response.CodeBadRequest, err.Error())
+		return
+	}
+	sess := h.tunnel.CreateSession(tunnel.SessionDesktop, req.DeviceID)
+	response.OK(c, gin.H{
+		"sessionId": sess.ID,
+		"deviceId":  sess.DeviceID,
+		"wsPath":    fmt.Sprintf("/admin/opsDevice/desktop/ws?sessionId=%s", sess.ID),
+	})
+}
+
+// ---------- OpsDeviceGroup ----------
+
+func (h *Handler) GroupList(c *gin.Context) {
+	var list []OpsDeviceGroup
+	if err := h.db.WithContext(c.Request.Context()).Order("sort ASC, id ASC").Find(&list).Error; err != nil {
+		response.Fail(c, response.CodeInternal, err.Error())
+		return
+	}
+	response.OK(c, gin.H{"list": list})
+}
+
+func (h *Handler) GroupView(c *gin.Context) {
+	id, err := strconv.ParseUint(c.Query("id"), 10, 64)
+	if err != nil || id == 0 {
+		response.Fail(c, response.CodeBadRequest, "无效的分组ID")
+		return
+	}
+	var g OpsDeviceGroup
+	if err := h.db.WithContext(c.Request.Context()).First(&g, id).Error; err != nil {
+		response.Fail(c, response.CodeNotFound, "分组不存在")
+		return
+	}
+	response.OK(c, g)
+}
+
+func (h *Handler) GroupEdit(c *gin.Context) {
+	var req OpsDeviceGroup
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.Fail(c, response.CodeBadRequest, err.Error())
+		return
+	}
+	if strings.TrimSpace(req.Name) == "" {
+		response.Fail(c, response.CodeBadRequest, "分组名称不能为空")
+		return
+	}
+	if req.Status == 0 {
+		req.Status = StatusEnabled
+	}
+	if req.ID == 0 {
+		if err := h.db.WithContext(c.Request.Context()).Create(&req).Error; err != nil {
+			response.Fail(c, response.CodeInternal, err.Error())
+			return
+		}
+	} else {
+		if err := h.db.WithContext(c.Request.Context()).Model(&OpsDeviceGroup{}).Where("id = ?", req.ID).Updates(map[string]interface{}{
+			"name":   req.Name,
+			"sort":   req.Sort,
+			"remark": req.Remark,
+			"status": req.Status,
+		}).Error; err != nil {
+			response.Fail(c, response.CodeInternal, err.Error())
+			return
+		}
+	}
+	response.OK(c, gin.H{"id": req.ID})
+}
+
+func (h *Handler) GroupDelete(c *gin.Context) {
+	var req uintIDReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.Fail(c, response.CodeBadRequest, err.Error())
+		return
+	}
+	if err := h.db.WithContext(c.Request.Context()).Delete(&OpsDeviceGroup{}, req.ID).Error; err != nil {
+		response.Fail(c, response.CodeInternal, err.Error())
+		return
+	}
+	response.OK(c, nil)
+}
+
+func (h *Handler) GroupMaxSort(c *gin.Context) {
+	var maxSort int
+	h.db.WithContext(c.Request.Context()).Model(&OpsDeviceGroup{}).Select("COALESCE(MAX(sort), 0)").Scan(&maxSort)
+	response.OK(c, gin.H{"sort": maxSort + 10})
+}
+
+func (h *Handler) GroupStatus(c *gin.Context) {
+	var req statusReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.Fail(c, response.CodeBadRequest, err.Error())
+		return
+	}
+	if err := h.db.WithContext(c.Request.Context()).Model(&OpsDeviceGroup{}).Where("id = ?", req.ID).Update("status", req.Status).Error; err != nil {
+		response.Fail(c, response.CodeInternal, err.Error())
+		return
+	}
+	response.OK(c, nil)
+}
+
+func (h *Handler) GroupOption(c *gin.Context) {
+	var groups []OpsDeviceGroup
+	h.db.WithContext(c.Request.Context()).Where("status = ?", StatusEnabled).Order("sort ASC, id ASC").Find(&groups)
+	opts := make([]optionItem, 0, len(groups))
+	for _, g := range groups {
+		opts = append(opts, optionItem{Label: g.Name, Value: g.ID})
+	}
+	response.OK(c, opts)
+}
+
+// ---------- OpsAsset ----------
+
+func (h *Handler) AssetList(c *gin.Context) {
+	page, pageSize := parsePage(c)
+	q := h.db.WithContext(c.Request.Context()).Model(&OpsAsset{})
+	if did := strings.TrimSpace(c.Query("deviceId")); did != "" && did != "0" {
+		q = q.Where("device_id = ?", did)
+	}
+	if at := strings.TrimSpace(c.Query("assetType")); at != "" {
+		q = q.Where("asset_type = ?", at)
+	}
+	if kw := strings.TrimSpace(c.Query("assetName")); kw != "" {
+		q = q.Where("asset_name LIKE ? OR model LIKE ? OR serial_no LIKE ?", "%"+kw+"%", "%"+kw+"%", "%"+kw+"%")
+	}
+
+	var total int64
+	if err := q.Count(&total).Error; err != nil {
+		response.Fail(c, response.CodeInternal, err.Error())
+		return
+	}
+	var list []OpsAsset
+	if err := q.Order("sort ASC, id DESC").Offset((page - 1) * pageSize).Limit(pageSize).Find(&list).Error; err != nil {
+		response.Fail(c, response.CodeInternal, err.Error())
+		return
+	}
+	response.OK(c, response.NewPageData(list, page, pageSize, total))
+}
+
+func (h *Handler) AssetView(c *gin.Context) {
+	id, err := strconv.ParseUint(c.Query("id"), 10, 64)
+	if err != nil || id == 0 {
+		response.Fail(c, response.CodeBadRequest, "无效的资产ID")
+		return
+	}
+	var a OpsAsset
+	if err := h.db.WithContext(c.Request.Context()).First(&a, id).Error; err != nil {
+		response.Fail(c, response.CodeNotFound, "资产不存在")
+		return
+	}
+	response.OK(c, a)
+}
+
+func (h *Handler) AssetEdit(c *gin.Context) {
+	var req OpsAsset
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.Fail(c, response.CodeBadRequest, err.Error())
+		return
+	}
+	if strings.TrimSpace(req.AssetName) == "" {
+		response.Fail(c, response.CodeBadRequest, "资产名称不能为空")
+		return
+	}
+	if req.Status == 0 {
+		req.Status = StatusEnabled
+	}
+	if req.ID == 0 {
+		if err := h.db.WithContext(c.Request.Context()).Create(&req).Error; err != nil {
+			response.Fail(c, response.CodeInternal, err.Error())
+			return
+		}
+	} else {
+		if err := h.db.WithContext(c.Request.Context()).Save(&req).Error; err != nil {
+			response.Fail(c, response.CodeInternal, err.Error())
+			return
+		}
+	}
+	response.OK(c, gin.H{"id": req.ID})
+}
+
+func (h *Handler) AssetDelete(c *gin.Context) {
+	var req uintIDReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.Fail(c, response.CodeBadRequest, err.Error())
+		return
+	}
+	if err := h.db.WithContext(c.Request.Context()).Delete(&OpsAsset{}, req.ID).Error; err != nil {
+		response.Fail(c, response.CodeInternal, err.Error())
+		return
+	}
+	response.OK(c, nil)
+}
+
+func (h *Handler) AssetMaxSort(c *gin.Context) {
+	var maxSort int
+	h.db.WithContext(c.Request.Context()).Model(&OpsAsset{}).Select("COALESCE(MAX(sort), 0)").Scan(&maxSort)
+	response.OK(c, gin.H{"sort": maxSort + 10})
+}
+
+func (h *Handler) AssetStatus(c *gin.Context) {
+	var req statusReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.Fail(c, response.CodeBadRequest, err.Error())
+		return
+	}
+	if err := h.db.WithContext(c.Request.Context()).Model(&OpsAsset{}).Where("id = ?", req.ID).Update("status", req.Status).Error; err != nil {
+		response.Fail(c, response.CodeInternal, err.Error())
+		return
+	}
+	response.OK(c, nil)
+}
+
+// ---------- OpsHardware Overview ----------
+
+type hardwareOverviewRow struct {
+	DeviceID     uint64     `json:"deviceId"`
+	DeviceName   string     `json:"deviceName"`
+	Hostname     string     `json:"hostname"`
+	IP           string     `json:"ip"`
+	OsName       string     `json:"osName"`
+	Architecture string     `json:"architecture"`
+	CPU          string     `json:"cpu"`
+	GPU          string     `json:"gpu"`
+	Memory       string     `json:"memory"`
+	Disk         string     `json:"disk"`
+	Assets       []OpsAsset `json:"assets"`
+}
+
+func (h *Handler) HardwareOverview(c *gin.Context) {
+	page, pageSize := parsePage(c)
+	q := h.db.WithContext(c.Request.Context()).Model(&OpsDevice{})
+	if kw := strings.TrimSpace(c.Query("name")); kw != "" {
+		q = q.Where("name LIKE ? OR hostname LIKE ? OR ip LIKE ?", "%"+kw+"%", "%"+kw+"%", "%"+kw+"%")
+	}
+
+	var total int64
+	if err := q.Count(&total).Error; err != nil {
+		response.Fail(c, response.CodeInternal, err.Error())
+		return
+	}
+	var devices []OpsDevice
+	if err := q.Order("sort ASC, id DESC").Offset((page - 1) * pageSize).Limit(pageSize).Find(&devices).Error; err != nil {
+		response.Fail(c, response.CodeInternal, err.Error())
+		return
+	}
+
+	deviceIDs := make([]uint64, 0, len(devices))
+	for _, d := range devices {
+		deviceIDs = append(deviceIDs, d.ID)
+	}
+	assetsByDevice := make(map[uint64][]OpsAsset)
+	if len(deviceIDs) > 0 {
+		var assets []OpsAsset
+		h.db.WithContext(c.Request.Context()).
+			Where("device_id IN ? AND status = ?", deviceIDs, StatusEnabled).
+			Order("sort ASC, id ASC").
+			Find(&assets)
+		for _, a := range assets {
+			assetsByDevice[a.DeviceID] = append(assetsByDevice[a.DeviceID], a)
+		}
+	}
+
+	rows := make([]hardwareOverviewRow, 0, len(devices))
+	for _, d := range devices {
+		row := hardwareOverviewRow{
+			DeviceID:     d.ID,
+			DeviceName:   d.Name,
+			Hostname:     d.Hostname,
+			IP:           d.IP,
+			OsName:       d.OsName,
+			Architecture: d.Architecture,
+			Assets:       assetsByDevice[d.ID],
+		}
+		for _, a := range row.Assets {
+			label := strings.TrimSpace(a.Model)
+			if label == "" {
+				label = strings.TrimSpace(a.AssetName)
+			}
+			switch strings.ToLower(strings.TrimSpace(a.AssetType)) {
+			case "cpu", "processor":
+				row.CPU = appendSummary(row.CPU, label)
+			case "gpu", "graphics":
+				row.GPU = appendSummary(row.GPU, label)
+			case "memory", "ram":
+				row.Memory = appendSummary(row.Memory, label)
+			case "disk", "storage", "nvme", "ssd", "hdd":
+				row.Disk = appendSummary(row.Disk, label)
+			}
+		}
+		rows = append(rows, row)
+	}
+	response.OK(c, response.NewPageData(rows, page, pageSize, total))
+}
+
+func appendSummary(cur, add string) string {
+	if add == "" {
+		return cur
+	}
+	if cur == "" {
+		return add
+	}
+	return cur + " / " + add
+}
+
+func (h *Handler) loadGroupNames(c *gin.Context) map[uint64]string {
+	var groups []OpsDeviceGroup
+	h.db.WithContext(c.Request.Context()).Find(&groups)
+	m := make(map[uint64]string, len(groups))
+	for _, g := range groups {
+		m[g.ID] = g.Name
+	}
+	return m
+}
