@@ -4,6 +4,7 @@ import {
   BrandMark,
   Button,
   Icon,
+  InteractiveDotField,
   MenuContent,
   MenuGroup,
   MenuLabel,
@@ -129,13 +130,14 @@ export function LoginFrame({
     return (
       <Frame
         className={cn(
-          'ao-login-root ao-login-grid-bg',
-          preview && 'ao-login-preview',
+          'ao-login-root overflow-hidden',
+          preview && 'ao-login-grid-bg ao-login-preview',
         )}
         data-login-layout="single"
       >
+        {!preview && <InteractiveDotField gap={24} baseRadius={1.2} influenceRadius={165} />}
         {!preview && (
-          <header className="flex h-12 items-center justify-between px-4 sm:px-6">
+          <header className="relative z-10 flex h-12 items-center justify-between px-4 sm:px-6">
             <div className="flex min-w-0 items-center gap-2">
               <BrandMark size={22} src={brand.logoUrl} />
               <span className="truncate text-sm font-semibold tracking-tight text-foreground">
@@ -146,11 +148,11 @@ export function LoginFrame({
           </header>
         )}
 
-        <div className={cn('flex flex-1 flex-col items-center justify-center', preview ? 'p-4' : 'px-4 py-10')}>
+        <div className={cn('relative z-10 flex flex-1 flex-col items-center justify-center', preview ? 'p-4' : 'px-4 py-10')}>
           <section
             aria-labelledby={preview ? undefined : 'login-heading'}
             className={cn(
-              'w-full rounded-xl border border-border bg-card',
+              'w-full rounded-xl border border-border bg-card/95 backdrop-blur-[2px]',
               preview ? 'max-w-[260px] p-4' : 'max-w-[380px] p-7 sm:p-8',
             )}
           >
@@ -172,7 +174,7 @@ export function LoginFrame({
         </div>
 
         {copyright && (
-          <footer className={cn('ao-login-copyright text-center text-subtle-foreground', preview ? 'px-3 pb-2.5 text-[10px]' : 'px-4 pb-6 text-xs')}>
+          <footer className={cn('ao-login-copyright relative z-10 text-center text-subtle-foreground', preview ? 'px-3 pb-2.5 text-[10px]' : 'px-4 pb-6 text-xs')}>
             <small>{copyright}</small>
           </footer>
         )}
@@ -183,7 +185,7 @@ export function LoginFrame({
   return (
     <Frame
       className={cn(
-        'ao-login-root',
+        'ao-login-root overflow-hidden',
         preview && 'ao-login-preview',
       )}
       data-login-layout="dual"
@@ -193,11 +195,12 @@ export function LoginFrame({
         <aside
           aria-label="系统品牌"
           className={cn(
-            'ao-login-brand-panel ao-login-grid-bg flex-col justify-between border-r border-border-seam bg-sidebar',
-            preview ? 'flex p-4' : 'hidden p-8 lg:flex xl:p-12',
+            'ao-login-brand-panel relative flex-col justify-between overflow-hidden border-r border-border-seam bg-sidebar',
+            preview ? 'ao-login-grid-bg flex p-4' : 'hidden p-8 lg:flex xl:p-12',
           )}
         >
-          <div className="flex items-center gap-2.5">
+          {!preview && <InteractiveDotField gap={22} baseRadius={1.2} influenceRadius={170} />}
+          <div className="relative z-10 flex items-center gap-2.5">
             <span className={cn('flex shrink-0 items-center justify-center rounded-lg border border-border bg-card', preview ? 'size-7' : 'size-9')}>
               <BrandMark size={preview ? 18 : 22} src={brand.logoUrl} />
             </span>
@@ -206,7 +209,7 @@ export function LoginFrame({
             </span>
           </div>
 
-          <div className={cn('my-auto flex flex-col items-start', preview ? 'gap-2.5 py-3' : 'gap-6 py-8')}>
+          <div className={cn('relative z-10 my-auto flex flex-col items-start', preview ? 'gap-2.5 py-3' : 'gap-6 py-8')}>
             <div className={cn('space-y-1.5', !preview && 'max-w-md')}>
               <h2 className={cn('font-semibold tracking-tight text-foreground', preview ? 'text-sm leading-tight' : 'text-2xl leading-tight xl:text-[28px]')}>
                 统一设备运维与实时观测工作台
@@ -220,7 +223,7 @@ export function LoginFrame({
             <OpsVignette compact={preview} />
           </div>
 
-          <div className={cn('flex items-center justify-between gap-3 text-subtle-foreground', preview ? 'text-[9px]' : 'text-xs')}>
+          <div className={cn('relative z-10 flex items-center justify-between gap-3 text-subtle-foreground', preview ? 'text-[9px]' : 'text-xs')}>
             <span>独立部署 · 同源鉴权 · 实时推送</span>
             {copyright && !preview && (
               <span className="ao-login-copyright truncate">
@@ -231,9 +234,10 @@ export function LoginFrame({
         </aside>
 
         {/* Right authentication form column */}
-        <div className="flex min-w-0 flex-col bg-background">
+        <div className="relative flex min-w-0 flex-col overflow-hidden bg-background">
+          {!preview && <InteractiveDotField gap={26} baseRadius={1.0} influenceRadius={140} className="opacity-55" />}
           {!preview && (
-            <header className="flex h-12 items-center justify-between px-4 sm:px-6">
+            <header className="relative z-10 flex h-12 items-center justify-between px-4 sm:px-6">
               <div className="flex min-w-0 items-center gap-2 lg:invisible">
                 <BrandMark size={22} src={brand.logoUrl} />
                 <span className="truncate text-sm font-semibold tracking-tight text-foreground">
@@ -244,7 +248,7 @@ export function LoginFrame({
             </header>
           )}
 
-          <div className={cn('flex flex-1 flex-col items-center justify-center', preview ? 'p-4' : 'px-5 py-10 sm:px-8')}>
+          <div className={cn('relative z-10 flex flex-1 flex-col items-center justify-center', preview ? 'p-4' : 'px-5 py-10 sm:px-8')}>
             <section
               aria-labelledby={preview ? undefined : 'login-heading'}
               className={cn('w-full', preview ? 'max-w-[190px]' : 'max-w-[360px]')}
@@ -256,7 +260,7 @@ export function LoginFrame({
           {copyright && (
             <footer
               className={cn(
-                'ao-login-copyright text-center text-subtle-foreground',
+                'ao-login-copyright relative z-10 text-center text-subtle-foreground',
                 preview ? 'px-3 pb-2.5 text-[10px]' : 'px-4 pb-6 text-xs lg:hidden',
               )}
             >

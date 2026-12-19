@@ -11,6 +11,7 @@ import {
   DescriptionGrid,
   DescriptionItem,
   EmptyState,
+  InteractiveDotField,
   MetricCard,
   Progress,
   SkeletonMetricCard,
@@ -77,6 +78,7 @@ describe('Reusable BB primitives & admin patterns', () => {
         <AlertBanner tone="warning" title="连接提示">正在恢复连接</AlertBanner>
         <EmptyState title="暂无记录" description="请新建一条记录" />
         <SkeletonMetricCard />
+        <InteractiveDotField />
         <Textarea aria-label="说明" defaultValue="测试说明" />
       </>,
     );
@@ -85,6 +87,7 @@ describe('Reusable BB primitives & admin patterns', () => {
     expect(html).not.toContain('面板 B 内容');
     expect(html).toContain('连接提示');
     expect(html).toContain('暂无记录');
+    expect(html).toContain('<canvas');
     expect(html).toContain('测试说明');
   });
 

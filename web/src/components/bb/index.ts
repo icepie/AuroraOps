@@ -27,6 +27,7 @@ export {
   type DescriptionGridProps,
   type DescriptionItemProps,
 } from './description-list';
+export { InteractiveDotField, type InteractiveDotFieldProps } from './dot-field';
 export {
   Dialog,
   DialogClose,
