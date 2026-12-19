@@ -6,11 +6,11 @@
 
 ```bash
 cd web
-pnpm install --frozen-lockfile
-pnpm run dev
-pnpm run test
-pnpm run typecheck
-pnpm run build
+bun install --frozen-lockfile
+bun run dev
+bun run test:web
+bun run typecheck
+bun run build
 ```
 
 本地 Vite 代理把 `/admin` 请求转发给 `http://127.0.0.1:8000`，可设置 `AURORAOPS_API_TARGET` 覆盖。生产构建产物在 `web/dist`，浏览器使用根路径下的 `/assets/*` 加载构建资源，页面使用 Hash 路由。访问 `/#/login`、`/#/devices` 一类地址无需服务端重写 Hash 之后的部分。

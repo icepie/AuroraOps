@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 1280" role="img" aria-labelledby="title desc">
+  <title id="title">AuroraOps</title>
+  <desc id="desc">Two violet aurora ribbons with a stepped cut between them.</desc>
+  <g fill="#5146ED" transform="translate(0 -24)">
+    <path d="M1066 343c28-10 54 17 40 43l-100 173c-45 77-129 112-241 115l-95 2c-27 0-42 10-58 33l-21 29c-11 16-26 25-51 31L214 856c-32 9-58-20-47-51l28-83c20-58 58-96 117-117z"/>
+    <path d="M960 731c5 0 8 6 5 10l-72 102c-13 18-31 28-54 34L358 993c-28 7-48-17-40-43l9-29c11-35 38-57 73-67l167-44c27-7 45-18 60-38l9-12c15-20 36-29 62-29z"/>
+  </g>
+</svg>

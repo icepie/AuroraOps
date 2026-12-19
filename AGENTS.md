@@ -36,7 +36,7 @@ AuroraOps/
 │   ├── src/
 │   │   ├── api/                # HTTP API clients
 │   │   └── ...                 # React application, routes and pages
-│   └── pnpm-lock.yaml          # Frozen web dependency lock
+│   └── bun.lock                # Frozen web dependency lock
 ├── scripts/                    # test-all.sh & local smoke scripts
 ├── docs/                       # Product docs, guides, and superpowers specs/plans
 ├── Dockerfile.server           # Multi-stage Docker build (web + server)
@@ -47,7 +47,7 @@ AuroraOps/
 
 - **Go**: `>= 1.26` (`server/go.mod`)
 - **Node.js**: `>=22.18.0`
-- **Package Manager**: `pnpm` (do not use `npm` or `yarn` in `web/`)
+- **Web toolchain**: Bun (`web/package.json` pins 1.3.14), frozen `bun.lock`, Vitest via `bun run test:web`; do not generate npm, Yarn, or pnpm lockfiles in `web/`.
 - **Database**: MySQL, PostgreSQL, or SQLite (configured in `server/configs/config.yaml`, copied from `configs/config.example.yaml`)
 
 ## 4. Common Commands
@@ -75,11 +75,11 @@ go run ./cmd/server -config configs/config.yaml -migrate
 ### Frontend (`web/`)
 ```bash
 cd web
-pnpm install --frozen-lockfile
-pnpm run dev          # Local Vite server, /admin proxies to Go
-pnpm run test         # React-side unit and contract checks
-pnpm run typecheck
-pnpm run build        # Production assets in web/dist
+bun install --frozen-lockfile
+bun run dev          # Local Vite server, /admin proxies to Go
+bun run test:web     # Vitest: React-side unit and contract checks
+bun run typecheck
+bun run build        # Production assets in web/dist
 ```
 
 ### Local Smoke Check
@@ -96,8 +96,8 @@ pnpm run build        # Production assets in web/dist
 3. **API Compatibility**: Keep admin responses wrapped in `{code, message, data, timestamp}` (`internal/pkg/response`) and `/admin/*` paths compatible with `web/` unless refactoring both frontend and backend together.
 4. **RBAC Enforcement**: All new admin endpoints must live under the JWT + Casbin `protected` router group in `server/internal/router/router.go`.
 5. **Commit Style**: Follow Conventional Commits (`feat:`, `fix:`, `refactor:`, `chore:`, `docs:`, `test:`).
-6. **Verify Before Finishing**: Always run `./scripts/test-all.sh` (or `go test ./...` for backend and `pnpm run build` for frontend).
-7. **Trunk-based workflow**: Land verified changes on `main` with a normal push; never force-push and do not require or push a `dev` branch. Temporary local worktrees are fine for isolated testing. Do not commit or push runtime data, secrets, generated credentials, or local deployment files. Keep dependency changes reproducible with the declared pnpm version and frozen lockfile.
+6. **Verify Before Finishing**: Always run `./scripts/test-all.sh` (or `go test ./...` for backend and `bun run build` for frontend).
+7. **Trunk-based workflow**: Land verified changes on `main` with a normal push; never force-push and do not require or push a `dev` branch. Temporary local worktrees are fine for isolated testing. Do not commit or push runtime data, secrets, generated credentials, or local deployment files. Keep dependency changes reproducible with the declared Bun version and frozen lockfile.
 8. **Design Docs**: Store architecture specs in `docs/superpowers/specs/` and implementation plans in `docs/superpowers/plans/`.
 
 **信创浏览器验证**：生产构建保留官方 `@vitejs/plugin-legacy` 的 JavaScript 兼容输出。不要把 JavaScript polyfill 或开发服务器测试表述为 Tailwind CSS 兼容；银河麒麟、UOS 实机的浏览器版本和样式需单独验证。

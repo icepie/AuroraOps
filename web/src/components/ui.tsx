@@ -1,55 +1,121 @@
-import type { ButtonHTMLAttributes, ReactNode } from 'react';
+import { forwardRef } from 'react';
+import type { ButtonHTMLAttributes, ComponentPropsWithoutRef, ReactElement, ReactNode } from 'react';
+import * as Menu from '@radix-ui/react-dropdown-menu';
+import * as Tip from '@radix-ui/react-tooltip';
+import { HugeiconsIcon } from '@hugeicons/react';
+import AlertCircleIcon from '@hugeicons/core-free-icons/AlertCircleIcon';
+import ArrowDown01Icon from '@hugeicons/core-free-icons/ArrowDown01Icon';
+import ArrowLeft01Icon from '@hugeicons/core-free-icons/ArrowLeft01Icon';
+import ArrowRight01Icon from '@hugeicons/core-free-icons/ArrowRight01Icon';
+import CheckListIcon from '@hugeicons/core-free-icons/CheckListIcon';
+import ComputerIcon from '@hugeicons/core-free-icons/ComputerIcon';
+import FilterHorizontalIcon from '@hugeicons/core-free-icons/FilterHorizontalIcon';
+import LockIcon from '@hugeicons/core-free-icons/LockIcon';
+import Moon02Icon from '@hugeicons/core-free-icons/Moon02Icon';
+import RadioIcon from '@hugeicons/core-free-icons/RadioIcon';
+import RefreshIcon from '@hugeicons/core-free-icons/RefreshIcon';
+import Search01Icon from '@hugeicons/core-free-icons/Search01Icon';
+import Settings01Icon from '@hugeicons/core-free-icons/Settings01Icon';
+import Sun03Icon from '@hugeicons/core-free-icons/Sun03Icon';
+import Tick02Icon from '@hugeicons/core-free-icons/Tick02Icon';
+import { cva, type VariantProps } from 'class-variance-authority';
+import { clsx, type ClassValue } from 'clsx';
+import { twMerge } from 'tailwind-merge';
 
-const paths = {
-  pulse: 'M2 12h5l3-6 4 12 3-6h5',
-  device: 'M3 4h18v12H3z M9 20h6 M12 16v4',
-  search: 'M21 21l-4.3-4.3 M19 11a8 8 0 1 1-16 0 8 8 0 0 1 16 0Z',
-  refresh: 'M20 7a9 9 0 1 0 1 9 M20 3v5h-5',
-  left: 'M19 12H5 M12 19l-7-7 7-7',
-  right: 'M5 12h14 M12 5l7 7-7 7',
-  prev: 'm15 18-6-6 6-6',
-  next: 'm9 18 6-6-6-6',
-  logout: 'M10 17l5-5-5-5 M15 12H3 M13 3h8v18h-8',
-  layers: 'm12 3 10 5-10 5L2 8z M2 12l10 5 10-5 M2 16l10 5 10-5',
-  rows: 'M3 6h18 M3 12h18 M3 18h18',
-  shield: 'M12 22s7-4 7-11V5l-7-3-7 3v6c0 7 7 11 7 11Z M9 12l2 2 4-4',
-  alert: 'M12 3 2 21h20L12 3Z M12 9v5 M12 17h.01',
+export function cn(...input: ClassValue[]) {
+  return twMerge(clsx(input));
+}
+
+const icons = {
+  device: ComputerIcon, search: Search01Icon, refresh: RefreshIcon, left: ArrowLeft01Icon,
+  right: ArrowRight01Icon, prev: ArrowLeft01Icon, next: ArrowRight01Icon, down: ArrowDown01Icon,
+  rows: CheckListIcon, shield: LockIcon, alert: AlertCircleIcon, settings: Settings01Icon,
+  filter: FilterHorizontalIcon, signal: RadioIcon, sun: Sun03Icon, moon: Moon02Icon, check: Tick02Icon,
 } as const;
 
-export function Icon({ name, className, size = 18 }: { name: keyof typeof paths; className?: string; size?: number }) {
-  return <svg className={className} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d={paths[name]} /></svg>;
+type IconName = keyof typeof icons;
+
+export function Icon({ name, className, size = 16 }: { name: IconName; className?: string; size?: number }) {
+  return <HugeiconsIcon icon={icons[name]} size={size} strokeWidth={1.65} className={className} aria-hidden="true" focusable="false" />;
 }
 
-export function BrandMark() {
-  return <span className="brand-mark" aria-hidden="true"><Icon name="pulse" size={22} /></span>;
+export function BrandMark({ size = 26 }: { size?: number }) {
+  return <img className="brand-mark" src="/assets/auroraops-mark.svg" width={size} height={size} alt="" aria-hidden="true" />;
 }
 
-type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
-  kind?: 'primary' | 'secondary' | 'quiet';
-};
+const buttonVariants = cva('button inline-flex items-center justify-center gap-1.5 whitespace-nowrap font-medium', {
+  variants: {
+    kind: { primary: 'button--primary', secondary: 'button--secondary', quiet: 'button--quiet' },
+    size: { standard: 'button--standard', icon: 'button--icon' },
+  },
+  defaultVariants: { kind: 'secondary', size: 'standard' },
+});
 
-export function Button({ kind = 'secondary', className = '', type = 'button', ...props }: ButtonProps) {
-  return <button type={type} className={`button button--${kind} ${className}`} {...props} />;
+type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & VariantProps<typeof buttonVariants>;
+
+export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
+  { kind, size, className, type = 'button', ...props }, ref,
+) {
+  return <button ref={ref} type={type} className={cn(buttonVariants({ kind, size }), className)} {...props} />;
+});
+
+export function TooltipProvider({ children }: { children: ReactNode }) {
+  return <Tip.Provider delayDuration={300} skipDelayDuration={120}>{children}</Tip.Provider>;
+}
+
+export function Tooltip({ children, label, side = 'bottom' }: {
+  children: ReactElement; label: string; side?: 'top' | 'right' | 'bottom' | 'left';
+}) {
+  return <Tip.Root>
+    <Tip.Trigger asChild>{children}</Tip.Trigger>
+    <Tip.Portal><Tip.Content className="tooltip" side={side} sideOffset={6} collisionPadding={8}>{label}</Tip.Content></Tip.Portal>
+  </Tip.Root>;
+}
+
+export function IconButton({ icon, label, spinning, ...props }: Omit<ButtonProps, 'size' | 'aria-label'> & {
+  icon: IconName; label: string; spinning?: boolean;
+}) {
+  const button = <Button kind="quiet" size="icon" aria-label={label} {...props}>
+    <Icon name={icon} className={spinning ? 'is-spinning' : undefined} />
+  </Button>;
+  return props.disabled ? button : <Tooltip label={label}>{button}</Tooltip>;
+}
+
+export const MenuRoot = Menu.Root;
+export const MenuTrigger = Menu.Trigger;
+export const MenuGroup = Menu.RadioGroup;
+export const MenuLabel = Menu.Label;
+export const MenuSeparator = Menu.Separator;
+
+export function MenuContent({ className, sideOffset = 5, collisionPadding = 8, ...props }: ComponentPropsWithoutRef<typeof Menu.Content>) {
+  return <Menu.Portal><Menu.Content className={cn('menu-popup', className)} sideOffset={sideOffset} collisionPadding={collisionPadding} {...props} /></Menu.Portal>;
+}
+
+export function MenuItem({ className, ...props }: ComponentPropsWithoutRef<typeof Menu.Item>) {
+  return <Menu.Item className={cn('menu-row', className)} {...props} />;
+}
+
+export function MenuRadioItem({ children, className, ...props }: ComponentPropsWithoutRef<typeof Menu.RadioItem>) {
+  return <Menu.RadioItem className={cn('menu-row menu-radio-row', className)} {...props}>
+    <span className="menu-check"><Menu.ItemIndicator><Icon name="check" size={14} /></Menu.ItemIndicator></span>
+    {children}
+  </Menu.RadioItem>;
 }
 
 export function Badge({ children, tone = 'neutral', dot = false }: {
-  children: ReactNode;
-  tone?: 'positive' | 'neutral' | 'warning';
-  dot?: boolean;
+  children: ReactNode; tone?: 'positive' | 'neutral' | 'warning'; dot?: boolean;
 }) {
-  return <span className={`badge badge--${tone}`}>{dot && <span className="badge-dot" />} {children}</span>;
+  return <span className={cn('badge', `badge--${tone}`)}>{dot && <span className="badge-dot" />}{children}</span>;
 }
 
-export function Feedback({ title, children, retry }: {
-  title: string;
-  children?: ReactNode;
-  retry?: () => void;
-}) {
-  return <div className="feedback" role="alert"><Icon name="alert" size={21} /><div><strong>{title}</strong>{children && <p>{children}</p>}</div>{retry && <Button onClick={retry}>重试</Button>}</div>;
+export function Feedback({ title, children, retry }: { title: string; children?: ReactNode; retry?: () => void }) {
+  return <div className="feedback" role="alert"><Icon name="alert" size={18} /><div><strong>{title}</strong>{children && <p>{children}</p>}</div>{retry && <Button onClick={retry}>重试</Button>}</div>;
 }
 
-export function Empty({ title, text, action }: { title: string; text: string; action?: ReactNode }) {
-  return <div className="empty"><span className="empty-icon"><Icon name="device" size={24} /></span><h2>{title}</h2><p>{text}</p>{action}</div>;
+export function Empty({ title, text, action, filtered = false }: {
+  title: string; text?: string; action?: ReactNode; filtered?: boolean;
+}) {
+  return <div className="empty" role="status"><Icon name={filtered ? 'search' : 'signal'} size={28} /><h2>{title}</h2>{text && <p>{text}</p>}{action}</div>;
 }
 
 export function PendingRows() {

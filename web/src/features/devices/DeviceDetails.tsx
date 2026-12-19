@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import { ApiError } from '../../api/client';
 import { getDevice } from '../../api/operations';
-import { Badge, Button, Feedback, Icon, PendingRows } from '../../components/ui';
+import { Badge, Feedback, Icon, IconButton, PendingRows } from '../../components/ui';
 import { useSession } from '../../state/session';
 import { deviceId, missing, statusText, timeLabel } from './device-model';
 
@@ -28,20 +28,22 @@ export function DeviceDetails() {
   }, [detail.error, invalidate]);
 
   const data = detail.data;
-  return <div className="page">
-    <Link className="back-link" to={listPath}><Icon name="left" size={16} /> 返回设备目录</Link>
+  return <div className="page detail-page">
     <div className="page-heading detail-heading">
-      <div><p className="eyebrow">设备详情</p><h1>{data?.name || (id ? `设备 #${id}` : '设备详情')}</h1><p>{data ? [data.hostname, data.ip].filter(Boolean).join(' · ') || '未设置主机名或地址' : '查看设备信息与服务端记录。'}</p></div>
-      {data && <Button onClick={() => void detail.refetch()} disabled={detail.isFetching}><Icon name="refresh" size={17} />{detail.isFetching ? '正在刷新…' : '刷新'}</Button>}
+      <div className="heading-title">
+        <Link className="back-link" to={listPath}><Icon name="left" size={17} /><span className="sr-only">返回设备目录</span></Link>
+        <h1>{data?.name || (id ? `设备 #${id}` : '设备详情')}</h1>
+        {data && <Badge dot tone={data.status === 1 ? 'positive' : data.status === 2 ? 'warning' : 'neutral'}>{statusText(data.status)}</Badge>}
+      </div>
+      {data && <IconButton icon="refresh" label="刷新设备详情" onClick={() => void detail.refetch()} disabled={detail.isFetching} spinning={detail.isFetching} />}
     </div>
     {!id ? <Feedback title="设备编号无效">请从设备目录中选择设备。</Feedback> :
       detail.isPending ? <div className="panel"><PendingRows /></div> :
       detail.isError ? <Feedback title={detail.error instanceof ApiError && detail.error.code === 404 ? '设备不存在' : '无法读取设备详情'} retry={() => void detail.refetch()}>{detail.error.message}</Feedback> :
       data && <>
-        <div className="device-summary"><span>登记编号 <code>#{data.id}</code></span><Badge dot tone={data.status === 1 ? 'positive' : data.status === 2 ? 'warning' : 'neutral'}>{statusText(data.status)}</Badge></div>
         <div className="detail-grid">
           <Fields title="设备信息" fields={[
-            ['显示名称', missing(data.name)], ['主机名', missing(data.hostname)], ['设备类型', missing(data.deviceType)],
+            ['登记编号', `#${data.id}`], ['主机名', missing(data.hostname)], ['设备类型', missing(data.deviceType)],
             ['分组编号', data.groupId ? `#${data.groupId}` : '未分组'], ['位置', missing(data.location)], ['备注', missing(data.remark)],
           ]} />
           <Fields title="系统与网络" fields={[

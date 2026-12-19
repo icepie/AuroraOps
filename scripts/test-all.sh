@@ -20,9 +20,9 @@ verify_server() (
 )
 
 verify_web() (
-  run "React unit tests" "${ROOT_DIR}/web" pnpm run test
-  run "React TypeScript check" "${ROOT_DIR}/web" pnpm run typecheck
-  run "React production build" "${ROOT_DIR}/web" pnpm run build
+  run "React unit tests" "${ROOT_DIR}/web" bun run test:web
+  run "React TypeScript check" "${ROOT_DIR}/web" bun run typecheck
+  run "React production build" "${ROOT_DIR}/web" bun run build
 )
 
 pids=()

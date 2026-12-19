@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { test } from 'vitest';
 import { ApiError, allowsCredentials, createApiClient } from '../src/api/client.ts';
 import { deviceId, missing, statusText, timeLabel } from '../src/features/devices/device-model.ts';
 

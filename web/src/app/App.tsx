@@ -1,9 +1,12 @@
+import { useLayoutEffect } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { HashRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { DevicesPage } from '../features/devices/DevicesPage';
 import { DeviceDetails } from '../features/devices/DeviceDetails';
 import { LoginPage } from '../features/login/LoginPage';
 import { SessionProvider } from '../state/session';
+import { TooltipProvider } from '../components/ui';
+import { useWorkspace } from '../state/workspace';
 import { WorkspaceShell } from './WorkspaceShell';
 
 const query = new QueryClient({
@@ -13,10 +16,22 @@ const query = new QueryClient({
 });
 
 export function App() {
+  const theme = useWorkspace((state) => state.theme);
+  useLayoutEffect(() => {
+    const preference = window.matchMedia('(prefers-color-scheme: dark)');
+    const apply = () => {
+      document.documentElement.dataset.theme = theme === 'system' ? (preference.matches ? 'dark' : 'light') : theme;
+    };
+    apply();
+    if (theme !== 'system') return;
+    preference.addEventListener('change', apply);
+    return () => preference.removeEventListener('change', apply);
+  }, [theme]);
   return (
     <QueryClientProvider client={query}>
-      <SessionProvider>
-        <HashRouter>
+      <TooltipProvider>
+        <SessionProvider>
+          <HashRouter>
           <Routes>
             <Route path="/login" element={<LoginPage />} />
             <Route element={<WorkspaceShell />}>
@@ -26,8 +41,9 @@ export function App() {
             </Route>
             <Route path="*" element={<Navigate to="/devices" replace />} />
           </Routes>
-        </HashRouter>
-      </SessionProvider>
+          </HashRouter>
+        </SessionProvider>
+      </TooltipProvider>
     </QueryClientProvider>
   );
 }

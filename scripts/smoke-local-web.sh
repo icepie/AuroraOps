@@ -17,7 +17,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-(cd "${ROOT_DIR}/web" && exec pnpm run dev --host "${WEB_HOST}" --port "${WEB_PORT}" --strictPort) >"${LOG_FILE}" 2>&1 &
+(cd "${ROOT_DIR}/web" && exec bun run dev --host "${WEB_HOST}" --port "${WEB_PORT}" --strictPort) >"${LOG_FILE}" 2>&1 &
 WEB_PID="$!"
 
 for _ in $(seq 1 80); do
