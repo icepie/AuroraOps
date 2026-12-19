@@ -2,8 +2,8 @@ import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { allowsCredentials } from '../../api/client';
-import { Input } from '../../components/bb/input';
-import { Button } from '../../components/ui';
+import { AlertBanner, Button, Icon, Input } from '../../components/ui';
+import { FormField } from '../../components/patterns';
 import { LoginFrame } from './LoginFrame';
 import { defaultLoginAppearance, useLoginAppearanceQuery } from '../settings/login-appearance';
 import { useBranding } from '../settings/branding';
@@ -18,10 +18,15 @@ export function LoginPage() {
   const location = useLocation();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [submitError, setSubmitError] = useState('');
   const [busy, setBusy] = useState(false);
   const [passwordChanged, setPasswordChanged] = useState(false);
-  useEffect(() => { if (consumePasswordChanged()) setPasswordChanged(true); }, []);
+
+  useEffect(() => {
+    if (consumePasswordChanged()) setPasswordChanged(true);
+  }, []);
+
   const secure = allowsCredentials(new URL(window.location.href));
   const state = location.state as { returnTo?: string; reason?: string } | null;
   const destination = safeReturnTo(state?.returnTo);
@@ -49,17 +54,95 @@ export function LoginPage() {
 
   return (
     <LoginFrame appearance={appearance} brand={brand}>
-        <h1 id="login-heading">登录工作区</h1>
-        {(passwordChanged || state?.reason === "password-changed") && <p role="status">密码已修改，请用新密码重新登录。</p>}
-        {!secure && <p className="form-error" role="alert">请使用 HTTPS 或本机地址登录。</p>}
-        <form className="signin-form" onSubmit={submit}>
-          <label htmlFor="username">用户名</label>
-          <Input id="username" name="username" autoComplete="username" autoCapitalize="none" required maxLength={64} disabled={!secure || busy} value={username} aria-describedby={submitError ? "signin-error" : undefined} onChange={(event) => {setUsername(event.target.value); setSubmitError("");}} />
-          <label htmlFor="password">密码</label>
-          <Input id="password" name="password" type="password" autoComplete="current-password" required disabled={!secure || busy} value={password} aria-describedby={submitError ? "signin-error" : undefined} onChange={(event) => {setPassword(event.target.value); setSubmitError("");}} />
-          {submitError && <p id="signin-error" className="form-error" role="alert">{submitError}</p>}
-          <Button type="submit" kind="primary" disabled={!secure || busy}>{busy ? '正在登录…' : '登录'}</Button>
+      <div className="mb-6 space-y-1">
+        <h1 id="login-heading" className="text-xl font-semibold tracking-tight text-foreground">
+          登录工作区
+        </h1>
+        <p className="text-xs text-muted-foreground">输入您的管理员或运维账号凭据以继续。</p>
+      </div>
+
+      <div className="space-y-4">
+        {(passwordChanged || state?.reason === 'password-changed') && (
+          <AlertBanner tone="success" icon={<Icon name="check" size={14} />}>
+            密码已修改，请使用新密码重新登录。
+          </AlertBanner>
+        )}
+
+        {!secure && (
+          <AlertBanner tone="destructive" icon={<Icon name="alert" size={14} />}>
+            请使用 HTTPS 或本机地址登录。
+          </AlertBanner>
+        )}
+
+        <form className="space-y-4" onSubmit={submit}>
+          <FormField label="用户名" htmlFor="username" required>
+            <Input
+              id="username"
+              name="username"
+              autoComplete="username"
+              autoCapitalize="none"
+              autoFocus
+              required
+              maxLength={64}
+              placeholder="请输入用户名"
+              disabled={!secure || busy}
+              value={username}
+              className="h-9"
+              aria-describedby={submitError ? 'signin-error' : undefined}
+              onChange={(event) => {
+                setUsername(event.target.value);
+                setSubmitError('');
+              }}
+            />
+          </FormField>
+
+          <FormField label="密码" htmlFor="password" required>
+            <div className="relative flex items-center">
+              <Input
+                id="password"
+                name="password"
+                type={showPassword ? 'text' : 'password'}
+                autoComplete="current-password"
+                required
+                placeholder="请输入密码"
+                disabled={!secure || busy}
+                value={password}
+                className="h-9 pr-14"
+                aria-describedby={submitError ? 'signin-error' : undefined}
+                onChange={(event) => {
+                  setPassword(event.target.value);
+                  setSubmitError('');
+                }}
+              />
+              <button
+                type="button"
+                disabled={!secure || busy}
+                aria-label={showPassword ? '隐藏密码' : '显示密码'}
+                aria-pressed={showPassword}
+                onClick={() => setShowPassword((v) => !v)}
+                className="absolute right-1.5 rounded px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground disabled:opacity-50"
+              >
+                {showPassword ? '隐藏' : '显示'}
+              </button>
+            </div>
+          </FormField>
+
+          {submitError && (
+            <AlertBanner id="signin-error" tone="destructive" icon={<Icon name="alert" size={14} />}>
+              {submitError}
+            </AlertBanner>
+          )}
+
+          <Button
+            type="submit"
+            kind="primary"
+            disabled={!secure || busy}
+            className="h-9 w-full text-sm font-medium"
+          >
+            {busy ? '正在登录…' : '登录'}
+          </Button>
         </form>
+      </div>
     </LoginFrame>
   );
 }

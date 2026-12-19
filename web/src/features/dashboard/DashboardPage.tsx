@@ -59,7 +59,7 @@ const routeDescriptions: Record<string, string> = {
   '/settings/branding': '自定义软件名称、Logo 与图标',
   '/settings/access': '管理后台登录入口路径',
   '/settings/releases': '上传、核对并发布客户端安装包',
-  '/settings/login-appearance': '配置登录页布局、背景与版权',
+  '/settings/login-appearance': '配置登录页版式与页脚版权信息',
 };
 
 export function DashboardPage() {

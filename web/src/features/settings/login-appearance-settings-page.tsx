@@ -1,30 +1,49 @@
 import { useState, type FormEvent } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Badge, Button } from '../../components/ui';
+import {
+  AlertBanner,
+  Badge,
+  Button,
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+  Icon,
+  Input,
+  PendingRows,
+  cn,
+} from '../../components/ui';
+import { FormField } from '../../components/patterns';
 import { useSession } from '../../state/session';
 import { useAccess } from '../../state/access';
 import { Failed, Panel, Unavailable, useExpired } from '../admin';
 import { LoginFrame } from '../login/LoginFrame';
 import { useBranding } from './branding';
 import * as config from './login-appearance';
-import './login-appearance-settings.css';
 
-const backgroundLabels = {
-  neutral: '中性灰', slate: '石板灰', blue: '雾蓝', warm: '暖砂', custom: '自定义颜色',
-} as const;
-const layoutLabels = { dual: '双栏', single: '单栏' } as const;
-const defaultCustomColor = '#eef1f5';
+const layoutMeta: Record<config.LoginLayout, { label: string; desc: string }> = {
+  dual: { label: '双栏布局', desc: '左侧展示品牌与能力概览，右侧为登录表单' },
+  single: { label: '单栏居中', desc: '极简居中卡片，聚焦账号凭据输入' },
+};
 
 function sameValues(a: config.LoginAppearance, b: config.LoginAppearance) {
-  return a.layout === b.layout && a.background === b.background && a.backgroundColor === b.backgroundColor && a.copyright === b.copyright;
+  return a.layout === b.layout && a.copyright === b.copyright;
 }
 
-export function LoginAppearanceEditor({ value, token }: { value: config.LoginAppearance; token: string }) {
+export function LoginAppearanceEditor({
+  value,
+  token,
+}: {
+  value: config.LoginAppearance;
+  token: string;
+}) {
   const brand = useBranding();
   const cache = useQueryClient();
   const [draft, setDraft] = useState(value);
   const [saved, setSaved] = useState(value);
   const [notice, setNotice] = useState('');
+
   const mutation = useMutation({
     mutationFn: (next: config.LoginAppearance) => config.saveLoginAppearance(token, next),
     onSuccess: (next) => {
@@ -35,90 +54,174 @@ export function LoginAppearanceEditor({ value, token }: { value: config.LoginApp
     },
   });
   useExpired(mutation.error);
+
   function patch(values: Partial<config.LoginAppearance>) {
     setDraft((old) => ({ ...old, ...values }));
     setNotice('');
     if (mutation.error) mutation.reset();
   }
-  const colorValid = draft.background !== 'custom' || config.validLoginColor(draft.backgroundColor);
+
   const copyrightValid = config.validCopyright(draft.copyright);
   const cleaned = config.parseLoginAppearance(draft);
-  const valid = colorValid && copyrightValid;
-  const changed = valid && !sameValues(cleaned, saved);
-  // Invalid intermediate text should not unexpectedly reset the preview's background.
-  const preview = config.parseLoginAppearance({
-    ...draft, backgroundColor: colorValid ? draft.backgroundColor : saved.backgroundColor || defaultCustomColor,
-  });
+  const changed = copyrightValid && !sameValues(cleaned, saved);
+
   function apply(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (changed && !mutation.isPending) mutation.mutate(cleaned);
   }
-  return <div className="ao-login-settings">
-    <form className="admin-editor ao-login-settings-form" onSubmit={apply}>
-      <fieldset disabled={mutation.isPending}>
-        <legend>布局</legend>
-        <div className="ao-login-option-row">
-          {config.loginLayouts.map((layout) => <label key={layout} data-selected={draft.layout === layout}>
-            <input name="login-layout" type="radio" checked={draft.layout === layout} value={layout} onChange={() => patch({ layout })} />
-            <span className="ao-login-layout-option" data-layout={layout} aria-hidden="true"><i /><i /></span>
-            <span>{layoutLabels[layout]}</span>
-          </label>)}
-        </div>
-        <p>窄屏始终改为单列布局。</p>
-      </fieldset>
-      <fieldset disabled={mutation.isPending}>
-        <legend>背景颜色</legend>
-        <div className="ao-login-option-row">
-          {config.loginBackgrounds.map((background) => <label key={background} data-selected={draft.background === background}>
-            <input name="login-background" type="radio" checked={draft.background === background} value={background}
-              onChange={() => patch({ background, ...(background === 'custom' && !config.validLoginColor(draft.backgroundColor) ? { backgroundColor: defaultCustomColor } : {}) })} />
-            <span className="ao-login-swatch" data-color={background} aria-hidden="true" />
-            <span>{backgroundLabels[background]}</span>
-          </label>)}
-        </div>
-        {draft.background === 'custom' && <div className="ao-login-color-inputs">
-          <label>选取颜色<input type="color" value={colorValid ? draft.backgroundColor : defaultCustomColor}
-            onChange={(event) => patch({ backgroundColor: event.target.value })} /></label>
-          <label>十六进制颜色<input placeholder="#eef1f5" value={draft.backgroundColor}
-            aria-invalid={!colorValid} aria-describedby={!colorValid ? 'login-color-hint' : undefined}
-            maxLength={7} onChange={(event) => patch({ backgroundColor: event.target.value })} /></label>
-          {!colorValid && <p id="login-color-hint">请输入六位十六进制颜色，例如 #eef1f5。</p>}
-        </div>}
-      </fieldset>
-      <fieldset disabled={mutation.isPending}>
-        <label className="ao-login-copyright-input">版权信息<input value={draft.copyright}
-          aria-describedby="login-copyright-hint" aria-invalid={!copyrightValid}
-          onChange={(event) => patch({ copyright: event.target.value })} /></label>
-        <p id="login-copyright-hint">最多 120 字。留空则不显示。</p>
-      </fieldset>
-      {mutation.error && <Failed error={mutation.error} />}
-      {notice && <p role="status">{notice}</p>}
-      <div className="admin-actions">
-        <Button type="submit" kind="primary" disabled={!changed || mutation.isPending}>{mutation.isPending ? '正在保存…' : '保存登录外观'}</Button>
-        <Button disabled={mutation.isPending} onClick={() => patch(config.defaultLoginAppearance)}>恢复默认值</Button>
-      </div>
-    </form>
-    <section className="ao-login-settings-preview" aria-label="登录界面预览">
-      <div><h2>实时预览</h2><Badge>仅登录页</Badge></div>
-      <LoginFrame appearance={preview} brand={brand} preview>
-        <h3>登录工作区</h3>
-        <div className="ao-login-preview-fields" aria-hidden="true"><i /><i /><i /></div>
-      </LoginFrame>
-    </section>
-  </div>;
+
+  return (
+    <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)]">
+      <Card>
+        <CardHeader className="border-b border-border-seam">
+          <div>
+            <CardTitle>布局与版权</CardTitle>
+            <CardDescription>登录页自动跟随系统浅色与深色主题，无需额外配置背景色。</CardDescription>
+          </div>
+        </CardHeader>
+        <CardContent className="pt-4">
+          <form className="space-y-5" onSubmit={apply}>
+            <fieldset disabled={mutation.isPending} className="space-y-2.5 border-0 p-0">
+              <legend className="text-xs font-medium text-foreground">页面布局</legend>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {config.loginLayouts.map((layout) => {
+                  const selected = draft.layout === layout;
+                  return (
+                    <label
+                      key={layout}
+                      data-selected={selected}
+                      className={cn(
+                        'relative flex cursor-pointer flex-col gap-1.5 rounded-lg border p-3 transition-colors',
+                        selected
+                          ? 'border-ring bg-state-active'
+                          : 'border-border bg-card hover:bg-state-hover',
+                      )}
+                    >
+                      <input
+                        className="sr-only"
+                        name="login-layout"
+                        type="radio"
+                        checked={selected}
+                        value={layout}
+                        onChange={() => patch({ layout })}
+                      />
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-foreground">
+                          {layoutMeta[layout].label}
+                        </span>
+                        <span
+                          aria-hidden="true"
+                          className={cn(
+                            'grid h-3.5 w-5 overflow-hidden rounded-[3px] border border-subtle-foreground/60',
+                            layout === 'dual' ? 'grid-cols-2' : 'grid-cols-1',
+                          )}
+                        >
+                          {layout === 'dual' && <span className="bg-subtle-foreground/45" />}
+                          <span className="bg-card" />
+                        </span>
+                      </div>
+                      <span className="text-[11px] leading-4 text-muted-foreground">
+                        {layoutMeta[layout].desc}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+              <p className="text-xs text-subtle-foreground">手机或窄屏设备自动切换为单列布局。</p>
+            </fieldset>
+
+            <fieldset disabled={mutation.isPending} className="border-0 p-0">
+              <FormField
+                label="页脚版权信息"
+                htmlFor="login-copyright"
+                hint="最多 120 字，留空则隐藏。"
+                error={!copyrightValid ? '版权信息不能超过 120 个字符或包含控制字符。' : undefined}
+              >
+                <Input
+                  id="login-copyright"
+                  value={draft.copyright}
+                  aria-invalid={!copyrightValid}
+                  placeholder="例如 © AuroraOps"
+                  onChange={(event) => patch({ copyright: event.target.value })}
+                />
+              </FormField>
+            </fieldset>
+
+            {mutation.error && <Failed error={mutation.error} />}
+            {notice && (
+              <AlertBanner tone="success" icon={<Icon name="check" size={14} />}>
+                {notice}
+              </AlertBanner>
+            )}
+
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <Button type="submit" kind="primary" disabled={!changed || mutation.isPending}>
+                {mutation.isPending ? '正在保存…' : '保存登录外观'}
+              </Button>
+              <Button
+                disabled={mutation.isPending}
+                onClick={() => patch(config.defaultLoginAppearance)}
+              >
+                恢复默认值
+              </Button>
+            </div>
+          </form>
+        </CardContent>
+      </Card>
+
+      <Card aria-label="登录界面预览">
+        <CardHeader className="border-b border-border-seam">
+          <div>
+            <CardTitle>实时预览</CardTitle>
+            <CardDescription>预览当前选择的登录页版式与版权效果</CardDescription>
+          </div>
+          <Badge pill tone="neutral">
+            仅登录页
+          </Badge>
+        </CardHeader>
+        <CardContent className="pt-4">
+          <LoginFrame appearance={cleaned} brand={brand} preview>
+            <div className="space-y-2.5">
+              <div>
+                <h3 className="text-xs font-semibold text-foreground">登录工作区</h3>
+                <p className="text-[10px] text-subtle-foreground">输入您的账号凭据</p>
+              </div>
+              <div className="space-y-2" aria-hidden="true">
+                <div className="h-6 rounded border border-border bg-card" />
+                <div className="h-6 rounded border border-border bg-card" />
+                <div className="h-6 rounded bg-primary" />
+              </div>
+            </div>
+          </LoginFrame>
+        </CardContent>
+      </Card>
+    </div>
+  );
 }
 
 export function LoginAppearanceSettingsPage() {
   const access = useAccess();
   const { session } = useSession();
   const allowed = access.isSuper && access.can('/settings/appearance', 'POST');
-  return <Panel title="登录外观" subtitle="选择登录页是单栏还是双栏，更换背景颜色及版权信息。不影响管理后台或下载页。">
-    {allowed && session ? <LoadedSettings token={session.token} /> : <Unavailable />}
-  </Panel>;
+  return (
+    <Panel
+      title="登录外观"
+      subtitle="选择登录页版式并自定义页脚版权信息，浅色与深色模式自动适配。"
+    >
+      {allowed && session ? <LoadedSettings token={session.token} /> : <Unavailable />}
+    </Panel>
+  );
 }
 
 function LoadedSettings({ token }: { token: string }) {
   const query = config.useLoginAppearanceQuery();
-  return query.error ? <Failed error={query.error} retry={() => void query.refetch()} /> :
-    query.data ? <LoginAppearanceEditor value={query.data} token={token} /> : <p role="status">正在读取登录外观…</p>;
+  return query.error ? (
+    <Failed error={query.error} retry={() => void query.refetch()} />
+  ) : query.data ? (
+    <LoginAppearanceEditor value={query.data} token={token} />
+  ) : (
+    <Card>
+      <PendingRows label="正在读取登录外观" />
+    </Card>
+  );
 }
