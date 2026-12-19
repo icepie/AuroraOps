@@ -7,6 +7,11 @@ import { ResourceTrends, sampleSegments } from '../src/features/monitor/Resource
 import { AccessProvider } from '../src/state/access';
 import { buildAccess } from '../src/state/access-model';
 
+// Render the Radix content into SSR markup; only replace the browser portal boundary.
+vi.mock('@radix-ui/react-dialog', async (load) => ({
+  ...await load<typeof import('@radix-ui/react-dialog')>(),
+  Portal: ({ children }: { children: React.ReactNode }) => children,
+}));
 vi.mock('../src/state/session', () => ({ useSession: () => ({
   session: { id: 7, token: 'fixture-token' }, invalidate: vi.fn(),
 }) }));

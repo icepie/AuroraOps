@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { createApiClient } from '../../api/client';
 import { useSession } from '../../state/session';
+import { Input } from '../../components/bb/input';
 import { Button, Feedback, PendingRows } from '../../components/ui';
 
 export type AccessSettings = { active: string; pending?: string; locked: boolean };
@@ -54,7 +55,7 @@ export function AccessSettingsPage() {
       <p>当前入口：<code>{active}</code></p>
       {locked ? <p>部署已启用恢复入口，恢复模式下不能在后台修改。</p> : <>
         <label htmlFor="admin-entry-path">新入口</label>
-        <input id="admin-entry-path" className="control" value={input} onChange={(e) => { setDraft(e.target.value); setNotice(''); save.reset(); }}
+        <Input id="admin-entry-path" className="control" value={input} onChange={(e) => { setDraft(e.target.value); setNotice(''); save.reset(); }}
           placeholder="/console" maxLength={48} autoComplete="off" spellCheck={false} aria-describedby="admin-entry-hint" required />
         <p id="admin-entry-hint">只使用一段小写路径，例如 /console。修改不影响登录和权限。</p>
         <Button type="submit" disabled={Boolean(save.isPending || !isEntryPath(input.trim()) || input.trim() === (pending ?? active))}>

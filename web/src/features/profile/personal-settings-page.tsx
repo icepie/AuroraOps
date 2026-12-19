@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { Navigate, useNavigate } from 'react-router-dom';
 import { ApiError } from '../../api/client';
+import { Input } from '../../components/bb/input';
 import { Button, Feedback, Icon } from '../../components/ui';
 import { useSession } from '../../state/session';
 import {
@@ -103,7 +104,7 @@ function ProfileEditor({ token, sessionID }: { token: string; sessionID: number 
         const item = copy[field], issue = issues[field];
         return <div key={field}>
           <label htmlFor={`profile-${field}`}>{item.label}</label>
-          <input id={`profile-${field}`} name={field} inputMode={item.inputMode} autoComplete={item.autoComplete}
+          <Input id={`profile-${field}`} name={field} inputMode={item.inputMode} autoComplete={item.autoComplete}
             maxLength={item.maxLength} value={values[field]} aria-invalid={Boolean(issue)} aria-describedby={issue ? `profile-${field}-error` : undefined}
             onChange={(event) => { setPatch({ ...patch, [field]: event.target.value }); setSaved(false); setResponseError(''); }} />
           {issue && <p id={`profile-${field}-error`} className="profile-field-error" role="alert">{issue}</p>}
@@ -169,7 +170,7 @@ function PasswordEditor({ token }: { token: string }) {
         return <div key={field}>
           <label htmlFor={`profile-${field}`}>{label}</label>
           <div className="profile-secret">
-            <input id={`profile-${field}`} name={field} type={visible[field] ? 'text' : 'password'} required
+            <Input id={`profile-${field}`} name={field} type={visible[field] ? 'text' : 'password'} required
               autoComplete={field === 'oldPassword' ? 'current-password' : 'new-password'}
               autoCapitalize="none" spellCheck={false} maxLength={field === 'oldPassword' ? 512 : 72}
               aria-invalid={Boolean(issue)} aria-describedby={[field === 'newPassword' && 'profile-password-help', issue && `profile-${field}-error`].filter(Boolean).join(' ') || undefined}

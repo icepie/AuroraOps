@@ -1,36 +1,19 @@
-import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { Button, Icon, cn } from '../../components/ui';
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Button, Icon } from '../../components/ui';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../../components/bb/dialog';
 
 const CloseContext = createContext<(() => void) | null>(null);
 
 export function AdminDialog({ title, caption, children, onClose, pending = false, dirty = false, wide = false }: {
   title: string; caption?: string; children: ReactNode; onClose(): void; pending?: boolean; dirty?: boolean; wide?: boolean;
 }) {
-  const id = useId();
-  const dialog = useRef<HTMLDialogElement>(null);
-  const discard = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(true);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
-
-  useLayoutEffect(() => {
-    const element = dialog.current;
-    if (!element) return;
-    const trigger = document.activeElement;
-    if (!element.open) element.showModal();
-    const target = element.querySelector<HTMLElement>('[data-dialog-focus]') ??
-      element.querySelector<HTMLElement>('input:not([type="hidden"]):not([disabled]),select:not([disabled]),textarea:not([disabled])') ??
-      element.querySelector<HTMLElement>('[data-dialog-title]');
-    target?.focus();
-    return () => {
-      if (element.open) element.close();
-      requestAnimationFrame(() => {
-        if (trigger instanceof HTMLElement && trigger.isConnected && trigger !== document.body && !trigger.hasAttribute('disabled')) {
-          trigger.focus({ preventScroll: true });
-        } else if (!document.querySelector('dialog[open]')) {
-          document.getElementById('workspace-main')?.focus({ preventScroll: true });
-        }
-      });
-    };
-  }, []);
+  const content = useRef<HTMLDivElement>(null);
+  const discard = useRef<HTMLButtonElement>(null);
+  const returnTarget = useRef<HTMLElement | null>(null);
+  const previousFocus = useRef<HTMLElement | null>(null);
+  const closing = useRef(false);
 
   useEffect(() => {
     if (!dirty) return;
@@ -41,41 +24,77 @@ export function AdminDialog({ title, caption, children, onClose, pending = false
 
   useEffect(() => { if (confirmDiscard) discard.current?.focus(); }, [confirmDiscard]);
 
+  function finish() {
+    closing.current = true;
+    setOpen(false);
+  }
   function close() {
-    if (pending) return;
-    if (dirty) setConfirmDiscard(true); else onClose();
+    if (pending || closing.current) return;
+    if (dirty) {
+      if (!confirmDiscard) {
+        previousFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        setConfirmDiscard(true);
+      }
+    } else finish();
   }
   function keepEditing() {
     setConfirmDiscard(false);
-    dialog.current?.querySelector<HTMLElement>('[data-dialog-title]')?.focus();
+    requestAnimationFrame(() => {
+      if (previousFocus.current?.isConnected) previousFocus.current.focus({ preventScroll: true });
+      else content.current?.querySelector<HTMLElement>('[data-dialog-title]')?.focus({ preventScroll: true });
+    });
   }
 
-  return <dialog ref={dialog} className={cn('ao-admin-dialog', wide && 'ao-admin-dialog-wide')}
-    aria-labelledby={id} aria-describedby={caption ? id + '-caption' : undefined}
-    onCancel={(event) => { event.preventDefault(); close(); }}>
-    <div className="ao-dialog-layout">
-      <header className="ao-dialog-header">
-        <div><h2 id={id} data-dialog-title tabIndex={-1}>{title}</h2>{caption && <p id={id + '-caption'}>{caption}</p>}</div>
+  return <Dialog open={open} onOpenChange={(next) => { if (!next) close(); }}>
+    <DialogContent ref={content} className="ao-bb-admin-dialog" wide={wide} hideCloseButton
+      onOpenAutoFocus={(event) => {
+        event.preventDefault();
+        if (!returnTarget.current && document.activeElement instanceof HTMLElement && document.activeElement !== document.body) {
+          returnTarget.current = document.activeElement;
+        }
+        const target = content.current?.querySelector<HTMLElement>('[data-dialog-focus]:not([disabled])') ??
+          content.current?.querySelector<HTMLElement>('input:not([type="hidden"]):not([disabled]):not([readonly]),select:not([disabled]),textarea:not([disabled])') ??
+          content.current?.querySelector<HTMLElement>('[data-dialog-title]');
+        target?.focus();
+      }}
+      onCloseAutoFocus={(event) => {
+        event.preventDefault();
+        if (content.current?.isConnected && !closing.current) return;
+        const trigger = returnTarget.current;
+        if (trigger?.isConnected && !trigger.hasAttribute('disabled')) trigger.focus({ preventScroll: true });
+        else if (!document.querySelector('[role="dialog"][data-state="open"]')) {
+          document.getElementById('workspace-main')?.focus({ preventScroll: true });
+        }
+      }}
+      onAfterCloseAutoFocus={() => { if (closing.current) onClose(); }}
+      onEscapeKeyDown={(event) => { event.preventDefault(); if (confirmDiscard) keepEditing(); else close(); }}
+      onInteractOutside={(event) => event.preventDefault()}
+    >
+      <DialogHeader className="ao-bb-admin-header">
+        <div>
+          <DialogTitle data-dialog-title tabIndex={-1}>{title}</DialogTitle>
+          <DialogDescription className={caption ? undefined : 'sr-only'}>{caption || '管理操作'}</DialogDescription>
+        </div>
         <Button kind="quiet" size="icon" aria-label="关闭窗口" onClick={close} disabled={pending}><Icon name="close" /></Button>
-      </header>
+      </DialogHeader>
       {confirmDiscard && <div className="ao-dialog-discard" role="alert">
         <p>有未保存的改动，要放弃吗？</p>
         <Button ref={discard} onClick={keepEditing}>继续编辑</Button>
-        <Button onClick={onClose}>放弃改动</Button>
+        <Button onClick={finish}>放弃改动</Button>
       </div>}
-      <div className="ao-dialog-body" inert={confirmDiscard || undefined}><CloseContext.Provider value={close}>{children}</CloseContext.Provider></div>
-    </div>
-  </dialog>;
+      <div className="ao-bb-admin-body" inert={confirmDiscard || undefined}><CloseContext.Provider value={close}>{children}</CloseContext.Provider></div>
+    </DialogContent>
+  </Dialog>;
 }
 
 export function FormActions({ cancel, saving, text, disabled }: {
   cancel(): void; saving: boolean; text: string; disabled?: boolean;
 }) {
   const close = useContext(CloseContext) ?? cancel;
-  return <div className="admin-actions ao-dialog-footer">
+  return <DialogFooter className="admin-actions ao-dialog-footer">
     <Button onClick={close} disabled={saving}>取消</Button>
     <Button kind="primary" type="submit" disabled={saving || disabled}>{saving ? '正在保存…' : text}</Button>
-  </div>;
+  </DialogFooter>;
 }
 
 export function areDraftsDifferent(before: object, draft: object) {

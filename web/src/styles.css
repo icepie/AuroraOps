@@ -272,3 +272,193 @@
   width: 100%; min-height: min(65vh, 760px); border: 1px solid var(--border);
   border-radius: .5rem; background: var(--background);
 }
+
+/* Sidebar color, affordance and scrollbar design from agy; layout is unchanged. */
+.admin-navigation { scrollbar-width: thin; scrollbar-color: var(--ao-border) transparent; overscroll-behavior: contain; }
+.admin-nav-heading:focus-visible, .admin-nav-link:focus-visible { outline: 2px solid var(--ao-ring); outline-offset: -2px; }
+@supports (color: color-mix(in srgb, #000 80%, #fff)) {
+.admin-sidebar {
+  --_ao-accent: color-mix(in srgb, var(--ao-ring) 72%, #7b6ea8 28%);
+  --_ao-active-bg: color-mix(in srgb, var(--ao-active) 86%, #6d6194 14%);
+  --_ao-active-border: color-mix(in srgb, var(--_ao-accent) 28%, var(--ao-seam));
+  --_ao-scroll-thumb: color-mix(in srgb, var(--ao-muted) 28%, transparent);
+  --_ao-scroll-thumb-hover: color-mix(in srgb, var(--ao-muted) 48%, transparent);
+
+  background-color: var(--ao-rail);
+  color: var(--ao-ink);
+  border-inline-end: 1px solid var(--ao-seam);
+  box-shadow: none;
+  background-image: none;
+}
+
+.admin-navigation {
+  background-color: transparent;
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+  overscroll-behavior: contain;
+}
+
+.admin-navigation:hover,
+.admin-navigation:focus-within {
+  scrollbar-color: var(--_ao-scroll-thumb) transparent;
+}
+
+.admin-navigation::-webkit-scrollbar {
+  width: 4px;
+  height: 4px;
+}
+
+.admin-navigation::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.admin-navigation::-webkit-scrollbar-thumb {
+  background-color: transparent;
+  border-radius: 999px;
+}
+
+.admin-navigation:hover::-webkit-scrollbar-thumb,
+.admin-navigation:focus-within::-webkit-scrollbar-thumb {
+  background-color: var(--_ao-scroll-thumb);
+}
+
+.admin-navigation::-webkit-scrollbar-thumb:hover {
+  background-color: var(--_ao-scroll-thumb-hover);
+}
+
+.admin-nav-heading {
+  color: color-mix(in srgb, var(--ao-muted) 88%, var(--ao-rail));
+  font-weight: 600;
+  letter-spacing: 0.06em;
+
+  user-select: none;
+}
+
+.admin-nav-link {
+  color: color-mix(in srgb, var(--ao-ink) 78%, var(--ao-muted));
+  background-color: transparent;
+  border-radius: 6px;
+  text-decoration: none;
+  box-shadow: inset 0 0 0 1px transparent;
+  transition:
+    background-color 150ms ease,
+    color 150ms ease,
+    box-shadow 150ms ease;
+}
+
+.admin-nav-link:hover {
+  background-color: color-mix(in srgb, var(--ao-hover) 88%, var(--ao-paper));
+  color: var(--ao-ink);
+}
+
+.admin-nav-link:active {
+  background-color: color-mix(in srgb, var(--ao-active) 72%, var(--ao-hover));
+}
+
+.admin-nav-link:focus-visible {
+  outline: 2px solid var(--ao-ring);
+  outline-offset: -2px;
+  background-color: color-mix(in srgb, var(--ao-hover) 80%, transparent);
+  color: var(--ao-ink);
+}
+
+.admin-nav-active,
+.admin-nav-link.admin-nav-active {
+  background-color: var(--_ao-active-bg);
+  color: var(--ao-ink);
+  font-weight: 600;
+  box-shadow:
+    inset 2.5px 0 0 var(--_ao-accent),
+    inset 0 0 0 1px var(--_ao-active-border);
+}
+
+.admin-nav-active:hover,
+.admin-nav-link.admin-nav-active:hover {
+  background-color: color-mix(in srgb, var(--_ao-active-bg) 92%, var(--ao-hover));
+  color: var(--ao-ink);
+}
+
+.admin-nav-active:focus-visible,
+.admin-nav-link.admin-nav-active:focus-visible {
+  outline: 2px solid var(--ao-ring);
+  outline-offset: -2px;
+}
+
+.admin-sidebar-foot {
+  background-color: color-mix(in srgb, var(--ao-rail) 92%, var(--ao-paper));
+  border-top: 1px solid var(--ao-seam);
+  color: var(--ao-muted);
+}
+
+.workspace--compact-nav .admin-sidebar {
+  border-inline-end-color: color-mix(in srgb, var(--ao-seam) 90%, var(--ao-ink) 10%);
+}
+
+.workspace--compact-nav .admin-nav-heading {
+  color: color-mix(in srgb, var(--ao-muted) 72%, var(--ao-rail));
+  letter-spacing: 0.08em;
+}
+
+.workspace--compact-nav .admin-nav-link {
+  border-radius: 5px;
+}
+
+.workspace--compact-nav .admin-nav-link:hover {
+  background-color: var(--ao-hover);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ao-seam) 70%, transparent);
+}
+
+.workspace--compact-nav .admin-nav-active,
+.workspace--compact-nav .admin-nav-link.admin-nav-active {
+  background-color: color-mix(in srgb, var(--_ao-active-bg) 94%, var(--_ao-accent) 6%);
+  box-shadow:
+    inset 2px 0 0 var(--_ao-accent),
+    inset 0 0 0 1px color-mix(in srgb, var(--_ao-accent) 34%, var(--ao-seam));
+}
+
+.workspace--compact-nav .admin-sidebar-foot {
+  background-color: var(--ao-rail);
+  border-top-color: color-mix(in srgb, var(--ao-seam) 85%, transparent);
+}
+
+:is([data-theme="dark"], .dark) .admin-sidebar {
+  --_ao-accent: color-mix(in srgb, var(--ao-ring) 68%, #9b8ed0 32%);
+  --_ao-active-bg: color-mix(in srgb, var(--ao-active) 80%, #8679ba 20%);
+  --_ao-active-border: color-mix(in srgb, var(--_ao-accent) 32%, var(--ao-seam));
+  --_ao-scroll-thumb: color-mix(in srgb, var(--ao-muted) 32%, transparent);
+  --_ao-scroll-thumb-hover: color-mix(in srgb, var(--ao-muted) 56%, transparent);
+
+  background-color: color-mix(in srgb, var(--ao-rail) 94%, var(--ao-paper));
+  border-inline-end-color: color-mix(in srgb, var(--ao-seam) 88%, var(--ao-ink) 12%);
+}
+
+:is([data-theme="dark"], .dark) .admin-sidebar-foot {
+  background-color: color-mix(in srgb, var(--ao-rail) 88%, var(--ao-paper));
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .admin-sidebar {
+    --_ao-accent: color-mix(in srgb, var(--ao-ring) 68%, #9b8ed0 32%);
+    --_ao-active-bg: color-mix(in srgb, var(--ao-active) 80%, #8679ba 20%);
+    --_ao-active-border: color-mix(in srgb, var(--_ao-accent) 32%, var(--ao-seam));
+    --_ao-scroll-thumb: color-mix(in srgb, var(--ao-muted) 32%, transparent);
+    --_ao-scroll-thumb-hover: color-mix(in srgb, var(--ao-muted) 56%, transparent);
+
+    background-color: color-mix(in srgb, var(--ao-rail) 94%, var(--ao-paper));
+    border-inline-end-color: color-mix(in srgb, var(--ao-seam) 88%, var(--ao-ink) 12%);
+  }
+
+  :root:not([data-theme="light"]) .admin-sidebar-foot {
+    background-color: color-mix(in srgb, var(--ao-rail) 88%, var(--ao-paper));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .admin-nav-link {
+    transition: none;
+  }
+}
+
+@media (hover: none) { .admin-navigation { scrollbar-color: var(--_ao-scroll-thumb) transparent; } .admin-navigation::-webkit-scrollbar-thumb { background-color: var(--_ao-scroll-thumb); } }
+
+}

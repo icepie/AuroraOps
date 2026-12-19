@@ -1,6 +1,5 @@
 import { forwardRef } from 'react';
 import type { ButtonHTMLAttributes, ComponentPropsWithoutRef, ReactElement, ReactNode } from 'react';
-import * as Menu from '@radix-ui/react-dropdown-menu';
 import * as Tip from '@radix-ui/react-tooltip';
 import { HugeiconsIcon } from '@hugeicons/react';
 import AlertCircleIcon from '@hugeicons/core-free-icons/AlertCircleIcon';
@@ -28,12 +27,13 @@ import File01Icon from '@hugeicons/core-free-icons/File01Icon';
 import Notification01Icon from '@hugeicons/core-free-icons/Notification01Icon';
 import GlobalIcon from '@hugeicons/core-free-icons/GlobalIcon';
 import { cva, type VariantProps } from 'class-variance-authority';
-import { clsx, type ClassValue } from 'clsx';
-import { twMerge } from 'tailwind-merge';
+import { BBButton } from './bb/button';
+import * as Menu from './bb/dropdown';
+import { cn } from './bb/utils';
 
-export function cn(...input: ClassValue[]) {
-  return twMerge(clsx(input));
-}
+export { cn } from './bb/utils';
+export { Input } from './bb/input';
+export { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue } from './bb/select';
 
 const icons = {
   out: LinkSquare02Icon, folder: Folder01Icon, file: File01Icon, bell: Notification01Icon, globe: GlobalIcon,
@@ -67,7 +67,8 @@ type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & VariantProps<typeof
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
   { kind, size, className, type = 'button', ...props }, ref,
 ) {
-  return <button ref={ref} type={type} className={cn(buttonVariants({ kind, size }), className)} {...props} />;
+  return <BBButton ref={ref} type={type} variant={kind === 'primary' ? 'default' : kind === 'quiet' ? 'ghost' : 'outline'} size={null}
+    className={cn(buttonVariants({ kind, size }), className)} {...props} />;
 });
 
 export function TooltipProvider({ children }: { children: ReactNode }) {
@@ -92,25 +93,20 @@ export function IconButton({ icon, label, spinning, ...props }: Omit<ButtonProps
   return props.disabled ? button : <Tooltip label={label}>{button}</Tooltip>;
 }
 
-export const MenuRoot = Menu.Root;
-export const MenuTrigger = Menu.Trigger;
-export const MenuGroup = Menu.RadioGroup;
-export const MenuLabel = Menu.Label;
-export const MenuSeparator = Menu.Separator;
+export const MenuRoot = Menu.DropdownMenu;
+export const MenuTrigger = Menu.DropdownMenuTrigger;
+export const MenuGroup = Menu.DropdownMenuRadioGroup;
+export const MenuLabel = Menu.DropdownMenuLabel;
+export const MenuSeparator = Menu.DropdownMenuSeparator;
 
-export function MenuContent({ className, sideOffset = 5, collisionPadding = 8, ...props }: ComponentPropsWithoutRef<typeof Menu.Content>) {
-  return <Menu.Portal><Menu.Content className={cn('menu-popup', className)} sideOffset={sideOffset} collisionPadding={collisionPadding} {...props} /></Menu.Portal>;
-}
+export const MenuContent = Menu.DropdownMenuContent;
+export const MenuItem = Menu.DropdownMenuItem;
 
-export function MenuItem({ className, ...props }: ComponentPropsWithoutRef<typeof Menu.Item>) {
-  return <Menu.Item className={cn('menu-row', className)} {...props} />;
-}
-
-export function MenuRadioItem({ children, className, ...props }: ComponentPropsWithoutRef<typeof Menu.RadioItem>) {
-  return <Menu.RadioItem className={cn('menu-row menu-radio-row', className)} {...props}>
-    <span className="menu-check"><Menu.ItemIndicator><Icon name="check" size={14} /></Menu.ItemIndicator></span>
+export function MenuRadioItem({ children, className, ...props }: ComponentPropsWithoutRef<typeof Menu.DropdownMenuRadioItem>) {
+  return <Menu.DropdownMenuRadioItem className={className} {...props}>
+    <span className="menu-check"><Menu.DropdownMenuIndicator><Icon name="check" size={14} /></Menu.DropdownMenuIndicator></span>
     {children}
-  </Menu.RadioItem>;
+  </Menu.DropdownMenuRadioItem>;
 }
 
 export function Badge({ children, tone = 'neutral', dot = false }: {

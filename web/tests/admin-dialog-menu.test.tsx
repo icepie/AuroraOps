@@ -1,4 +1,9 @@
 import { renderToStaticMarkup } from 'react-dom/server';
+
+vi.mock('@radix-ui/react-dialog', async (load) => ({
+  ...await load<typeof import('@radix-ui/react-dialog')>(),
+  Portal: ({ children }: { children: React.ReactNode }) => children,
+}));
 import { expect, it, vi } from 'vitest';
 import { AdminDialog, areDraftsDifferent, FormActions } from '../src/features/admin/AdminDialog';
 import type { Menu } from '../src/features/admin/data';
@@ -9,14 +14,16 @@ const item = (id: number, title: string, children?: Menu[]): Menu => ({
   id, title, name: 'item' + id, path: 'item' + id, sort: 1, type: children ? 1 : 2, remark: '', permissions: '', status: 1, children,
 });
 
-it('renders named native modal markup for role/user/menu forms, with reachable close action', () => {
+it('renders community BB dialog semantics for role/user/menu forms, with reachable close action', () => {
   const close = vi.fn();
   const html = renderToStaticMarkup(<AdminDialog title="编辑菜单" caption="只修改显示项" onClose={close} dirty wide>
     <form><label>菜单名称<input defaultValue="测试" /></label><FormActions saving={false} cancel={close} text="保存菜单" /></form>
   </AdminDialog>);
-  expect(html).toContain('<dialog');
-  expect(html).toContain('aria-labelledby');
-  expect(html).toContain('aria-describedby');
+  expect(html).toContain('role="dialog"');
+  expect(html).toContain('ao-bb-dialog-content');
+  // Radix links its title and description IDs via a mount effect; SSR verifies the registered markup.
+  expect(html).toMatch(/<h2 id="radix-[^"]+"[^>]*>编辑菜单/);
+  expect(html).toMatch(/<p id="radix-[^"]+"[^>]*>只修改显示项/);
   expect(html).toContain('aria-label="关闭窗口"');
   expect(html).toMatch(/type="submit"[^>]*>保存菜单/);
   expect(close).not.toHaveBeenCalled();

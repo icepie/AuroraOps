@@ -5,7 +5,8 @@ import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { ApiError } from '../../api/client';
 import type { DeviceFilters, DeviceRow } from '../../api/contracts';
 import { getDeviceGroups, getDevices } from '../../api/operations';
-import { Badge, Button, cn, Empty, Feedback, Icon, IconButton, MenuContent, MenuGroup, MenuRadioItem, MenuRoot, MenuTrigger, PendingRows } from '../../components/ui';
+import { Input } from '../../components/bb/input';
+import { Badge, Button, cn, Empty, Feedback, Icon, IconButton, MenuContent, MenuGroup, MenuRadioItem, MenuRoot, MenuTrigger, PendingRows, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../components/ui';
 import { useAccess } from '../../state/access';
 import { useSession } from '../../state/session';
 import { useWorkspace } from '../../state/workspace';
@@ -120,7 +121,7 @@ export function DevicesPage() {
       <section className="devices-panel" aria-label="设备列表" aria-busy={devices.isFetching}>
         <form className="list-toolbar" role="search" aria-label="筛选设备" onSubmit={submit}>
           <div className="search-wrap">
-            <input aria-label="按设备名称、主机名或 IP 搜索" value={search} onChange={(event) => setSearch(event.target.value)} maxLength={128} placeholder="搜索设备…" />
+            <Input className="h-full min-w-0 border-0 px-0 py-0" aria-label="按设备名称、主机名或 IP 搜索" value={search} onChange={(event) => setSearch(event.target.value)} maxLength={128} placeholder="搜索设备…" />
             <IconButton icon="search" label="搜索设备" type="submit" disabled={devices.isPending} />
           </div>
           <FilterMenu label="设备启用状态" value={filters.status} options={statusFilters} select={(value) => {
@@ -164,9 +165,16 @@ export function DevicesPage() {
           <p aria-live="polite">{page ? `第 ${page.page} 页${pageCount ? ` / ${pageCount}` : ''}` : '—'}</p>
           <div className="pagination">
             <label className="sr-only" htmlFor="page-size">每页显示设备数</label>
-            <select id="page-size" value={filters.pageSize} onChange={(event) => update({ pageSize: Number(event.target.value) })}>
-              <option value={10}>10 条 / 页</option><option value={20}>20 条 / 页</option><option value={50}>50 条 / 页</option>
-            </select>
+            <Select value={String(filters.pageSize)} onValueChange={(value) => update({ pageSize: Number(value) })}>
+              <SelectTrigger id="page-size" className="h-[29px] w-auto gap-1 px-2 text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="10">10 条 / 页</SelectItem>
+                <SelectItem value="20">20 条 / 页</SelectItem>
+                <SelectItem value="50">50 条 / 页</SelectItem>
+              </SelectContent>
+            </Select>
             <IconButton icon="prev" label="上一页" onClick={() => update({ page: filters.page - 1 }, true)} disabled={filters.page <= 1 || devices.isPending} />
             <IconButton icon="next" label="下一页" onClick={() => update({ page: filters.page + 1 }, true)} disabled={!nextAvailable || devices.isPending} />
           </div>

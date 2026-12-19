@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState, type FormEvent } from 'react';
 import { ApiError } from '../../api/client';
+import { Input } from '../../components/bb/input';
 import { Button, Feedback, Icon } from '../../components/ui';
 import { useAccess } from '../../state/access';
 import { useSession } from '../../state/session';
@@ -131,7 +132,7 @@ function BrandingEditor({ token, saved, onSave, onEdit }: { token: string; saved
           <div className="space-y-5">
             <div className="space-y-2">
               <label className="block text-sm font-semibold" htmlFor="brand-name">软件名称</label>
-              <input id="brand-name" autoComplete="off" required value={name} aria-describedby="brand-name-help" aria-invalid={!nameValid}
+              <Input id="brand-name" autoComplete="off" required value={name} aria-describedby="brand-name-help" aria-invalid={!nameValid}
                 className={fieldStyle} onChange={(event) => { setName(event.target.value); onEdit(); }} />
               <p id="brand-name-help" className={nameValid ? helpStyle : 'text-sm text-[var(--ao-error)]'}>
                 {nameValid ? `显示在登录页、后台导航和浏览器标题中。 ${nameLength}/80` : '名称须为 1–80 个字符，不含控制字符。'}
@@ -145,7 +146,7 @@ function BrandingEditor({ token, saved, onSave, onEdit }: { token: string; saved
               return <div className="space-y-2 border-t border-[var(--ao-seam)] pt-4" key={kind}>
                 <label className="block text-sm font-semibold" htmlFor={`brand-${kind}`}>{kind === 'logo' ? '软件 Logo' : '标签页图标'}</label>
                 <p className={helpStyle} id={`brand-${kind}-help`}>PNG 或 JPEG，不超过 2 MB；宽高最多 {maxAssetDimension[kind]} 像素。</p>
-                <input type="file" id={`brand-${kind}`} className={`${fieldStyle} file:mr-3 file:text-inherit`}
+                <Input type="file" id={`brand-${kind}`} className={`${fieldStyle} h-auto min-h-9 file:mr-3 file:text-inherit`}
                   accept="image/png,image/jpeg" aria-invalid={!!error} aria-describedby={`brand-${kind}-help${error ? ` brand-${kind}-error` : ''}`}
                   onChange={(event) => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; void selectImage(kind, file); }} />
                 {error && <p id={`brand-${kind}-error`} className="text-sm text-[var(--ao-error)]" role="alert">{error}</p>}

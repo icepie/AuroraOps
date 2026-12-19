@@ -1,5 +1,10 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderToStaticMarkup } from 'react-dom/server';
+
+vi.mock('@radix-ui/react-dialog', async (load) => ({
+  ...await load<typeof import('@radix-ui/react-dialog')>(),
+  Portal: ({ children }: { children: React.ReactNode }) => children,
+}));
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import { AccountEditor, DeleteConfirmation, MenuAdminPage, UserAdminPage } from '../src/features/admin';
