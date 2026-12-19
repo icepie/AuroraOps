@@ -1,10 +1,2 @@
-allowBuilds:
-  '@parcel/watcher': false
-  '@swc/core': true
-  core-js: true
-  esbuild: true
-  unrs-resolver: true
-  vue-demi: true
-
-overrides:
-  '@swc/core': '1.15.40'
+packages:
+  - '.'

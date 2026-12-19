@@ -38,7 +38,7 @@ func New(deps Dependencies) *gin.Engine {
 		c.JSON(http.StatusOK, gin.H{"status": "ok", "service": "auroraops"})
 	})
 
-	// Serve built Vue admin SPA when staticAdminDir exists (e.g. Docker image)
+	// Serve the built admin SPA when staticAdminDir exists (e.g. Docker image)
 	if dir := deps.Config.Server.StaticAdminDir; dir != "" {
 		if info, err := os.Stat(dir); err == nil && info.IsDir() {
 			r.Static("/assets", filepath.Join(dir, "assets"))

@@ -29,7 +29,7 @@ RUN go build -trimpath -ldflags="-s -w" -o /out/auroraops-server ./cmd/server
 
 FROM ${RUNTIME_IMAGE} AS runtime
 LABEL org.opencontainers.image.title="AuroraOps Server" \
-      org.opencontainers.image.description="AuroraOps lightweight Go management server with embedded admin frontend" \
+      org.opencontainers.image.description="AuroraOps Go management server with a bundled React admin frontend" \
       org.opencontainers.image.source="https://github.com/bufanyun/auroraops"
 
 WORKDIR /app

@@ -2,6 +2,8 @@
 
 Guidelines for AI coding agents and contributors working in the **AuroraOps** repository.
 
+当前项目文档见 [项目导航](项目导航.md)、[开发指南](docs/开发指南.md)、[服务端指南](docs/服务端指南.md) 和 [部署指南](docs/部署指南.md)。
+
 ## 1. Project Overview
 
 **AuroraOps** is an operations device management platform providing device registration/status tracking, remote terminal sessions, remote desktop sessions, Wake-on-LAN, hardware/asset inventory, and RBAC permission management.
@@ -10,7 +12,7 @@ Guidelines for AI coding agents and contributors working in the **AuroraOps** re
 - **`server/`**: Lightweight Go backend built with **Gin + GORM + Casbin v3 + JWT + Gorilla WebSocket + `log/slog`** (HTTP `:8000`, TCP device channel `:8099`).
   - Supports MySQL, PostgreSQL, and SQLite (used for zero-dependency tests and local smoke runs) with `hg_` table prefix compatibility.
   - Password verification supports both **bcrypt** (for new/updated accounts) and legacy **MD5(password + salt)** hashes for seamless DB migration.
-- **`web/`**: Vue 3 + Vite 7 + Naive UI + Pinia + Tailwind CSS 4 + TypeScript admin console.
+- **`web/`**: React 19 + Vite + Tailwind CSS 4 + TypeScript admin console.
 - **Client (`client/`)**: Intentionally removed and scheduled for a clean rewrite. Do **not** restore legacy Weylus/Rust client files or workflows unless explicitly requested.
 
 ## 2. Repository Structure
@@ -30,13 +32,11 @@ AuroraOps/
 │       │   └── tunnel/         # TCP :8099 device registry + terminal/desktop WS session manager
 │       ├── pkg/                # db, jwt, password, rbac, response
 │       └── router/             # Gin route assembly + end-to-end SQLite RBAC/Ops integration tests
-├── web/                        # Vue 3 + Naive UI admin frontend
+├── web/                        # React admin frontend
 │   ├── src/
 │   │   ├── api/                # HTTP API clients
-│   │   ├── views/ops/          # AuroraOps device & hardware views
-│   │   ├── views/permission/   # Role, menu, member permission views
-│   │   └── views/org/          # Department, post, user management views
-│   └── pnpm-workspace.yaml     # pnpm build script allowlist & overrides
+│   │   └── ...                 # React application, routes and pages
+│   └── pnpm-lock.yaml          # Frozen web dependency lock
 ├── scripts/                    # test-all.sh & local smoke scripts
 ├── docs/                       # Product docs, guides, and superpowers specs/plans
 ├── Dockerfile.server           # Multi-stage Docker build (web + server)
@@ -46,7 +46,7 @@ AuroraOps/
 ## 3. Environment & Toolchain
 
 - **Go**: `>= 1.26` (`server/go.mod`)
-- **Node.js**: `^20.19.0 || >= 22.12.0`
+- **Node.js**: `>=22.18.0`
 - **Package Manager**: `pnpm` (do not use `npm` or `yarn` in `web/`)
 - **Database**: MySQL, PostgreSQL, or SQLite (configured in `server/configs/config.yaml`, copied from `configs/config.example.yaml`)
 
@@ -75,20 +75,18 @@ go run ./cmd/server -config configs/config.yaml -migrate
 ### Frontend (`web/`)
 ```bash
 cd web
-pnpm install
-pnpm run dev          # Local Vite dev server
-pnpm run build        # Production build + postBuild
-pnpm run typecheck    # TypeScript check (tsc --noEmit)
-pnpm run lint:eslint  # ESLint fix
-pnpm run lint:prettier
-pnpm run lint:stylelint
+pnpm install --frozen-lockfile
+pnpm run dev          # Local Vite server, /admin proxies to Go
+pnpm run test         # React-side unit and contract checks
+pnpm run typecheck
+pnpm run build        # Production assets in web/dist
 ```
 
 ### Local Smoke Check
 ```bash
-./scripts/smoke-local.sh        # Live HTTP :18000 + TCP :18099 smoke + Web build check
+./scripts/smoke-local.sh        # React build, Gin asset/API smoke on :18000, TCP :18099, Vite smoke
 ./scripts/smoke-local-server.sh # Server-only live HTTP/TCP smoke check (SQLite)
-./scripts/smoke-local-web.sh    # Web-only build check
+./scripts/smoke-local-web.sh    # Web-only Vite dev smoke
 ```
 
 ## 5. Conventions & Rules for Agents
@@ -99,5 +97,7 @@ pnpm run lint:stylelint
 4. **RBAC Enforcement**: All new admin endpoints must live under the JWT + Casbin `protected` router group in `server/internal/router/router.go`.
 5. **Commit Style**: Follow Conventional Commits (`feat:`, `fix:`, `refactor:`, `chore:`, `docs:`, `test:`).
 6. **Verify Before Finishing**: Always run `./scripts/test-all.sh` (or `go test ./...` for backend and `pnpm run build` for frontend).
-7. **Respect `web/pnpm-workspace.yaml`**: Keep `allowBuilds` and `overrides` (`@swc/core: 1.15.40` for `vite-plugin-top-level-await`) intact so CI and Docker builds with `--frozen-lockfile` succeed.
+7. **Trunk-based workflow**: Land verified changes on `main` with a normal push; never force-push and do not require or push a `dev` branch. Temporary local worktrees are fine for isolated testing. Do not commit or push runtime data, secrets, generated credentials, or local deployment files. Keep dependency changes reproducible with the declared pnpm version and frozen lockfile.
 8. **Design Docs**: Store architecture specs in `docs/superpowers/specs/` and implementation plans in `docs/superpowers/plans/`.
+
+**信创浏览器验证**：生产构建保留官方 `@vitejs/plugin-legacy` 的 JavaScript 兼容输出。不要把 JavaScript polyfill 或开发服务器测试表述为 Tailwind CSS 兼容；银河麒麟、UOS 实机的浏览器版本和样式需单独验证。

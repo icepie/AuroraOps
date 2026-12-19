@@ -1,9 +1,13 @@
 - 介绍安装
 
-    - [系统介绍](../../README.md)
+    - [项目导航](/项目导航.md)
+    - [开发指南](/docs/开发指南.md)
+    - [服务端指南](/docs/服务端指南.md)
+    - [使用手册](/docs/guide-zh-CN/使用手册.md)
     - [环境搭建](/docs/guide-zh-CN/start-environment.md)
     - [系统安装](/docs/guide-zh-CN/start-installation.md)
-    - [生产部署](/docs/guide-zh-CN/start-deploy.md)
+    - [生产部署](/docs/部署指南.md)
+    - [Docker 部署](/docs/guide-zh-CN/docker-server.md)
     - [如何提问](/docs/guide-zh-CN/start-questions.md)
     - [常见问题](/docs/guide-zh-CN/start-issue.md)
     - [更新历史](/docs/guide-zh-CN/start-update-log.md)
@@ -49,9 +53,9 @@
 
 
 - 前端开发
-    - [表单组件](/docs/guide-zh-CN/web-form.md)
+    - [旧版表单组件（历史参考）](/docs/guide-zh-CN/web-form.md)
     - [WebSocket客户端](/docs/guide-zh-CN/sys-websocket-client.md)
-    - [独立部署](/docs/guide-zh-CN/web-deploy.md)
+    - [React 构建与部署](/docs/guide-zh-CN/web-deploy.md)
 
 
 - 附录

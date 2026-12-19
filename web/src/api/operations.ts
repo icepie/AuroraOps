@@ -1,0 +1,37 @@
+import { ApiError, createApiClient } from './client';
+import type { Choice, Device, DeviceFilters, DeviceRow, LoginInput, Member, PageData, Session } from './contracts';
+
+const request = createApiClient(window.location.href);
+
+export async function signIn(input: LoginInput): Promise<Session> {
+  const session = await request<Session>('/site/accountLogin', { method: 'POST', body: input });
+  if (!session?.token || !Number.isFinite(session.expires) || session.expires * 1000 <= Date.now()) {
+    throw new ApiError(0, '服务未返回有效的登录会话。');
+  }
+  return session;
+}
+
+export function signOut(token: string) {
+  return request<null>('/site/logout', { token, method: 'POST' });
+}
+
+export function getMember(token: string, signal?: AbortSignal) {
+  return request<Member>('/member/info', { token, signal });
+}
+
+export function getDevices(token: string, filters: DeviceFilters, signal?: AbortSignal) {
+  const { name, status, groupId, page, pageSize } = filters;
+  return request<PageData<DeviceRow>>('/opsDevice/list', {
+    token,
+    signal,
+    query: { name: name.trim(), status, groupId, page, pageSize },
+  });
+}
+
+export function getDevice(token: string, id: string, signal?: AbortSignal) {
+  return request<Device>('/opsDevice/view', { token, signal, query: { id } });
+}
+
+export function getDeviceGroups(token: string, signal?: AbortSignal) {
+  return request<Choice[]>('/opsDeviceGroup/option', { token, signal });
+}

@@ -8,20 +8,39 @@ RUN_SERVER="${RUN_SERVER:-1}"
 run() {
   local name="$1"
   shift
-  echo
-  echo "==> ${name}"
+  printf '\n==> %s\n' "${name}"
   (cd "$1" && shift && "$@")
 }
 
-if [ "${RUN_SERVER}" = "1" ]; then
+verify_server() (
+  bin_dir="$(mktemp -d "${TMPDIR:-/tmp}/auroraops-server-check.XXXXXX")"
+  trap 'rm -f "${bin_dir}/auroraops-server"; rmdir "${bin_dir}"' EXIT
   run "server unit & RBAC integration tests" "${ROOT_DIR}/server" go test -v ./...
-  run "server binary build" "${ROOT_DIR}/server" go build -o /tmp/auroraops-server-check ./cmd/server
-  rm -f /tmp/auroraops-server-check
-fi
+  run "server binary build" "${ROOT_DIR}/server" go build -o "${bin_dir}/auroraops-server" ./cmd/server
+)
 
+verify_web() (
+  run "React unit tests" "${ROOT_DIR}/web" pnpm run test
+  run "React TypeScript check" "${ROOT_DIR}/web" pnpm run typecheck
+  run "React production build" "${ROOT_DIR}/web" pnpm run build
+)
+
+pids=()
+if [ "${RUN_SERVER}" = "1" ]; then
+  verify_server &
+  pids+=("$!")
+fi
 if [ "${RUN_WEB}" = "1" ]; then
-  run "web build" "${ROOT_DIR}/web" pnpm run build
+  verify_web &
+  pids+=("$!")
 fi
 
-echo
-echo "All enabled checks passed."
+failed=0
+for pid in "${pids[@]}"; do
+  wait "${pid}" || failed=1
+done
+if [ "${failed}" = "1" ]; then
+  exit 1
+fi
+
+printf '\nAll enabled checks passed.\n'
