@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError } from '../../api/client';
 import { Badge, Button, Empty, Feedback, PendingRows } from '../../components/ui';
 import { useSession } from '../../state/session';
@@ -12,40 +12,40 @@ const menuType = (type: number) => ({ 1: '目录', 2: '菜单', 3: '按钮' })[t
 const newRole: api.Role = { id: 0, name: '', key: '', dataScope: 1, customDept: '', pid: 0, remark: '', sort: 10, status: 1 };
 const newAccount: api.Account = { id: 0, username: '', realName: '', roleId: 0, deptId: 0, status: 1, avatar: '', sex: 3, email: '', mobile: '', remark: '' };
 
-function Panel({ title, subtitle, actions, children }: { title: string; subtitle: string; actions?: ReactNode; children: ReactNode }) {
+export function Panel({ title, subtitle, actions, children }: { title: string; subtitle: string; actions?: ReactNode; children: ReactNode }) {
   return <section className="admin-panel">
     <header className="admin-heading"><div><h1>{title}</h1><p>{subtitle}</p></div>{actions}</header>
     {children}
   </section>;
 }
-function Table({ headers, children }: { headers: string[]; children: ReactNode }) {
-  return <div className="admin-table-scroll"><table className="admin-table">
+export function Table({ headers, children }: { headers: string[]; children: ReactNode }) {
+  return <div className="admin-table-scroll" tabIndex={0} role="region" aria-label="管理数据表（可横向滚动）"><table className="admin-table">
     <thead><tr>{headers.map((name) => <th key={name} scope="col">{name}</th>)}</tr></thead>
     <tbody>{children}</tbody>
   </table></div>;
 }
-function Status({ status }: {status: number}) {
+export function Status({ status }: {status: number}) {
   return <Badge tone={status === 1 ? 'positive' : 'neutral'}>{stateLabel(status)}</Badge>;
 }
-function Pager({ page, count, total, setPage }: { page: number; count: number; total: number; setPage(value: number): void }) {
+export function Pager({ page, count, total, setPage }: { page: number; count: number; total: number; setPage(value: number): void }) {
   return <nav className="admin-pager" aria-label="分页">
     <span>共 {total} 条 · 第 {page} / {Math.max(count, 1)} 页</span>
     <Button onClick={() => setPage(page - 1)} disabled={page <= 1}>上一页</Button>
     <Button onClick={() => setPage(page + 1)} disabled={page >= count}>下一页</Button>
   </nav>;
 }
-function Unavailable() {
+export function Unavailable() {
   return <Feedback title="没有访问权限">如需操作此页面，请联系管理员。</Feedback>;
 }
-function Failed({ error, retry }: { error: unknown; retry?: () => void }) {
+export function Failed({ error, retry }: { error: unknown; retry?: () => void }) {
   return <Feedback title="操作未完成" retry={retry}>{api.message(error, '请求失败，请稍后重试。')}</Feedback>;
 }
-function useExpired(...errors: unknown[]) {
+export function useExpired(...errors: unknown[]) {
   const { invalidate } = useSession();
   const expired = errors.some((error) => error instanceof ApiError && error.code === 401);
   useEffect(() => { if (expired) invalidate(); }, [expired, invalidate]);
 }
-function StateField({ value, onChange, disabled = false }: { value: number; onChange(value: number): void; disabled?: boolean }) {
+export function StateField({ value, onChange, disabled = false }: { value: number; onChange(value: number): void; disabled?: boolean }) {
   return <label>状态<select value={value} onChange={(event) => onChange(Number(event.target.value))} disabled={disabled}>
     <option value={1}>启用</option><option value={2}>停用</option>
   </select></label>;
@@ -53,7 +53,11 @@ function StateField({ value, onChange, disabled = false }: { value: number; onCh
 
 export function MenuAdminPage() {
   const { session } = useSession();
-  const { can } = useAccess();
+  const access = useAccess();
+  const { can } = access;
+  const { editMenu } = api.adminCapabilities(access);
+  const [editing, setEditing] = useState<api.Menu | null>(null);
+  const [notice, setNotice] = useState('');
   const allowed = can('/menu/list');
   const result = useQuery({
     queryKey: ['admin-menu-list', session?.id], enabled: Boolean(session && allowed),
@@ -61,51 +65,106 @@ export function MenuAdminPage() {
   });
   useExpired(result.error);
   const rows = api.flatten(result.data?.list);
-  return <Panel title="菜单管理" subtitle="查看菜单层级及对应权限。">
+  return <Panel title="菜单管理" subtitle="查看菜单层级、路由和对应权限。">
+    {notice && <p role="status">{notice}</p>}
+    {editing && editMenu && <MenuEditor key={editing.id} value={editing} token={session!.token} cancel={() => setEditing(null)}
+      done={() => { setEditing(null); setNotice('菜单已保存。'); void result.refetch(); }} />}
     {!allowed ? <Unavailable /> : result.isPending ? <PendingRows /> : result.error ? <Failed error={result.error} retry={() => void result.refetch()} /> :
       rows.length === 0 ? <Empty title="暂无菜单" text="系统尚未配置菜单。" /> :
-      <Table headers={['菜单名称', '类型', '路径', '权限标识', '状态']}>
+      <Table headers={['菜单名称', '类型', '路径', '权限标识', '状态', ...(editMenu ? ['操作'] : [])]}>
         {rows.map(({ item, depth }) => <tr key={item.id}><td style={{ paddingInlineStart: 16 + depth * 18 }}>{item.title}</td>
           <td>{menuType(item.type)}</td><td><code>{item.path || '—'}</code></td>
-          <td className="admin-long"><code>{item.permissions || '—'}</code></td><td><Status status={item.status} /></td></tr>)}
+          <td className="admin-long"><code>{item.permissions || '—'}</code></td><td><Status status={item.status} /></td>
+          {editMenu && <td><Button onClick={() => { setNotice(''); setEditing(item); }}>编辑</Button></td>}</tr>)}
       </Table>}
   </Panel>;
 }
 
+function MenuEditor({ value, token, cancel, done }: { value: api.Menu; token: string; cancel(): void; done(): void }) {
+  const [draft, setDraft] = useState({ title: value.title, sort: value.sort, remark: value.remark ?? '', status: value.status });
+  const query = useQueryClient();
+  const save = useMutation({ mutationFn: () => api.saveMenu(token, value, draft), onSuccess: () => {
+    void query.invalidateQueries({ queryKey: ['workspace-access'] });
+    void query.invalidateQueries({ queryKey: ['admin-grant-menu-tree'] });
+    done();
+  } });
+  useExpired(save.error);
+  return <form className="admin-editor" onSubmit={(event) => { event.preventDefault(); if (!save.isPending && draft.title.trim()) save.mutate(); }}>
+    <h2>编辑菜单</h2><p>仅修改显示信息及状态。关闭菜单也会撤销它授予的权限，不更改路由或权限规则。</p>
+    {save.error && <Failed error={save.error} />}
+    <fieldset className="admin-fields" disabled={save.isPending}>
+      <label>菜单名称<input value={draft.title} required maxLength={64} onChange={(e) => setDraft({ ...draft, title: e.target.value })} /></label>
+      <label>排序<input type="number" value={draft.sort} required onChange={(e) => setDraft({ ...draft, sort: Number(e.target.value) })} /></label>
+      <StateField value={draft.status} onChange={(status) => setDraft({ ...draft, status })} />
+      <label>备注<input value={draft.remark} maxLength={255} onChange={(e) => setDraft({ ...draft, remark: e.target.value })} /></label>
+    </fieldset>
+    <div className="admin-actions"><Button kind="primary" type="submit" disabled={save.isPending}>保存菜单</Button>
+      <Button onClick={cancel} disabled={save.isPending}>取消</Button></div>
+  </form>;
+}
+
+export function DeleteConfirmation({ kind, label, action, cancel, done }: {
+  kind: '用户' | '角色'; label: string; action(): Promise<unknown>; cancel(): void; done(): void;
+}) {
+  const mutation = useMutation({ mutationFn: action, onSuccess: done });
+  useExpired(mutation.error);
+  return <section className="admin-editor" aria-label={`确认删除${kind}`}>
+    <h2>删除{kind}：{label}</h2>
+    <p>此操作无法撤回。{kind === '角色' && '仍有用户绑定该角色时，服务端会拒绝删除。'}</p>
+    {mutation.error && <Failed error={mutation.error} />}
+    <div className="admin-actions">
+      <Button kind="primary" disabled={mutation.isPending} onClick={() => mutation.mutate()}>确认删除</Button>
+      <Button onClick={cancel} disabled={mutation.isPending} autoFocus>取消</Button>
+    </div>
+  </section>;
+}
+
 export function RoleAdminPage() {
   const { session } = useSession();
-  const { can, isSuper, roleId } = useAccess();
+  const access = useAccess();
+  const { can, roleId } = access;
   const [page, setPage] = useState(1);
   const [editing, setEditing] = useState<api.Role | null>(null);
   const [granting, setGranting] = useState<api.Role | null>(null);
+  const [deleting, setDeleting] = useState<api.Role | null>(null);
+  const query = useQueryClient();
   const [notice, setNotice] = useState('');
   const allowed = can('/role/list');
-  const canEdit = isSuper && can('/role/edit', 'POST');
-  const canReview = can('/role/getPermissions') && can('/menu/list');
+  const { editRole: canEdit, readGrants: canReview, writeGrants, deleteRole: canDelete } = api.adminCapabilities(access, granting?.id);
   const result = useQuery({
     queryKey: ['admin-role-list', session?.id, page], enabled: Boolean(session && allowed),
     queryFn: ({ signal }) => api.roles({ token: session!.token, signal }, page),
   });
   useExpired(result.error);
-  const complete = (label: string) => { setEditing(null); setGranting(null); setNotice(label); void result.refetch(); };
+  const complete = (label: string, deletedLast = false) => {
+    setEditing(null); setGranting(null); setDeleting(null); setNotice(label);
+    void query.invalidateQueries({ queryKey: ['admin-account-roles'] });
+    if (deletedLast && page > 1) setPage(page - 1); else void result.refetch();
+  };
   const rows = result.data?.list ?? [];
   return <Panel title="角色管理" subtitle="维护角色，按菜单检查或分配操作权限。"
-    actions={allowed && canEdit && <Button kind="primary" onClick={() => { setGranting(null); setEditing(newRole); setNotice(''); }}>新建角色</Button>}>
+    actions={allowed && canEdit && <Button kind="primary" onClick={() => { setGranting(null); setDeleting(null); setEditing(newRole); setNotice(''); }}>新建角色</Button>}>
     {!allowed ? <Unavailable /> : <>
       {notice && <p role="status" className="admin-notice">{notice}</p>}
       {editing && canEdit && <RoleEditor key={editing.id} value={editing} token={session!.token}
         cancel={() => setEditing(null)} done={() => complete('角色已保存。')} />}
       {granting && canReview && <GrantEditor key={granting.id} role={granting} token={session!.token}
-        writable={isSuper && can('/role/updatePermissions', 'POST') && granting.id !== roleId}
+        writable={writeGrants}
         cancel={() => setGranting(null)} done={() => complete('角色权限已保存。')} />}
+      {deleting && canDelete && roleId !== null && deleting.id !== roleId && <DeleteConfirmation key={deleting.id} kind="角色" label={deleting.name}
+        action={() => api.deleteRole(session!.token, deleting.id)} cancel={() => setDeleting(null)} done={() => complete('角色已删除。', rows.length === 1)} />}
       {result.isPending ? <PendingRows /> : result.error ? <Failed error={result.error} retry={() => void result.refetch()} /> :
         rows.length === 0 ? <Empty title="暂无角色" text="没有符合条件的角色。" /> :
           <Table headers={['角色名称', '权限标识', '状态', '备注', '操作']}>
             {rows.map((role) => <tr key={role.id}>
               <td>{role.name}</td><td><code>{role.key}</code></td><td><Status status={role.status} /></td><td>{role.remark || '—'}</td>
               <td><div className="admin-actions">
-                {canEdit && role.id !== roleId && <Button onClick={() => { setGranting(null); setEditing(role); setNotice(''); }}>编辑</Button>}
-                {canReview && <Button onClick={() => { setEditing(null); setGranting(role); setNotice(''); }}>权限</Button>}
+                {canEdit && role.id !== roleId && <Button onClick={() => { setGranting(null); setDeleting(null); setEditing(role); setNotice(''); }}>编辑</Button>}
+                {access.isSuper && role.id === roleId ? <Badge tone="positive">全部权限</Badge> :
+                  canReview && <Button onClick={() => { setEditing(null); setDeleting(null); setGranting(role); setNotice(''); }}>权限</Button>}
+                {canDelete && roleId !== null && role.id !== roleId && <Button onClick={() => {
+                  setEditing(null); setGranting(null); setDeleting(role); setNotice('');
+                }}>删除</Button>}
               </div></td></tr>)}
           </Table>}
       {result.data && <Pager page={page} count={result.data.pageCount} total={result.data.totalCount} setPage={setPage} />}
@@ -177,18 +236,25 @@ function GrantEditor({ role, token, writable, cancel, done }: { role: api.Role; 
 
 export function UserAdminPage() {
   const { session } = useSession();
-  const { can, isSuper } = useAccess();
+  const access = useAccess();
+  const { can } = access;
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
-  const [keyword, setKeyword] = useState('');
+  const [roleFilter, setRoleFilter] = useState(0);
+  const [deptFilter, setDeptFilter] = useState(0);
+  const [filters, setFilters] = useState<api.AccountFilters>({ username: '', roleId: 0, deptId: 0 });
   const [editing, setEditing] = useState<api.Account | null>(null);
+  const [deleting, setDeleting] = useState<api.Account | null>(null);
   const [notice, setNotice] = useState('');
   const allowed = can('/member/list');
-  const canEdit = isSuper && can('/member/edit', 'POST') && can('/role/list');
+  const { editAccount: canEdit, deleteAccount: canDelete } = api.adminCapabilities(access);
   const canReadDepartments = can('/dept/option');
+  const permitted = {
+    ...filters, roleId: can('/role/list') ? filters.roleId : 0, deptId: canReadDepartments ? filters.deptId : 0,
+  };
   const result = useQuery({
-    queryKey: ['admin-account-list', session?.id, page, keyword], enabled: Boolean(session && allowed),
-    queryFn: ({ signal }) => api.accounts({ token: session!.token, signal }, page, keyword),
+    queryKey: ['admin-account-list', session?.id, page, permitted], enabled: Boolean(session && allowed),
+    queryFn: ({ signal }) => api.accounts({ token: session!.token, signal }, page, permitted),
   });
   const roles = useQuery({
     queryKey: ['admin-account-roles', session?.id], enabled: Boolean(session && allowed && can('/role/list')),
@@ -203,7 +269,7 @@ export function UserAdminPage() {
   const roleNames = new Map(roles.data?.map((role) => [role.id, role.name]) ?? []);
   const deptNames = new Map(api.flatten(departments.data?.list).map(({ item }) => [item.value, item.label]));
   return <Panel title="用户管理" subtitle="查看组织账户、状态和所属角色。"
-    actions={allowed && canEdit && <Button kind="primary" onClick={() => { setEditing(newAccount); setNotice(''); }}>新建用户</Button>}>
+    actions={allowed && canEdit && <Button kind="primary" onClick={() => { setDeleting(null); setEditing(newAccount); setNotice(''); }}>新建用户</Button>}>
     {!allowed ? <Unavailable /> : <>
       {notice && <p role="status" className="admin-notice">{notice}</p>}
       {editing && canEdit && (roles.error ? <Failed error={roles.error} retry={() => void roles.refetch()} /> :
@@ -211,8 +277,20 @@ export function UserAdminPage() {
           roles={roles.data} departments={departments.data?.list} cancel={() => setEditing(null)} done={() => {
             setEditing(null); setNotice('用户已保存。'); void result.refetch();
           }} />)}
-      <form className="admin-search" onSubmit={(event) => { event.preventDefault(); setPage(1); setKeyword(search.trim()); }}>
+      {deleting && canDelete && session && deleting.id !== session.id && <DeleteConfirmation key={deleting.id} kind="用户" label={deleting.username}
+        action={() => api.deleteAccount(session.token, deleting.id)} cancel={() => setDeleting(null)} done={() => {
+          setDeleting(null); setNotice('用户已删除。');
+          if (page > 1 && rows.length === 1) setPage(page - 1); else void result.refetch();
+        }} />}
+      <form className="admin-search" onSubmit={(event) => { event.preventDefault(); setPage(1); setFilters({ username: search.trim(), roleId: roleFilter, deptId: deptFilter }); }}>
         <label>按用户名或姓名查找<input type="search" value={search} maxLength={64} onChange={(e) => setSearch(e.target.value)} /></label>
+        {can('/role/list') && roles.data && <label>角色<select value={roleFilter} onChange={(e) => setRoleFilter(Number(e.target.value))}>
+          <option value={0}>全部角色</option>{roles.data.map((role) => <option key={role.id} value={role.id}>{role.name}</option>)}
+        </select></label>}
+        {canReadDepartments && departments.data && <label>部门<select value={deptFilter} onChange={(e) => setDeptFilter(Number(e.target.value))}>
+          <option value={0}>全部部门</option>{api.flatten(departments.data.list).map(({ item, depth }) =>
+            <option key={item.value} value={item.value}>{'　'.repeat(depth)}{item.label}</option>)}
+        </select></label>}
         <Button type="submit">查询</Button>
       </form>
       {result.isPending ? <PendingRows /> : result.error ? <Failed error={result.error} retry={() => void result.refetch()} /> :
@@ -220,14 +298,17 @@ export function UserAdminPage() {
           <Table headers={['用户名', '姓名', '角色', '部门', '状态', '操作']}>
             {rows.map((row) => <tr key={row.id}><td>{row.username}</td><td>{row.realName || '—'}</td>
               <td>{roleNames.get(row.roleId) ?? (row.roleId || '—')}</td><td>{deptNames.get(row.deptId) ?? (row.deptId || '—')}</td>
-              <td><Status status={row.status} /></td><td>{canEdit && <Button onClick={() => { setEditing(row); setNotice(''); }}>编辑</Button>}</td></tr>)}
+              <td><Status status={row.status} /></td><td><div className="admin-actions">
+                {canEdit && <Button onClick={() => { setDeleting(null); setEditing(row); setNotice(''); }}>编辑</Button>}
+                {canDelete && row.id !== session?.id && <Button onClick={() => { setEditing(null); setDeleting(row); setNotice(''); }}>删除</Button>}
+              </div></td></tr>)}
           </Table>}
       {result.data && <Pager page={page} count={result.data.pageCount} total={result.data.totalCount} setPage={setPage} />}
     </>}
   </Panel>;
 }
 
-function AccountEditor({ value, token, self, roles, departments, cancel, done }: {
+export function AccountEditor({ value, token, self, roles, departments, cancel, done }: {
   value: api.Account; token: string; self: boolean; roles: api.Role[];
   departments?: api.Department[] | null; cancel(): void; done(): void;
 }) {

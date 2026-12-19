@@ -10,9 +10,12 @@ export type Account = {
   avatar: string; sex: number; email: string; mobile: string; remark: string;
 };
 export type Menu = {
-  id: number; title: string; name: string; path: string; type: number; status: number;
+  id: number; title: string; name: string; path: string; type: number; status: number; sort: number; remark: string;
   permissions: string; children?: Menu[] | null;
 };
+export type DeptRecord = { id: number; pid: number; name: string; code: string; type: string; leader: string; phone: string; email: string; level: number; tree: string; sort: number; status: number };
+export type PostRecord = { id: number; name: string; code: string; remark: string; sort: number; status: number };
+export type HardwareRecord = { deviceId: number; deviceName: string; hostname: string; ip: string; osName: string; architecture: string; cpu: string; gpu: string; memory: string; disk: string };
 export type Department = { value: number; label: string; children?: Department[] | null };
 type Options = { token: string; signal?: AbortSignal };
 const request = () => createApiClient(window.location.href);
@@ -31,9 +34,31 @@ export const listAllRoles = async (o: Options) => {
 };
 export const menus = (o: Options) => read<{ list: Menu[] | null }>('/menu/list', o);
 export const grants = (o: Options, id: number) => read<{ menuIds: number[] | null }>('/role/getPermissions', o, { id });
-export const accounts = (o: Options, page: number, username: string) =>
-  read<PageData<Account>>('/member/list', o, { page, pageSize: 20, username });
+export type AccountFilters = { username: string; roleId: number; deptId: number };
+export const accounts = (o: Options, page: number, filters: AccountFilters) =>
+  read<PageData<Account>>('/member/list', o, {
+    page, pageSize: 20, username: filters.username.trim(),
+    ...(filters.roleId > 0 ? { roleId: filters.roleId } : {}),
+    ...(filters.deptId > 0 ? { deptId: filters.deptId } : {}),
+  });
+export const deptRecords = (o: Options) => read<{ list: DeptRecord[] | null }>('/dept/list', o);
+export const postRecords = (o: Options, page: number) => read<PageData<PostRecord>>('/post/list', o, { page, pageSize: 20 });
+export const hardwareRecords = (o: Options, page: number, name: string) =>
+  read<PageData<HardwareRecord>>('/opsHardware/overview', o, { page, pageSize: 20, name: name.trim() });
+export const saveDept = (token: string, draft: DeptRecord) => write('/dept/edit', token, draft);
+export const savePost = (token: string, draft: PostRecord) => write('/post/edit', token, draft);
+
+export function menuEditPayload(original: Menu, fields: Pick<Menu, 'title' | 'sort' | 'remark' | 'status'>) {
+  // Go saves the complete row; preserve routing, policy, timestamps and all imported metadata.
+  const payload = { ...original };
+  delete payload.children;
+  return { ...payload, ...fields, title: fields.title.trim() };
+}
+export const saveMenu = (token: string, menu: Menu, fields: Pick<Menu, 'title' | 'sort' | 'remark' | 'status'>) =>
+  write('/menu/edit', token, menuEditPayload(menu, fields));
 export const departments = (o: Options) => read<{ list: Department[] | null }>('/dept/option', o);
+export const deleteRole = (token: string, id: number) => write('/role/delete', token, { id });
+export const deleteAccount = (token: string, id: number) => write('/member/delete', token, { id });
 export const saveRole = (token: string, role: Role) => write('/role/edit', token, role);
 export const saveAccount = (token: string, account: Account, password: string) =>
   write('/member/edit', token, { ...account, password });
@@ -58,4 +83,34 @@ export function toggleGrant(current: ReadonlySet<number>, id: number, checked: b
   if (checked) next.add(id);
   else next.delete(id);
   return next;
+}
+
+export function departmentRows(rows: DeptRecord[]) {
+  const seen = new Set<number>();
+  const byParent = new Map<number, DeptRecord[]>();
+  for (const row of rows) byParent.set(row.pid, [...(byParent.get(row.pid) ?? []), row]);
+  const result: { row: DeptRecord; depth: number; orphan: boolean }[] = [];
+  function add(row: DeptRecord, depth: number, orphan: boolean) {
+    if (seen.has(row.id)) return;
+    seen.add(row.id);
+    result.push({ row, depth, orphan });
+    for (const child of byParent.get(row.id) ?? []) add(child, depth + 1, orphan);
+  }
+  for (const root of byParent.get(0) ?? []) add(root, 0, false);
+  for (const missing of rows) add(missing, 0, true);
+  return result;
+}
+
+export function adminCapabilities(access: { isSuper: boolean; roleId: number | null; can(path: string, method?: 'GET' | 'POST'): boolean }, targetRoleId?: number) {
+  const { can, isSuper, roleId } = access;
+  return {
+    editAccount: can('/member/list') && can('/role/list') && isSuper && can('/member/edit', 'POST'),
+    deleteAccount: can('/member/list') && isSuper && can('/member/delete', 'POST'),
+    deleteRole: can('/role/list') && isSuper && can('/role/delete', 'POST'),
+    editRole: can('/role/list') && isSuper && can('/role/edit', 'POST'),
+    readGrants: can('/role/list') && can('/role/getPermissions') && can('/menu/list'),
+    writeGrants: can('/role/list') && can('/role/getPermissions') && can('/menu/list') && isSuper &&
+      can('/role/updatePermissions', 'POST') && roleId !== null && targetRoleId !== undefined && targetRoleId !== roleId,
+    editMenu: can('/menu/list') && isSuper && can('/menu/edit', 'POST'),
+  };
 }

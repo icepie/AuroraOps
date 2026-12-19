@@ -15,6 +15,17 @@ database:
   maxOpenConns: 100
   logLevel: "warn" # silent | error | warn | info
 
+# Optional private S3-compatible storage for uploaded branding images.
+# Keep existing installs on database mode unless configuring a private bucket.
+storage:
+  driver: "database" # database | s3
+  endpoint: "" # e.g. https://minio.example.test, or http://rustfs:9000 on a private Compose network
+  bucket: "auroraops"
+  region: "us-east-1"
+  keyPrefix: "auroraops"
+  # Set credentials outside this file via AURORA_STORAGE_ACCESS_KEY[_FILE]
+  # and AURORA_STORAGE_SECRET_KEY[_FILE]. Provision the bucket separately.
+
 redis:
   enabled: false
   addr: "127.0.0.1:6379"

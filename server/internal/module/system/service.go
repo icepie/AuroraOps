@@ -5,8 +5,8 @@ import (
 	"errors"
 	"sort"
 	"strings"
+	"sync"
 
-	"auroraops/internal/pkg/password"
 	"auroraops/internal/pkg/rbac"
 	"gorm.io/gorm"
 )
@@ -14,6 +14,7 @@ import (
 type Service struct {
 	db       *gorm.DB
 	enforcer *rbac.Enforcer
+	adminMu  sync.Mutex
 }
 
 func NewService(db *gorm.DB, enforcer *rbac.Enforcer) *Service {
@@ -179,6 +180,8 @@ func (s *Service) roleMenus(ctx context.Context, roleID int64, isSuper bool) ([]
 
 // UpdateRolePermissions updates admin_role_menu and immediately refreshes Casbin policies.
 func (s *Service) UpdateRolePermissions(ctx context.Context, roleID int64, menuIDs []int64) error {
+	s.adminMu.Lock()
+	defer s.adminMu.Unlock()
 	role, err := s.FindRoleByID(ctx, roleID)
 	if err != nil {
 		return err
@@ -205,6 +208,17 @@ func (s *Service) UpdateRolePermissions(ctx context.Context, roleID int64, menuI
 				rows = append(rows, AdminRoleMenu{RoleID: roleID, MenuID: mid})
 			}
 			if len(rows) > 0 {
+				var ids []int64
+				for _, row := range rows {
+					ids = append(ids, row.MenuID)
+				}
+				var count int64
+				if err := tx.Model(&AdminMenu{}).Where("id IN ?", ids).Count(&count).Error; err != nil {
+					return err
+				}
+				if count != int64(len(rows)) {
+					return errUnknownMenu
+				}
 				if err := tx.Create(&rows).Error; err != nil {
 					return err
 				}
@@ -247,46 +261,6 @@ func (s *Service) SyncAllRolesCasbin(ctx context.Context) error {
 		}
 	}
 	return nil
-}
-
-// SaveMember creates or updates an AdminMember (hashing password with bcrypt when supplied).
-func (s *Service) SaveMember(ctx context.Context, m *AdminMember, rawPassword string) error {
-	if m.ID == 0 {
-		if strings.TrimSpace(rawPassword) == "" {
-			return errors.New("新建用户必须设置密码")
-		}
-		hash, err := password.Hash(rawPassword)
-		if err != nil {
-			return err
-		}
-		m.PasswordHash = hash
-		m.Salt = ""
-		if m.Status == 0 {
-			m.Status = StatusEnabled
-		}
-		return s.db.WithContext(ctx).Create(m).Error
-	}
-
-	updates := map[string]interface{}{
-		"dept_id":   m.DeptID,
-		"role_id":   m.RoleID,
-		"real_name": m.RealName,
-		"email":     m.Email,
-		"mobile":    m.Mobile,
-		"avatar":    m.Avatar,
-		"sex":       m.Sex,
-		"remark":    m.Remark,
-		"status":    m.Status,
-	}
-	if strings.TrimSpace(rawPassword) != "" {
-		hash, err := password.Hash(rawPassword)
-		if err != nil {
-			return err
-		}
-		updates["password_hash"] = hash
-		updates["salt"] = ""
-	}
-	return s.db.WithContext(ctx).Model(&AdminMember{}).Where("id = ?", m.ID).Updates(updates).Error
 }
 
 func splitPermissions(raw string) []string {

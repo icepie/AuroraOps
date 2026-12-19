@@ -1,9 +1,12 @@
 type Method = 'GET' | 'POST';
-type RouteId = 'dashboard' | 'devices' | 'users' | 'roles' | 'menus' | 'branding';
+type RouteId = 'dashboard' | 'devices' | 'users' | 'roles' | 'menus' | 'branding' | 'departments' | 'posts' | 'hardware';
 const routes = {
   dashboard: { name: 'dashboard_console', serverPath: '/dashboard/console', path: '/dashboard', title: '运维总览', section: 'overview', api: null },
   devices: { name: 'opsDevice', serverPath: '/ops/device', path: '/devices', title: '设备管理', section: 'operations', api: '/opsDevice/list' },
+  hardware: { name: 'opsHardware', serverPath: '/ops/hardware', path: '/ops/hardware', title: '硬件管理', section: 'operations', api: '/opsHardware/overview' },
   users: { name: 'user', serverPath: '/org/user', path: '/org/user', title: '后台用户', section: 'organization', api: '/member/list' },
+  departments: { name: 'org_dept', serverPath: '/org/dept', path: '/org/dept', title: '部门管理', section: 'organization', api: '/dept/list' },
+  posts: { name: 'org_post', serverPath: '/org/post', path: '/org/post', title: '岗位管理', section: 'organization', api: '/post/list' },
   roles: { name: 'permission_role', serverPath: '/permission/role', path: '/permission/role', title: '角色权限', section: 'permission', api: '/role/list' },
   menus: { name: 'permission_menu', serverPath: '/permission/menu', path: '/permission/menu', title: '菜单权限', section: 'permission', api: '/menu/list' },
   branding: { name: null, serverPath: null, path: '/settings/branding', title: '品牌设置', section: 'settings', api: null },
@@ -11,7 +14,8 @@ const routes = {
 
 export const adminRoutes = routes;
 export type AccessRouteId = keyof typeof adminRoutes;
-export type AdminRoute = (typeof adminRoutes)[AccessRouteId];
+type RegisteredRoute = (typeof adminRoutes)[AccessRouteId];
+export type AdminRoute = Omit<RegisteredRoute, 'title'> & { title: string };
 export interface AccessModel {
   isSuper: boolean;
   roleId: number | null;
@@ -64,7 +68,7 @@ export function buildAccess(member: unknown, tree: unknown): AccessModel {
       (!grant.method || grant.method === '.*' || grant.method === method) &&
       (grant.scopedWildcard ? path.startsWith(grant.path) : path === grant.path)));
 
-  const visible = new Set<AccessRouteId>();
+  const visible = new Map<AccessRouteId, string>();
   const allowed = new Set<AccessRouteId>();
   function visit(nodes: unknown[], base = '', depth = 0, ancestorHidden = false) {
     if (depth > 12) return;
@@ -76,9 +80,14 @@ export function buildAccess(member: unknown, tree: unknown): AccessModel {
       const hidden = ancestorHidden || node.meta.hidden === true;
       for (const id of Object.keys(routes) as AccessRouteId[]) {
         const rule = routes[id];
-        if (node.meta.type === 2 && node.name === rule.name && path === rule.serverPath && (!rule.api || can(rule.api))) {
+        // Existing installations may retain the historical user menu key.
+        const matchesName = node.name === rule.name || (id === 'users' && node.name === 'org_user');
+        if (node.meta.type === 2 && matchesName && path === rule.serverPath && (!rule.api || can(rule.api))) {
           allowed.add(id);
-          if (!hidden) visible.add(id);
+          if (!hidden && !visible.has(id)) {
+            const title = typeof node.meta.title === 'string' ? node.meta.title.trim().slice(0, 64) : '';
+            visible.set(id, title || rule.title);
+          }
         }
       }
       if (node.meta.type === 1 && Array.isArray(node.children)) visit(node.children, path, depth + 1, hidden);
@@ -88,9 +97,9 @@ export function buildAccess(member: unknown, tree: unknown): AccessModel {
   // Branding has a dedicated admin-only API and does not rely on a synthetic menu record.
   if (superGrant) {
     allowed.add('branding');
-    visible.add('branding');
+    visible.set('branding', routes.branding.title);
   }
-  const navigation = (Object.keys(routes) as AccessRouteId[]).filter((id) => visible.has(id)).map((id) => routes[id]);
+  const navigation = [...visible].map(([id, title]) => ({ ...routes[id], title }));
   return {
     isSuper: superGrant,
     roleId: typeof member.roleId === 'number' && Number.isSafeInteger(member.roleId) && member.roleId > 0 ? member.roleId : null,

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -32,13 +33,15 @@ const (
 )
 
 type installationBrand struct {
-	ID      int `gorm:"primaryKey;autoIncrement:false"`
-	Name    string
-	Version string
-	Logo    []byte
-	Icon    []byte
-	HasLogo bool
-	HasIcon bool
+	ID         int `gorm:"primaryKey;autoIncrement:false"`
+	Name       string
+	Version    string
+	Logo       []byte
+	Icon       []byte
+	HasLogo    bool
+	HasIcon    bool
+	LogoObject string `gorm:"size:128"`
+	IconObject string `gorm:"size:128"`
 }
 
 func AutoMigrate(db *gorm.DB) error {
@@ -52,9 +55,26 @@ type siteBrand struct {
 	Version string `json:"version"`
 }
 
-type Handler struct{ db *gorm.DB }
+type imageStore interface {
+	Put(context.Context, string, []byte) error
+	Get(context.Context, string) ([]byte, error)
+}
+
+type Handler struct {
+	db    *gorm.DB
+	store imageStore
+}
 
 func NewHandler(db *gorm.DB) *Handler { return &Handler{db: db} }
+
+func (h *Handler) WithImageStore(store imageStore) *Handler {
+	h.store = store
+	return h
+}
+
+func objectKey(kind string, data []byte) string {
+	return fmt.Sprintf("branding/%s/%x.png", kind, sha256.Sum256(data))
+}
 
 func (h *Handler) site(ctx context.Context, path string) (siteBrand, error) {
 	result := siteBrand{
@@ -100,7 +120,7 @@ func (h *Handler) serveImage(c *gin.Context, column string) {
 	c.Header("X-Content-Type-Options", "nosniff")
 	c.Header("Cache-Control", "no-cache")
 	var row installationBrand
-	err := h.db.WithContext(c.Request.Context()).Select(column).First(&row, 1).Error
+	err := h.db.WithContext(c.Request.Context()).Select(column, column+"_object").First(&row, 1).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		c.Status(http.StatusNotFound)
 		return
@@ -109,9 +129,20 @@ func (h *Handler) serveImage(c *gin.Context, column string) {
 		c.Status(http.StatusInternalServerError)
 		return
 	}
-	data := row.Logo
+	data, ref := row.Logo, row.LogoObject
 	if column == "icon" {
-		data = row.Icon
+		data, ref = row.Icon, row.IconObject
+	}
+	if ref != "" {
+		if h.store == nil {
+			c.Status(http.StatusServiceUnavailable)
+			return
+		}
+		data, err = h.store.Get(c.Request.Context(), ref)
+		if err != nil || len(data) == 0 || len(data) > maxUpload || objectKey(column, data) != ref {
+			c.Status(http.StatusServiceUnavailable)
+			return
+		}
 	}
 	if len(data) == 0 {
 		c.Status(http.StatusNotFound)
@@ -153,12 +184,35 @@ func (h *Handler) Update(c *gin.Context) {
 		Logo: logo, HasLogo: len(logo) > 0,
 		Icon: icon, HasIcon: len(icon) > 0,
 	}
+	// Upload immutable blobs before publishing references. No DB update occurs
+	// until both uploads succeed; an interruption can only leave an unreferenced
+	// object. Do not eagerly delete blobs another live request may reference.
+	if h.store != nil {
+		for _, asset := range []struct {
+			kind string
+			blob *[]byte
+			ref  *string
+		}{
+			{"logo", &row.Logo, &row.LogoObject},
+			{"icon", &row.Icon, &row.IconObject},
+		} {
+			if len(*asset.blob) == 0 {
+				continue
+			}
+			key := objectKey(asset.kind, *asset.blob)
+			if err := h.store.Put(c.Request.Context(), key, *asset.blob); err != nil {
+				response.Fail(c, response.CodeInternal, "保存品牌图片到对象存储失败")
+				return
+			}
+			*asset.blob, *asset.ref = nil, key
+		}
+	}
 	update := []string{"name", "version"}
 	if setLogo {
-		update = append(update, "logo", "has_logo")
+		update = append(update, "logo", "has_logo", "logo_object")
 	}
 	if setIcon {
-		update = append(update, "icon", "has_icon")
+		update = append(update, "icon", "has_icon", "icon_object")
 	}
 	db := h.db.WithContext(c.Request.Context())
 	if err := db.Clauses(clause.OnConflict{

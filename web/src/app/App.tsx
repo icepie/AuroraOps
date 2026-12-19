@@ -11,6 +11,7 @@ import { AccessDenied, RouteAccess, WorkspaceIndex, WorkspaceShell } from './Wor
 import { BrandingSettingsPage } from '../features/settings/branding-settings-page';
 import { BrandingDocument } from '../features/settings/branding';
 import { DashboardPage } from '../features/dashboard/DashboardPage';
+import { DeptAdminPage, HardwarePage, PostAdminPage } from '../features/admin/related';
 import { MenuAdminPage, RoleAdminPage, UserAdminPage } from '../features/admin';
 
 const query = new QueryClient({
@@ -54,6 +55,15 @@ export function App() {
                 </Route>
                 <Route element={<RouteAccess route="users" />}>
                   <Route path="/org/user" element={<UserAdminPage />} />
+                </Route>
+                <Route element={<RouteAccess route="departments" />}>
+                  <Route path="/org/dept" element={<DeptAdminPage />} />
+                </Route>
+                <Route element={<RouteAccess route="posts" />}>
+                  <Route path="/org/post" element={<PostAdminPage />} />
+                </Route>
+                <Route element={<RouteAccess route="hardware" />}>
+                  <Route path="/ops/hardware" element={<HardwarePage />} />
                 </Route>
                 <Route element={<RouteAccess route="roles" />}>
                   <Route path="/permission/role" element={<RoleAdminPage />} />

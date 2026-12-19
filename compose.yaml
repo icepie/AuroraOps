@@ -1,0 +1,29 @@
+services:
+  auroraops:
+    image: "${AURORA_IMAGE:-auroraops-standalone:local}"
+    build:
+      context: .
+      dockerfile: Dockerfile.server
+    command: ["-config", "/app/configs/config.example.yaml", "-migrate"]
+    environment:
+      AURORA_DB_DRIVER: sqlite
+      AURORA_DB_DSN: /app/storage/auroraops.db
+      AURORA_JWT_SECRET: "${AURORA_JWT_SECRET:?set a unique AURORA_JWT_SECRET}"
+      AURORA_BOOTSTRAP_CREDENTIAL_FILE: /app/storage/first-admin.json
+      AURORA_STORAGE_DRIVER: "${AURORA_STORAGE_DRIVER:-database}"
+      AURORA_STORAGE_ENDPOINT: "${AURORA_STORAGE_ENDPOINT:-}"
+      AURORA_STORAGE_BUCKET: "${AURORA_STORAGE_BUCKET:-auroraops}"
+      AURORA_STORAGE_REGION: "${AURORA_STORAGE_REGION:-us-east-1}"
+      AURORA_STORAGE_KEY_PREFIX: "${AURORA_STORAGE_KEY_PREFIX:-auroraops}"
+      AURORA_STORAGE_ACCESS_KEY: "${AURORA_STORAGE_ACCESS_KEY:-}"
+      AURORA_STORAGE_SECRET_KEY: "${AURORA_STORAGE_SECRET_KEY:-}"
+      AWS_REQUEST_CHECKSUM_CALCULATION: WHEN_REQUIRED
+      AWS_RESPONSE_CHECKSUM_VALIDATION: WHEN_REQUIRED
+    ports:
+      - "127.0.0.1:${AURORA_HTTP_HOST_PORT:-8000}:8000"
+    volumes:
+      - aurora-data:/app/storage
+    restart: unless-stopped
+
+volumes:
+  aurora-data:

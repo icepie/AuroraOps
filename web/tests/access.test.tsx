@@ -57,6 +57,15 @@ describe('backend-driven admin route access', () => {
     expect(buildAccess({ isSuper: true, permissions: ['*'] }, { list: [] }).canRoute('roles')).toBe(false);
   });
 
+  test('preserves legacy user navigation without granting new permissions', () => {
+    const legacy = { list: [branch('/org', [leaf('org_user', 'user')])] };
+    expect(buildAccess({ permissions: ['GET:/member/list'] }, legacy).canRoute('users')).toBe(true);
+    expect(buildAccess({ permissions: ['POST:/member/list'] }, legacy).canRoute('users')).toBe(false);
+    expect(buildAccess({ permissions: ['GET:/member/list'] }, {
+      list: [branch('/wrong', [leaf('org_user', 'user')])],
+    }).canRoute('users')).toBe(false);
+  });
+
   test('supports scoped policies without promoting methods or prefixes', () => {
     const access = buildAccess({ permissions: ['GET:/opsDevice/*'] }, catalog);
     expect(access.canDeviceDetail()).toBe(true);

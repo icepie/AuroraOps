@@ -1,6 +1,9 @@
 package system
 
 import (
+	"auroraops/internal/middleware"
+	"errors"
+	"gorm.io/gorm"
 	"strconv"
 
 	"auroraops/internal/pkg/response"
@@ -70,6 +73,18 @@ type memberEditReq struct {
 	Status   int    `json:"status"`
 }
 
+func rejectAdminChange(c *gin.Context, err error) {
+	var rule adminRuleError
+	switch {
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		response.Fail(c, response.CodeNotFound, "目标不存在")
+	case errors.As(err, &rule):
+		response.Fail(c, response.CodeBadRequest, rule.Error())
+	default:
+		response.Fail(c, response.CodeInternal, "未能完成操作")
+	}
+}
+
 func (h *Handler) MemberEdit(c *gin.Context) {
 	var req memberEditReq
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -92,8 +107,9 @@ func (h *Handler) MemberEdit(c *gin.Context) {
 	if m.Status == 0 {
 		m.Status = StatusEnabled
 	}
-	if err := h.svc.SaveMember(c.Request.Context(), m, req.Password); err != nil {
-		response.Fail(c, response.CodeBadRequest, err.Error())
+	claims, _ := middleware.CurrentClaims(c)
+	if err := h.svc.saveMember(c.Request.Context(), claims.UserID, m, req.Password); err != nil {
+		rejectAdminChange(c, err)
 		return
 	}
 	response.OK(c, gin.H{"id": m.ID})
@@ -109,8 +125,9 @@ func (h *Handler) MemberDelete(c *gin.Context) {
 		response.Fail(c, response.CodeBadRequest, err.Error())
 		return
 	}
-	if err := h.svc.db.WithContext(c.Request.Context()).Delete(&AdminMember{}, req.ID).Error; err != nil {
-		response.Fail(c, response.CodeInternal, err.Error())
+	claims, _ := middleware.CurrentClaims(c)
+	if err := h.svc.deleteMember(c.Request.Context(), claims.UserID, req.ID); err != nil {
+		rejectAdminChange(c, err)
 		return
 	}
 	response.OK(c, nil)
@@ -147,25 +164,9 @@ func (h *Handler) RoleEdit(c *gin.Context) {
 	if req.Status == 0 {
 		req.Status = StatusEnabled
 	}
-	if req.ID == 0 {
-		if err := h.svc.db.WithContext(c.Request.Context()).Create(&req).Error; err != nil {
-			response.Fail(c, response.CodeBadRequest, err.Error())
-			return
-		}
-	} else {
-		if err := h.svc.db.WithContext(c.Request.Context()).Model(&AdminRole{}).Where("id = ?", req.ID).Updates(map[string]interface{}{
-			"name":        req.Name,
-			"key":         req.Key,
-			"data_scope":  req.DataScope,
-			"custom_dept": req.CustomDept,
-			"pid":         req.Pid,
-			"remark":      req.Remark,
-			"sort":        req.Sort,
-			"status":      req.Status,
-		}).Error; err != nil {
-			response.Fail(c, response.CodeInternal, err.Error())
-			return
-		}
+	if err := h.svc.saveRole(c.Request.Context(), &req); err != nil {
+		rejectAdminChange(c, err)
+		return
 	}
 	response.OK(c, gin.H{"id": req.ID})
 }
@@ -176,21 +177,10 @@ func (h *Handler) RoleDelete(c *gin.Context) {
 		response.Fail(c, response.CodeBadRequest, err.Error())
 		return
 	}
-	role, err := h.svc.FindRoleByID(c.Request.Context(), req.ID)
-	if err != nil {
-		response.Fail(c, response.CodeNotFound, "角色不存在")
+	if err := h.svc.deleteRole(c.Request.Context(), req.ID); err != nil {
+		rejectAdminChange(c, err)
 		return
 	}
-	if role.Key == h.svc.enforcer.SuperRoleKey() {
-		response.Fail(c, response.CodeBadRequest, "超级管理员角色不允许删除")
-		return
-	}
-	if err := h.svc.db.WithContext(c.Request.Context()).Delete(&AdminRole{}, req.ID).Error; err != nil {
-		response.Fail(c, response.CodeInternal, err.Error())
-		return
-	}
-	_ = h.svc.db.WithContext(c.Request.Context()).Where("role_id = ?", req.ID).Delete(&AdminRoleMenu{}).Error
-	_ = h.svc.enforcer.ReplaceRolePolicies(role.Key, nil)
 	response.OK(c, nil)
 }
 

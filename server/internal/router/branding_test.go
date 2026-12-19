@@ -141,7 +141,13 @@ func TestSiteBranding(t *testing.T) {
 		t.Fatalf("reset discarded other fields: %+v", info)
 	}
 
-	demote := doJSON(t, handler, http.MethodPost, "/admin/member/edit", super, map[string]any{
+	if backup := doJSON(t, handler, http.MethodPost, "/admin/member/edit", super, map[string]any{
+		"username": "backup", "password": "backup123", "roleId": 1,
+	}); backup.Code != response.CodeOK {
+		t.Fatalf("create backup administrator: %+v", backup)
+	}
+	backup := login(t, handler, "backup", "backup123")
+	demote := doJSON(t, handler, http.MethodPost, "/admin/member/edit", backup, map[string]any{
 		"id": 1, "username": "admin", "roleId": 2,
 	})
 	if demote.Code != response.CodeOK {

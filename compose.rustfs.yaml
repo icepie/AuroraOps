@@ -1,0 +1,61 @@
+services:
+  auroraops:
+    environment:
+      AURORA_STORAGE_DRIVER: s3
+      AURORA_STORAGE_ENDPOINT: http://rustfs:9000
+      NO_PROXY: rustfs,localhost,127.0.0.1
+      no_proxy: rustfs,localhost,127.0.0.1
+      AURORA_STORAGE_ACCESS_KEY: "${AURORA_STORAGE_ACCESS_KEY:?set an AuroraOps-specific S3 access key}"
+      AURORA_STORAGE_SECRET_KEY: "${AURORA_STORAGE_SECRET_KEY:?set an AuroraOps-specific S3 secret key}"
+    networks:
+      - default
+      - object-storage
+    depends_on:
+      storage-init:
+        condition: service_completed_successfully
+
+  rustfs:
+    image: rustfs/rustfs:1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c
+    command: ["/data"]
+    environment:
+      RUSTFS_ADDRESS: ":9000"
+      RUSTFS_CONSOLE_ENABLE: "false"
+      RUSTFS_ACCESS_KEY: "${RUSTFS_ROOT_ACCESS_KEY:?set a separate RustFS root access key}"
+      RUSTFS_SECRET_KEY: "${RUSTFS_ROOT_SECRET_KEY:?set a separate RustFS root secret key}"
+    volumes:
+      - rustfs-data:/data
+    networks:
+      - object-storage
+    restart: unless-stopped
+
+  storage-init:
+    depends_on:
+      - rustfs
+    image: rustfs/rustfs:1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c
+    entrypoint: ["/bin/sh", "/usr/local/share/auroraops/provision-s3.sh"]
+    environment:
+      S3_INIT_ENDPOINT: http://rustfs:9000
+      HTTP_PROXY: ""
+      HTTPS_PROXY: ""
+      ALL_PROXY: ""
+      http_proxy: ""
+      https_proxy: ""
+      all_proxy: ""
+      S3_INIT_ROOT_ACCESS_KEY: "${RUSTFS_ROOT_ACCESS_KEY:?set a separate RustFS root access key}"
+      S3_INIT_ROOT_SECRET_KEY: "${RUSTFS_ROOT_SECRET_KEY:?set a separate RustFS root secret key}"
+      AURORA_STORAGE_ACCESS_KEY: "${AURORA_STORAGE_ACCESS_KEY:?set an AuroraOps-specific S3 access key}"
+      AURORA_STORAGE_SECRET_KEY: "${AURORA_STORAGE_SECRET_KEY:?set an AuroraOps-specific S3 secret key}"
+      AURORA_STORAGE_BUCKET: "${AURORA_STORAGE_BUCKET:-auroraops}"
+      AURORA_STORAGE_REGION: "${AURORA_STORAGE_REGION:-us-east-1}"
+      AURORA_STORAGE_KEY_PREFIX: "${AURORA_STORAGE_KEY_PREFIX:-auroraops}"
+    volumes:
+      - ./scripts/provision-s3.sh:/usr/local/share/auroraops/provision-s3.sh:ro
+    networks:
+      - object-storage
+
+networks:
+  object-storage:
+    internal: true
+
+volumes:
+  rustfs-data:

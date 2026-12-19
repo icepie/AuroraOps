@@ -19,6 +19,7 @@ import (
 	"auroraops/internal/module/tunnel"
 	"auroraops/internal/pkg/db"
 	jwtpkg "auroraops/internal/pkg/jwt"
+	"auroraops/internal/pkg/objectstorage"
 	"auroraops/internal/pkg/rbac"
 	"auroraops/internal/router"
 )
@@ -34,6 +35,11 @@ func main() {
 		os.Exit(1)
 	}
 	initLogger(cfg.Log)
+	store, err := objectstorage.New(cfg.Storage)
+	if err != nil {
+		slog.Error("invalid object storage configuration", "error", err)
+		os.Exit(1)
+	}
 
 	gdb, err := db.Open(cfg.Database)
 	if err != nil {
@@ -78,12 +84,16 @@ func main() {
 	tunnelMgr := tunnel.NewManager()
 	jwtMgr := jwtpkg.NewManager(cfg.JWT.Secret, cfg.JWT.Issuer, cfg.JWT.ExpireHours)
 
+	brandingHandler := branding.NewHandler(gdb)
+	if store != nil {
+		brandingHandler.WithImageStore(store)
+	}
 	engine := router.New(router.Dependencies{
 		Config:    cfg,
 		JWT:       jwtMgr,
 		Enforcer:  enforcer,
 		AuthH:     auth.NewHandler(sysSvc, jwtMgr),
-		BrandingH: branding.NewHandler(gdb),
+		BrandingH: brandingHandler,
 		SysH:      system.NewHandler(sysSvc),
 		OpsH:      ops.NewHandler(gdb, tunnelMgr),
 		Tunnel:    tunnelMgr,

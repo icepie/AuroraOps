@@ -11,6 +11,7 @@ import (
 type Config struct {
 	Server    ServerConfig    `yaml:"server"`
 	Database  DatabaseConfig  `yaml:"database"`
+	Storage   StorageConfig   `yaml:"storage"`
 	Redis     RedisConfig     `yaml:"redis"`
 	JWT       JWTConfig       `yaml:"jwt"`
 	RBAC      RBACConfig      `yaml:"rbac"`
@@ -85,6 +86,7 @@ func Default() *Config {
 			MaxOpenConns: 100,
 			LogLevel:     "warn",
 		},
+		Storage: StorageConfig{Driver: "database", Bucket: "auroraops", Region: "us-east-1", KeyPrefix: "auroraops"},
 		JWT: JWTConfig{
 			Secret:      "change-me-in-production-auroraops-secret",
 			Issuer:      "auroraops",
@@ -115,6 +117,7 @@ func Load(path string) (*Config, error) {
 	}
 
 	applyEnvOverrides(cfg)
+	applyStorageEnvOverrides(&cfg.Storage)
 	if cfg.Server.AdminPrefix == "" {
 		cfg.Server.AdminPrefix = "/admin"
 	}
