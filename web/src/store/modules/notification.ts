@@ -1,6 +1,5 @@
 import { defineStore } from 'pinia';
 import { store } from '@/store';
-import { PullMessages } from '@/api/apply/notice';
 import { MessageRow, MessageTab, parseMessage } from '@/enums/systemMessageEnum';
 
 export interface INotificationStore {
@@ -68,27 +67,8 @@ export const notificationStore = defineStore('notificationStore', {
           break;
       }
     },
-    pullMessages() {
-      PullMessages().then((res) => {
-        if (res.list === undefined) {
-          return;
-        }
-
-        this.messages[0].list = [];
-        this.messages[1].list = [];
-        this.messages[2].list = [];
-
-        if (res.list?.length > 0) {
-          for (let i = 0; i < res.list.length; i++) {
-            this.addMessages(parseMessage(res.list[i]));
-          }
-        }
-
-        this.notifyUnread = res.notifyCount;
-        this.noticeUnread = res.noticeCount;
-        this.letterUnread = res.letterCount;
-      });
-    },
+    // Legacy inbox routes are disabled in AuroraOps; do not fetch a nonexistent feed.
+    pullMessages() {},
     getUnreadCount() {
       const count = this.notifyUnread + this.noticeUnread + this.letterUnread;
       if (count > 0) {

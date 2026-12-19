@@ -1,13 +1,10 @@
 import { computed, ComputedRef } from 'vue';
 import { defineStore } from 'pinia';
-import { createStorage, storage } from '@/utils/Storage';
 import { store } from '@/store';
-import { CURRENT_DICT } from '@/store/mutation-types';
-import { Dicts } from '@/api/dict/dict';
 import { SelectMixedOption } from 'naive-ui/es/select/src/interface';
 import { localDict } from '@/enums/localDictEnum';
 
-const Storage = createStorage({ storage: localStorage });
+import { getOperationsDictDefault } from '@/enums/opsDictDefaults';
 
 // 默认字典类型，通过后台字典管理添加的
 export type DefaultDictType = 'sys_normal_disable' | 'sys_switch' | 'sys_user_sex';
@@ -41,31 +38,17 @@ export type IDictState = {
 
 export const useDictStore = defineStore('app-dict', {
   state: (): IDictState => ({
-    options: Storage.get(CURRENT_DICT, new DictOptions()),
+    options: Object.create(null),
   }),
   getters: {},
   actions: {
-    // 加载字典数据选项
-    loadOptions(types: DictType[]) {
-      Dicts({
-        types: types,
-      }).then((res) => {
-        if (!res) {
-          return;
-        }
-        Object.keys(res).forEach((key) => {
-          if (res[key]) {
-            this.options[key] = res[key] as unknown as Option[];
-          }
-        });
-        storage.set(CURRENT_DICT, this.options);
-      });
-    },
+    // Retained for inherited views. This server does not provide generic dict lookups.
+    // Fixed options are resolved locally; unknown types stay empty unless a feature supplies them.
+    loadOptions(_types: DictType[]) {},
 
     // 设置指定类型的字典选项
     setOption(type: DictType, opts: Option[]) {
       this.options[type] = opts;
-      storage.set(CURRENT_DICT, this.options);
     },
 
     // 获取指定类型的字典选项
@@ -84,7 +67,9 @@ export const useDictStore = defineStore('app-dict', {
     // 是否存在选项，不存在返回null，存在就返回选项
     checkOptionValue(type: DictType): null | Option[] {
       // 本地字典
-      const local = localDict[type] ?? [];
+      const local = Object.prototype.hasOwnProperty.call(localDict, type)
+        ? localDict[type]
+        : getOperationsDictDefault(type);
       if (local && local.length > 0) {
         return local;
       }

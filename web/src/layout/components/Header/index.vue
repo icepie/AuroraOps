@@ -96,38 +96,14 @@
         v-for="item in iconList"
         :key="item.icon.name"
       >
-        <n-popover
-          placement="bottom"
-          v-if="item.icon === 'BellOutlined'"
-          trigger="click"
-          :width="getIsMobile ? 276 : 420"
-        >
+        <n-tooltip placement="bottom">
           <template #trigger>
-            <n-tooltip placement="bottom">
-              <template #trigger>
-                <n-badge :value="notificationStore.getUnreadCount()" :max="99" processing>
-                  <n-icon size="18">
-                    <BellOutlined />
-                  </n-icon>
-                </n-badge>
-              </template>
-              <span>{{ item.tips }}</span>
-            </n-tooltip>
+            <n-icon size="18">
+              <component :is="item.icon" v-on="item.eventObject || {}" />
+            </n-icon>
           </template>
-
-          <SystemMessage />
-        </n-popover>
-
-        <div v-else>
-          <n-tooltip placement="bottom">
-            <template #trigger>
-              <n-icon size="18">
-                <component :is="item.icon" v-on="item.eventObject || {}" />
-              </n-icon>
-            </template>
-            <span>{{ item.tips }}</span>
-          </n-tooltip>
-        </div>
+          <span>{{ item.tips }}</span>
+        </n-tooltip>
       </div>
       <!--切换全屏-->
       <div class="layout-header-trigger layout-header-trigger-min">
@@ -167,48 +143,19 @@
   </div>
   <!--项目配置-->
   <ProjectSetting ref="drawerSetting" />
-
-  <template>
-    <n-notification-provider :max="3" />
-  </template>
 </template>
 
 <script lang="ts">
-  import {
-    defineComponent,
-    reactive,
-    toRefs,
-    ref,
-    computed,
-    unref,
-    watch,
-    h,
-    onMounted,
-  } from 'vue';
+  import { defineComponent, reactive, toRefs, ref, computed, unref, h } from 'vue';
   import { useRouter, useRoute } from 'vue-router';
   import components from './components';
-  import {
-    NDialogProvider,
-    useDialog,
-    useMessage,
-    NAvatar,
-    NTag,
-    NIcon,
-    useNotification,
-    NotificationReactive,
-    NButton,
-    NText,
-  } from 'naive-ui';
+  import { NDialogProvider, useDialog, useMessage, NText } from 'naive-ui';
   import { TABS_ROUTES } from '@/store/mutation-types';
   import { useUserStore } from '@/store/modules/user';
   import { useLockscreenStore } from '@/store/modules/lockscreen';
   import ProjectSetting from './ProjectSetting.vue';
   import { AsideMenu } from '@/layout/components/Menu';
   import { useProjectSetting } from '@/hooks/setting/useProjectSetting';
-  import { NotificationsOutline as NotificationsIcon } from '@vicons/ionicons5';
-  import SystemMessage from './SystemMessage.vue';
-  import { notificationStoreWidthOut } from '@/store/modules/notification';
-  import { getIcon } from '@/enums/systemMessageEnum';
   import Search from './Search.vue';
 
   export default defineComponent({
@@ -218,7 +165,6 @@
       NDialogProvider,
       ProjectSetting,
       AsideMenu,
-      SystemMessage,
       Search,
     },
     props: {
@@ -231,18 +177,11 @@
     },
     setup(props, { emit }) {
       const userStore = useUserStore();
-      const notificationStore = notificationStoreWidthOut();
       const useLockscreen = useLockscreenStore();
       const message = useMessage();
       const dialog = useDialog();
-      const {
-        getNavMode,
-        getNavTheme,
-        getHeaderSetting,
-        getMenuSetting,
-        getCrumbsSetting,
-        getIsMobile,
-      } = useProjectSetting();
+      const { getNavMode, getNavTheme, getHeaderSetting, getMenuSetting, getCrumbsSetting } =
+        useProjectSetting();
 
       // const { username, avatar } = userStore?.info || {};
       const drawerSetting = ref();
@@ -447,89 +386,10 @@
         openDrawer();
       }
 
-      const notification = useNotification();
-      const getMessages = computed(() => {
-        return notificationStore.newMessage;
-      });
-      const nRef = ref<NotificationReactive | null>(null);
-      // 监听新消息，推送通知
-      watch(
-        getMessages,
-        (newVal, _oldVal) => {
-          if (newVal === null || newVal === undefined) {
-            return;
-          }
-
-          nRef.value = notification.create({
-            title: newVal.title,
-            description:
-              newVal.tagTitle === '' || newVal.tagTitle === undefined
-                ? undefined
-                : () =>
-                    h(
-                      NTag,
-                      {
-                        style: {
-                          marginRight: '6px',
-                        },
-                        type: newVal.tagProps?.type,
-                        bordered: false,
-                      },
-                      {
-                        default: () => newVal.tagTitle,
-                      }
-                    ),
-
-            content: () =>
-              newVal.content === '' || newVal.content === undefined
-                ? undefined
-                : h('div', { innerHTML: '<div>' + newVal.content + '</div>' }),
-            meta: newVal.createdAt,
-            avatar: () =>
-              newVal.senderAvatar !== '' || newVal.senderAvatar === undefined
-                ? h(NAvatar, {
-                    size: 'small',
-                    round: true,
-                    src: newVal.senderAvatar,
-                  })
-                : h(NIcon, null, { default: () => h(getIcon(newVal)) }),
-            action: () =>
-              h(
-                NButton,
-                {
-                  text: true,
-                  type: 'info',
-                  onClick: () => {
-                    (nRef.value as NotificationReactive).destroy();
-                    router.push({
-                      name: 'home_message',
-                      query: {
-                        type: newVal.type,
-                      },
-                    });
-                  },
-                },
-                {
-                  default: () => '查看详情',
-                }
-              ),
-            onClose: () => {
-              nRef.value = null;
-            },
-          });
-        },
-        { immediate: true, deep: true }
-      );
-
       const updateMenu = () => {
         emit('update:collapsed', !props.collapsed);
       };
 
-      onMounted(() => {
-        if (notificationStore.getUnreadCount() === 0) {
-          notificationStore.pullMessages();
-        }
-      });
       return {
         ...toRefs(state),
         iconList,
@@ -547,10 +407,6 @@
         getInverted,
         getMenuLocation,
         mixMenu,
-        NotificationsIcon,
-        SystemMessage,
-        notificationStore,
-        getIsMobile,
         userStore,
         updateMenu,
         projectName,
