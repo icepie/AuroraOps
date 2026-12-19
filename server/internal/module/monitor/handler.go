@@ -1,8 +1,9 @@
-// Package monitor serves bounded AuroraOps process and Linux namespace metrics.
+// Package monitor serves bounded AuroraOps process, container, and host runtime metrics.
 package monitor
 
 import (
 	"context"
+	"math"
 	"runtime"
 	"sync"
 	"time"
@@ -20,10 +21,14 @@ const (
 type metricPoint struct {
 	SampleTime             time.Time `json:"sampleTime"`
 	CPUPercent             *float64  `json:"cpuPercent"`
+	SystemCPUPercent       *float64  `json:"systemCpuPercent"`
 	MemoryBytes            *uint64   `json:"memoryBytes"`
+	MemoryUsedPercent      *float64  `json:"memoryUsedPercent"`
 	DiskUsedBytes          *uint64   `json:"diskUsedBytes"`
 	ReceivedBytesPerSecond *float64  `json:"receivedBytesPerSecond"`
 	SentBytesPerSecond     *float64  `json:"sentBytesPerSecond"`
+	Load1                  *float64  `json:"load1"`
+	LoadRatio              *float64  `json:"loadRatio"`
 }
 
 type metricSnapshot struct {
@@ -33,9 +38,14 @@ type metricSnapshot struct {
 	used, total *uint64
 	rx, tx      *uint64
 	alloc       uint64
+	heapInuse   uint64
+	sysBytes    uint64
+	numGC       uint32
 	goroutines  int
 	logicalCPUs int
+	sys         systemSample
 }
+
 type rollingHistory struct {
 	points [historyCapacity]metricPoint
 	next   int
@@ -112,10 +122,13 @@ func (h *Handler) read() metricSnapshot {
 	runtime.ReadMemStats(&mem)
 	processBytes, limit, cpu, cpuOK := platformCounters()
 	used, total, received, sent := platformIO(h.dataPath)
+	sys := platformSystem(limit)
 	s := metricSnapshot{
 		at: time.Now(), rss: processBytes, limit: limit,
 		used: used, total: total, rx: received, tx: sent,
-		alloc: mem.Alloc, goroutines: runtime.NumGoroutine(), logicalCPUs: runtime.GOMAXPROCS(0),
+		alloc: mem.Alloc, heapInuse: mem.HeapInuse, sysBytes: mem.Sys, numGC: mem.NumGC,
+		goroutines: runtime.NumGoroutine(), logicalCPUs: runtime.GOMAXPROCS(0),
+		sys: sys,
 	}
 	if cpuOK {
 		s.cpuSeconds = &cpu
@@ -131,8 +144,58 @@ func rate(current, previous *uint64, elapsed float64) *float64 {
 	return &value
 }
 
+func round2(v float64) float64 {
+	return math.Round(v*100) / 100
+}
+
+func percentOf(used, total *uint64) *float64 {
+	if used == nil || total == nil || *total == 0 {
+		return nil
+	}
+	p := round2(float64(*used) * 100 / float64(*total))
+	if p > 100 {
+		p = 100
+	}
+	return &p
+}
+
+func loadRatioOf(load1 *float64, cores int) *float64 {
+	if load1 == nil || cores <= 0 {
+		return nil
+	}
+	r := round2((*load1 / float64(cores)) * 100)
+	return &r
+}
+
+func cpuUsagePercent(prev, curr *cpuTicks) *float64 {
+	if prev == nil || curr == nil || curr.total <= prev.total || curr.idle < prev.idle {
+		return nil
+	}
+	deltaTotal := curr.total - prev.total
+	deltaIdle := curr.idle - prev.idle
+	if deltaTotal <= 0 {
+		return nil
+	}
+	if deltaIdle > deltaTotal {
+		deltaIdle = deltaTotal
+	}
+	pct := round2((deltaTotal - deltaIdle) * 100 / deltaTotal)
+	return &pct
+}
+
 func sample(previous, latest metricSnapshot) metricPoint {
-	point := metricPoint{SampleTime: latest.at.UTC(), MemoryBytes: latest.rss, DiskUsedBytes: latest.used}
+	cores := latest.sys.cpuCores
+	if cores <= 0 {
+		cores = latest.logicalCPUs
+	}
+	point := metricPoint{
+		SampleTime:        latest.at.UTC(),
+		MemoryBytes:       latest.rss,
+		MemoryUsedPercent: percentOf(latest.sys.memUsed, latest.sys.memTotal),
+		DiskUsedBytes:     latest.used,
+		Load1:             latest.sys.load1,
+		LoadRatio:         loadRatioOf(latest.sys.load1, cores),
+	}
 	if previous.at.IsZero() || !latest.at.After(previous.at) {
 		return point
 	}
@@ -141,6 +204,7 @@ func sample(previous, latest metricSnapshot) metricPoint {
 		percent := (*latest.cpuSeconds - *previous.cpuSeconds) * 100 / elapsed
 		point.CPUPercent = &percent
 	}
+	point.SystemCPUPercent = cpuUsagePercent(previous.sys.cpuTicks, latest.sys.cpuTicks)
 	point.ReceivedBytesPerSecond = rate(latest.rx, previous.rx, elapsed)
 	point.SentBytesPerSecond = rate(latest.tx, previous.tx, elapsed)
 	return point
@@ -173,20 +237,74 @@ func (h *Handler) snapshot(httpFallback bool) (gin.H, <-chan struct{}) {
 			return nil, updated
 		}
 		s = h.read()
+		point = sample(metricSnapshot{}, s)
 	}
 	scope := "process"
 	if s.limit != nil {
 		scope = "container"
 	}
+	var diskFree *uint64
+	if s.total != nil && s.used != nil && *s.total >= *s.used {
+		free := *s.total - *s.used
+		diskFree = &free
+	}
+	cores := s.sys.cpuCores
+	if cores <= 0 {
+		cores = s.logicalCPUs
+	}
 	return gin.H{
-		"scope": scope, "sampleTime": s.at.UTC(),
-		"uptimeSeconds": int64(s.at.Sub(h.started).Seconds()), "goVersion": runtime.Version(),
-		"platform":   runtime.GOOS + "/" + runtime.GOARCH,
-		"goRoutines": s.goroutines, "logicalCPUs": s.logicalCPUs,
-		"memory":  gin.H{"processBytes": s.rss, "allocBytes": s.alloc, "limitBytes": s.limit},
-		"cpu":     gin.H{"processSeconds": s.cpuSeconds, "usagePercent": point.CPUPercent},
-		"disk":    gin.H{"usedBytes": s.used, "totalBytes": s.total},
-		"network": gin.H{"receivedBytes": s.rx, "sentBytes": s.tx},
+		"scope":         scope,
+		"sampleTime":    s.at.UTC(),
+		"startTime":     h.started.UTC(),
+		"uptimeSeconds": int64(s.at.Sub(h.started).Seconds()),
+		"goVersion":     runtime.Version(),
+		"platform":      runtime.GOOS + "/" + runtime.GOARCH,
+		"goRoutines":    s.goroutines,
+		"logicalCPUs":   s.logicalCPUs,
+		"memory": gin.H{
+			"processBytes": s.rss,
+			"allocBytes":   s.alloc,
+			"limitBytes":   s.limit,
+			"heapInuse":    s.heapInuse,
+			"sysBytes":     s.sysBytes,
+			"numGC":        s.numGC,
+		},
+		"cpu": gin.H{
+			"processSeconds": s.cpuSeconds,
+			"usagePercent":   point.CPUPercent,
+		},
+		"disk": gin.H{
+			"usedBytes":   s.used,
+			"totalBytes":  s.total,
+			"freeBytes":   diskFree,
+			"usedPercent": percentOf(s.used, s.total),
+		},
+		"network": gin.H{
+			"receivedBytes": s.rx,
+			"sentBytes":     s.tx,
+		},
+		"host": gin.H{
+			"nodeName":      s.sys.hostname,
+			"os":            s.sys.osName,
+			"arch":          runtime.GOARCH,
+			"kernelVersion": s.sys.kernelVersion,
+			"cpuModel":      s.sys.cpuModel,
+			"cpuCores":      cores,
+			"processCount":  s.sys.processCount,
+			"load1":         s.sys.load1,
+			"load5":         s.sys.load5,
+			"load15":        s.sys.load15,
+			"loadRatio":     point.LoadRatio,
+		},
+		"system": gin.H{
+			"cpuPercent":           point.SystemCPUPercent,
+			"memoryTotalBytes":     s.sys.memTotal,
+			"memoryUsedBytes":      s.sys.memUsed,
+			"memoryAvailableBytes": s.sys.memAvailable,
+			"memoryUsedPercent":    point.MemoryUsedPercent,
+			"receiveRateBps":       point.ReceivedBytesPerSecond,
+			"sendRateBps":          point.SentBytesPerSecond,
+		},
 		"history": history,
 	}, updated
 }

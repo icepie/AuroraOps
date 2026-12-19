@@ -90,31 +90,38 @@ it('calls the read endpoints and sends only session id to separately authorized 
 });
 
 
-it('shows scoped disk and network counters, distinguishing absence from genuine zero', () => {
-  const raw = { ...service,
+it('shows scoped disk, network, host and system counters, distinguishing absence from genuine zero', () => {
+  const raw = {
+    ...service,
     disk: { usedBytes: 0, totalBytes: 1073741824 },
     network: { receivedBytes: 262144, sentBytes: null },
+    host: { nodeName: 'ops-node-1', os: 'linux', arch: 'arm64', cpuModel: 'Kunpeng-920', cpuCores: 8, processCount: 142, load1: 0.4, load5: 0.5, load15: 0.6, loadRatio: 5 },
+    system: { cpuPercent: 12.5, memoryTotalBytes: 8589934592, memoryUsedBytes: 2147483648, memoryAvailableBytes: 6442450944, memoryUsedPercent: 25 },
   };
   const metrics = api.decodeService(raw);
-  expect(metrics.disk).toEqual({ usedBytes: 0, totalBytes: 1073741824 });
+  expect(metrics.disk).toEqual({ usedBytes: 0, totalBytes: 1073741824, freeBytes: 1073741824, usedPercent: 0 });
   expect(metrics.network).toEqual({ receivedBytes: 262144, sentBytes: null });
-  expect(api.decodeService(service).disk).toEqual({ usedBytes: null, totalBytes: null });
+  expect(metrics.host.cpuCores).toBe(8);
+  expect(metrics.system.memoryUsedPercent).toBe(25);
+  expect(api.decodeService(service).disk).toEqual({ usedBytes: null, totalBytes: null, freeBytes: null, usedPercent: null });
   expect(api.decodeService({ ...service, network: { receivedBytes: -1, sentBytes: Infinity } }).network)
     .toEqual({ receivedBytes: null, sentBytes: null });
   const markup = renderToStaticMarkup(<ServiceMetricsView value={metrics} />);
-  expect(markup).toContain('应用数据所在文件系统');
   expect(markup).toContain('当前网络命名空间');
+  expect(markup).toContain('实时网络流量');
+  expect(markup).toContain('服务器信息');
+  expect(markup).toContain('运行信息');
+  expect(markup).toContain('Kunpeng-920');
   expect(markup).toContain('1 GiB');
   expect(markup).toContain('256 KiB');
   expect(markup).toContain('aria-label="不可用">—');
 });
 
-
-it('plots bounded real samples, separates gaps and resets, and distinguishes network series', () => {
+it('plots bounded real samples with Recharts containers, separates gaps and resets, and renders network card', () => {
   const at = (seconds: number) => new Date(Date.parse(instant) + seconds * 1000).toISOString();
   const history = api.decodeHistory([
-    { sampleTime: at(50), cpuPercent: 8, memoryBytes: 321, diskUsedBytes: 50, receivedBytesPerSecond: 1200, sentBytesPerSecond: 0 },
-    { sampleTime: at(45), cpuPercent: 2, memoryBytes: 103, diskUsedBytes: 50, receivedBytesPerSecond: 638, sentBytesPerSecond: 100 },
+    { sampleTime: at(50), cpuPercent: 8, systemCpuPercent: 15, memoryBytes: 321, memoryUsedPercent: 42, diskUsedBytes: 50, receivedBytesPerSecond: 1200, sentBytesPerSecond: 0, load1: 0.5, loadRatio: 12.5 },
+    { sampleTime: at(45), cpuPercent: 2, systemCpuPercent: 10, memoryBytes: 103, memoryUsedPercent: 41, diskUsedBytes: 50, receivedBytesPerSecond: 638, sentBytesPerSecond: 100, load1: 0.4, loadRatio: 10 },
     { sampleTime: at(25), cpuPercent: 2, memoryBytes: 103, diskUsedBytes: 50, receivedBytesPerSecond: 0, sentBytesPerSecond: 30 },
     { sampleTime: at(20), cpuPercent: null, memoryBytes: 2, diskUsedBytes: 50, receivedBytesPerSecond: null, sentBytesPerSecond: null },
     { sampleTime: at(10), cpuPercent: 99, memoryBytes: 100, diskUsedBytes: 40, receivedBytesPerSecond: 25, sentBytesPerSecond: 21 },
@@ -125,12 +132,13 @@ it('plots bounded real samples, separates gaps and resets, and distinguishes net
   expect(sampleSegments(history, 'cpuPercent').map((group) => group.map((point) => point.value))).toEqual([[0, 99], [2], [2, 8]]);
   expect(sampleSegments(history, 'receivedBytesPerSecond').map((group) => group.length)).toEqual([1, 1, 2]);
   const markup = renderToStaticMarkup(<ResourceTrends samples={history} />);
-  expect(markup.match(/<svg/g)).toHaveLength(4);
-  expect(markup).toContain('缺失采样不连线');
-  expect(markup).toContain('monitor-chart-series-alt');
-  expect(markup).toContain('0 B/秒');
+  expect(markup).toContain('CPU 与内存趋势');
+  expect(markup).toContain('进程内存与磁盘占用');
+  expect(markup).toContain('data-chart=');
+  expect(markup).toContain('15%');
+  expect(markup).toContain('42%');
   expect(api.decodeHistory(Array.from({ length: 260 }, (_, i) => ({ sampleTime: at(i * 5) })))).toHaveLength(241);
   const single = renderToStaticMarkup(<ResourceTrends samples={history.slice(0, 1)} />);
   expect(single).toContain('需要至少两次真实采样');
-  expect(single).not.toContain('<polyline');
+  expect(single).not.toContain('data-chart=');
 });

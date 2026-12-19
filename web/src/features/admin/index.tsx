@@ -1,7 +1,23 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError } from '../../api/client';
-import { Badge, Button, Empty, Feedback, PendingRows } from '../../components/ui';
+import {
+  AlertBanner,
+  Badge,
+  Button,
+  Card,
+  DataTableWrap,
+  Empty,
+  Feedback,
+  Icon,
+  PendingRows,
+  Table as BBTable,
+  TableBody,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '../../components/ui';
+import { PageContent, PageHeader, PageShell, PaginationBar } from '../../components/patterns';
 import { useSession } from '../../state/session';
 import { useAccess } from '../../state/access';
 import * as api from './data';
@@ -14,26 +30,50 @@ const newRole: api.Role = { id: 0, name: '', key: '', dataScope: 1, customDept: 
 const newAccount: api.Account = { id: 0, username: '', realName: '', roleId: 0, deptId: 0, status: 1, avatar: '', sex: 3, email: '', mobile: '', remark: '' };
 
 export function Panel({ title, subtitle, actions, children }: { title: string; subtitle: string; actions?: ReactNode; children: ReactNode }) {
-  return <section className="admin-panel">
-    <header className="admin-heading"><div><h1>{title}</h1><p>{subtitle}</p></div>{actions}</header>
-    {children}
-  </section>;
+  return (
+    <PageShell>
+      <PageHeader title={title} subtitle={subtitle} actions={actions} />
+      <PageContent size="wide">{children}</PageContent>
+    </PageShell>
+  );
 }
 export function Table({ headers, children }: { headers: string[]; children: ReactNode }) {
-  return <><p className="ao-table-hint">左右滑动查看完整表格</p><div className="admin-table-scroll" tabIndex={0} role="region" aria-label="管理数据表（可横向滚动）"><table className="admin-table">
-    <thead><tr>{headers.map((name) => <th key={name} scope="col">{name}</th>)}</tr></thead>
-    <tbody>{children}</tbody>
-  </table></div></>;
+  return (
+    <Card className="overflow-hidden">
+      <DataTableWrap label="管理数据表（可横向滚动）">
+        <BBTable>
+          <TableHeader>
+            <TableRow>
+              {headers.map((name) => (
+                <TableHead key={name}>{name}</TableHead>
+              ))}
+            </TableRow>
+          </TableHeader>
+          <TableBody className="[&_td]:border-b [&_td]:border-border-seam [&_td]:px-3 [&_td]:py-2.5 [&_td]:align-middle [&_td]:text-muted-foreground [&_td:first-child]:pl-4 [&_td:last-child]:pr-4 [&_th]:border-b [&_th]:border-border-seam [&_th]:px-3 [&_th]:py-2.5 [&_th]:align-middle [&_th:first-child]:pl-4 [&_tr]:transition-colors [&_tr:hover]:bg-surface-raised">
+            {children}
+          </TableBody>
+        </BBTable>
+      </DataTableWrap>
+    </Card>
+  );
 }
-export function Status({ status }: {status: number}) {
-  return <Badge tone={status === 1 ? 'positive' : 'neutral'}>{stateLabel(status)}</Badge>;
+export function Status({ status }: { status: number }) {
+  return (
+    <Badge dot pill tone={status === 1 ? 'positive' : 'neutral'}>
+      {stateLabel(status)}
+    </Badge>
+  );
 }
 export function Pager({ page, count, total, setPage }: { page: number; count: number; total: number; setPage(value: number): void }) {
-  return <nav className="admin-pager" aria-label="分页">
-    <span>共 {total} 条 · 第 {page} / {Math.max(count, 1)} 页</span>
-    <Button onClick={() => setPage(page - 1)} disabled={page <= 1}>上一页</Button>
-    <Button onClick={() => setPage(page + 1)} disabled={page >= count}>下一页</Button>
-  </nav>;
+  return (
+    <PaginationBar
+      page={page}
+      pageCount={count}
+      totalCount={total}
+      onPageChange={setPage}
+      className="rounded-lg border border-border bg-card"
+    />
+  );
 }
 export function Unavailable() {
   return <Feedback title="没有访问权限">如需操作此页面，请联系管理员。</Feedback>;
@@ -95,7 +135,7 @@ export function RoleAdminPage() {
   return <Panel title="角色管理" subtitle="维护角色，按菜单检查或分配操作权限。"
     actions={allowed && canEdit && <Button kind="primary" onClick={() => { setGranting(null); setDeleting(null); setEditing(newRole); setNotice(''); }}>新建角色</Button>}>
     {!allowed ? <Unavailable /> : <>
-      {notice && <p role="status" className="admin-notice">{notice}</p>}
+      {notice && <AlertBanner tone="success" icon={<Icon name="check" size={14} />}>{notice}</AlertBanner>}
       {editing && canEdit && <RoleEditor key={editing.id} value={editing} token={session!.token}
         cancel={() => setEditing(null)} done={() => complete('角色已保存。')} />}
       {granting && canReview && <GrantEditor key={granting.id} role={granting} token={session!.token}
@@ -262,7 +302,7 @@ export function UserAdminPage() {
   return <Panel title="用户管理" subtitle="查看组织账户、状态和所属角色。"
     actions={allowed && canEdit && <Button kind="primary" onClick={() => { setDeleting(null); setStatusTarget(null); setEditing(newAccount); setNotice(''); }}>新建用户</Button>}>
     {!allowed ? <Unavailable /> : <>
-      {notice && <p role="status" className="admin-notice">{notice}</p>}
+      {notice && <AlertBanner tone="success" icon={<Icon name="check" size={14} />}>{notice}</AlertBanner>}
       {editing && canEdit && (roles.error || !roles.data ?
         <AdminDialog title={editing.id ? '编辑用户' : '新建用户'} onClose={() => setEditing(null)}>
           <div className="admin-editor">{roles.error ? <Failed error={roles.error} retry={() => void roles.refetch()} /> : <PendingRows />}

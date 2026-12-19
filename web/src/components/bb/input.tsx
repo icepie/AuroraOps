@@ -3,22 +3,24 @@
 import * as React from 'react';
 import { cn } from './utils';
 
-const COARSE_POINTER_INPUT_HEIGHT_CLASS = 'h-9 max-md:pointer-coarse:h-10';
+const COARSE_POINTER_INPUT_HEIGHT_CLASS = 'h-8 max-md:pointer-coarse:h-10';
 const COARSE_POINTER_TEXT_BASE_CLASS = 'text-sm max-md:pointer-coarse:text-base';
 const CONTROL_HOVER_TRANSITION = 'transition-colors duration-150 hover:duration-0';
 
 export const Input = React.forwardRef<HTMLInputElement, React.ComponentProps<'input'>>(
-  ({ className, type, ...props }, ref) => <input
-    type={type}
-    autoComplete="off"
-    className={cn(
-      `flex w-full rounded-md border border-[var(--ao-border)] bg-transparent px-3 py-1 ${CONTROL_HOVER_TRANSITION} file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-[var(--ao-ink)] placeholder:text-[var(--ao-muted)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ao-ring)] disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-[var(--ao-error)]`,
-      COARSE_POINTER_INPUT_HEIGHT_CLASS,
-      COARSE_POINTER_TEXT_BASE_CLASS,
-      className,
-    )}
-    ref={ref}
-    {...props}
-  />,
+  ({ className, type, ...props }, ref) => (
+    <input
+      type={type}
+      autoComplete="off"
+      className={cn(
+        `flex w-full rounded-md border border-border bg-card px-2.5 py-1 text-foreground ${CONTROL_HOVER_TRANSITION} file:border-0 file:bg-transparent file:text-xs file:font-medium file:text-foreground placeholder:text-subtle-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:bg-surface-recessed disabled:opacity-60 aria-invalid:border-destructive`,
+        COARSE_POINTER_INPUT_HEIGHT_CLASS,
+        COARSE_POINTER_TEXT_BASE_CLASS,
+        className,
+      )}
+      ref={ref}
+      {...props}
+    />
+  ),
 );
 Input.displayName = 'Input';

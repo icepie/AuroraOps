@@ -1,6 +1,5 @@
 /* Adapted from get-bb/bb@7e6d2810497560de3be42e16e19466455f5bd846
- * packages/shared-ui/src/components/ui/dropdown-menu.tsx (MIT, Michael Yong); see LICENSE.MIT.
- * The portal version serves both mouse and touch; keep native Radix focus handling. */
+ * packages/shared-ui/src/components/ui/dropdown-menu.tsx (MIT, Michael Yong); see LICENSE.MIT. */
 import * as React from 'react';
 import * as DropdownMenuPrimitive from '@radix-ui/react-dropdown-menu';
 import { cn } from './utils';
@@ -16,8 +15,16 @@ type DropdownContentProps = React.ComponentPropsWithoutRef<typeof DropdownMenuPr
 export const DropdownMenuContent = React.forwardRef<HTMLDivElement, DropdownContentProps>(
   ({ className, sideOffset = 5, collisionPadding = 8, ...props }, ref) => (
     <DropdownMenuPrimitive.Portal>
-      <DropdownMenuPrimitive.Content ref={ref} sideOffset={sideOffset} collisionPadding={collisionPadding}
-        className={cn('menu-popup z-50 min-w-28 rounded-md border outline-none', className)} {...props} />
+      <DropdownMenuPrimitive.Content
+        ref={ref}
+        sideOffset={sideOffset}
+        collisionPadding={collisionPadding}
+        className={cn(
+          'menu-popup z-50 min-w-36 rounded-lg border border-border bg-popover p-1 text-xs text-popover-foreground shadow-[var(--bb-shadow-overlay)] outline-none',
+          className,
+        )}
+        {...props}
+      />
     </DropdownMenuPrimitive.Portal>
   ),
 );
@@ -27,31 +34,40 @@ type DropdownMenuItemProps = React.ComponentPropsWithoutRef<typeof DropdownMenuP
   inset?: boolean;
   variant?: 'default' | 'destructive';
 };
-const neutralState = 'focus:bg-[var(--ao-hover)] focus:text-[var(--ao-ink)]';
-const destructiveState = 'text-[var(--ao-error)] focus:bg-[var(--ao-error-bg)] focus:text-[var(--ao-error)]';
+const neutralState = 'text-foreground focus:bg-state-hover';
+const destructiveState = 'text-destructive-text focus:bg-surface-destructive focus:text-destructive-text';
 
-export const DropdownMenuItem = React.forwardRef<React.ComponentRef<typeof DropdownMenuPrimitive.Item>, DropdownMenuItemProps>(
-  ({ className, inset, variant = 'default', ...props }, ref) => (
-    <DropdownMenuPrimitive.Item ref={ref} className={cn(
-      'menu-row relative flex cursor-default select-none items-center gap-2 rounded-sm outline-none transition-none data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&>[data-icon-root]]:size-4 [&>[data-icon-root]]:shrink-0',
+export const DropdownMenuItem = React.forwardRef<
+  React.ComponentRef<typeof DropdownMenuPrimitive.Item>,
+  DropdownMenuItemProps
+>(({ className, inset, variant = 'default', ...props }, ref) => (
+  <DropdownMenuPrimitive.Item
+    ref={ref}
+    className={cn(
+      'menu-row relative flex min-h-7 cursor-default select-none items-center gap-2 rounded-md px-2 py-1 outline-none transition-none data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&>[data-icon-root]]:size-3.5 [&>[data-icon-root]]:shrink-0',
       'max-md:pointer-coarse:min-h-10',
       variant === 'destructive' ? destructiveState : neutralState,
-      inset && 'pl-8',
+      inset && 'pl-7',
       className,
-    )} {...props} />
-  ),
-);
+    )}
+    {...props}
+  />
+));
 DropdownMenuItem.displayName = 'DropdownMenuItem';
 
-export const DropdownMenuRadioItem = React.forwardRef<React.ComponentRef<typeof DropdownMenuPrimitive.RadioItem>,
-  React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.RadioItem>>(
-  ({ className, ...props }, ref) => (
-    <DropdownMenuPrimitive.RadioItem ref={ref} className={cn(
-      'menu-row menu-radio-row relative flex cursor-default select-none items-center rounded-sm outline-none transition-none data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
+export const DropdownMenuRadioItem = React.forwardRef<
+  React.ComponentRef<typeof DropdownMenuPrimitive.RadioItem>,
+  React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.RadioItem>
+>(({ className, ...props }, ref) => (
+  <DropdownMenuPrimitive.RadioItem
+    ref={ref}
+    className={cn(
+      'menu-row menu-radio-row relative flex min-h-7 cursor-default select-none items-center gap-1.5 rounded-md px-2 py-1 outline-none transition-none data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
       'max-md:pointer-coarse:min-h-10',
       neutralState,
       className,
-    )} {...props} />
-  ),
-);
+    )}
+    {...props}
+  />
+));
 DropdownMenuRadioItem.displayName = 'DropdownMenuRadioItem';

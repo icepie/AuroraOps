@@ -1,25 +1,35 @@
 /* Desktop compact navigation keeps the same authorized links. Overlay drawer is separate. */
-.admin-sidebar-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .admin-sidebar-foot .admin-collapse-toggle { display: none; }
-.admin-nav-link { gap: 8px; }
 .admin-nav-link .admin-nav-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.admin-nav-link .admin-nav-external { margin-inline-start: auto; }
+.admin-nav-link .admin-nav-external { margin-inline-start: auto; opacity: 0.7; }
 
 @media (min-width: 851px) {
   .admin-sidebar-foot .admin-collapse-toggle { display: inline-flex; }
-  .workspace.workspace--compact-nav { grid-template-columns: 66px minmax(0, 1fr); }
+  .workspace.workspace--compact-nav {
+    grid-template-columns: var(--bb-sidebar-collapsed-width) minmax(0, 1fr);
+  }
   .workspace--compact-nav .admin-brand { justify-content: center; padding-inline: 0; }
-  .workspace--compact-nav .admin-navigation { padding-inline: 8px; }
+  .workspace--compact-nav .admin-navigation { padding-inline: 8px; gap: 6px; }
   .workspace--compact-nav .admin-nav-heading,
   .workspace--compact-nav .admin-nav-label,
   .workspace--compact-nav .admin-nav-external,
   .workspace--compact-nav .admin-brand span,
   .workspace--compact-nav .admin-sidebar-foot > span { display: none; }
-  .workspace--compact-nav .admin-nav-section + .admin-nav-section { padding-top: 7px; border-top: 1px solid var(--ao-seam); }
-  .workspace--compact-nav .admin-nav-items { border: none; margin-inline: 0; padding: 0; }
-  .workspace--compact-nav .admin-nav-link { min-height: 40px; justify-content: center; padding: 0; }
-  .workspace--compact-nav .admin-sidebar-foot { justify-content: center; padding: 9px 0; }
+  .workspace--compact-nav .admin-nav-section + .admin-nav-section {
+    padding-top: 6px;
+    border-top: 1px solid var(--border-seam);
+  }
+  .workspace--compact-nav .admin-nav-link {
+    min-height: 36px;
+    justify-content: center;
+    padding: 0;
+  }
+  .workspace--compact-nav .admin-sidebar-foot {
+    justify-content: center;
+    padding: 8px 0;
+  }
 }
+
 @media (min-width: 851px) and (prefers-reduced-motion: no-preference) {
-  .workspace { transition: grid-template-columns 220ms cubic-bezier(.32,.72,0,1); }
+  .workspace { transition: grid-template-columns 180ms cubic-bezier(0.32, 0.72, 0, 1); }
 }

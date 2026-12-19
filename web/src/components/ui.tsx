@@ -2,94 +2,244 @@ import { forwardRef } from 'react';
 import type { ButtonHTMLAttributes, ComponentPropsWithoutRef, ReactElement, ReactNode } from 'react';
 import * as Tip from '@radix-ui/react-tooltip';
 import { HugeiconsIcon } from '@hugeicons/react';
+import Activity01Icon from '@hugeicons/core-free-icons/Activity01Icon';
+import Add01Icon from '@hugeicons/core-free-icons/Add01Icon';
 import AlertCircleIcon from '@hugeicons/core-free-icons/AlertCircleIcon';
 import ArrowDown01Icon from '@hugeicons/core-free-icons/ArrowDown01Icon';
+import ArrowDown02Icon from '@hugeicons/core-free-icons/ArrowDown02Icon';
 import ArrowLeft01Icon from '@hugeicons/core-free-icons/ArrowLeft01Icon';
 import ArrowRight01Icon from '@hugeicons/core-free-icons/ArrowRight01Icon';
+import ArrowUp02Icon from '@hugeicons/core-free-icons/ArrowUp02Icon';
+import Cancel01Icon from '@hugeicons/core-free-icons/Cancel01Icon';
+import ChartLineData01Icon from '@hugeicons/core-free-icons/ChartLineData01Icon';
 import CheckListIcon from '@hugeicons/core-free-icons/CheckListIcon';
+import Clock01Icon from '@hugeicons/core-free-icons/Clock01Icon';
 import ComputerIcon from '@hugeicons/core-free-icons/ComputerIcon';
+import CpuIcon from '@hugeicons/core-free-icons/CpuIcon';
+import DashboardSquare01Icon from '@hugeicons/core-free-icons/DashboardSquare01Icon';
+import Database01Icon from '@hugeicons/core-free-icons/Database01Icon';
+import Delete02Icon from '@hugeicons/core-free-icons/Delete02Icon';
+import Download01Icon from '@hugeicons/core-free-icons/Download01Icon';
+import Edit02Icon from '@hugeicons/core-free-icons/Edit02Icon';
+import File01Icon from '@hugeicons/core-free-icons/File01Icon';
 import FilterHorizontalIcon from '@hugeicons/core-free-icons/FilterHorizontalIcon';
+import Folder01Icon from '@hugeicons/core-free-icons/Folder01Icon';
+import GlobalIcon from '@hugeicons/core-free-icons/GlobalIcon';
+import HardDriveIcon from '@hugeicons/core-free-icons/HardDriveIcon';
+import InformationCircleIcon from '@hugeicons/core-free-icons/InformationCircleIcon';
+import LinkSquare02Icon from '@hugeicons/core-free-icons/LinkSquare02Icon';
 import LockIcon from '@hugeicons/core-free-icons/LockIcon';
+import Logout01Icon from '@hugeicons/core-free-icons/Logout01Icon';
+import Menu01Icon from '@hugeicons/core-free-icons/Menu01Icon';
 import Moon02Icon from '@hugeicons/core-free-icons/Moon02Icon';
+import Notification01Icon from '@hugeicons/core-free-icons/Notification01Icon';
 import RadioIcon from '@hugeicons/core-free-icons/RadioIcon';
 import RefreshIcon from '@hugeicons/core-free-icons/RefreshIcon';
 import Search01Icon from '@hugeicons/core-free-icons/Search01Icon';
+import ServerStack01Icon from '@hugeicons/core-free-icons/ServerStack01Icon';
 import Settings01Icon from '@hugeicons/core-free-icons/Settings01Icon';
+import Shield01Icon from '@hugeicons/core-free-icons/Shield01Icon';
 import Sun03Icon from '@hugeicons/core-free-icons/Sun03Icon';
 import Tick02Icon from '@hugeicons/core-free-icons/Tick02Icon';
-import DashboardSquare01Icon from '@hugeicons/core-free-icons/DashboardSquare01Icon';
-import Menu01Icon from '@hugeicons/core-free-icons/Menu01Icon';
 import UserGroupIcon from '@hugeicons/core-free-icons/UserGroupIcon';
-import Cancel01Icon from '@hugeicons/core-free-icons/Cancel01Icon';
-import LinkSquare02Icon from '@hugeicons/core-free-icons/LinkSquare02Icon';
-import Folder01Icon from '@hugeicons/core-free-icons/Folder01Icon';
-import File01Icon from '@hugeicons/core-free-icons/File01Icon';
-import Notification01Icon from '@hugeicons/core-free-icons/Notification01Icon';
-import GlobalIcon from '@hugeicons/core-free-icons/GlobalIcon';
+import Wifi01Icon from '@hugeicons/core-free-icons/Wifi01Icon';
 import { cva, type VariantProps } from 'class-variance-authority';
-import { BBButton } from './bb/button';
+import {
+  AlertBanner,
+  BBBadge,
+  BBButton,
+  EmptyState,
+  SkeletonTableRows,
+  cn,
+  type BadgeTone,
+} from './bb';
 import * as Menu from './bb/dropdown';
-import { cn } from './bb/utils';
 
-export { cn } from './bb/utils';
-export { Input } from './bb/input';
-export { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue } from './bb/select';
+export * from './bb';
 
 const icons = {
-  out: LinkSquare02Icon, folder: Folder01Icon, file: File01Icon, bell: Notification01Icon, globe: GlobalIcon,
-  close: Cancel01Icon, overview: DashboardSquare01Icon, menu: Menu01Icon, users: UserGroupIcon,
-  device: ComputerIcon, search: Search01Icon, refresh: RefreshIcon, left: ArrowLeft01Icon,
-  right: ArrowRight01Icon, prev: ArrowLeft01Icon, next: ArrowRight01Icon, down: ArrowDown01Icon,
-  rows: CheckListIcon, shield: LockIcon, alert: AlertCircleIcon, settings: Settings01Icon,
-  filter: FilterHorizontalIcon, signal: RadioIcon, sun: Sun03Icon, moon: Moon02Icon, check: Tick02Icon,
+  out: LinkSquare02Icon,
+  folder: Folder01Icon,
+  file: File01Icon,
+  bell: Notification01Icon,
+  globe: GlobalIcon,
+  close: Cancel01Icon,
+  overview: DashboardSquare01Icon,
+  menu: Menu01Icon,
+  users: UserGroupIcon,
+  device: ComputerIcon,
+  search: Search01Icon,
+  refresh: RefreshIcon,
+  left: ArrowLeft01Icon,
+  right: ArrowRight01Icon,
+  prev: ArrowLeft01Icon,
+  next: ArrowRight01Icon,
+  down: ArrowDown01Icon,
+  rows: CheckListIcon,
+  shield: LockIcon,
+  shieldCheck: Shield01Icon,
+  alert: AlertCircleIcon,
+  settings: Settings01Icon,
+  filter: FilterHorizontalIcon,
+  signal: RadioIcon,
+  sun: Sun03Icon,
+  moon: Moon02Icon,
+  check: Tick02Icon,
+  cpu: CpuIcon,
+  memory: Database01Icon,
+  disk: HardDriveIcon,
+  activity: Activity01Icon,
+  server: ServerStack01Icon,
+  clock: Clock01Icon,
+  download: Download01Icon,
+  plus: Add01Icon,
+  delete: Delete02Icon,
+  edit: Edit02Icon,
+  info: InformationCircleIcon,
+  chart: ChartLineData01Icon,
+  logout: Logout01Icon,
+  network: Wifi01Icon,
+  arrowUp: ArrowUp02Icon,
+  arrowDown: ArrowDown02Icon,
 } as const;
 
-type IconName = keyof typeof icons;
+export type IconName = keyof typeof icons;
 
-export function Icon({ name, className, size = 16 }: { name: IconName; className?: string; size?: number }) {
-  return <HugeiconsIcon icon={icons[name]} size={size} strokeWidth={1.65} className={className} aria-hidden="true" focusable="false" />;
+export function Icon({
+  name,
+  className,
+  size = 15,
+}: {
+  name: IconName;
+  className?: string;
+  size?: number;
+}) {
+  return (
+    <HugeiconsIcon
+      icon={icons[name]}
+      size={size}
+      strokeWidth={1.7}
+      className={className}
+      aria-hidden="true"
+      focusable="false"
+    />
+  );
 }
 
-export function BrandMark({ size = 26, src = '/assets/auroraops-mark.svg' }: { size?: number; src?: string }) {
-  return <img className="brand-mark" src={src} width={size} height={size} alt="" aria-hidden="true" />;
+export function BrandMark({
+  size = 24,
+  src = '/assets/auroraops-mark.svg',
+}: {
+  size?: number;
+  src?: string;
+}) {
+  return (
+    <img
+      className="brand-mark"
+      src={src}
+      width={size}
+      height={size}
+      alt=""
+      aria-hidden="true"
+    />
+  );
 }
 
-const buttonVariants = cva('button inline-flex items-center justify-center gap-1.5 whitespace-nowrap font-medium', {
-  variants: {
-    kind: { primary: 'button--primary', secondary: 'button--secondary', quiet: 'button--quiet' },
-    size: { standard: 'button--standard', icon: 'button--icon' },
+const buttonVariants = cva(
+  'button inline-flex items-center justify-center gap-1.5 whitespace-nowrap font-medium',
+  {
+    variants: {
+      kind: {
+        primary: 'button--primary',
+        secondary: 'button--secondary',
+        quiet: 'button--quiet',
+        destructive: 'button--destructive',
+      },
+      size: {
+        standard: 'button--standard',
+        icon: 'button--icon',
+      },
+    },
+    defaultVariants: { kind: 'secondary', size: 'standard' },
   },
-  defaultVariants: { kind: 'secondary', size: 'standard' },
-});
+);
 
-type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & VariantProps<typeof buttonVariants>;
+export type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> &
+  VariantProps<typeof buttonVariants>;
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
-  { kind, size, className, type = 'button', ...props }, ref,
+  { kind, size, className, type = 'button', ...props },
+  ref,
 ) {
-  return <BBButton ref={ref} type={type} variant={kind === 'primary' ? 'default' : kind === 'quiet' ? 'ghost' : 'outline'} size={null}
-    className={cn(buttonVariants({ kind, size }), className)} {...props} />;
+  const variant =
+    kind === 'primary'
+      ? 'default'
+      : kind === 'quiet'
+        ? 'ghost'
+        : kind === 'destructive'
+          ? 'destructive'
+          : 'outline';
+  return (
+    <BBButton
+      ref={ref}
+      type={type}
+      variant={variant}
+      size={null}
+      className={cn(buttonVariants({ kind, size }), className)}
+      {...props}
+    />
+  );
 });
 
 export function TooltipProvider({ children }: { children: ReactNode }) {
-  return <Tip.Provider delayDuration={300} skipDelayDuration={120}>{children}</Tip.Provider>;
+  return (
+    <Tip.Provider delayDuration={300} skipDelayDuration={120}>
+      {children}
+    </Tip.Provider>
+  );
 }
 
-export function Tooltip({ children, label, side = 'bottom' }: {
-  children: ReactElement; label: string; side?: 'top' | 'right' | 'bottom' | 'left';
+export function Tooltip({
+  children,
+  label,
+  side = 'bottom',
+}: {
+  children: ReactElement;
+  label: string;
+  side?: 'top' | 'right' | 'bottom' | 'left';
 }) {
-  return <Tip.Root>
-    <Tip.Trigger asChild>{children}</Tip.Trigger>
-    <Tip.Portal><Tip.Content className="tooltip" side={side} sideOffset={6} collisionPadding={8}>{label}</Tip.Content></Tip.Portal>
-  </Tip.Root>;
+  return (
+    <Tip.Root>
+      <Tip.Trigger asChild>{children}</Tip.Trigger>
+      <Tip.Portal>
+        <Tip.Content
+          className="tooltip"
+          side={side}
+          sideOffset={6}
+          collisionPadding={8}
+        >
+          {label}
+        </Tip.Content>
+      </Tip.Portal>
+    </Tip.Root>
+  );
 }
 
-export function IconButton({ icon, label, spinning, ...props }: Omit<ButtonProps, 'size' | 'aria-label'> & {
-  icon: IconName; label: string; spinning?: boolean;
+export function IconButton({
+  icon,
+  label,
+  spinning,
+  ...props
+}: Omit<ButtonProps, 'size' | 'aria-label'> & {
+  icon: IconName;
+  label: string;
+  spinning?: boolean;
 }) {
-  const button = <Button kind="quiet" size="icon" aria-label={label} {...props}>
-    <Icon name={icon} className={spinning ? 'is-spinning' : undefined} />
-  </Button>;
+  const button = (
+    <Button kind="quiet" size="icon" aria-label={label} {...props}>
+      <Icon name={icon} className={spinning ? 'is-spinning' : undefined} />
+    </Button>
+  );
   return props.disabled ? button : <Tooltip label={label}>{button}</Tooltip>;
 }
 
@@ -98,33 +248,98 @@ export const MenuTrigger = Menu.DropdownMenuTrigger;
 export const MenuGroup = Menu.DropdownMenuRadioGroup;
 export const MenuLabel = Menu.DropdownMenuLabel;
 export const MenuSeparator = Menu.DropdownMenuSeparator;
-
 export const MenuContent = Menu.DropdownMenuContent;
 export const MenuItem = Menu.DropdownMenuItem;
 
-export function MenuRadioItem({ children, className, ...props }: ComponentPropsWithoutRef<typeof Menu.DropdownMenuRadioItem>) {
-  return <Menu.DropdownMenuRadioItem className={className} {...props}>
-    <span className="menu-check"><Menu.DropdownMenuIndicator><Icon name="check" size={14} /></Menu.DropdownMenuIndicator></span>
-    {children}
-  </Menu.DropdownMenuRadioItem>;
+export function MenuRadioItem({
+  children,
+  className,
+  ...props
+}: ComponentPropsWithoutRef<typeof Menu.DropdownMenuRadioItem>) {
+  return (
+    <Menu.DropdownMenuRadioItem className={className} {...props}>
+      <span className="menu-check">
+        <Menu.DropdownMenuIndicator>
+          <Icon name="check" size={14} />
+        </Menu.DropdownMenuIndicator>
+      </span>
+      {children}
+    </Menu.DropdownMenuRadioItem>
+  );
 }
 
-export function Badge({ children, tone = 'neutral', dot = false }: {
-  children: ReactNode; tone?: 'positive' | 'neutral' | 'warning'; dot?: boolean;
+export function Badge({
+  children,
+  tone = 'neutral',
+  dot = false,
+  pill = false,
+  pulse = false,
+  className,
+}: {
+  children: ReactNode;
+  tone?: BadgeTone;
+  dot?: boolean;
+  pill?: boolean;
+  pulse?: boolean;
+  className?: string;
 }) {
-  return <span className={cn('badge', `badge--${tone}`)}>{dot && <span className="badge-dot" />}{children}</span>;
+  return (
+    <BBBadge
+      tone={tone}
+      variant={pill ? 'pill' : 'plain'}
+      dot={dot}
+      pulse={pulse}
+      className={className}
+    >
+      {children}
+    </BBBadge>
+  );
 }
 
-export function Feedback({ title, children, retry }: { title: string; children?: ReactNode; retry?: () => void }) {
-  return <div className="feedback" role="alert"><Icon name="alert" size={18} /><div><strong>{title}</strong>{children && <p>{children}</p>}</div>{retry && <Button onClick={retry}>重试</Button>}</div>;
-}
-
-export function Empty({ title, text, action, filtered = false }: {
-  title: string; text?: string; action?: ReactNode; filtered?: boolean;
+export function Feedback({
+  title,
+  children,
+  retry,
+  tone = 'destructive',
+}: {
+  title: string;
+  children?: ReactNode;
+  retry?: () => void;
+  tone?: 'info' | 'success' | 'warning' | 'destructive';
 }) {
-  return <div className="empty" role="status"><Icon name={filtered ? 'search' : 'signal'} size={28} /><h2>{title}</h2>{text && <p>{text}</p>}{action}</div>;
+  return (
+    <AlertBanner
+      tone={tone}
+      title={title}
+      icon={<Icon name={tone === 'success' ? 'check' : tone === 'info' ? 'info' : 'alert'} size={16} />}
+      action={retry ? <Button onClick={retry}>重试</Button> : undefined}
+    >
+      {children}
+    </AlertBanner>
+  );
 }
 
-export function PendingRows() {
-  return <div className="pending-rows" role="status"><span className="sr-only">正在加载设备</span>{[1, 2, 3, 4].map((row) => <div className="pending-row" aria-hidden="true" key={row}><i /><i /><i /></div>)}</div>;
+export function Empty({
+  title,
+  text,
+  action,
+  filtered = false,
+}: {
+  title: string;
+  text?: string;
+  action?: ReactNode;
+  filtered?: boolean;
+}) {
+  return (
+    <EmptyState
+      icon={<Icon name={filtered ? 'search' : 'signal'} size={18} />}
+      title={title}
+      description={text}
+      action={action}
+    />
+  );
+}
+
+export function PendingRows({ label = '正在加载数据' }: { label?: string }) {
+  return <SkeletonTableRows rows={5} label={label} />;
 }
