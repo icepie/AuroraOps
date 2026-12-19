@@ -27,6 +27,7 @@ type MenuNode struct {
 
 // RouteMeta matches web/src/router dynamic route meta format.
 type RouteMeta struct {
+	Type        int      `json:"type"`
 	Title       string   `json:"title"`
 	Icon        string   `json:"icon,omitempty"`
 	KeepAlive   bool     `json:"keepAlive,omitempty"`
@@ -273,7 +274,7 @@ func buildMenuTree(menus []AdminMenu, pid int64) []*MenuNode {
 }
 
 func buildRouteTree(menus []AdminMenu, pid int64) []*DynamicRoute {
-	var routes []*DynamicRoute
+	routes := make([]*DynamicRoute, 0)
 	for _, m := range menus {
 		if m.Pid != pid || m.Type == 3 { // type 3 = button permission, not a route
 			continue
@@ -286,6 +287,7 @@ func buildRouteTree(menus []AdminMenu, pid int64) []*DynamicRoute {
 			Component: m.Component,
 			Redirect:  m.Redirect,
 			Meta: RouteMeta{
+				Type:        m.Type,
 				Title:       m.Title,
 				Icon:        m.Icon,
 				KeepAlive:   m.KeepAlive == 1,

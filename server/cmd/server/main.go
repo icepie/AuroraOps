@@ -50,6 +50,15 @@ func main() {
 		}
 	}
 
+	created, err := system.BootstrapAdmin(context.Background(), gdb, cfg.RBAC.SuperRoleKey, cfg.Bootstrap.CredentialFile)
+	if err != nil {
+		slog.Error("administrator bootstrap failed", "error", err)
+		os.Exit(1)
+	}
+	if created {
+		slog.Info("initial administrator created", "credentialFile", cfg.Bootstrap.CredentialFile)
+	}
+
 	enforcer, err := rbac.New(gdb, cfg.RBAC.ModelPath, cfg.Database.TablePrefix, cfg.RBAC.SuperRoleKey)
 	if err != nil {
 		slog.Error("failed to initialize Casbin RBAC", "error", err)

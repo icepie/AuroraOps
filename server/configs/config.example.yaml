@@ -31,6 +31,9 @@ rbac:
   modelPath: "configs/casbin.conf"
   superRoleKey: "super"
 
+bootstrap:
+  credentialFile: "storage/first-admin.json" # empty disables; keep outside the web root
+
 log:
   level: "info" # debug | info | warn | error
   format: "text" # text | json

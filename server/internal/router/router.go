@@ -3,6 +3,7 @@ package router
 import (
 	"net/http"
 	"os"
+	pathpkg "path"
 	"path/filepath"
 
 	"auroraops/internal/config"
@@ -42,6 +43,14 @@ func New(deps Dependencies) *gin.Engine {
 		if info, err := os.Stat(dir); err == nil && info.IsDir() {
 			r.Static("/assets", filepath.Join(dir, "assets"))
 			r.StaticFile("/favicon.ico", filepath.Join(dir, "favicon.ico"))
+			r.StaticFile("/app.config.js", filepath.Join(dir, "app.config.js"))
+			// The packaged web build uses the admin prefix for its static assets.
+			// Keep legacy root aliases and reserve only the exact static paths.
+			if assets := pathpkg.Join(deps.Config.Server.AdminPrefix, "assets"); assets != "/assets" {
+				r.Static(assets, filepath.Join(dir, "assets"))
+				r.StaticFile(pathpkg.Join(deps.Config.Server.AdminPrefix, "favicon.ico"), filepath.Join(dir, "favicon.ico"))
+				r.StaticFile(pathpkg.Join(deps.Config.Server.AdminPrefix, "app.config.js"), filepath.Join(dir, "app.config.js"))
+			}
 			r.GET("/", func(c *gin.Context) {
 				c.File(filepath.Join(dir, "index.html"))
 			})
@@ -93,6 +102,7 @@ func New(deps Dependencies) *gin.Engine {
 
 			// Dept management
 			protected.GET("/dept/list", deps.SysH.DeptList)
+			protected.GET("/dept/option", deps.SysH.DeptOption)
 			protected.POST("/dept/edit", deps.SysH.DeptEdit)
 			protected.POST("/dept/delete", deps.SysH.DeptDelete)
 

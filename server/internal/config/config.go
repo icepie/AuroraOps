@@ -9,12 +9,13 @@ import (
 )
 
 type Config struct {
-	Server   ServerConfig   `yaml:"server"`
-	Database DatabaseConfig `yaml:"database"`
-	Redis    RedisConfig    `yaml:"redis"`
-	JWT      JWTConfig      `yaml:"jwt"`
-	RBAC     RBACConfig     `yaml:"rbac"`
-	Log      LogConfig      `yaml:"log"`
+	Server    ServerConfig    `yaml:"server"`
+	Database  DatabaseConfig  `yaml:"database"`
+	Redis     RedisConfig     `yaml:"redis"`
+	JWT       JWTConfig       `yaml:"jwt"`
+	RBAC      RBACConfig      `yaml:"rbac"`
+	Bootstrap BootstrapConfig `yaml:"bootstrap"`
+	Log       LogConfig       `yaml:"log"`
 }
 
 type ServerConfig struct {
@@ -53,6 +54,10 @@ type JWTConfig struct {
 type RBACConfig struct {
 	ModelPath    string `yaml:"modelPath"`
 	SuperRoleKey string `yaml:"superRoleKey"`
+}
+
+type BootstrapConfig struct {
+	CredentialFile string `yaml:"credentialFile"`
 }
 
 type LogConfig struct {
@@ -137,6 +142,9 @@ func applyEnvOverrides(cfg *Config) {
 	}
 	if v := os.Getenv("AURORA_JWT_SECRET"); v != "" {
 		cfg.JWT.Secret = v
+	}
+	if v, ok := os.LookupEnv("AURORA_BOOTSTRAP_CREDENTIAL_FILE"); ok {
+		cfg.Bootstrap.CredentialFile = v
 	}
 	if v := os.Getenv("AURORA_REDIS_ADDR"); v != "" {
 		cfg.Redis.Addr = v

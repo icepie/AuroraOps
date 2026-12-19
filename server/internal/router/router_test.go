@@ -66,7 +66,7 @@ func setupTestServer(t *testing.T, dbName string) (http.Handler, *system.Service
 		Name:        "Member",
 		Path:        "/org/user",
 		Type:        2,
-		Permissions: "GET:/member/list",
+		Permissions: "GET:/member/list,GET:/dept/option",
 		Status:      system.StatusEnabled,
 	}
 	roleMenu := system.AdminMenu{
