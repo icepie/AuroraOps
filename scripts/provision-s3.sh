@@ -45,7 +45,7 @@ PUBLIC
 rcx bucket public-access-block set "storage/$AURORA_STORAGE_BUCKET" "$rc_dir/public.json"
 
 cat > "$rc_dir/policy.json" <<POLICY
-{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:GetObject","s3:PutObject"],"Resource":["arn:aws:s3:::$AURORA_STORAGE_BUCKET/${prefix}branding/*"]}]}
+{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:GetObject","s3:PutObject"],"Resource":["arn:aws:s3:::$AURORA_STORAGE_BUCKET/${prefix}branding/*"]},{"Effect":"Allow","Action":["s3:GetObject","s3:PutObject","s3:DeleteObject"],"Resource":["arn:aws:s3:::$AURORA_STORAGE_BUCKET/${prefix}releases/*"]}]}
 POLICY
 # Use dedicated names: reruns converge on the same policy/user and preserve objects.
 policy="auroraops-branding-$AURORA_STORAGE_BUCKET"

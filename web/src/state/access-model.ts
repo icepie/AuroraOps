@@ -1,5 +1,5 @@
 type Method = 'GET' | 'POST';
-type RouteId = 'dashboard' | 'devices' | 'users' | 'roles' | 'menus' | 'branding' | 'departments' | 'posts' | 'hardware';
+type RouteId = 'dashboard' | 'devices' | 'users' | 'roles' | 'menus' | 'branding' | 'departments' | 'posts' | 'hardware' | 'online' | 'monitor' | 'accessSettings' | 'releases';
 const routes = {
   dashboard: { name: 'dashboard_console', serverPath: '/dashboard/console', path: '/dashboard', title: '运维总览', section: 'overview', api: null },
   devices: { name: 'opsDevice', serverPath: '/ops/device', path: '/devices', title: '设备管理', section: 'operations', api: '/opsDevice/list' },
@@ -9,13 +9,32 @@ const routes = {
   posts: { name: 'org_post', serverPath: '/org/post', path: '/org/post', title: '岗位管理', section: 'organization', api: '/post/list' },
   roles: { name: 'permission_role', serverPath: '/permission/role', path: '/permission/role', title: '角色权限', section: 'permission', api: '/role/list' },
   menus: { name: 'permission_menu', serverPath: '/permission/menu', path: '/permission/menu', title: '菜单权限', section: 'permission', api: '/menu/list' },
+  online: { name: 'monitor_online', serverPath: '/monitor/online', path: '/monitor/online', title: '在线用户', section: 'monitor', api: '/monitor/online' },
+  monitor: { name: 'monitor_serve_monitor', serverPath: '/monitor/serve_monitor', path: '/monitor/service', title: '服务监控', section: 'monitor', api: '/monitor/service' },
+  accessSettings: { name: null, serverPath: null, path: '/settings/access', title: '访问入口', section: 'settings', api: null },
+  releases: { name: null, serverPath: null, path: '/settings/releases', title: '客户端发布', section: 'settings', api: null },
   branding: { name: null, serverPath: null, path: '/settings/branding', title: '品牌设置', section: 'settings', api: null },
 } as const satisfies Record<RouteId, { name: string | null; serverPath: string | null; path: string; title: string; section: string; api: string | null }>;
 
 export const adminRoutes = routes;
 export type AccessRouteId = keyof typeof adminRoutes;
 type RegisteredRoute = (typeof adminRoutes)[AccessRouteId];
-export type AdminRoute = Omit<RegisteredRoute, 'title'> & { title: string };
+export type AdminRoute = Omit<RegisteredRoute, 'title'> & { title: string; icon?: string; iconData?: string };
+export type CustomNavigation = { id: number; title: string; directory: string; url: string; embed: boolean; icon?: string; iconData?: string };
+function menuIcon(meta: Record<string, unknown>) {
+  return {
+    icon: typeof meta.icon === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(meta.icon) ? meta.icon : undefined,
+    iconData: typeof meta.iconData === 'string' && meta.iconData.length <= 160_000 &&
+      /^data:image\/png;base64,[a-zA-Z0-9+/]+=*$/.test(meta.iconData) ? meta.iconData : undefined,
+  };
+}
+function menuURL(value: unknown) {
+  if (typeof value !== 'string' || value.length > 255 || /[\s\\]/.test(value)) return '';
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && url.hostname && !url.username && !url.password ? url.href : '';
+  } catch { return ''; }
+}
 export interface AccessModel {
   isSuper: boolean;
   roleId: number | null;
@@ -23,6 +42,7 @@ export interface AccessModel {
   canRoute(id: AccessRouteId): boolean;
   canDeviceDetail(): boolean;
   navigation: AdminRoute[];
+  customNavigation: CustomNavigation[];
   home: string | null;
 }
 
@@ -68,16 +88,29 @@ export function buildAccess(member: unknown, tree: unknown): AccessModel {
       (!grant.method || grant.method === '.*' || grant.method === method) &&
       (grant.scopedWildcard ? path.startsWith(grant.path) : path === grant.path)));
 
-  const visible = new Map<AccessRouteId, string>();
+  const visible = new Map<AccessRouteId, { title: string; icon?: string; iconData?: string }>();
+  const customNavigation: CustomNavigation[] = [];
+  const customIds = new Set<number>();
   const allowed = new Set<AccessRouteId>();
-  function visit(nodes: unknown[], base = '', depth = 0, ancestorHidden = false) {
+  function visit(nodes: unknown[], base = '', depth = 0, ancestorHidden = false, directory = '') {
     if (depth > 12) return;
     for (const node of nodes) {
-      if (!isObject(node) || typeof node.path !== 'string' || !isObject(node.meta) || node.meta.isFrame) continue;
+      if (!isObject(node) || typeof node.path !== 'string' || !isObject(node.meta)) continue;
       if (!/^\/?[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*$/.test(node.path)) continue;
       const path = node.path.startsWith('/') ? node.path : base + '/' + node.path;
       if (base && !path.startsWith(base + '/')) continue;
       const hidden = ancestorHidden || node.meta.hidden === true;
+      const title = typeof node.meta.title === 'string' ? node.meta.title.trim().slice(0, 64) : '';
+      const link = menuURL(node.meta.frameSrc);
+      if (link || node.meta.isFrame) {
+        const id = node.id;
+        if (link && title && !hidden && node.meta.type === 2 && typeof id === 'number' &&
+            Number.isSafeInteger(id) && id > 0 && !customIds.has(id)) {
+          customIds.add(id);
+          customNavigation.push({ id, title, directory, url: link, embed: node.meta.isFrame === true, ...menuIcon(node.meta) });
+        }
+        continue;
+      }
       for (const id of Object.keys(routes) as AccessRouteId[]) {
         const rule = routes[id];
         // Existing installations may retain the historical user menu key.
@@ -85,21 +118,22 @@ export function buildAccess(member: unknown, tree: unknown): AccessModel {
         if (node.meta.type === 2 && matchesName && path === rule.serverPath && (!rule.api || can(rule.api))) {
           allowed.add(id);
           if (!hidden && !visible.has(id)) {
-            const title = typeof node.meta.title === 'string' ? node.meta.title.trim().slice(0, 64) : '';
-            visible.set(id, title || rule.title);
+            visible.set(id, { title: title || rule.title, ...menuIcon(node.meta) });
           }
         }
       }
-      if (node.meta.type === 1 && Array.isArray(node.children)) visit(node.children, path, depth + 1, hidden);
+      if (node.meta.type === 1 && Array.isArray(node.children)) visit(node.children, path, depth + 1, hidden, title ? [directory, title].filter(Boolean).join(' / ') : directory);
     }
   }
   visit(tree.list);
   // Branding has a dedicated admin-only API and does not rely on a synthetic menu record.
   if (superGrant) {
-    allowed.add('branding');
-    visible.set('branding', routes.branding.title);
+    for (const id of ['branding', 'accessSettings', 'releases'] as const) {
+      allowed.add(id);
+      visible.set(id, { title: routes[id].title });
+    }
   }
-  const navigation = [...visible].map(([id, title]) => ({ ...routes[id], title }));
+  const navigation = [...visible].map(([id, details]) => ({ ...routes[id], ...details }));
   return {
     isSuper: superGrant,
     roleId: typeof member.roleId === 'number' && Number.isSafeInteger(member.roleId) && member.roleId > 0 ? member.roleId : null,
@@ -107,7 +141,8 @@ export function buildAccess(member: unknown, tree: unknown): AccessModel {
     canRoute: (id) => allowed.has(id),
     canDeviceDetail: () => allowed.has('devices') && can('/opsDevice/view'),
     navigation,
-    home: navigation[0]?.path ?? null,
+    customNavigation,
+    home: navigation[0]?.path ?? (customNavigation.some((item) => item.embed) ? '/links/' + customNavigation.find((item) => item.embed)!.id : null),
   };
 }
 
@@ -115,5 +150,5 @@ export function safeReturnTo(value: unknown): string {
   if (typeof value !== 'string' || !value.startsWith('/') || /[\\#\u0000-\u0020]/.test(value)) return '/';
   const path = value.split('?')[0];
   return Object.values(routes).some((route) => path === route.path || path === route.serverPath) ||
-    /^\/devices\/[1-9][0-9]*$/.test(path) ? value : '/';
+    /^\/(?:devices|links)\/[1-9][0-9]*$/.test(path) ? value : '/';
 }

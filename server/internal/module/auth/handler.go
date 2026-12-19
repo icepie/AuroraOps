@@ -14,12 +14,17 @@ import (
 )
 
 type Handler struct {
-	sysSvc *system.Service
-	jwtMgr *jwtpkg.Manager
+	sysSvc   *system.Service
+	jwtMgr   *jwtpkg.Manager
+	sessions *SessionStore
 }
 
-func NewHandler(sysSvc *system.Service, jwtMgr *jwtpkg.Manager) *Handler {
-	return &Handler{sysSvc: sysSvc, jwtMgr: jwtMgr}
+func NewHandler(sysSvc *system.Service, jwtMgr *jwtpkg.Manager, sessions ...*SessionStore) *Handler {
+	handler := &Handler{sysSvc: sysSvc, jwtMgr: jwtMgr}
+	if len(sessions) > 0 {
+		handler.sessions = sessions[0]
+	}
+	return handler
 }
 
 func (h *Handler) SiteConfig(c *gin.Context) {
@@ -80,7 +85,7 @@ func (h *Handler) AccountLogin(c *gin.Context) {
 		return
 	}
 
-	token, expiresAt, err := h.jwtMgr.Sign(jwtpkg.Claims{
+	claims := jwtpkg.Claims{
 		UserID:   member.ID,
 		Username: member.Username,
 		RealName: member.RealName,
@@ -88,10 +93,25 @@ func (h *Handler) AccountLogin(c *gin.Context) {
 		RoleKey:  role.Key,
 		DeptID:   member.DeptID,
 		App:      "admin",
-	})
+	}
+	if h.sessions != nil {
+		claims.ID, err = newSessionID()
+		if err != nil {
+			response.Fail(c, response.CodeInternal, "签发登录令牌失败")
+			return
+		}
+	}
+	token, expiresAt, err := h.jwtMgr.Sign(claims)
 	if err != nil {
 		response.Fail(c, response.CodeInternal, "签发登录令牌失败")
 		return
+	}
+
+	if h.sessions != nil {
+		if err := h.sessions.create(c.Request.Context(), claims, expiresAt); err != nil {
+			response.Fail(c, response.CodeInternal, "保存登录会话失败")
+			return
+		}
 	}
 
 	response.OK(c, gin.H{
@@ -103,12 +123,41 @@ func (h *Handler) AccountLogin(c *gin.Context) {
 }
 
 func (h *Handler) Logout(c *gin.Context) {
+	if h.sessions != nil {
+		claims, ok := middleware.CurrentClaims(c)
+		if !ok {
+			response.Fail(c, response.CodeUnauthorized, "请先登录")
+			return
+		}
+		if validSessionID(claims.ID) {
+			if err := h.sessions.revoke(c.Request.Context(), claims.ID, claims.UserID, true); err != nil && !errors.Is(err, errSessionMissing) {
+				response.Fail(c, response.CodeInternal, "结束登录会话失败")
+				return
+			}
+		}
+	}
 	response.OK(c, nil)
 }
 
 // ResolvePrincipal validates the token's role assignment against current data.
 // Changed role assignments require a fresh sign-in, never implicit elevation.
 func (h *Handler) ResolvePrincipal(ctx context.Context, claims *jwtpkg.Claims) (bool, error) {
+	return h.resolvePrincipal(ctx, claims, true)
+}
+
+// CheckPrincipal verifies an already-open authenticated connection without treating
+// periodic server-side rechecks as actual user activity.
+func (h *Handler) CheckPrincipal(ctx context.Context, claims *jwtpkg.Claims) (bool, error) {
+	return h.resolvePrincipal(ctx, claims, false)
+}
+
+func (h *Handler) resolvePrincipal(ctx context.Context, claims *jwtpkg.Claims, touch bool) (bool, error) {
+	if h.sessions != nil {
+		valid, err := h.sessions.validate(ctx, claims, touch)
+		if !valid || err != nil {
+			return valid, err
+		}
+	}
 	member, err := h.sysSvc.FindMemberByID(ctx, claims.UserID)
 	if err != nil {
 		return false, withoutNotFound(err)

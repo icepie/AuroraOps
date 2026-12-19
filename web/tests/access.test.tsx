@@ -82,9 +82,22 @@ describe('backend-driven admin route access', () => {
     ] };
     const access = buildAccess({ isSuper: true, permissions: ['*'] }, tree);
     expect(access.canRoute('roles')).toBe(true);
-    expect(access.navigation.map((route) => route.path)).toEqual(['/settings/branding']);
+    expect(access.navigation.map((route) => route.path)).toEqual(['/settings/branding', '/settings/access', '/settings/releases']);
     expect(access.canRoute('devices')).toBe(false);
     expect(access.canRoute('users')).toBe(false);
+  });
+
+  test('parses only visible HTTPS custom links from the role tree', () => {
+    const link = (id: number, url: string, hidden = false) => ({
+      ...leaf('custom_' + id, 'item-' + id, { title: '外部站点', frameSrc: url, isFrame: true, hidden }), id,
+    });
+    const access = buildAccess({ permissions: [] }, { list: [branch('/extra', [
+      link(1, 'https://docs.example.test/'), link(2, 'javascript:alert(0)'),
+      link(3, 'https://other.example.test/', true),
+    ])] });
+    expect(access.customNavigation.map(({ id }) => id)).toEqual([1]);
+    expect(access.home).toBe('/links/1');
+    expect(access.can('/member/list')).toBe(false);
   });
 
   test('denies unauthorized or unknown direct URLs before mounting protected content', () => {

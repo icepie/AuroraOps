@@ -4,7 +4,7 @@ import legacy from '@vitejs/plugin-legacy';
 import tailwindcss from '@tailwindcss/vite';
 
 const apiTarget = process.env.AURORAOPS_API_TARGET ?? 'http://127.0.0.1:8000';
-const proxy = { '/admin': { target: apiTarget } };
+const proxy = { '^/admin/': { target: apiTarget } };
 
 export default defineConfig({
   base: '/',

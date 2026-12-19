@@ -61,6 +61,9 @@ type AdminMenu struct {
 	Name           string    `json:"name" gorm:"column:name;size:64;default:''"`
 	Path           string    `json:"path" gorm:"column:path;size:200;default:''"`
 	Icon           string    `json:"icon" gorm:"column:icon;size:128;default:''"`
+	IconData       string    `json:"iconData,omitempty" gorm:"column:icon_data;type:mediumtext"`
+	Builtin        bool      `json:"builtin" gorm:"-"`
+	Protected      bool      `json:"protected" gorm:"-"`
 	Type           int       `json:"type" gorm:"column:type;default:2"` // 1:目录 2:菜单 3:按钮
 	Redirect       string    `json:"redirect" gorm:"column:redirect;size:200;default:''"`
 	Permissions    string    `json:"permissions" gorm:"column:permissions;type:text"`

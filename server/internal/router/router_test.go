@@ -13,6 +13,7 @@ import (
 	"auroraops/internal/config"
 	"auroraops/internal/module/auth"
 	"auroraops/internal/module/branding"
+	"auroraops/internal/module/monitor"
 	"auroraops/internal/module/ops"
 	"auroraops/internal/module/system"
 	"auroraops/internal/module/tunnel"
@@ -22,9 +23,16 @@ import (
 	"auroraops/internal/pkg/rbac"
 	"auroraops/internal/pkg/response"
 	"auroraops/internal/router"
+	"gorm.io/gorm"
 )
 
 func setupTestServer(t *testing.T, dbName string) (http.Handler, *system.Service) {
+	t.Helper()
+	handler, service, _ := setupTestServerWithDB(t, dbName)
+	return handler, service
+}
+
+func setupTestServerWithDB(t *testing.T, dbName string) (http.Handler, *system.Service, *gorm.DB) {
 	t.Helper()
 	cfg := config.Default()
 	cfg.Server.Mode = "test"
@@ -42,6 +50,9 @@ func setupTestServer(t *testing.T, dbName string) (http.Handler, *system.Service
 	}
 	if err := branding.AutoMigrate(gdb); err != nil {
 		t.Fatalf("branding automigrate: %v", err)
+	}
+	if err := auth.AutoMigrateSessions(gdb); err != nil {
+		t.Fatalf("auth automigrate: %v", err)
 	}
 	if err := ops.AutoMigrate(gdb); err != nil {
 		t.Fatalf("ops automigrate: %v", err)
@@ -116,14 +127,15 @@ func setupTestServer(t *testing.T, dbName string) (http.Handler, *system.Service
 		Config:    cfg,
 		JWT:       jwtMgr,
 		Enforcer:  enforcer,
-		AuthH:     auth.NewHandler(sysSvc, jwtMgr),
+		AuthH:     auth.NewHandler(sysSvc, jwtMgr, auth.NewSessionStore(gdb)),
+		MonitorH:  monitor.NewHandler(),
 		BrandingH: branding.NewHandler(gdb),
 		SysH:      system.NewHandler(sysSvc),
 		OpsH:      ops.NewHandler(gdb, tunnelMgr),
 		Tunnel:    tunnelMgr,
 	})
 
-	return engine, sysSvc
+	return engine, sysSvc, gdb
 }
 
 func doJSON(t *testing.T, handler http.Handler, method, path, token string, body interface{}) response.Envelope {

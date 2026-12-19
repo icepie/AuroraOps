@@ -3,6 +3,7 @@ server:
   tcpAddress: ":8099"
   mode: "release" # debug | release | test
   adminPrefix: "/admin"
+  releaseDir: "storage/releases" # private; mount persistent storage, never a web root
   staticAdminDir: "resource/public/admin"
   readTimeoutSec: 30
   writeTimeoutSec: 60

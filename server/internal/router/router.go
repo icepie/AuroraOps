@@ -5,12 +5,16 @@ import (
 	"os"
 	pathpkg "path"
 	"path/filepath"
+	"strings"
 
 	"auroraops/internal/config"
 	"auroraops/internal/middleware"
 	"auroraops/internal/module/auth"
 	"auroraops/internal/module/branding"
+	"auroraops/internal/module/entry"
+	"auroraops/internal/module/monitor"
 	"auroraops/internal/module/ops"
+	"auroraops/internal/module/releases"
 	"auroraops/internal/module/system"
 	"auroraops/internal/module/tunnel"
 	jwtpkg "auroraops/internal/pkg/jwt"
@@ -24,6 +28,9 @@ type Dependencies struct {
 	Enforcer  *rbac.Enforcer
 	AuthH     *auth.Handler
 	BrandingH *branding.Handler
+	EntryH    *entry.Handler
+	ReleasesH *releases.Handler
+	MonitorH  *monitor.Handler
 	SysH      *system.Handler
 	OpsH      *ops.Handler
 	Tunnel    *tunnel.Manager
@@ -53,8 +60,31 @@ func New(deps Dependencies) *gin.Engine {
 				r.StaticFile(pathpkg.Join(deps.Config.Server.AdminPrefix, "favicon.ico"), filepath.Join(dir, "favicon.ico"))
 				r.StaticFile(pathpkg.Join(deps.Config.Server.AdminPrefix, "app.config.js"), filepath.Join(dir, "app.config.js"))
 			}
-			r.GET("/", func(c *gin.Context) {
+			serveSPA := func(c *gin.Context) {
+				c.Header("Cache-Control", "no-store")
 				c.File(filepath.Join(dir, "index.html"))
+			}
+			r.GET("/", serveSPA)
+			r.HEAD("/", serveSPA)
+			r.NoRoute(func(c *gin.Context) {
+				if c.Request.Method != http.MethodGet && c.Request.Method != http.MethodHead {
+					c.Status(http.StatusNotFound)
+					return
+				}
+				requested := c.Request.URL.Path
+				canonical := strings.TrimSuffix(requested, "/")
+				allowed := (deps.EntryH != nil && deps.EntryH.Allow(c, canonical)) ||
+					(deps.EntryH == nil && canonical == entry.DefaultPath)
+				if !allowed {
+					c.Status(http.StatusNotFound)
+					return
+				}
+				if requested != canonical {
+					c.Header("Cache-Control", "no-store")
+					c.Redirect(http.StatusTemporaryRedirect, canonical)
+					return
+				}
+				serveSPA(c)
 			})
 		}
 	}
@@ -65,7 +95,15 @@ func New(deps Dependencies) *gin.Engine {
 		admin.GET("/site/config", deps.AuthH.SiteConfig)
 		admin.GET("/site/loginConfig", deps.AuthH.LoginConfig)
 		admin.POST("/site/accountLogin", deps.AuthH.AccountLogin)
-		admin.POST("/site/logout", deps.AuthH.Logout)
+		admin.POST("/site/logout", middleware.Auth(deps.JWT), deps.AuthH.Logout)
+		if deps.EntryH != nil {
+			admin.GET("/site/access", deps.EntryH.Public)
+		}
+		if deps.ReleasesH != nil {
+			admin.GET("/site/releases", deps.ReleasesH.PublicList)
+			admin.GET("/site/releases/:id/download", deps.ReleasesH.Download)
+			admin.HEAD("/site/releases/:id/download", deps.ReleasesH.Download)
+		}
 		if deps.BrandingH != nil {
 			admin.GET("/site/branding", deps.BrandingH.Site)
 			admin.GET("/site/branding/logo", deps.BrandingH.Logo)
@@ -76,8 +114,8 @@ func New(deps Dependencies) *gin.Engine {
 		if deps.Tunnel != nil {
 			wsGroup := admin.Group("")
 			wsGroup.Use(middleware.Auth(deps.JWT), middleware.CurrentPrincipal(deps.AuthH.ResolvePrincipal))
-			wsGroup.GET("/opsDevice/terminal/ws", deps.Tunnel.HandleWS(tunnel.SessionTerminal))
-			wsGroup.GET("/opsDevice/desktop/ws", deps.Tunnel.HandleWS(tunnel.SessionDesktop))
+			wsGroup.GET("/opsDevice/terminal/ws", deps.Tunnel.HandleWSWithPrincipal(tunnel.SessionTerminal, deps.AuthH.CheckPrincipal))
+			wsGroup.GET("/opsDevice/desktop/ws", deps.Tunnel.HandleWSWithPrincipal(tunnel.SessionDesktop, deps.AuthH.CheckPrincipal))
 		}
 
 		// Protected admin endpoints (JWT + Casbin RBAC)
@@ -96,6 +134,22 @@ func New(deps Dependencies) *gin.Engine {
 			superOnly.Use(middleware.RequireSuperRole(superRoleKey))
 			if deps.BrandingH != nil {
 				superOnly.POST("/settings/branding", deps.BrandingH.Update)
+			}
+			if deps.EntryH != nil {
+				superOnly.GET("/settings/access", deps.EntryH.Admin)
+				superOnly.POST("/settings/access", deps.EntryH.Update)
+			}
+			if deps.ReleasesH != nil {
+				superOnly.GET("/settings/releases", deps.ReleasesH.AdminList)
+				superOnly.POST("/settings/releases", deps.ReleasesH.Create)
+				superOnly.POST("/settings/releases/:id/edit", deps.ReleasesH.UpdateDraft)
+				superOnly.POST("/settings/releases/:id/publish", deps.ReleasesH.Publish)
+				superOnly.POST("/settings/releases/:id/unpublish", deps.ReleasesH.Unpublish)
+			}
+			if deps.MonitorH != nil {
+				protected.GET("/monitor/service", deps.MonitorH.Service)
+				protected.GET("/monitor/online", deps.AuthH.OnlineSessions)
+				superOnly.POST("/monitor/online/revoke", deps.AuthH.RevokeSession)
 			}
 			protected.GET("/member/info", deps.AuthH.MemberInfo)
 			protected.GET("/role/dynamic", deps.AuthH.DynamicRoutes)

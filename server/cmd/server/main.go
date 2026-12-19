@@ -14,7 +14,10 @@ import (
 	"auroraops/internal/config"
 	"auroraops/internal/module/auth"
 	"auroraops/internal/module/branding"
+	"auroraops/internal/module/entry"
+	"auroraops/internal/module/monitor"
 	"auroraops/internal/module/ops"
+	"auroraops/internal/module/releases"
 	"auroraops/internal/module/system"
 	"auroraops/internal/module/tunnel"
 	"auroraops/internal/pkg/db"
@@ -22,6 +25,7 @@ import (
 	"auroraops/internal/pkg/objectstorage"
 	"auroraops/internal/pkg/rbac"
 	"auroraops/internal/router"
+	"gorm.io/gorm"
 )
 
 func main() {
@@ -55,6 +59,12 @@ func main() {
 			slog.Error("branding auto migrate failed", "error", err)
 			os.Exit(1)
 		}
+		for _, migrate := range []func(*gorm.DB) error{entry.AutoMigrate, releases.AutoMigrate, auth.AutoMigrateSessions} {
+			if err := migrate(gdb); err != nil {
+				slog.Error("delivery module auto migrate failed", "error", err)
+				os.Exit(1)
+			}
+		}
 		if err := ops.AutoMigrate(gdb); err != nil {
 			slog.Error("ops auto migrate failed", "error", err)
 			os.Exit(1)
@@ -64,6 +74,10 @@ func main() {
 	created, err := system.BootstrapAdmin(context.Background(), gdb, cfg.RBAC.SuperRoleKey, cfg.Bootstrap.CredentialFile)
 	if err != nil {
 		slog.Error("administrator bootstrap failed", "error", err)
+		os.Exit(1)
+	}
+	if err := system.EnsureMonitorMenus(context.Background(), gdb); err != nil {
+		slog.Error("monitor menu initialization failed", "error", err)
 		os.Exit(1)
 	}
 	if created {
@@ -88,12 +102,28 @@ func main() {
 	if store != nil {
 		brandingHandler.WithImageStore(store)
 	}
+	entryHandler, err := entry.NewHandler(gdb, cfg.Server.AdminPrefix)
+	if err != nil {
+		slog.Error("invalid admin entry", "error", err)
+		os.Exit(1)
+	}
+	releaseHandler, err := releases.NewHandler(gdb, cfg.Server.ReleaseDir, cfg.Server.AdminPrefix)
+	if err != nil {
+		slog.Error("invalid release directory", "error", err)
+		os.Exit(1)
+	}
+	if store != nil {
+		releaseHandler.WithArtifactStore(store)
+	}
 	engine := router.New(router.Dependencies{
 		Config:    cfg,
 		JWT:       jwtMgr,
 		Enforcer:  enforcer,
-		AuthH:     auth.NewHandler(sysSvc, jwtMgr),
+		AuthH:     auth.NewHandler(sysSvc, jwtMgr, auth.NewSessionStore(gdb)),
 		BrandingH: brandingHandler,
+		EntryH:    entryHandler,
+		ReleasesH: releaseHandler,
+		MonitorH:  monitor.NewHandler(),
 		SysH:      system.NewHandler(sysSvc),
 		OpsH:      ops.NewHandler(gdb, tunnelMgr),
 		Tunnel:    tunnelMgr,

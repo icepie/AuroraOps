@@ -11,6 +11,8 @@ import (
 	"sync"
 	"time"
 
+	"auroraops/internal/middleware"
+	jwtpkg "auroraops/internal/pkg/jwt"
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
 )
@@ -168,7 +170,19 @@ func (m *Manager) handleDeviceConn(ctx context.Context, conn net.Conn) {
 
 // HandleWS upgrades terminal/desktop WebSocket sessions and bridges frames.
 func (m *Manager) HandleWS(kind SessionKind) gin.HandlerFunc {
+	return m.HandleWSWithPrincipal(kind, nil)
+}
+
+// HandleWSWithPrincipal also revokes already-upgraded terminal/desktop sessions.
+func (m *Manager) HandleWSWithPrincipal(kind SessionKind, resolve func(context.Context, *jwtpkg.Claims) (bool, error)) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		// Copy the principal: only this connection's authorization goroutine
+		// may adjust its dept field during periodic revalidation.
+		claims, _ := middleware.CurrentClaims(c)
+		if resolve != nil && claims == nil {
+			c.JSON(http.StatusUnauthorized, gin.H{"code": 401, "message": "请先登录"})
+			return
+		}
 		sessionID := c.Query("sessionId")
 		sess, ok := m.GetSession(sessionID)
 		if !ok || sess.Kind != kind {
@@ -180,6 +194,31 @@ func (m *Manager) HandleWS(kind SessionKind) gin.HandlerFunc {
 			return
 		}
 		defer ws.Close()
+
+		if resolve != nil {
+			ctx, cancel := context.WithCancel(c.Request.Context())
+			defer cancel()
+			principal := *claims
+			go func() {
+				tick := time.NewTicker(5 * time.Second)
+				defer tick.Stop()
+				for {
+					select {
+					case <-ctx.Done():
+						return
+					case <-tick.C:
+						verifyCtx, finish := context.WithTimeout(ctx, 2*time.Second)
+						valid, err := resolve(verifyCtx, &principal)
+						finish()
+						if err != nil || !valid {
+							_ = ws.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "session expired"), time.Now().Add(time.Second))
+							_ = ws.Close()
+							return
+						}
+					}
+				}
+			}()
+		}
 
 		_ = ws.WriteJSON(gin.H{
 			"type":      "ready",

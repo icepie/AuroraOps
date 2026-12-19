@@ -9,6 +9,7 @@ import (
 
 	"auroraops/internal/pkg/rbac"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type Service struct {
@@ -32,6 +33,7 @@ type RouteMeta struct {
 	Type        int      `json:"type"`
 	Title       string   `json:"title"`
 	Icon        string   `json:"icon,omitempty"`
+	IconData    string   `json:"iconData,omitempty"`
 	KeepAlive   bool     `json:"keepAlive,omitempty"`
 	Hidden      bool     `json:"hidden,omitempty"`
 	Affix       bool     `json:"affix,omitempty"`
@@ -180,17 +182,40 @@ func (s *Service) roleMenus(ctx context.Context, roleID int64, isSuper bool) ([]
 
 // UpdateRolePermissions updates admin_role_menu and immediately refreshes Casbin policies.
 func (s *Service) UpdateRolePermissions(ctx context.Context, roleID int64, menuIDs []int64) error {
+	return s.updateRolePermissions(ctx, roleID, menuIDs, nil)
+}
+
+const errRoleGrantsConflict = adminRuleError("角色权限已变化，请刷新后重试")
+
+func (s *Service) updateRolePermissions(ctx context.Context, roleID int64, menuIDs []int64, expected *[]int64) error {
 	s.adminMu.Lock()
 	defer s.adminMu.Unlock()
-	role, err := s.FindRoleByID(ctx, roleID)
-	if err != nil {
-		return err
-	}
-	if role.Key == s.enforcer.SuperRoleKey() {
-		return errors.New("超级管理员拥有全部权限，无需修改")
-	}
-
-	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	var role AdminRole
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&role, roleID).Error; err != nil {
+			return err
+		}
+		if role.Key == s.enforcer.SuperRoleKey() {
+			return adminRuleError("超级管理员拥有全部权限，无需修改")
+		}
+		if expected != nil {
+			var current []int64
+			if err := tx.Model(&AdminRoleMenu{}).Where("role_id = ?", roleID).Pluck("menu_id", &current).Error; err != nil {
+				return err
+			}
+			set := make(map[int64]bool, len(*expected))
+			for _, id := range *expected {
+				set[id] = true
+			}
+			if len(set) != len(current) {
+				return errRoleGrantsConflict
+			}
+			for _, id := range current {
+				if !set[id] {
+					return errRoleGrantsConflict
+				}
+			}
+		}
 		if err := tx.Where("role_id = ?", roleID).Delete(&AdminRoleMenu{}).Error; err != nil {
 			return err
 		}
@@ -304,19 +329,20 @@ func buildRouteTree(menus []AdminMenu, pid int64) []*DynamicRoute {
 			Path:      m.Path,
 			Name:      m.Name,
 			Component: m.Component,
-			Redirect:  m.Redirect,
+			Redirect:  safeMenuInternalPath(m.Redirect),
 			Meta: RouteMeta{
 				Type:        m.Type,
 				Title:       m.Title,
 				Icon:        m.Icon,
+				IconData:    m.IconData,
 				KeepAlive:   m.KeepAlive == 1,
 				Hidden:      m.Hidden == 1,
 				Affix:       m.Affix == 1,
 				AlwaysShow:  m.AlwaysShow == 1,
-				ActiveMenu:  m.ActiveMenu,
+				ActiveMenu:  safeMenuInternalPath(m.ActiveMenu),
 				IsRoot:      m.IsRoot == 1,
 				IsFrame:     m.IsFrame == 1,
-				FrameSrc:    m.FrameSrc,
+				FrameSrc:    safeMenuURL(m.FrameSrc),
 				Permissions: splitPermissions(m.Permissions),
 				Sort:        m.Sort,
 			},

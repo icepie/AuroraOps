@@ -16,6 +16,7 @@ python3 - "$root" "$tmp" "$bin" <<'PY'
 import json, os, pathlib, secrets, socket, struct, subprocess, sys, time, zlib
 import hashlib
 from urllib.request import build_opener, ProxyHandler, Request
+from urllib.error import HTTPError
 
 root, tmp, minio = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), sys.argv[3]
 def free_ports(n):
@@ -80,7 +81,7 @@ def png():
             + chunk(b'IEND', b''))
 
 config = {
-    'server': {'address': f'127.0.0.1:{web_port}', 'tcpAddress': f'127.0.0.1:{tcp_port}'},
+    'server': {'address': f'127.0.0.1:{web_port}', 'tcpAddress': f'127.0.0.1:{tcp_port}', 'releaseDir': str(tmp / 'release-spool')},
     'database': {'driver': 'sqlite', 'dsn': str(tmp / 'db.sqlite')},
     'jwt': {'secret': secrets.token_hex(32)},
     'rbac': {'modelPath': str(root / 'server/configs/casbin.conf'), 'superRoleKey': 'super'},
@@ -122,6 +123,28 @@ try:
         'Authorization': 'Bearer ' + token, 'Content-Type': 'multipart/form-data; boundary=' + delimiter
     })
 
+    releases_api = web + '/admin/settings/releases'
+    auth_header = {'Authorization': 'Bearer ' + token}
+    fixture = b'AuroraOps MinIO disposable release package fixture'
+    raw = b''
+    for k, v in {'version': '0.0.0-test', 'platform': 'linux', 'arch': 'arm64', 'notes': 'Isolated smoke test only'}.items():
+        raw += f'--{delimiter}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode()
+    raw += (f'--{delimiter}\r\nContent-Disposition: form-data; name="artifact"; filename="fixture.deb"\r\n'
+            'Content-Type: application/octet-stream\r\n\r\n').encode() + fixture + f'\r\n--{delimiter}--\r\n'.encode()
+    draft = check_json(releases_api, raw, auth_header | {'Content-Type': 'multipart/form-data; boundary=' + delimiter})
+    assert draft['sha256'] == hashlib.sha256(fixture).hexdigest() and not draft['published']
+    package_url = f"{web}/admin/site/releases/{draft['id']}/download"
+    def unavailable(url):
+        try:
+            get(url)
+        except HTTPError as err:
+            assert err.code == 404
+        else:
+            raise AssertionError('unpublished asset was downloadable')
+    unavailable(package_url)
+    published = check_json(f"{releases_api}/{draft['id']}/publish", b'', auth_header)
+    assert published['published'] and get(package_url)[0] == fixture
+
     stop(app)
     app = start(cmd, 'auroraops-restart', app_env, cwd=root / 'server')
     await_health(app, web + '/healthz')
@@ -134,6 +157,12 @@ try:
         url = f'{storage}/{bucket}/qa/external/branding/{kind}/{name}.png'
         downloaded = subprocess.run(req + [url], input=curl_auth, check=True, capture_output=True).stdout
         assert image == downloaded, f'{kind} was not read from S3'
+    assert get(package_url)[0] == fixture
+    object_url = f"{storage}/{bucket}/qa/external/releases/{draft['id']}"
+    assert subprocess.run(req + [object_url], input=curl_auth, check=True, capture_output=True).stdout == fixture
+    check_json(f"{releases_api}/{draft['id']}/unpublish", b'', auth_header)
+    unavailable(package_url)
+    print('MinIO release smoke passed: draft is private, user-facing published download persists after app restart, bytes equal S3, and unpublish hides the package.')
     print('MinIO branding smoke passed: real official backend, scoped key layout, authenticated logo/icon uploads, same-origin served bytes equal S3 bytes after AuroraOps restart.')
 finally:
     for p in reversed(processes):

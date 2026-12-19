@@ -15,6 +15,7 @@ type RequestOptions = {
   body?: object;
   token?: string;
   signal?: AbortSignal;
+  entryPath?: string;
 };
 
 type Envelope<T> = { code: number; message?: string; data?: T };
@@ -42,6 +43,7 @@ export function createApiClient(pageHref: string, doFetch: typeof fetch = fetch)
     const headers: Record<string, string> = { Accept: 'application/json' };
     if (options.token) headers.Authorization = `Bearer ${options.token}`;
     if (options.body) headers['Content-Type'] = 'application/json';
+    if (options.entryPath && /^\/[a-z][a-z0-9-]{1,47}$/.test(options.entryPath)) headers['X-Aurora-Entry'] = options.entryPath;
 
     let response: Response;
     try {

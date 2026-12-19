@@ -20,6 +20,7 @@ type Config struct {
 }
 
 type ServerConfig struct {
+	ReleaseDir      string `yaml:"releaseDir"`
 	Address         string `yaml:"address"`
 	TCPAddress      string `yaml:"tcpAddress"`
 	Mode            string `yaml:"mode"`
@@ -74,6 +75,7 @@ func Default() *Config {
 			TCPAddress:      ":8099",
 			Mode:            "release",
 			AdminPrefix:     "/admin",
+			ReleaseDir:      "storage/releases",
 			StaticAdminDir:  "resource/public/admin",
 			ReadTimeoutSec:  30,
 			WriteTimeoutSec: 60,
@@ -134,6 +136,9 @@ func Load(path string) (*Config, error) {
 }
 
 func applyEnvOverrides(cfg *Config) {
+	if v := os.Getenv("AURORA_RELEASE_DIR"); v != "" {
+		cfg.Server.ReleaseDir = v
+	}
 	if v := os.Getenv("AURORA_SERVER_ADDR"); v != "" {
 		cfg.Server.Address = v
 	}

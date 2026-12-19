@@ -43,6 +43,7 @@ func (m *Manager) Sign(claims Claims) (string, time.Time, error) {
 	now := time.Now()
 	expiresAt := now.Add(m.ttl)
 	claims.RegisteredClaims = jwtv5.RegisteredClaims{
+		ID:        claims.ID,
 		Issuer:    m.issuer,
 		Subject:   fmt.Sprintf("%d", claims.UserID),
 		IssuedAt:  jwtv5.NewNumericDate(now),

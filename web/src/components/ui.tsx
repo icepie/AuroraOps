@@ -22,6 +22,11 @@ import DashboardSquare01Icon from '@hugeicons/core-free-icons/DashboardSquare01I
 import Menu01Icon from '@hugeicons/core-free-icons/Menu01Icon';
 import UserGroupIcon from '@hugeicons/core-free-icons/UserGroupIcon';
 import Cancel01Icon from '@hugeicons/core-free-icons/Cancel01Icon';
+import LinkSquare02Icon from '@hugeicons/core-free-icons/LinkSquare02Icon';
+import Folder01Icon from '@hugeicons/core-free-icons/Folder01Icon';
+import File01Icon from '@hugeicons/core-free-icons/File01Icon';
+import Notification01Icon from '@hugeicons/core-free-icons/Notification01Icon';
+import GlobalIcon from '@hugeicons/core-free-icons/GlobalIcon';
 import { cva, type VariantProps } from 'class-variance-authority';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
@@ -31,6 +36,7 @@ export function cn(...input: ClassValue[]) {
 }
 
 const icons = {
+  out: LinkSquare02Icon, folder: Folder01Icon, file: File01Icon, bell: Notification01Icon, globe: GlobalIcon,
   close: Cancel01Icon, overview: DashboardSquare01Icon, menu: Menu01Icon, users: UserGroupIcon,
   device: ComputerIcon, search: Search01Icon, refresh: RefreshIcon, left: ArrowLeft01Icon,
   right: ArrowRight01Icon, prev: ArrowLeft01Icon, next: ArrowRight01Icon, down: ArrowDown01Icon,

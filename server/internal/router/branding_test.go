@@ -69,7 +69,7 @@ func TestSiteBranding(t *testing.T) {
 	ops := login(t, handler, "opsuser", "ops123")
 	values := map[string]string{"name": "北极科技"}
 	menu := doJSON(t, handler, http.MethodPost, "/admin/menu/edit", super, map[string]any{
-		"title": "custom", "name": "Custom", "path": "/custom", "type": 2, "permissions": "POST:/settings/branding",
+		"title": "custom", "name": "Custom", "pid": 1, "type": 3, "permissions": "POST:/settings/branding",
 	})
 	if menu.Code != response.CodeOK {
 		t.Fatalf("create menu: %+v", menu)

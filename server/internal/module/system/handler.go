@@ -2,8 +2,10 @@ package system
 
 import (
 	"auroraops/internal/middleware"
+	"encoding/json"
 	"errors"
 	"gorm.io/gorm"
+	"net/http"
 	"strconv"
 
 	"auroraops/internal/pkg/response"
@@ -202,8 +204,9 @@ func (h *Handler) RoleGetPermissions(c *gin.Context) {
 }
 
 type rolePermissionsReq struct {
-	ID      int64   `json:"id" binding:"required"`
-	MenuIDs []int64 `json:"menuIds"`
+	ID              int64    `json:"id" binding:"required"`
+	MenuIDs         []int64  `json:"menuIds"`
+	ExpectedMenuIDs *[]int64 `json:"expectedMenuIds"`
 }
 
 func (h *Handler) RoleUpdatePermissions(c *gin.Context) {
@@ -212,8 +215,12 @@ func (h *Handler) RoleUpdatePermissions(c *gin.Context) {
 		response.Fail(c, response.CodeBadRequest, err.Error())
 		return
 	}
-	if err := h.svc.UpdateRolePermissions(c.Request.Context(), req.ID, req.MenuIDs); err != nil {
-		response.Fail(c, response.CodeBadRequest, err.Error())
+	if err := h.svc.updateRolePermissions(c.Request.Context(), req.ID, req.MenuIDs, req.ExpectedMenuIDs); err != nil {
+		if errors.Is(err, errRoleGrantsConflict) {
+			response.Fail(c, http.StatusConflict, err.Error())
+			return
+		}
+		rejectAdminChange(c, err)
 		return
 	}
 	response.OK(c, nil)
@@ -227,49 +234,35 @@ func (h *Handler) MenuList(c *gin.Context) {
 		response.Fail(c, response.CodeInternal, err.Error())
 		return
 	}
+	markManagedMenus(menus)
 	response.OK(c, gin.H{"list": buildMenuTree(menus, 0)})
 }
 
 func (h *Handler) MenuEdit(c *gin.Context) {
-	var req AdminMenu
-	if err := c.ShouldBindJSON(&req); err != nil {
-		response.Fail(c, response.CodeBadRequest, err.Error())
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxMenuIconBytes*2)
+	var fields map[string]json.RawMessage
+	if err := c.ShouldBindJSON(&fields); err != nil {
+		response.Fail(c, response.CodeBadRequest, "菜单资料格式错误或文件过大")
 		return
 	}
-	if req.Title == "" {
-		response.Fail(c, response.CodeBadRequest, "菜单标题不能为空")
+	menu, err := h.svc.saveMenu(c.Request.Context(), fields)
+	if err != nil {
+		rejectAdminChange(c, err)
 		return
 	}
-	if req.Status == 0 {
-		req.Status = StatusEnabled
-	}
-	if req.ID == 0 {
-		if err := h.svc.db.WithContext(c.Request.Context()).Create(&req).Error; err != nil {
-			response.Fail(c, response.CodeBadRequest, err.Error())
-			return
-		}
-	} else {
-		if err := h.svc.db.WithContext(c.Request.Context()).Save(&req).Error; err != nil {
-			response.Fail(c, response.CodeInternal, err.Error())
-			return
-		}
-		_ = h.svc.SyncAllRolesCasbin(c.Request.Context())
-	}
-	response.OK(c, gin.H{"id": req.ID})
+	response.OK(c, gin.H{"id": menu.ID})
 }
 
 func (h *Handler) MenuDelete(c *gin.Context) {
 	var req idReq
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.Fail(c, response.CodeBadRequest, err.Error())
+		response.Fail(c, response.CodeBadRequest, "请选择菜单")
 		return
 	}
-	if err := h.svc.db.WithContext(c.Request.Context()).Delete(&AdminMenu{}, req.ID).Error; err != nil {
-		response.Fail(c, response.CodeInternal, err.Error())
+	if err := h.svc.deleteMenu(c.Request.Context(), req.ID); err != nil {
+		rejectAdminChange(c, err)
 		return
 	}
-	_ = h.svc.db.WithContext(c.Request.Context()).Where("menu_id = ?", req.ID).Delete(&AdminRoleMenu{}).Error
-	_ = h.svc.SyncAllRolesCasbin(c.Request.Context())
 	response.OK(c, nil)
 }
 

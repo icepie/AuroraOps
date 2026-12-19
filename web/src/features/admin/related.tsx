@@ -5,6 +5,7 @@ import { Button, Empty, PendingRows } from '../../components/ui';
 import { useAccess } from '../../state/access';
 import { useSession } from '../../state/session';
 import { deviceId } from '../devices/device-model';
+import { AdminDialog, areDraftsDifferent, FormActions } from './AdminDialog';
 import * as api from './data';
 import { Failed, Pager, Panel, StateField, Status, Table, Unavailable, useExpired } from './index';
 
@@ -57,10 +58,18 @@ export function DeptAdminPage() {
 
 function DeptEditor({ value, token, cancel, done }: { value: api.DeptRecord; token: string; cancel(): void; done(): void }) {
   const [draft, setDraft] = useState(value);
+  const [validation, setValidation] = useState('');
   const action = useMutation({ mutationFn: () => api.saveDept(token, { ...draft, name: draft.name.trim(), code: draft.code.trim() }), onSuccess: done });
   useExpired(action.error);
-  return <form className="admin-editor" onSubmit={(event) => { event.preventDefault(); if (draft.name.trim() && !action.isPending) action.mutate(); }}>
-    <h2>{draft.id ? '编辑部门' : draft.pid ? '新增子部门' : '新建根部门'}</h2>
+  return <AdminDialog title={draft.id ? '编辑部门' : draft.pid ? '新增子部门' : '新建根部门'} onClose={cancel} pending={action.isPending} dirty={areDraftsDifferent(value, draft)}>
+    <form className="admin-editor" onSubmit={(event) => {
+      event.preventDefault();
+      if (action.isPending) return;
+      if (!draft.name.trim()) return setValidation('部门名称不能只有空格。');
+      setValidation('');
+      action.mutate();
+    }}>
+    {validation && <p className="ao-admin-error" role="alert">{validation}</p>}
     {action.error && <Failed error={action.error} />}
     <fieldset className="admin-fields" disabled={action.isPending}>
       <label>部门名称<input required maxLength={64} value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} /></label>
@@ -71,8 +80,8 @@ function DeptEditor({ value, token, cancel, done }: { value: api.DeptRecord; tok
       <label>排序<input type="number" required value={draft.sort} onChange={(e) => setDraft({ ...draft, sort: Number(e.target.value) })} /></label>
       <StateField value={draft.status} onChange={(status) => setDraft({ ...draft, status })} />
     </fieldset>
-    <div className="admin-actions"><Button kind="primary" type="submit" disabled={action.isPending}>保存部门</Button><Button onClick={cancel} disabled={action.isPending}>取消</Button></div>
-  </form>;
+    <FormActions saving={action.isPending} cancel={cancel} text="保存部门" />
+  </form></AdminDialog>;
 }
 
 export function PostAdminPage() {
@@ -110,12 +119,18 @@ export function PostAdminPage() {
 
 function PostEditor({ value, token, cancel, done }: { value: api.PostRecord; token: string; cancel(): void; done(): void }) {
   const [draft, setDraft] = useState(value);
+  const [validation, setValidation] = useState('');
   const action = useMutation({ mutationFn: () => api.savePost(token, { ...draft, name: draft.name.trim(), code: draft.code.trim() }), onSuccess: done });
   useExpired(action.error);
-  return <form className="admin-editor" onSubmit={(event) => {
-    event.preventDefault(); if (draft.name.trim() && draft.code.trim() && !action.isPending) action.mutate();
-  }}>
-    <h2>{draft.id ? '编辑岗位' : '新建岗位'}</h2>
+  return <AdminDialog title={draft.id ? '编辑岗位' : '新建岗位'} onClose={cancel} pending={action.isPending} dirty={areDraftsDifferent(value, draft)}>
+    <form className="admin-editor" onSubmit={(event) => {
+      event.preventDefault();
+      if (action.isPending) return;
+      if (!draft.name.trim() || !draft.code.trim()) return setValidation('岗位名称和编码不能只有空格。');
+      setValidation('');
+      action.mutate();
+    }}>
+    {validation && <p className="ao-admin-error" role="alert">{validation}</p>}
     {action.error && <Failed error={action.error} />}
     <fieldset className="admin-fields" disabled={action.isPending}>
       <label>岗位名称<input required maxLength={64} value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} /></label>
@@ -124,8 +139,8 @@ function PostEditor({ value, token, cancel, done }: { value: api.PostRecord; tok
       <StateField value={draft.status} onChange={(status) => setDraft({ ...draft, status })} />
       <label>备注<input maxLength={255} value={draft.remark} onChange={(e) => setDraft({ ...draft, remark: e.target.value })} /></label>
     </fieldset>
-    <div className="admin-actions"><Button kind="primary" type="submit" disabled={action.isPending}>保存岗位</Button><Button onClick={cancel} disabled={action.isPending}>取消</Button></div>
-  </form>;
+    <FormActions saving={action.isPending} cancel={cancel} text="保存岗位" />
+  </form></AdminDialog>;
 }
 
 export function HardwarePage() {

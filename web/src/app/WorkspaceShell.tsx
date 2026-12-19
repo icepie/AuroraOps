@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Link, NavLink, Navigate, Outlet, useLocation } from 'react-router-dom';
+import { Link, NavLink, Navigate, Outlet, useLocation, useParams } from 'react-router-dom';
 import { getDynamicRoutes, getMember } from '../api/operations';
 import { ApiError } from '../api/client';
 import { BrandMark, Button, cn, Feedback, Icon, MenuContent, MenuGroup, MenuItem, MenuLabel, MenuRadioItem, MenuRoot, MenuSeparator, MenuTrigger, PendingRows, Tooltip } from '../components/ui';
 import { useBranding } from '../features/settings/branding';
 import { AccessProvider, useAccess } from '../state/access';
-import { buildAccess, type AccessRouteId } from '../state/access-model';
+import { buildAccess, type AccessRouteId, type CustomNavigation } from '../state/access-model';
 import { useSession } from '../state/session';
 import { useWorkspace } from '../state/workspace';
 
@@ -15,8 +15,24 @@ const sections = [
   { id: 'operations', title: '运维管理', icon: 'device' },
   { id: 'organization', title: '组织管理', icon: 'users' },
   { id: 'permission', title: '权限管理', icon: 'shield' },
+  { id: 'monitor', title: '系统监控', icon: 'overview' },
   { id: 'settings', title: '系统设置', icon: 'settings' },
 ] as const;
+
+const menuIconNames = ['out', 'folder', 'file', 'bell', 'globe', 'overview', 'menu', 'users', 'device', 'rows', 'shield', 'settings', 'signal'] as const;
+type MenuIconName = typeof menuIconNames[number];
+const namedMenuIcons: Record<string, MenuIconName> = {
+  DashboardOutlined:'overview', AppstoreOutlined:'rows', ClusterOutlined:'device',
+  SafetyCertificateOutlined:'shield', LinkOutlined:'out', FolderOutlined:'folder', SettingOutlined:'settings',
+  UserOutlined:'users', DesktopOutlined:'device', FileOutlined:'file', BellOutlined:'bell', GlobeOutlined:'globe',
+};
+function NavigationIcon({ icon, iconData }: Pick<CustomNavigation, 'icon' | 'iconData'>) {
+  if (iconData) return <img src={iconData} alt="" width="16" height="16" className="admin-navigation-icon" />;
+  const mapped = icon && Object.prototype.hasOwnProperty.call(namedMenuIcons, icon) ? namedMenuIcons[icon] :
+    menuIconNames.includes(icon as MenuIconName) ? icon as MenuIconName : undefined;
+  if (mapped) return <Icon name={mapped} size={16} />;
+  return null;
+}
 
 export function WorkspaceShell() {
   const location = useLocation();
@@ -84,6 +100,7 @@ export function WorkspaceShell() {
   const activeRoute = access?.navigation.find((route) => location.pathname === route.path ||
     location.pathname === route.serverPath || (route.path === '/devices' && location.pathname.startsWith('/devices/') && access.canDeviceDetail()));
   const activeSection = sections.find((section) => section.id === activeRoute?.section);
+  const currentLink = access?.customNavigation.find((route) => route.embed && location.pathname === '/links/' + route.id);
   const onDetail = activeRoute?.path === '/devices' && location.pathname.startsWith('/devices/');
 
   return (
@@ -118,10 +135,21 @@ export function WorkspaceShell() {
                     window.requestAnimationFrame(() => document.getElementById('workspace-main')?.focus());
                   }
                 }}
-                  className={({ isActive }) => cn('admin-nav-link', isActive && 'admin-nav-active')}>{route.title}</NavLink></li>)}
+                  className={({ isActive }) => cn('admin-nav-link', isActive && 'admin-nav-active')}><NavigationIcon icon={route.icon} iconData={route.iconData} />{route.title}</NavLink></li>)}
               </ul>
             </div>;
           })}
+          {access?.customNavigation.length ? <div className="admin-nav-section">
+            <div className="admin-nav-heading"><Icon name="globe" size={16} /><span>自定义菜单</span></div>
+            <ul className="admin-nav-items">
+              {access.customNavigation.map((item) => <li key={item.id} title={item.directory || undefined}>
+                {item.embed ? <NavLink to={'/links/' + item.id} className={({ isActive }) => cn('admin-nav-link', isActive && 'admin-nav-active')}>
+                  <NavigationIcon icon={item.icon} iconData={item.iconData} />{item.title}</NavLink> :
+                  <a className="admin-nav-link" href={item.url} target="_blank" rel="noopener noreferrer">
+                    <NavigationIcon icon={item.icon} iconData={item.iconData} />{item.title}<Icon name="out" size={12} /></a>}
+              </li>)}
+            </ul>
+          </div> : null}
         </nav>
         <div className="admin-sidebar-foot">运维管理平台</div>
       </aside>
@@ -137,6 +165,7 @@ export function WorkspaceShell() {
             <nav className="breadcrumbs" aria-label="面包屑">
               {home ? <Link className="crumb-brand" to={home}>首页</Link> : <span className="crumb-brand">{brand.name}</span>}
               {activeSection && <><Icon name="next" size={12} /><span className="breadcrumb-section">{activeSection.title}</span></>}
+              {currentLink && <><Icon name="next" size={12} /><span aria-current="page">{currentLink.title}</span></>}
               {activeRoute && <><Icon name="next" size={12} />{onDetail ? <><Link to={activeRoute.path}>{activeRoute.title}</Link><Icon name="next" size={12} /><span aria-current="page">设备详情</span></> :
                 <span aria-current="page">{activeRoute.title}</span>}</>}
             </nav>
@@ -173,7 +202,7 @@ export function WorkspaceShell() {
         <main className="workspace-main" id="workspace-main" tabIndex={-1}>
           {auth.isPending ? <div className="admin-access-state" role="status" aria-label="正在读取访问权限"><PendingRows /></div> :
           !access ? <div className="admin-access-state"><Feedback title="无法加载访问权限" retry={() => void auth.refetch()}>出于安全考虑，暂时不会显示管理页面。</Feedback></div> :
-          <AccessProvider access={access}><Outlet /></AccessProvider>}
+          <AccessProvider access={access}><div className="admin-page-transition" key={location.pathname}><Outlet /></div></AccessProvider>}
         </main>
       </div>
     </div>
@@ -181,8 +210,9 @@ export function WorkspaceShell() {
 }
 
 export function WorkspaceIndex() {
-  const { home } = useAccess();
+  const { home, customNavigation } = useAccess();
   if (home) return <Navigate to={home} replace />;
+  if (customNavigation.length) return <div className="admin-access-state"><Feedback title="请选择导航中的链接">链接将在新窗口打开。</Feedback></div>;
   return <div className="admin-access-state"><Feedback title="没有可访问的管理页面">请联系管理员为当前角色分配菜单和访问权限。</Feedback></div>;
 }
 
@@ -193,4 +223,20 @@ export function RouteAccess({ route, detail = false }: { route: AccessRouteId; d
 
 export function AccessDenied() {
   return <div className="admin-access-state"><Feedback title="页面不可访问">该页面不存在，或当前账号没有访问权限。请从侧栏选择可用页面。</Feedback></div>;
+}
+
+export function CustomLinkPage() {
+  const { id } = useParams();
+  const { customNavigation } = useAccess();
+  const item = customNavigation.find((candidate) => String(candidate.id) === id && candidate.embed);
+  if (!item) return <AccessDenied />;
+  const sameOrigin = new URL(item.url).origin === window.location.origin;
+  return <section className="admin-feature admin-custom-link">
+    <header className="admin-feature-header">
+      <h1>{item.title}</h1><a className="admin-nav-link" href={item.url} target="_blank" rel="noopener noreferrer"><Icon name="out" size={16} />在新窗口打开</a>
+    </header>
+    <p>{sameOrigin ? '应用自身的页面不能内嵌，请使用新窗口。' : '若目标站点拒绝内嵌，请在新窗口打开。'}</p>
+    {!sameOrigin && <iframe src={item.url} title={item.title} referrerPolicy="no-referrer"
+      sandbox="allow-scripts allow-forms" className="admin-custom-frame" />}
+  </section>;
 }

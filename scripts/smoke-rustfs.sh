@@ -26,6 +26,7 @@ probe() {
 set -eu
 host="$S3_INIT_ENDPOINT"
 object="$host/$AURORA_STORAGE_BUCKET/$AURORA_STORAGE_KEY_PREFIX/branding/logo/fixture.png"
+release="$host/$AURORA_STORAGE_BUCKET/$AURORA_STORAGE_KEY_PREFIX/releases/fixture.deb"
 outside="$host/$AURORA_STORAGE_BUCKET/private/fixture.png"
 request() {
     curl --noproxy '*' --silent --show-error --max-time 10 \
@@ -37,6 +38,7 @@ if [ "${1:-}" = first ]; then
     # originate inside the disposable Compose project on the private network.
     printf 'auroraops-storage-smoke\n' > /tmp/ao-fixture
     request --fail --upload-file /tmp/ao-fixture "$object" >/dev/null
+    request --fail --upload-file /tmp/ao-fixture "$release" >/dev/null
     test "$(request -o /dev/null -w '%{http_code}' --upload-file /tmp/ao-fixture "$outside")" = 403
     test "$(request -o /dev/null -w '%{http_code}' "$host/$AURORA_STORAGE_BUCKET")" = 403
     test "$(request -o /dev/null -w '%{http_code}' -X DELETE "$object")" = 403
@@ -47,6 +49,10 @@ if [ "${1:-}" = first ]; then
     fi
 fi
 test "$(request --fail "$object")" = auroraops-storage-smoke
+test "$(request --fail "$release")" = auroraops-storage-smoke
+if [ "${1:-}" != first ]; then
+    request --fail -X DELETE "$release" >/dev/null
+fi
 PROBE
 }
 probe first

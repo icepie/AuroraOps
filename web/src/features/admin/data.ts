@@ -11,7 +11,8 @@ export type Account = {
 };
 export type Menu = {
   id: number; title: string; name: string; path: string; type: number; status: number; sort: number; remark: string;
-  permissions: string; children?: Menu[] | null;
+  permissions: string; builtin?: boolean; protected?: boolean; pid?: number; icon?: string; iconData?: string;
+  frameSrc?: string; isFrame?: number; hidden?: number; affix?: number; keepAlive?: number; alwaysShow?: number; children?: Menu[] | null;
 };
 export type DeptRecord = { id: number; pid: number; name: string; code: string; type: string; leader: string; phone: string; email: string; level: number; tree: string; sort: number; status: number };
 export type PostRecord = { id: number; name: string; code: string; remark: string; sort: number; status: number };
@@ -56,14 +57,16 @@ export function menuEditPayload(original: Menu, fields: Pick<Menu, 'title' | 'so
 }
 export const saveMenu = (token: string, menu: Menu, fields: Pick<Menu, 'title' | 'sort' | 'remark' | 'status'>) =>
   write('/menu/edit', token, menuEditPayload(menu, fields));
+export const writeMenu = (token: string, draft: object) => write('/menu/edit', token, draft);
+export const removeMenu = (token: string, id: number) => write('/menu/delete', token, { id });
 export const departments = (o: Options) => read<{ list: Department[] | null }>('/dept/option', o);
 export const deleteRole = (token: string, id: number) => write('/role/delete', token, { id });
 export const deleteAccount = (token: string, id: number) => write('/member/delete', token, { id });
 export const saveRole = (token: string, role: Role) => write('/role/edit', token, role);
 export const saveAccount = (token: string, account: Account, password: string) =>
   write('/member/edit', token, { ...account, password });
-export const saveGrants = (token: string, id: number, menuIds: number[]) =>
-  write('/role/updatePermissions', token, { id, menuIds });
+export const saveGrants = (token: string, id: number, menuIds: number[], expectedMenuIds?: number[]) =>
+  write('/role/updatePermissions', token, { id, menuIds, ...(expectedMenuIds === undefined ? {} : { expectedMenuIds }) });
 
 export function flatten<T extends { children?: T[] | null }>(items: T[] | null | undefined, depth = 0): { item: T; depth: number }[] {
   return (items ?? []).flatMap((item) => [{ item, depth }, ...flatten(item.children, depth + 1)]);
@@ -112,5 +115,16 @@ export function adminCapabilities(access: { isSuper: boolean; roleId: number | n
     writeGrants: can('/role/list') && can('/role/getPermissions') && can('/menu/list') && isSuper &&
       can('/role/updatePermissions', 'POST') && roleId !== null && targetRoleId !== undefined && targetRoleId !== roleId,
     editMenu: can('/menu/list') && isSuper && can('/menu/edit', 'POST'),
+  };
+}
+
+export function sameGrantSet(left: ReadonlySet<number>, right: ReadonlySet<number>) {
+  return left.size === right.size && [...left].every((id) => right.has(id));
+}
+
+export function grantDiff(base: ReadonlySet<number>, next: ReadonlySet<number>) {
+  return {
+    added: [...next].filter((id) => !base.has(id)).sort((a,b) => a-b),
+    removed: [...base].filter((id) => !next.has(id)).sort((a,b) => a-b),
   };
 }

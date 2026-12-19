@@ -7,11 +7,15 @@ import { LoginPage } from '../features/login/LoginPage';
 import { SessionProvider } from '../state/session';
 import { TooltipProvider } from '../components/ui';
 import { useWorkspace } from '../state/workspace';
-import { AccessDenied, RouteAccess, WorkspaceIndex, WorkspaceShell } from './WorkspaceShell';
+import { AccessDenied, CustomLinkPage, RouteAccess, WorkspaceIndex, WorkspaceShell } from './WorkspaceShell';
 import { BrandingSettingsPage } from '../features/settings/branding-settings-page';
 import { BrandingDocument } from '../features/settings/branding';
 import { DashboardPage } from '../features/dashboard/DashboardPage';
 import { DeptAdminPage, HardwarePage, PostAdminPage } from '../features/admin/related';
+import { AccessSettingsPage, usePublicEntry } from '../features/settings/access-settings-page';
+import { PublicDownloadPage } from '../features/releases/public-download-page';
+import { ReleaseAdminPage } from '../features/releases/release-admin-page';
+import { OnlineUsersPage, ServiceMonitorPage } from '../features/monitor';
 import { MenuAdminPage, RoleAdminPage, UserAdminPage } from '../features/admin';
 
 const query = new QueryClient({
@@ -36,7 +40,7 @@ export function App() {
     <QueryClientProvider client={query}>
       <BrandingDocument />
       <TooltipProvider>
-        <SessionProvider>
+        {window.location.pathname === "/" ? <DownloadEntry /> : <SessionProvider>
           <HashRouter>
             <Routes>
               <Route path="/login" element={<LoginPage />} />
@@ -74,12 +78,30 @@ export function App() {
                 <Route element={<RouteAccess route="branding" />}>
                   <Route path="/settings/branding" element={<BrandingSettingsPage />} />
                 </Route>
+                <Route element={<RouteAccess route="accessSettings" />}>
+                  <Route path="/settings/access" element={<AccessSettingsPage />} />
+                </Route>
+                <Route element={<RouteAccess route="releases" />}>
+                  <Route path="/settings/releases" element={<ReleaseAdminPage />} />
+                </Route>
+                <Route element={<RouteAccess route="online" />}>
+                  <Route path="/monitor/online" element={<OnlineUsersPage />} />
+                </Route>
+                <Route element={<RouteAccess route="monitor" />}>
+                  <Route path="/monitor/service" element={<ServiceMonitorPage />} />
+                </Route>
+                <Route path="/links/:id" element={<CustomLinkPage />} />
                 <Route path="*" element={<AccessDenied />} />
               </Route>
             </Routes>
           </HashRouter>
-        </SessionProvider>
+        </SessionProvider>}
       </TooltipProvider>
     </QueryClientProvider>
   );
+}
+
+function DownloadEntry() {
+  const entry = usePublicEntry();
+  return <PublicDownloadPage adminPath={entry.data ?? '/admin'} />;
 }
