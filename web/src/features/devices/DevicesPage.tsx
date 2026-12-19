@@ -6,6 +6,7 @@ import { ApiError } from '../../api/client';
 import type { DeviceFilters, DeviceRow } from '../../api/contracts';
 import { getDeviceGroups, getDevices } from '../../api/operations';
 import { Badge, Button, cn, Empty, Feedback, Icon, IconButton, MenuContent, MenuGroup, MenuRadioItem, MenuRoot, MenuTrigger, PendingRows } from '../../components/ui';
+import { useAccess } from '../../state/access';
 import { useSession } from '../../state/session';
 import { useWorkspace } from '../../state/workspace';
 import { deviceId, missing, statusText, timeLabel } from './device-model';
@@ -62,7 +63,10 @@ function FilterMenu({ label, value, options, select }: {
 export function DevicesPage() {
   const { session, invalidate } = useSession();
   const [params, setParams] = useSearchParams();
+  const { can, canDeviceDetail } = useAccess();
+  const canFilterGroup = can('/opsDeviceGroup/option');
   const filters = readFilters(params);
+  if (!canFilterGroup) filters.groupId = '';
   const [search, setSearch] = useState(filters.name);
   const location = useLocation();
   const compact = useWorkspace((state) => state.compactRows);
@@ -78,7 +82,7 @@ export function DevicesPage() {
   const groups = useQuery({
     queryKey: ['device-groups', session?.id],
     queryFn: ({ signal }) => getDeviceGroups(token!, signal),
-    enabled: Boolean(token),
+    enabled: Boolean(token) && canFilterGroup,
     staleTime: 90_000,
   });
 
@@ -122,14 +126,14 @@ export function DevicesPage() {
           <FilterMenu label="设备启用状态" value={filters.status} options={statusFilters} select={(value) => {
             if (value === '' || value === '1' || value === '2') update({ status: value });
           }} />
-          {groupOptions.length > 1 && <FilterMenu label="设备分组" value={filters.groupId} options={groupOptions} select={(value) => update({ groupId: value })} />}
+          {canFilterGroup && groupOptions.length > 1 && <FilterMenu label="设备分组" value={filters.groupId} options={groupOptions} select={(value) => update({ groupId: value })} />}
           {applied && <Button kind="quiet" onClick={() => update({ name: '', status: '', groupId: '' })}>清除筛选</Button>}
         </form>
 
         {devices.isPending ? <PendingRows /> : devices.isError ? (
           <div className="panel-feedback"><Feedback title={devices.error instanceof ApiError && devices.error.code === 403 ? '无权查看设备' : '无法加载设备'} retry={() => void devices.refetch()}>{devices.error.message}</Feedback></div>
         ) : (
-          <div className="table-scroll">
+          <div className="table-scroll" tabIndex={0} role="region" aria-label="设备表格（可横向滚动）">
             <table className={cn('device-table', compact && 'device-table--compact')}>
               <caption className="sr-only">设备列表</caption>
               <thead><tr><th scope="col">设备</th><th scope="col">连接</th><th scope="col" className="adapt-table">平台</th><th scope="col" className="adapt-table">分组</th><th scope="col" className="adapt-table">最近心跳</th><th scope="col">启用状态</th></tr></thead>
@@ -144,7 +148,7 @@ export function DevicesPage() {
                 const id = deviceId(String(device.id));
                 const identifier = [device.hostname && device.hostname !== device.name ? device.hostname : '', device.ip].filter(Boolean).join(' · ');
                 return <tr key={device.id}>
-                  <th scope="row"><div className="device-cell"><span className="device-icon"><Icon name="device" size={17} /></span><div><strong>{id ? <Link to={`/devices/${id}`} state={{ returnTo: '/devices' + location.search }}>{device.name || '未命名设备'}</Link> : device.name}</strong>{identifier && <small>{identifier}</small>}</div></div></th>
+                  <th scope="row"><div className="device-cell"><span className="device-icon"><Icon name="device" size={17} /></span><div><strong>{id && canDeviceDetail() ? <Link to={`/devices/${id}`} state={{ returnTo: '/devices' + location.search }}>{device.name || '未命名设备'}</Link> : device.name}</strong>{identifier && <small>{identifier}</small>}</div></div></th>
                   <td><Badge dot tone={device.online ? 'positive' : 'neutral'}>{device.online ? '在线' : '离线'}</Badge></td>
                   <td className="adapt-table">{formatPlatform(device)}</td>
                   <td className="adapt-table">{missing(device.groupName)}</td>

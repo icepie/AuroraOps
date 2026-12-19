@@ -19,6 +19,10 @@ export function getMember(token: string, signal?: AbortSignal) {
   return request<Member>('/member/info', { token, signal });
 }
 
+export function getDynamicRoutes(token: string, signal?: AbortSignal) {
+  return request<unknown>('/role/dynamic', { token, signal });
+}
+
 export function getDevices(token: string, filters: DeviceFilters, signal?: AbortSignal) {
   const { name, status, groupId, page, pageSize } = filters;
   return request<PageData<DeviceRow>>('/opsDevice/list', {

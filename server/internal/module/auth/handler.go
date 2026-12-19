@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"errors"
 
 	"auroraops/internal/middleware"
@@ -105,6 +106,34 @@ func (h *Handler) Logout(c *gin.Context) {
 	response.OK(c, nil)
 }
 
+// ResolvePrincipal validates the token's role assignment against current data.
+// Changed role assignments require a fresh sign-in, never implicit elevation.
+func (h *Handler) ResolvePrincipal(ctx context.Context, claims *jwtpkg.Claims) (bool, error) {
+	member, err := h.sysSvc.FindMemberByID(ctx, claims.UserID)
+	if err != nil {
+		return false, withoutNotFound(err)
+	}
+	if member.Status != system.StatusEnabled || member.RoleID != claims.RoleID {
+		return false, nil
+	}
+	role, err := h.sysSvc.FindRoleByID(ctx, member.RoleID)
+	if err != nil {
+		return false, withoutNotFound(err)
+	}
+	if role.Status != system.StatusEnabled || role.Key != claims.RoleKey {
+		return false, nil
+	}
+	claims.DeptID = member.DeptID
+	return true, nil
+}
+
+func withoutNotFound(err error) error {
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil
+	}
+	return err
+}
+
 func (h *Handler) MemberInfo(c *gin.Context) {
 	claims, ok := middleware.CurrentClaims(c)
 	if !ok {
@@ -127,6 +156,7 @@ func (h *Handler) MemberInfo(c *gin.Context) {
 		"deptId":      member.DeptID,
 		"roleId":      member.RoleID,
 		"roleKey":     claims.RoleKey,
+		"isSuper":     h.sysSvc.IsSuperRole(claims.RoleKey),
 		"username":    member.Username,
 		"realName":    member.RealName,
 		"avatar":      member.Avatar,

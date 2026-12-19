@@ -3,6 +3,7 @@ package system
 import (
 	"context"
 	"errors"
+	"sort"
 	"strings"
 
 	"auroraops/internal/pkg/password"
@@ -79,6 +80,10 @@ func (s *Service) FindRoleByID(ctx context.Context, id int64) (*AdminRole, error
 }
 
 // RolePermissions returns the flat permission strings for a role.
+func (s *Service) IsSuperRole(roleKey string) bool {
+	return roleKey == s.enforcer.SuperRoleKey()
+}
+
 func (s *Service) RolePermissions(ctx context.Context, roleID int64, roleKey string) ([]string, error) {
 	if roleKey == s.enforcer.SuperRoleKey() {
 		return []string{"*"}, nil
@@ -107,7 +112,47 @@ func (s *Service) DynamicRoutes(ctx context.Context, roleID int64, roleKey strin
 	if err != nil {
 		return nil, err
 	}
+	if !isSuper && len(menus) > 0 {
+		menus, err = s.withNavigationAncestors(ctx, menus)
+		if err != nil {
+			return nil, err
+		}
+	}
 	return buildRouteTree(menus, 0), nil
+}
+
+// Include unassigned enabled directory ancestors only as navigation wrappers.
+// This never changes RolePermissions, Casbin policies, or assigned menu IDs.
+func (s *Service) withNavigationAncestors(ctx context.Context, menus []AdminMenu) ([]AdminMenu, error) {
+	seen := make(map[int64]bool, len(menus))
+	for _, menu := range menus {
+		seen[menu.ID] = true
+	}
+	for i := 0; i < len(menus); i++ {
+		pid := menus[i].Pid
+		if menus[i].Type == 3 || pid <= 0 || seen[pid] {
+			continue
+		}
+		seen[pid] = true
+		var ancestor AdminMenu
+		err := s.db.WithContext(ctx).Where("id = ? AND status = ? AND type = ?", pid, StatusEnabled, 1).Take(&ancestor).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		ancestor.Permissions = ""
+		ancestor.Redirect = ""
+		menus = append(menus, ancestor)
+	}
+	sort.Slice(menus, func(i, j int) bool {
+		if menus[i].Sort != menus[j].Sort {
+			return menus[i].Sort < menus[j].Sort
+		}
+		return menus[i].ID < menus[j].ID
+	})
+	return menus, nil
 }
 
 func (s *Service) roleMenus(ctx context.Context, roleID int64, isSuper bool) ([]AdminMenu, error) {
@@ -253,7 +298,7 @@ func splitPermissions(raw string) []string {
 	})
 	out := make([]string, 0, len(parts))
 	for _, p := range parts {
-		if p = strings.TrimSpace(p); p != "" {
+		if p = strings.TrimSpace(p); p != "" && !rbac.IsGlobalPermission(p) {
 			out = append(out, p)
 		}
 	}

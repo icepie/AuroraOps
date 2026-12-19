@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"context"
 	"strings"
 
 	jwtpkg "auroraops/internal/pkg/jwt"
@@ -54,4 +55,37 @@ func CurrentClaims(c *gin.Context) (*jwtpkg.Claims, bool) {
 	}
 	claims, ok := v.(*jwtpkg.Claims)
 	return claims, ok
+}
+
+// CurrentPrincipal revalidates identity against the current stored account and active
+// role before authorizing administrative requests, including authenticated aliases.
+func CurrentPrincipal(resolve func(context.Context, *jwtpkg.Claims) (bool, error)) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		claims, ok := CurrentClaims(c)
+		if !ok {
+			response.Abort(c, response.CodeUnauthorized, "请先登录")
+			return
+		}
+		valid, err := resolve(c.Request.Context(), claims)
+		if err != nil {
+			response.Abort(c, response.CodeInternal, "加载当前账号失败")
+			return
+		}
+		if !valid {
+			response.Abort(c, response.CodeUnauthorized, "登录状态已失效，请重新登录")
+			return
+		}
+		c.Next()
+	}
+}
+
+func RequireSuperRole(roleKey string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		claims, ok := CurrentClaims(c)
+		if !ok || roleKey == "" || claims.RoleKey != roleKey {
+			response.Abort(c, response.CodeForbidden, "仅超级管理员可操作")
+			return
+		}
+		c.Next()
+	}
 }

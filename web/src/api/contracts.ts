@@ -15,6 +15,7 @@ export interface Member {
   username: string;
   realName: string;
   roleKey: string;
+  isSuper?: boolean;
   roleId: number;
   permissions: string[];
 }

@@ -1,30 +1,90 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, NavLink, Navigate, Outlet, useLocation } from 'react-router-dom';
-import { getMember } from '../api/operations';
+import { getDynamicRoutes, getMember } from '../api/operations';
 import { ApiError } from '../api/client';
-import { BrandMark, Button, cn, Icon, MenuContent, MenuGroup, MenuItem, MenuLabel, MenuRadioItem, MenuRoot, MenuSeparator, MenuTrigger, Tooltip } from '../components/ui';
+import { BrandMark, Button, cn, Feedback, Icon, MenuContent, MenuGroup, MenuItem, MenuLabel, MenuRadioItem, MenuRoot, MenuSeparator, MenuTrigger, PendingRows, Tooltip } from '../components/ui';
+import { useBranding } from '../features/settings/branding';
+import { AccessProvider, useAccess } from '../state/access';
+import { buildAccess, type AccessRouteId } from '../state/access-model';
 import { useSession } from '../state/session';
 import { useWorkspace } from '../state/workspace';
 
+const sections = [
+  { id: 'overview', title: '工作台', icon: 'overview' },
+  { id: 'operations', title: '运维管理', icon: 'device' },
+  { id: 'organization', title: '组织管理', icon: 'users' },
+  { id: 'permission', title: '权限管理', icon: 'shield' },
+  { id: 'settings', title: '系统设置', icon: 'settings' },
+] as const;
+
 export function WorkspaceShell() {
   const location = useLocation();
+  const brand = useBranding();
   const { session, logout, invalidate } = useSession();
   const theme = useWorkspace((state) => state.theme);
   const setTheme = useWorkspace((state) => state.setTheme);
-  const user = useQuery({
-    queryKey: ['member', session?.id],
-    queryFn: ({ signal }) => getMember(session!.token, signal),
+  const [open, setOpen] = useState(false);
+  const [folded, setFolded] = useState<Set<string>>(() => new Set());
+  const auth = useQuery({
+    queryKey: ['workspace-access', session?.id],
+    queryFn: async ({ signal }) => {
+      const token = session!.token;
+      const [member, tree] = await Promise.all([getMember(token, signal), getDynamicRoutes(token, signal)]);
+      return { member, access: buildAccess(member, tree) };
+    },
     enabled: Boolean(session),
+    refetchInterval: 30_000,
     retry: false,
   });
   useEffect(() => {
-    if (user.error instanceof ApiError && user.error.code === 401) invalidate();
-  }, [invalidate, user.error]);
+    if (auth.error instanceof ApiError && auth.error.code === 401) invalidate();
+  }, [invalidate, auth.error]);
+  useEffect(() => setOpen(false), [location.pathname]);
+  useEffect(() => {
+    if (!open) return;
+    const media = window.matchMedia('(max-width: 850px)');
+    const drawer = document.getElementById('admin-sidebar');
+    const close = (returnFocus: boolean) => {
+      setOpen(false);
+      if (returnFocus) window.requestAnimationFrame(() => document.getElementById('navigation-toggle')?.focus());
+    };
+    document.getElementById('navigation-close')?.focus();
+    const priorOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') close(true);
+      if (event.key !== 'Tab' || !drawer) return;
+      const items = Array.from(drawer.querySelectorAll<HTMLElement>('a[href],button:not([disabled])')).filter((item) => item.offsetParent !== null);
+      const first = items[0];
+      const last = items[items.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last?.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first?.focus();
+      }
+    };
+    const resize = () => { if (!media.matches) close(false); };
+    window.addEventListener('keydown', handleKey);
+    media.addEventListener('change', resize);
+    return () => {
+      window.removeEventListener('keydown', handleKey);
+      media.removeEventListener('change', resize);
+      document.body.style.overflow = priorOverflow;
+    };
+  }, [open]);
 
   if (!session) return <Navigate to="/login" state={{ returnTo: location.pathname + location.search }} replace />;
-  const name = user.data?.realName || user.data?.username || session.username;
-  const onDetail = location.pathname.startsWith('/devices/');
+
+  const access = auth.isSuccess ? auth.data.access : null;
+  const home = access?.home;
+  const name = auth.data?.member.realName || auth.data?.member.username || session.username;
+  const activeRoute = access?.navigation.find((route) => location.pathname === route.path ||
+    location.pathname === route.serverPath || (route.path === '/devices' && location.pathname.startsWith('/devices/') && access.canDeviceDetail()));
+  const activeSection = sections.find((section) => section.id === activeRoute?.section);
+  const onDetail = activeRoute?.path === '/devices' && location.pathname.startsWith('/devices/');
 
   return (
     <div className="workspace">
@@ -32,56 +92,105 @@ export function WorkspaceShell() {
         event.preventDefault();
         document.getElementById('workspace-main')?.focus();
       }}>跳转到主要内容</a>
-      <aside className="rail">
-        <div className="rail-top">
-          <Tooltip label="AuroraOps" side="right"><Link aria-label="AuroraOps 首页" className="rail-brand" to="/devices"><BrandMark /></Link></Tooltip>
-          <nav aria-label="主要导航">
-            <Tooltip label="设备目录" side="right">
-              <NavLink className={({ isActive }) => cn('rail-action', isActive && 'rail-active')} to="/devices" aria-label="设备目录"><Icon name="device" size={19} /></NavLink>
-            </Tooltip>
-          </nav>
+      <aside className={cn('admin-sidebar', open && 'admin-sidebar--open')} id="admin-sidebar" role={open ? 'dialog' : undefined} aria-modal={open || undefined} aria-label={open ? '管理系统导航' : undefined}>
+        <div className="admin-brand">
+          {home ? <Link to={home} aria-label={`${brand.name} 首页`}><BrandMark size={30} src={brand.logoUrl} /><span>{brand.name}</span></Link> :
+            <div><BrandMark size={30} src={brand.logoUrl} /><span>{brand.name}</span></div>}
+          <Button id="navigation-close" className="admin-drawer-close" size="icon" kind="quiet" aria-label="关闭导航"
+            onClick={() => { setOpen(false); window.requestAnimationFrame(() => document.getElementById('navigation-toggle')?.focus()); }}><Icon name="close" size={18} /></Button>
         </div>
-        <div className="rail-bottom">
-          <MenuRoot>
-            <MenuTrigger asChild><Button aria-label="外观" title="外观" kind="quiet" size="icon" className="rail-action"><Icon name={theme === 'dark' ? 'moon' : theme === 'light' ? 'sun' : 'settings'} size={18} /></Button></MenuTrigger>
-            <MenuContent side="right" align="end">
-              <MenuLabel className="menu-label">外观</MenuLabel>
-              <MenuGroup value={theme} onValueChange={(value) => {
-                if (value === 'system' || value === 'light' || value === 'dark') setTheme(value);
-              }}>
-                <MenuRadioItem value="system">跟随系统</MenuRadioItem>
-                <MenuRadioItem value="light">浅色</MenuRadioItem>
-                <MenuRadioItem value="dark">深色</MenuRadioItem>
-              </MenuGroup>
-            </MenuContent>
-          </MenuRoot>
-        </div>
+        <nav aria-label="管理系统导航" className="admin-navigation">
+          {sections.map((section) => {
+            const items = access?.navigation.filter((item) => item.section === section.id) ?? [];
+            if (items.length === 0) return null;
+            const expanded = !folded.has(section.id);
+            return <div className="admin-nav-section" key={section.id}>
+              <button type="button" className="admin-nav-heading" aria-expanded={expanded} aria-controls={`admin-section-${section.id}`}
+                onClick={() => setFolded((current) => {
+                  const next = new Set(current);
+                  if (next.has(section.id)) next.delete(section.id); else next.add(section.id);
+                  return next;
+                })}><Icon name={section.icon} size={16} /><span>{section.title}</span><Icon name={expanded ? 'down' : 'next'} size={13} /></button>
+              <ul className="admin-nav-items" id={`admin-section-${section.id}`} hidden={!expanded}>
+                {items.map((route) => <li key={route.path}><NavLink to={route.path} onClick={() => {
+                  if (open) {
+                    setOpen(false);
+                    window.requestAnimationFrame(() => document.getElementById('workspace-main')?.focus());
+                  }
+                }}
+                  className={({ isActive }) => cn('admin-nav-link', isActive && 'admin-nav-active')}>{route.title}</NavLink></li>)}
+              </ul>
+            </div>;
+          })}
+        </nav>
+        <div className="admin-sidebar-foot">运维管理平台</div>
       </aside>
-      <div className="workspace-body">
+      {open && <button type="button" tabIndex={-1} className="admin-nav-scrim" aria-label="关闭导航" onClick={() => {
+        setOpen(false);
+        window.requestAnimationFrame(() => document.getElementById('navigation-toggle')?.focus());
+      }} />}
+      <div className="workspace-body" inert={open || undefined}>
         <header className="topbar">
-          <div className="breadcrumbs">
-            <Link className="crumb-brand" to="/devices">AuroraOps</Link>
-            <Icon name="next" size={12} />
-            {onDetail ? <><Link to="/devices">设备目录</Link><Icon name="next" size={12} /><span>详情</span></> : <span>设备目录</span>}
+          <div className="admin-top-left">
+            <Button id="navigation-toggle" className="admin-nav-toggle" size="icon" kind="quiet" aria-label={open ? '关闭导航' : '打开导航'} aria-controls="admin-sidebar"
+              aria-expanded={open} onClick={() => setOpen((value) => !value)}><Icon name="menu" size={20} /></Button>
+            <nav className="breadcrumbs" aria-label="面包屑">
+              {home ? <Link className="crumb-brand" to={home}>首页</Link> : <span className="crumb-brand">{brand.name}</span>}
+              {activeSection && <><Icon name="next" size={12} /><span className="breadcrumb-section">{activeSection.title}</span></>}
+              {activeRoute && <><Icon name="next" size={12} />{onDetail ? <><Link to={activeRoute.path}>{activeRoute.title}</Link><Icon name="next" size={12} /><span aria-current="page">设备详情</span></> :
+                <span aria-current="page">{activeRoute.title}</span>}</>}
+            </nav>
           </div>
-          <MenuRoot>
-            <MenuTrigger asChild>
-              <Button kind="quiet" className="account-button" aria-label={`账户菜单：${name}`}>
-                <span className="user-avatar" aria-hidden="true">{name.trim().slice(0, 1).toUpperCase() || '?'}</span>
-                <span className="user-name">{name}</span><Icon name="down" size={13} />
-              </Button>
-            </MenuTrigger>
-            <MenuContent align="end">
-              <MenuLabel className="menu-label account-label"><strong>{name}</strong>{user.data?.roleKey === 'super' && <span>管理员</span>}</MenuLabel>
-              <MenuSeparator className="menu-seam" />
-              <MenuItem onSelect={logout}>退出登录</MenuItem>
-            </MenuContent>
-          </MenuRoot>
+          <div className="admin-top-actions">
+            <MenuRoot>
+              <Tooltip label="外观"><MenuTrigger asChild><Button aria-label="外观" kind="quiet" size="icon"><Icon name={theme === 'dark' ? 'moon' : theme === 'light' ? 'sun' : 'settings'} size={18} /></Button></MenuTrigger></Tooltip>
+              <MenuContent align="end">
+                <MenuLabel className="menu-label">外观</MenuLabel>
+                <MenuGroup value={theme} onValueChange={(value) => {
+                  if (value === 'system' || value === 'light' || value === 'dark') setTheme(value);
+                }}>
+                  <MenuRadioItem value="system">跟随系统</MenuRadioItem>
+                  <MenuRadioItem value="light">浅色</MenuRadioItem>
+                  <MenuRadioItem value="dark">深色</MenuRadioItem>
+                </MenuGroup>
+              </MenuContent>
+            </MenuRoot>
+            <MenuRoot>
+              <MenuTrigger asChild>
+                <Button kind="quiet" className="account-button" aria-label={`账户菜单：${name}`}>
+                  <span className="user-avatar" aria-hidden="true">{name.trim().slice(0, 1).toUpperCase() || '?'}</span>
+                  <span className="user-name">{name}</span><Icon name="down" size={13} />
+                </Button>
+              </MenuTrigger>
+              <MenuContent align="end">
+                <MenuLabel className="menu-label account-label"><strong>{name}</strong>{access?.isSuper && <span>超级管理员</span>}</MenuLabel>
+                <MenuSeparator className="menu-seam" />
+                <MenuItem onSelect={logout}>退出登录</MenuItem>
+              </MenuContent>
+            </MenuRoot>
+          </div>
         </header>
         <main className="workspace-main" id="workspace-main" tabIndex={-1}>
-          <Outlet />
+          {auth.isPending ? <div className="admin-access-state" role="status" aria-label="正在读取访问权限"><PendingRows /></div> :
+          !access ? <div className="admin-access-state"><Feedback title="无法加载访问权限" retry={() => void auth.refetch()}>出于安全考虑，暂时不会显示管理页面。</Feedback></div> :
+          <AccessProvider access={access}><Outlet /></AccessProvider>}
         </main>
       </div>
     </div>
   );
+}
+
+export function WorkspaceIndex() {
+  const { home } = useAccess();
+  if (home) return <Navigate to={home} replace />;
+  return <div className="admin-access-state"><Feedback title="没有可访问的管理页面">请联系管理员为当前角色分配菜单和访问权限。</Feedback></div>;
+}
+
+export function RouteAccess({ route, detail = false }: { route: AccessRouteId; detail?: boolean }) {
+  const access = useAccess();
+  return access.canRoute(route) && (!detail || access.canDeviceDetail()) ? <Outlet /> : <AccessDenied />;
+}
+
+export function AccessDenied() {
+  return <div className="admin-access-state"><Feedback title="页面不可访问">该页面不存在，或当前账号没有访问权限。请从侧栏选择可用页面。</Feedback></div>;
 }

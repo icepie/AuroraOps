@@ -18,6 +18,10 @@ import Search01Icon from '@hugeicons/core-free-icons/Search01Icon';
 import Settings01Icon from '@hugeicons/core-free-icons/Settings01Icon';
 import Sun03Icon from '@hugeicons/core-free-icons/Sun03Icon';
 import Tick02Icon from '@hugeicons/core-free-icons/Tick02Icon';
+import DashboardSquare01Icon from '@hugeicons/core-free-icons/DashboardSquare01Icon';
+import Menu01Icon from '@hugeicons/core-free-icons/Menu01Icon';
+import UserGroupIcon from '@hugeicons/core-free-icons/UserGroupIcon';
+import Cancel01Icon from '@hugeicons/core-free-icons/Cancel01Icon';
 import { cva, type VariantProps } from 'class-variance-authority';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
@@ -27,6 +31,7 @@ export function cn(...input: ClassValue[]) {
 }
 
 const icons = {
+  close: Cancel01Icon, overview: DashboardSquare01Icon, menu: Menu01Icon, users: UserGroupIcon,
   device: ComputerIcon, search: Search01Icon, refresh: RefreshIcon, left: ArrowLeft01Icon,
   right: ArrowRight01Icon, prev: ArrowLeft01Icon, next: ArrowRight01Icon, down: ArrowDown01Icon,
   rows: CheckListIcon, shield: LockIcon, alert: AlertCircleIcon, settings: Settings01Icon,
@@ -39,8 +44,8 @@ export function Icon({ name, className, size = 16 }: { name: IconName; className
   return <HugeiconsIcon icon={icons[name]} size={size} strokeWidth={1.65} className={className} aria-hidden="true" focusable="false" />;
 }
 
-export function BrandMark({ size = 26 }: { size?: number }) {
-  return <img className="brand-mark" src="/assets/auroraops-mark.svg" width={size} height={size} alt="" aria-hidden="true" />;
+export function BrandMark({ size = 26, src = '/assets/auroraops-mark.svg' }: { size?: number; src?: string }) {
+  return <img className="brand-mark" src={src} width={size} height={size} alt="" aria-hidden="true" />;
 }
 
 const buttonVariants = cva('button inline-flex items-center justify-center gap-1.5 whitespace-nowrap font-medium', {

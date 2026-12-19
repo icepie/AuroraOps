@@ -9,6 +9,7 @@ import (
 	"auroraops/internal/config"
 	"auroraops/internal/middleware"
 	"auroraops/internal/module/auth"
+	"auroraops/internal/module/branding"
 	"auroraops/internal/module/ops"
 	"auroraops/internal/module/system"
 	"auroraops/internal/module/tunnel"
@@ -18,13 +19,14 @@ import (
 )
 
 type Dependencies struct {
-	Config   *config.Config
-	JWT      *jwtpkg.Manager
-	Enforcer *rbac.Enforcer
-	AuthH    *auth.Handler
-	SysH     *system.Handler
-	OpsH     *ops.Handler
-	Tunnel   *tunnel.Manager
+	Config    *config.Config
+	JWT       *jwtpkg.Manager
+	Enforcer  *rbac.Enforcer
+	AuthH     *auth.Handler
+	BrandingH *branding.Handler
+	SysH      *system.Handler
+	OpsH      *ops.Handler
+	Tunnel    *tunnel.Manager
 }
 
 func New(deps Dependencies) *gin.Engine {
@@ -64,11 +66,16 @@ func New(deps Dependencies) *gin.Engine {
 		admin.GET("/site/loginConfig", deps.AuthH.LoginConfig)
 		admin.POST("/site/accountLogin", deps.AuthH.AccountLogin)
 		admin.POST("/site/logout", deps.AuthH.Logout)
+		if deps.BrandingH != nil {
+			admin.GET("/site/branding", deps.BrandingH.Site)
+			admin.GET("/site/branding/logo", deps.BrandingH.Logo)
+			admin.GET("/site/branding/icon", deps.BrandingH.Icon)
+		}
 
 		// WebSocket terminal & desktop endpoints (authenticated via JWT header or ?authorization=/?token=)
 		if deps.Tunnel != nil {
 			wsGroup := admin.Group("")
-			wsGroup.Use(middleware.Auth(deps.JWT))
+			wsGroup.Use(middleware.Auth(deps.JWT), middleware.CurrentPrincipal(deps.AuthH.ResolvePrincipal))
 			wsGroup.GET("/opsDevice/terminal/ws", deps.Tunnel.HandleWS(tunnel.SessionTerminal))
 			wsGroup.GET("/opsDevice/desktop/ws", deps.Tunnel.HandleWS(tunnel.SessionDesktop))
 		}
@@ -77,28 +84,38 @@ func New(deps Dependencies) *gin.Engine {
 		protected := admin.Group("")
 		protected.Use(
 			middleware.Auth(deps.JWT),
+			middleware.CurrentPrincipal(deps.AuthH.ResolvePrincipal),
 			middleware.RBAC(deps.Enforcer, deps.Config.Server.AdminPrefix, "/member/info", "/role/dynamic"),
 		)
 		{
+			superOnly := protected.Group("")
+			superRoleKey := ""
+			if deps.Enforcer != nil {
+				superRoleKey = deps.Enforcer.SuperRoleKey()
+			}
+			superOnly.Use(middleware.RequireSuperRole(superRoleKey))
+			if deps.BrandingH != nil {
+				superOnly.POST("/settings/branding", deps.BrandingH.Update)
+			}
 			protected.GET("/member/info", deps.AuthH.MemberInfo)
 			protected.GET("/role/dynamic", deps.AuthH.DynamicRoutes)
 
 			// Member management
 			protected.GET("/member/list", deps.SysH.MemberList)
-			protected.POST("/member/edit", deps.SysH.MemberEdit)
-			protected.POST("/member/delete", deps.SysH.MemberDelete)
+			superOnly.POST("/member/edit", deps.SysH.MemberEdit)
+			superOnly.POST("/member/delete", deps.SysH.MemberDelete)
 
 			// Role & permission management
 			protected.GET("/role/list", deps.SysH.RoleList)
-			protected.POST("/role/edit", deps.SysH.RoleEdit)
-			protected.POST("/role/delete", deps.SysH.RoleDelete)
+			superOnly.POST("/role/edit", deps.SysH.RoleEdit)
+			superOnly.POST("/role/delete", deps.SysH.RoleDelete)
 			protected.GET("/role/getPermissions", deps.SysH.RoleGetPermissions)
-			protected.POST("/role/updatePermissions", deps.SysH.RoleUpdatePermissions)
+			superOnly.POST("/role/updatePermissions", deps.SysH.RoleUpdatePermissions)
 
 			// Menu management
 			protected.GET("/menu/list", deps.SysH.MenuList)
-			protected.POST("/menu/edit", deps.SysH.MenuEdit)
-			protected.POST("/menu/delete", deps.SysH.MenuDelete)
+			superOnly.POST("/menu/edit", deps.SysH.MenuEdit)
+			superOnly.POST("/menu/delete", deps.SysH.MenuDelete)
 
 			// Dept management
 			protected.GET("/dept/list", deps.SysH.DeptList)

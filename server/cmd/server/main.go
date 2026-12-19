@@ -13,6 +13,7 @@ import (
 
 	"auroraops/internal/config"
 	"auroraops/internal/module/auth"
+	"auroraops/internal/module/branding"
 	"auroraops/internal/module/ops"
 	"auroraops/internal/module/system"
 	"auroraops/internal/module/tunnel"
@@ -24,7 +25,7 @@ import (
 
 func main() {
 	cfgPath := flag.String("config", "configs/config.yaml", "path to YAML config file")
-	autoMigrate := flag.Bool("migrate", false, "run GORM AutoMigrate for core RBAC & Ops tables on startup")
+	autoMigrate := flag.Bool("migrate", false, "run GORM AutoMigrate for application tables on startup")
 	flag.Parse()
 
 	cfg, err := config.Load(*cfgPath)
@@ -42,6 +43,10 @@ func main() {
 	if *autoMigrate {
 		if err := system.AutoMigrate(gdb); err != nil {
 			slog.Error("system auto migrate failed", "error", err)
+			os.Exit(1)
+		}
+		if err := branding.AutoMigrate(gdb); err != nil {
+			slog.Error("branding auto migrate failed", "error", err)
 			os.Exit(1)
 		}
 		if err := ops.AutoMigrate(gdb); err != nil {
@@ -74,13 +79,14 @@ func main() {
 	jwtMgr := jwtpkg.NewManager(cfg.JWT.Secret, cfg.JWT.Issuer, cfg.JWT.ExpireHours)
 
 	engine := router.New(router.Dependencies{
-		Config:   cfg,
-		JWT:      jwtMgr,
-		Enforcer: enforcer,
-		AuthH:    auth.NewHandler(sysSvc, jwtMgr),
-		SysH:     system.NewHandler(sysSvc),
-		OpsH:     ops.NewHandler(gdb, tunnelMgr),
-		Tunnel:   tunnelMgr,
+		Config:    cfg,
+		JWT:       jwtMgr,
+		Enforcer:  enforcer,
+		AuthH:     auth.NewHandler(sysSvc, jwtMgr),
+		BrandingH: branding.NewHandler(gdb),
+		SysH:      system.NewHandler(sysSvc),
+		OpsH:      ops.NewHandler(gdb, tunnelMgr),
+		Tunnel:    tunnelMgr,
 	})
 
 	runCtx, cancelRun := context.WithCancel(context.Background())

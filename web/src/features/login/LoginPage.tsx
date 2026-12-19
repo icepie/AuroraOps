@@ -3,10 +3,13 @@ import type { FormEvent } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { allowsCredentials } from '../../api/client';
 import { BrandMark, Button } from '../../components/ui';
+import { useBranding } from '../settings/branding';
+import { safeReturnTo } from '../../state/access-model';
 import { useSession } from '../../state/session';
 
 export function LoginPage() {
   const { session, login } = useSession();
+  const brand = useBranding();
   const location = useLocation();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -14,9 +17,7 @@ export function LoginPage() {
   const [busy, setBusy] = useState(false);
   const secure = allowsCredentials(new URL(window.location.href));
   const state = location.state as { returnTo?: string } | null;
-  const returnTo = state?.returnTo;
-  const destination = returnTo === '/devices' || returnTo?.startsWith('/devices/') || returnTo?.startsWith('/devices?')
-    ? returnTo : '/devices';
+  const destination = safeReturnTo(state?.returnTo);
 
   if (session) return <Navigate to={destination} replace />;
 
@@ -38,7 +39,7 @@ export function LoginPage() {
   return (
     <main className="signin">
       <section className="signin-card" aria-labelledby="login-heading">
-        <div className="signin-brand"><BrandMark size={44} /><span>AuroraOps</span></div>
+        <div className="signin-brand"><BrandMark size={44} src={brand.logoUrl} /><span>{brand.name}</span></div>
         <h1 id="login-heading">登录工作区</h1>
         {!secure && <p className="form-error" role="alert">请使用 HTTPS 或本机地址登录。</p>}
         <form className="signin-form" onSubmit={submit}>

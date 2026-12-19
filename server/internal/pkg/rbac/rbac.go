@@ -94,6 +94,9 @@ func (e *Enforcer) ReplaceRolePolicies(roleKey string, permissions []string) err
 				obj = strings.TrimSpace(raw[idx+1:])
 			}
 		}
+		if IsGlobalPermission(obj) {
+			continue
+		}
 		if !strings.HasPrefix(obj, "/") {
 			obj = "/" + obj
 		}
@@ -115,4 +118,14 @@ func (e *Enforcer) ReplaceRolePolicies(roleKey string, permissions []string) err
 // SuperRoleKey returns the configured super admin role key.
 func (e *Enforcer) SuperRoleKey() string {
 	return e.superRoleKey
+}
+
+// IsGlobalPermission rejects unscoped menu wildcards, with or without a method.
+// Scope-specific legacy patterns such as GET:/device/* retain their semantics.
+func IsGlobalPermission(raw string) bool {
+	path := strings.TrimSpace(raw)
+	if idx := strings.Index(path, ":"); idx >= 0 {
+		path = strings.TrimSpace(path[idx+1:])
+	}
+	return strings.HasPrefix(path, "*") || strings.HasPrefix(path, "/*")
 }
