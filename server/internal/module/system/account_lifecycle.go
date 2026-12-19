@@ -233,3 +233,40 @@ func (s *Service) deleteRole(ctx context.Context, id int64) error {
 	}
 	return s.enforcer.ReplaceRolePolicies(role.Key, nil)
 }
+
+// setMemberStatus preserves all non-status fields and checks the existing
+// read/write invariants inside the same serialized member-change transaction.
+func (s *Service) setMemberStatus(ctx context.Context, actorID, id int64, status int) error {
+	if status != StatusEnabled && status != StatusDisabled {
+		return errInvalidStatus
+	}
+	if actorID == id && status != StatusEnabled {
+		return errSelfPrivilege
+	}
+	s.adminMu.Lock()
+	defer s.adminMu.Unlock()
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var member AdminMember
+		if err := tx.First(&member, id).Error; err != nil {
+			return err
+		}
+		if member.Status == status {
+			return nil
+		}
+		if status == StatusDisabled {
+			if err := s.ensureAnotherSuper(tx, &member); err != nil {
+				return err
+			}
+		} else {
+			var role AdminRole
+			err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&role, member.RoleID).Error
+			if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && role.Status != StatusEnabled) {
+				return errInvalidRole
+			}
+			if err != nil {
+				return err
+			}
+		}
+		return tx.Model(&member).Update("status", status).Error
+	})
+}

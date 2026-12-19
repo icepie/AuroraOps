@@ -14,6 +14,8 @@ import (
 	"auroraops/internal/pkg/response"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+	"gorm.io/gorm/logger"
 )
 
 const onlineWindow = 15 * time.Minute
@@ -60,12 +62,55 @@ func validSessionID(id string) bool {
 	return err == nil
 }
 
-func (s *SessionStore) create(ctx context.Context, claims jwtpkg.Claims, expires time.Time) error {
+var errPasswordProofStale = errors.New("password verification no longer current")
+
+func (s *SessionStore) create(ctx context.Context, claims jwtpkg.Claims, expires time.Time, verifiedHash, verifiedSalt string) error {
+	return s.db.WithContext(ctx).Session(&gorm.Session{Logger: logger.Default.LogMode(logger.Silent)}).Transaction(func(tx *gorm.DB) error {
+		// Serialize account-backed session creation with password changes. The
+		// stored proof is checked after locking, never logged or sent to a client.
+		var account system.AdminMember
+		load := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("password_hash", "salt", "status", "role_id").
+			Where("id = ?", claims.UserID).Limit(1).Find(&account)
+		if load.Error != nil {
+			return load.Error
+		}
+		if load.RowsAffected == 0 || account.PasswordHash != verifiedHash || account.Salt != verifiedSalt ||
+			account.Status != system.StatusEnabled || account.RoleID != claims.RoleID {
+			return errPasswordProofStale
+		}
+		now := time.Now().UTC()
+		return tx.Create(&AdminSession{
+			ID: claims.ID, UserID: claims.UserID, RoleID: claims.RoleID, RoleKey: claims.RoleKey,
+			StartedAt: now, LastSeenAt: now, ExpiresAt: expires.UTC(),
+		}).Error
+	})
+}
+
+// RevokeAllForPasswordChange joins a credential change transaction. The caller
+// must first lock or update this member row, as session creation locks it too.
+// Existing live sessions and their audit entries are all-or-nothing with the
+// credential update. Inactive and unrelated sessions remain untouched.
+func (s *SessionStore) RevokeAllForPasswordChange(ctx context.Context, tx *gorm.DB, userID int64) error {
+	if s == nil || tx == nil || userID <= 0 {
+		return errors.New("valid password-change session transaction required")
+	}
+	tx = tx.WithContext(ctx)
 	now := time.Now().UTC()
-	return s.db.WithContext(ctx).Create(&AdminSession{
-		ID: claims.ID, UserID: claims.UserID, RoleID: claims.RoleID, RoleKey: claims.RoleKey,
-		StartedAt: now, LastSeenAt: now, ExpiresAt: expires.UTC(),
-	}).Error
+	var ids []string
+	err := activeSessions(tx, now).Clauses(clause.Locking{Strength: "UPDATE"}).Where("user_id = ?", userID).Pluck("id", &ids).Error
+	if err != nil || len(ids) == 0 {
+		return err
+	}
+	if err := activeSessions(tx, now).Where("user_id = ?", userID).Update("revoked_at", now).Error; err != nil {
+		return err
+	}
+	audit := make([]AdminSessionAudit, 0, len(ids))
+	for _, id := range ids {
+		audit = append(audit, AdminSessionAudit{
+			SessionID: id, ActorID: userID, SubjectID: userID, Action: "password_change", OccurredAt: now,
+		})
+	}
+	return tx.CreateInBatches(&audit, 100).Error
 }
 
 func activeSessions(db *gorm.DB, now time.Time) *gorm.DB {

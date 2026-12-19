@@ -218,12 +218,12 @@ export function UserAdminPage() {
   const access = useAccess();
   const { can } = access;
   const [page, setPage] = useState(1);
-  const [search, setSearch] = useState('');
-  const [roleFilter, setRoleFilter] = useState(0);
-  const [deptFilter, setDeptFilter] = useState(0);
+  const [pageSize, setPageSize] = useState(20);
+  const [draftFilters, setDraftFilters] = useState<api.AccountFilters>({ username: '', roleId: 0, deptId: 0 });
   const [filters, setFilters] = useState<api.AccountFilters>({ username: '', roleId: 0, deptId: 0 });
   const [editing, setEditing] = useState<api.Account | null>(null);
   const [deleting, setDeleting] = useState<api.Account | null>(null);
+  const [statusTarget, setStatusTarget] = useState<api.Account | null>(null);
   const [notice, setNotice] = useState('');
   const allowed = can('/member/list');
   const { editAccount: canEdit, deleteAccount: canDelete } = api.adminCapabilities(access);
@@ -232,8 +232,8 @@ export function UserAdminPage() {
     ...filters, roleId: can('/role/list') ? filters.roleId : 0, deptId: canReadDepartments ? filters.deptId : 0,
   };
   const result = useQuery({
-    queryKey: ['admin-account-list', session?.id, page, permitted], enabled: Boolean(session && allowed),
-    queryFn: ({ signal }) => api.accounts({ token: session!.token, signal }, page, permitted),
+    queryKey: pageSize === 20 ? ['admin-account-list', session?.id, page, permitted] : ['admin-account-list', session?.id, page, permitted, pageSize], enabled: Boolean(session && allowed),
+    queryFn: ({ signal }) => api.accounts({ token: session!.token, signal }, page, permitted, pageSize),
   });
   const roles = useQuery({
     queryKey: ['admin-account-roles', session?.id], enabled: Boolean(session && allowed && can('/role/list')),
@@ -247,8 +247,20 @@ export function UserAdminPage() {
   const rows = result.data?.list ?? [];
   const roleNames = new Map(roles.data?.map((role) => [role.id, role.name]) ?? []);
   const deptNames = new Map(api.flatten(departments.data?.list).map(({ item }) => [item.value, item.label]));
+  const hasFilters = Boolean(permitted.username || permitted.email || permitted.mobile || permitted.status || permitted.roleId || permitted.deptId);
+  const canToggle = Boolean(session && access.isSuper && can('/member/status', 'POST'));
+  const hasActions = canEdit || canDelete || canToggle;
+  function updateFilter<K extends keyof api.AccountFilters>(key: K, value: api.AccountFilters[K]) {
+    setDraftFilters((prev) => ({ ...prev, [key]: value }));
+  }
+  function completeStatus(target: api.AccountStatus) {
+    setStatusTarget(null);
+    setNotice(target === 1 ? '用户已启用。' : '用户已停用。');
+    if (page > 1 && rows.length === 1 && permitted.status) setPage(page - 1);
+    else void result.refetch();
+  }
   return <Panel title="用户管理" subtitle="查看组织账户、状态和所属角色。"
-    actions={allowed && canEdit && <Button kind="primary" onClick={() => { setDeleting(null); setEditing(newAccount); setNotice(''); }}>新建用户</Button>}>
+    actions={allowed && canEdit && <Button kind="primary" onClick={() => { setDeleting(null); setStatusTarget(null); setEditing(newAccount); setNotice(''); }}>新建用户</Button>}>
     {!allowed ? <Unavailable /> : <>
       {notice && <p role="status" className="admin-notice">{notice}</p>}
       {editing && canEdit && (roles.error || !roles.data ?
@@ -266,35 +278,80 @@ export function UserAdminPage() {
           setDeleting(null); setNotice('用户已删除。');
           if (page > 1 && rows.length === 1) setPage(page - 1); else void result.refetch();
         }} />}
-      <form className="admin-search" onSubmit={(event) => { event.preventDefault(); setPage(1); setFilters({ username: search.trim(), roleId: roleFilter, deptId: deptFilter }); }}>
-        <label>按用户名或姓名查找<input type="search" value={search} maxLength={64} onChange={(e) => setSearch(e.target.value)} /></label>
-        {can('/role/list') && roles.data && <label>角色<select value={roleFilter} onChange={(e) => setRoleFilter(Number(e.target.value))}>
+      {statusTarget && session && api.mayToggleAccountStatus(access, session.id, statusTarget) &&
+        <AccountStatusDialog key={statusTarget.id} member={statusTarget} token={session.token}
+          cancel={() => setStatusTarget(null)} done={completeStatus} />}
+      <form className="admin-search ao-account-search" aria-label="筛选用户" onSubmit={(event) => {
+        event.preventDefault(); setPage(1);
+        setFilters({ ...draftFilters, username: draftFilters.username.trim(), email: draftFilters.email?.trim(), mobile: draftFilters.mobile?.trim() });
+      }}>
+        <label>用户名或姓名<input type="search" value={draftFilters.username} maxLength={64} onChange={(e) => updateFilter('username', e.target.value)} /></label>
+        <label>邮箱<input type="search" value={draftFilters.email ?? ''} maxLength={128} onChange={(e) => updateFilter('email', e.target.value)} /></label>
+        <label>手机号<input type="search" inputMode="tel" value={draftFilters.mobile ?? ''} maxLength={32} onChange={(e) => updateFilter('mobile', e.target.value)} /></label>
+        <label>账号状态<select value={draftFilters.status ?? 0} onChange={(e) => {
+          const selected = Number(e.target.value);
+          updateFilter('status', selected === 1 || selected === 2 ? selected : undefined);
+        }}><option value={0}>全部状态</option><option value={1}>启用</option><option value={2}>停用</option></select></label>
+        {can('/role/list') && roles.data && <label>角色<select value={draftFilters.roleId} onChange={(e) => updateFilter('roleId', Number(e.target.value))}>
           <option value={0}>全部角色</option>{roles.data.map((role) => <option key={role.id} value={role.id}>{role.name}</option>)}
         </select></label>}
-        {canReadDepartments && departments.data && <label>部门<select value={deptFilter} onChange={(e) => setDeptFilter(Number(e.target.value))}>
+        {canReadDepartments && departments.data && <label>部门<select value={draftFilters.deptId} onChange={(e) => updateFilter('deptId', Number(e.target.value))}>
           <option value={0}>全部部门</option>{api.flatten(departments.data.list).map(({ item, depth }) =>
             <option key={item.value} value={item.value}>{'　'.repeat(depth)}{item.label}</option>)}
         </select></label>}
         <Button type="submit">查询</Button>
-        {(filters.username || filters.roleId > 0 || filters.deptId > 0) && <Button onClick={() => {
-          setSearch(''); setRoleFilter(0); setDeptFilter(0); setPage(1); setFilters({ username: '', roleId: 0, deptId: 0 });
+        {hasFilters && <Button onClick={() => {
+          const clean = { username: '', roleId: 0, deptId: 0 };
+          setDraftFilters(clean); setPage(1); setFilters(clean);
         }}>清除筛选</Button>}
       </form>
       {canReadDepartments && departments.error && <div className="admin-actions" role="status">暂时无法获取部门选项。
         <Button onClick={() => void departments.refetch()}>重试</Button></div>}
       {result.isPending ? <PendingRows /> : result.error ? <Failed error={result.error} retry={() => void result.refetch()} /> :
         rows.length === 0 ? <Empty title="暂无用户" text="没有符合条件的用户。" /> :
-          <Table headers={['用户名', '姓名', '角色', '部门', '状态', '操作']}>
-            {rows.map((row) => <tr key={row.id}><td>{row.username}</td><td>{row.realName || '—'}</td>
+          <Table headers={['用户', '联系方式', '角色', '部门', '状态', ...(hasActions ? ['操作'] : [])]}>
+            {rows.map((row) => <tr key={row.id}>
+              <th scope="row" className="ao-account-profile"><strong>{row.realName || row.username}</strong>
+                {row.realName && <small>{row.username}</small>}{row.id === session?.id && <small>当前账号</small>}</th>
+              <td className="ao-account-contact">{row.email || row.mobile ? <>{row.email && <span>{row.email}</span>}{row.mobile && <span>{row.mobile}</span>}</> : '—'}</td>
               <td>{roleNames.get(row.roleId) ?? (row.roleId || '—')}</td><td>{deptNames.get(row.deptId) ?? (row.deptId || '—')}</td>
-              <td><Status status={row.status} /></td><td><div className="admin-actions">
-                {canEdit && <Button onClick={() => { setDeleting(null); setEditing(row); setNotice(''); }}>编辑</Button>}
-                {canDelete && row.id !== session?.id && <Button onClick={() => { setEditing(null); setDeleting(row); setNotice(''); }}>删除</Button>}
-              </div></td></tr>)}
+              <td><Status status={row.status} /></td>{hasActions && <td><div className="admin-actions">
+                {canEdit && <Button onClick={() => { setDeleting(null); setStatusTarget(null); setEditing(row); setNotice(''); }}>编辑</Button>}
+                {session && api.mayToggleAccountStatus(access, session.id, row) && <Button onClick={() => {
+                  setEditing(null); setDeleting(null); setStatusTarget(row); setNotice('');
+                }}>{row.status === 1 ? '停用' : '启用'}</Button>}
+                {canDelete && row.id !== session?.id && <Button onClick={() => {
+                  setEditing(null); setStatusTarget(null); setDeleting(row); setNotice('');
+                }}>删除</Button>}
+              </div></td>}</tr>)}
           </Table>}
-      {result.data && <Pager page={page} count={result.data.pageCount} total={result.data.totalCount} setPage={setPage} />}
+      {result.data && <div className="ao-account-pagination">
+        <label>每页条数<select value={pageSize} onChange={(e) => { setPageSize(Number(e.target.value)); setPage(1); }}>
+          <option value={10}>10</option><option value={20}>20</option><option value={50}>50</option><option value={100}>100</option>
+        </select></label>
+        <Pager page={page} count={result.data.pageCount} total={result.data.totalCount} setPage={setPage} />
+      </div>}
     </>}
   </Panel>;
+}
+
+export function AccountStatusDialog({ member, token, cancel, done }: {
+  member: api.Account; token: string; cancel(): void; done(status: api.AccountStatus): void;
+}) {
+  const status = member.status === 1 ? 2 : 1;
+  const action = status === 1 ? '启用' : '停用';
+  const save = useMutation({ mutationFn: () => api.setAccountStatus(token, member.id, status), onSuccess: () => done(status) });
+  useExpired(save.error);
+  return <AdminDialog title={`${action}用户：${member.username}`} onClose={cancel} pending={save.isPending}>
+    <section className="admin-editor">
+      <p>{status === 2 ? '停用后，此用户无法登录，停用期间现有管理会话也会被拒绝。可以随时重新启用。' : '启用后，此用户可以使用现有密码登录，角色和部门不会改变。'}</p>
+      {save.error && <Failed error={save.error} />}
+      <div className="admin-actions ao-dialog-footer">
+        <Button data-dialog-focus onClick={cancel} disabled={save.isPending}>取消</Button>
+        <Button kind="primary" onClick={() => save.mutate()} disabled={save.isPending}>{save.isPending ? '正在处理…' : `确认${action}`}</Button>
+      </div>
+    </section>
+  </AdminDialog>;
 }
 
 export function AccountEditor({ value, token, self, roles, departments, departmentError, retryDepartments, cancel, done }: {

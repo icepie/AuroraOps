@@ -6,6 +6,7 @@ import { AdminDialog } from '../admin/AdminDialog';
 import { useAccess } from '../../state/access';
 import { useSession } from '../../state/session';
 import * as monitor from './data';
+import { ResourceTrends } from './ResourceTrends';
 import './monitor.css';
 
 const polling = { refetchInterval: 30_000, refetchIntervalInBackground: false, retry: false } as const;
@@ -31,6 +32,10 @@ function PendingMonitor() {
   return <p className="monitor-hint" role="status">正在读取监控数据…</p>;
 }
 
+function ScopedBytes({ value }: { value: number | null }) {
+  return value === null ? <span aria-label="不可用">—</span> : monitor.formatBytes(value);
+}
+
 export function ServiceMetricsView({ value }: { value: monitor.ServiceMetrics }) {
   return <>
     <div className="monitor-summary">
@@ -54,8 +59,19 @@ export function ServiceMetricsView({ value }: { value: monitor.ServiceMetrics })
         <Stat label="Go 已分配内存" value={monitor.formatBytes(value.memory.allocBytes)} />
         <Stat label="容器内存上限" value={monitor.formatBytes(value.memory.limitBytes)} />
       </dl></section>
+      <section className="monitor-card"><h2>磁盘</h2>
+        <p className="monitor-card-scope">应用数据所在文件系统，不是应用独占用量。</p><dl>
+          <Stat label="文件系统已用" value={<ScopedBytes value={value.disk.usedBytes} />} />
+          <Stat label="文件系统总容量" value={<ScopedBytes value={value.disk.totalBytes} />} />
+        </dl></section>
+      <section className="monitor-card"><h2>网络</h2>
+        <p className="monitor-card-scope">当前网络命名空间的累计流量，不是此应用的独占流量。</p><dl>
+          <Stat label="累计接收" value={<ScopedBytes value={value.network.receivedBytes} />} />
+          <Stat label="累计发送" value={<ScopedBytes value={value.network.sentBytes} />} />
+        </dl></section>
     </div>
     <p className="monitor-hint">仅展示此实例可观测的指标，不代表整台宿主机。页面可见时每 30 秒更新。</p>
+    <ResourceTrends samples={value.history} />
   </>;
 }
 

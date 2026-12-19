@@ -149,6 +149,7 @@ export function buildAccess(member: unknown, tree: unknown): AccessModel {
 export function safeReturnTo(value: unknown): string {
   if (typeof value !== 'string' || !value.startsWith('/') || /[\\#\u0000-\u0020]/.test(value)) return '/';
   const path = value.split('?')[0];
+  if (path === '/account/settings') return value;
   return Object.values(routes).some((route) => path === route.path || path === route.serverPath) ||
     /^\/(?:devices|links)\/[1-9][0-9]*$/.test(path) ? value : '/';
 }

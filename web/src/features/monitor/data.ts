@@ -11,17 +11,31 @@ export type OnlineSession = {
   startedAt: string; lastSeenAt: string; expiresAt: string; current: boolean;
 };
 type OnlinePage = { list: OnlineSession[]; page: number; pageSize: number; pageCount: number; totalCount: number };
+export type ResourceSample = {
+  sampleTime: string;
+  cpuPercent: number | null;
+  memoryBytes: number | null;
+  diskUsedBytes: number | null;
+  receivedBytesPerSecond: number | null;
+  sentBytesPerSecond: number | null;
+};
 export type ServiceMetrics = {
   scope: 'process' | 'container'; sampleTime: string; uptimeSeconds: number | null;
   goVersion: string | null; platform: string | null; goRoutines: number | null; logicalCPUs: number | null;
   memory: { processBytes: number | null; allocBytes: number | null; limitBytes: number | null };
   cpu: { processSeconds: number | null; usagePercent: number | null };
+  disk: { usedBytes: number | null; totalBytes: number | null };
+  network: { receivedBytes: number | null; sentBytes: number | null };
+  history: ResourceSample[];
 };
 type Options = { token: string; signal?: AbortSignal };
 
 function asObject(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) invalid();
   return value as Record<string, unknown>;
+}
+function optionalObject(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value) ? asObject(value) : {};
 }
 function invalid(): never {
   throw new ApiError(0, '监控服务返回了无法识别的数据。');
@@ -56,17 +70,42 @@ export function decodeOnline(value: unknown): OnlinePage {
     totalCount: count(result.totalCount),
   };
 }
+export function decodeHistory(value: unknown): ResourceSample[] {
+  if (!Array.isArray(value)) return [];
+  const samples = new Map<number, ResourceSample>();
+  for (const item of value.slice(-241)) {
+    const row = optionalObject(item);
+    if (typeof row.sampleTime !== 'string') continue;
+    const at = Date.parse(row.sampleTime);
+    if (!Number.isFinite(at)) continue;
+    samples.set(at, {
+      sampleTime: row.sampleTime,
+      cpuPercent: metric(row.cpuPercent),
+      memoryBytes: metric(row.memoryBytes),
+      diskUsedBytes: metric(row.diskUsedBytes),
+      receivedBytesPerSecond: metric(row.receivedBytesPerSecond),
+      sentBytesPerSecond: metric(row.sentBytesPerSecond),
+    });
+  }
+  return [...samples.entries()].sort(([a], [b]) => a - b).map((entry) => entry[1]);
+}
+
 export function decodeService(value: unknown): ServiceMetrics {
   const result = asObject(value);
   if (result.scope !== 'process' && result.scope !== 'container') invalid();
   const memory = result.memory == null ? {} : asObject(result.memory);
   const cpu = result.cpu == null ? {} : asObject(result.cpu);
+  const disk = optionalObject(result.disk);
+  const network = optionalObject(result.network);
   return {
     scope: result.scope, sampleTime: time(result.sampleTime), uptimeSeconds: metric(result.uptimeSeconds),
     goVersion: optionalText(result.goVersion), platform: optionalText(result.platform),
     goRoutines: metric(result.goRoutines), logicalCPUs: metric(result.logicalCPUs),
     memory: { processBytes: metric(memory.processBytes), allocBytes: metric(memory.allocBytes), limitBytes: metric(memory.limitBytes) },
     cpu: { processSeconds: metric(cpu.processSeconds), usagePercent: metric(cpu.usagePercent) },
+    disk: { usedBytes: metric(disk.usedBytes), totalBytes: metric(disk.totalBytes) },
+    network: { receivedBytes: metric(network.receivedBytes), sentBytes: metric(network.sentBytes) },
+    history: decodeHistory(result.history),
   };
 }
 

@@ -16,6 +16,7 @@ import { AccessSettingsPage, usePublicEntry } from '../features/settings/access-
 import { PublicDownloadPage } from '../features/releases/public-download-page';
 import { ReleaseAdminPage } from '../features/releases/release-admin-page';
 import { OnlineUsersPage, ServiceMonitorPage } from '../features/monitor';
+import { PersonalSettingsPage } from '../features/profile/personal-settings-page';
 import { MenuAdminPage, RoleAdminPage, UserAdminPage } from '../features/admin';
 
 const query = new QueryClient({
@@ -90,6 +91,7 @@ export function App() {
                 <Route element={<RouteAccess route="monitor" />}>
                   <Route path="/monitor/service" element={<ServiceMonitorPage />} />
                 </Route>
+                <Route path="/account/settings" element={<PersonalSettingsPage />} />
                 <Route path="/links/:id" element={<CustomLinkPage />} />
                 <Route path="*" element={<AccessDenied />} />
               </Route>

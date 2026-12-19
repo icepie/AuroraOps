@@ -73,3 +73,14 @@
   .admin-panel .admin-search label, .admin-panel .admin-search input, .admin-panel .admin-search select { min-width: 0; max-width: 100%; }
   .admin-table th[scope="row"] { min-width: 130px; }
 }
+
+.ao-account-search { gap: 8px 10px; }
+.ao-account-search label { flex: 0 1 145px; min-width: 0; }
+.ao-account-search label :is(input,select) { width: 100%; }
+.ao-account-profile { text-align: start; min-width: 115px; }
+.ao-account-profile small, .ao-account-contact span { display: block; }
+.ao-account-profile small { font-weight: 400; color: var(--ao-muted); }
+.ao-account-contact { max-width: 220px; overflow-wrap: anywhere; }
+.ao-account-pagination { display: flex; justify-content: flex-end; gap: 10px; flex-wrap: wrap; align-items: center; }
+.ao-account-pagination label { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
+.ao-account-pagination select { border: 1px solid var(--ao-border); border-radius: 5px; min-height: 32px; padding: 4px 7px; color: var(--ao-ink); background: var(--ao-paper); }

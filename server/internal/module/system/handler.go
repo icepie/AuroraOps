@@ -47,6 +47,21 @@ func (h *Handler) MemberList(c *gin.Context) {
 		q = q.Where("dept_id = ?", deptID)
 	}
 
+	if status := c.Query("status"); status != "" {
+		value, err := strconv.Atoi(status)
+		if err != nil || (value != StatusEnabled && value != StatusDisabled) {
+			response.Fail(c, response.CodeBadRequest, "无效的账号状态")
+			return
+		}
+		q = q.Where("status = ?", value)
+	}
+	if email := c.Query("email"); email != "" {
+		q = q.Where("email LIKE ?", "%"+email+"%")
+	}
+	if mobile := c.Query("mobile"); mobile != "" {
+		q = q.Where("mobile LIKE ?", "%"+mobile+"%")
+	}
+
 	var total int64
 	if err := q.Count(&total).Error; err != nil {
 		response.Fail(c, response.CodeInternal, err.Error())
@@ -115,6 +130,27 @@ func (h *Handler) MemberEdit(c *gin.Context) {
 		return
 	}
 	response.OK(c, gin.H{"id": m.ID})
+}
+
+func (h *Handler) MemberStatus(c *gin.Context) {
+	claims, ok := middleware.CurrentClaims(c)
+	if !ok || !h.svc.IsSuperRole(claims.RoleKey) {
+		response.Fail(c, response.CodeForbidden, "仅超级管理员可操作")
+		return
+	}
+	var req struct {
+		ID     int64 `json:"id" binding:"required"`
+		Status int   `json:"status" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil || req.ID <= 0 {
+		response.Fail(c, response.CodeBadRequest, "请选择账号和状态")
+		return
+	}
+	if err := h.svc.setMemberStatus(c.Request.Context(), claims.UserID, req.ID, req.Status); err != nil {
+		rejectAdminChange(c, err)
+		return
+	}
+	response.OK(c, nil)
 }
 
 type idReq struct {

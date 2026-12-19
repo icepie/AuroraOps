@@ -108,7 +108,11 @@ func (h *Handler) AccountLogin(c *gin.Context) {
 	}
 
 	if h.sessions != nil {
-		if err := h.sessions.create(c.Request.Context(), claims, expiresAt); err != nil {
+		if err := h.sessions.create(c.Request.Context(), claims, expiresAt, member.PasswordHash, member.Salt); err != nil {
+			if errors.Is(err, errPasswordProofStale) {
+				response.Fail(c, response.CodeBadRequest, password.ErrInvalidPassword.Error())
+				return
+			}
 			response.Fail(c, response.CodeInternal, "保存登录会话失败")
 			return
 		}

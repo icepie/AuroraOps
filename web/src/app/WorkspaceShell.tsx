@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Link, NavLink, Navigate, Outlet, useLocation, useParams } from 'react-router-dom';
+import { Link, NavLink, Navigate, Outlet, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { getDynamicRoutes, getMember } from '../api/operations';
 import { ApiError } from '../api/client';
 import { BrandMark, Button, cn, Feedback, Icon, MenuContent, MenuGroup, MenuItem, MenuLabel, MenuRadioItem, MenuRoot, MenuSeparator, MenuTrigger, PendingRows, Tooltip } from '../components/ui';
@@ -36,6 +36,7 @@ function NavigationIcon({ icon, iconData }: Pick<CustomNavigation, 'icon' | 'ico
 
 export function WorkspaceShell() {
   const location = useLocation();
+  const navigate = useNavigate();
   const brand = useBranding();
   const { session, logout, invalidate } = useSession();
   const theme = useWorkspace((state) => state.theme);
@@ -165,6 +166,7 @@ export function WorkspaceShell() {
             <nav className="breadcrumbs" aria-label="面包屑">
               {home ? <Link className="crumb-brand" to={home}>首页</Link> : <span className="crumb-brand">{brand.name}</span>}
               {activeSection && <><Icon name="next" size={12} /><span className="breadcrumb-section">{activeSection.title}</span></>}
+              {location.pathname === "/account/settings" && <><Icon name="next" size={12} /><span aria-current="page">个人设置</span></>}
               {currentLink && <><Icon name="next" size={12} /><span aria-current="page">{currentLink.title}</span></>}
               {activeRoute && <><Icon name="next" size={12} />{onDetail ? <><Link to={activeRoute.path}>{activeRoute.title}</Link><Icon name="next" size={12} /><span aria-current="page">设备详情</span></> :
                 <span aria-current="page">{activeRoute.title}</span>}</>}
@@ -194,6 +196,7 @@ export function WorkspaceShell() {
               <MenuContent align="end">
                 <MenuLabel className="menu-label account-label"><strong>{name}</strong>{access?.isSuper && <span>超级管理员</span>}</MenuLabel>
                 <MenuSeparator className="menu-seam" />
+                <MenuItem onSelect={() => navigate("/account/settings")}>个人设置</MenuItem>
                 <MenuItem onSelect={logout}>退出登录</MenuItem>
               </MenuContent>
             </MenuRoot>

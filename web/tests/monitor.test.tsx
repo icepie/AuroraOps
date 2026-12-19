@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, it, vi } from 'vitest';
 import { OnlineUsersPage, ServiceMonitorPage, SessionRevokeConfirmation } from '../src/features/monitor';
 import * as api from '../src/features/monitor/data';
+import { ResourceTrends, sampleSegments } from '../src/features/monitor/ResourceTrends';
 import { AccessProvider } from '../src/state/access';
 import { buildAccess } from '../src/state/access-model';
 
@@ -29,9 +30,9 @@ function access(permissions: string[], isSuper = false) {
   return buildAccess({ permissions, isSuper }, { list: [] });
 }
 
-function render(ui: React.ReactNode, grants: ReturnType<typeof access>) {
+function render(ui: React.ReactNode, grants: ReturnType<typeof access>, metrics: unknown = service) {
   const q = new QueryClient();
-  q.setQueryData(api.serviceKey(7), service);
+  q.setQueryData(api.serviceKey(7), api.decodeService(metrics));
   q.setQueryData(api.onlineKey(7, 1), online);
   return renderToStaticMarkup(<QueryClientProvider client={q}>
     <AccessProvider access={grants}>{ui}</AccessProvider>
@@ -81,4 +82,50 @@ it('calls the read endpoints and sends only session id to separately authorized 
   ]);
   expect(request.mock.calls[2][1]).toMatchObject({ headers: { Authorization: 'Bearer t' }, method: 'POST', body: '{"id":"opaque-session-id"}' });
   expect(() => api.decodeOnline({ ...online, list: [{ ...session, current: 'false' }] })).toThrow();
+});
+
+
+it('shows scoped disk and network counters, distinguishing absence from genuine zero', () => {
+  const raw = { ...service,
+    disk: { usedBytes: 0, totalBytes: 1073741824 },
+    network: { receivedBytes: 262144, sentBytes: null },
+  };
+  const metrics = api.decodeService(raw);
+  expect(metrics.disk).toEqual({ usedBytes: 0, totalBytes: 1073741824 });
+  expect(metrics.network).toEqual({ receivedBytes: 262144, sentBytes: null });
+  expect(api.decodeService(service).disk).toEqual({ usedBytes: null, totalBytes: null });
+  expect(api.decodeService({ ...service, network: { receivedBytes: -1, sentBytes: Infinity } }).network)
+    .toEqual({ receivedBytes: null, sentBytes: null });
+  const markup = render(<ServiceMonitorPage />, access(['GET:/monitor/service']), raw);
+  expect(markup).toContain('应用数据所在文件系统');
+  expect(markup).toContain('当前网络命名空间');
+  expect(markup).toContain('1 GiB');
+  expect(markup).toContain('256 KiB');
+  expect(markup).toContain('aria-label="不可用">—');
+});
+
+
+it('plots bounded real samples, separates gaps and resets, and distinguishes network series', () => {
+  const at = (seconds: number) => new Date(Date.parse(instant) + seconds * 1000).toISOString();
+  const history = api.decodeHistory([
+    { sampleTime: at(50), cpuPercent: 8, memoryBytes: 321, diskUsedBytes: 50, receivedBytesPerSecond: 1200, sentBytesPerSecond: 0 },
+    { sampleTime: at(45), cpuPercent: 2, memoryBytes: 103, diskUsedBytes: 50, receivedBytesPerSecond: 638, sentBytesPerSecond: 100 },
+    { sampleTime: at(25), cpuPercent: 2, memoryBytes: 103, diskUsedBytes: 50, receivedBytesPerSecond: 0, sentBytesPerSecond: 30 },
+    { sampleTime: at(20), cpuPercent: null, memoryBytes: 2, diskUsedBytes: 50, receivedBytesPerSecond: null, sentBytesPerSecond: null },
+    { sampleTime: at(10), cpuPercent: 99, memoryBytes: 100, diskUsedBytes: 40, receivedBytesPerSecond: 25, sentBytesPerSecond: 21 },
+    { sampleTime: at(5), cpuPercent: 0, memoryBytes: 88, diskUsedBytes: 20, receivedBytesPerSecond: null, sentBytesPerSecond: null },
+    { sampleTime: 'not an actual timestamp', cpuPercent: 500 },
+  ]);
+  expect(history.map((sample) => sample.sampleTime)).toEqual([5, 10, 20, 25, 45, 50].map(at));
+  expect(sampleSegments(history, 'cpuPercent').map((group) => group.map((point) => point.value))).toEqual([[0, 99], [2], [2, 8]]);
+  expect(sampleSegments(history, 'receivedBytesPerSecond').map((group) => group.length)).toEqual([1, 1, 2]);
+  const markup = renderToStaticMarkup(<ResourceTrends samples={history} />);
+  expect(markup.match(/<svg/g)).toHaveLength(4);
+  expect(markup).toContain('缺失采样不连线');
+  expect(markup).toContain('monitor-chart-series-alt');
+  expect(markup).toContain('0 B/秒');
+  expect(api.decodeHistory(Array.from({ length: 260 }, (_, i) => ({ sampleTime: at(i * 5) })))).toHaveLength(241);
+  const single = renderToStaticMarkup(<ResourceTrends samples={history.slice(0, 1)} />);
+  expect(single).toContain('需要至少两次真实采样');
+  expect(single).not.toContain('<polyline');
 });

@@ -115,6 +115,10 @@ func main() {
 	if store != nil {
 		releaseHandler.WithArtifactStore(store)
 	}
+	runCtx, cancelRun := context.WithCancel(context.Background())
+	defer cancelRun()
+	monitorHandler := monitor.NewHandler(cfg.Server.ReleaseDir)
+	monitorHandler.Start(runCtx)
 	engine := router.New(router.Dependencies{
 		Config:    cfg,
 		JWT:       jwtMgr,
@@ -123,14 +127,11 @@ func main() {
 		BrandingH: brandingHandler,
 		EntryH:    entryHandler,
 		ReleasesH: releaseHandler,
-		MonitorH:  monitor.NewHandler(),
+		MonitorH:  monitorHandler,
 		SysH:      system.NewHandler(sysSvc),
 		OpsH:      ops.NewHandler(gdb, tunnelMgr),
 		Tunnel:    tunnelMgr,
 	})
-
-	runCtx, cancelRun := context.WithCancel(context.Background())
-	defer cancelRun()
 
 	if cfg.Server.TCPAddress != "" {
 		go func() {

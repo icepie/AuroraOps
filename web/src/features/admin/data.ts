@@ -35,12 +35,15 @@ export const listAllRoles = async (o: Options) => {
 };
 export const menus = (o: Options) => read<{ list: Menu[] | null }>('/menu/list', o);
 export const grants = (o: Options, id: number) => read<{ menuIds: number[] | null }>('/role/getPermissions', o, { id });
-export type AccountFilters = { username: string; roleId: number; deptId: number };
-export const accounts = (o: Options, page: number, filters: AccountFilters) =>
+export type AccountStatus = 1 | 2;
+export type AccountFilters = { username: string; roleId: number; deptId: number; status?: AccountStatus; email?: string; mobile?: string };
+export const accounts = (o: Options, page: number, filters: AccountFilters, pageSize = 20) =>
   read<PageData<Account>>('/member/list', o, {
-    page, pageSize: 20, username: filters.username.trim(),
+    page, pageSize, username: filters.username.trim(),
     ...(filters.roleId > 0 ? { roleId: filters.roleId } : {}),
     ...(filters.deptId > 0 ? { deptId: filters.deptId } : {}),
+    ...(filters.status === 1 || filters.status === 2 ? { status: filters.status } : {}),
+    email: filters.email?.trim() ?? '', mobile: filters.mobile?.trim() ?? '',
   });
 export const deptRecords = (o: Options) => read<{ list: DeptRecord[] | null }>('/dept/list', o);
 export const postRecords = (o: Options, page: number) => read<PageData<PostRecord>>('/post/list', o, { page, pageSize: 20 });
@@ -61,6 +64,7 @@ export const writeMenu = (token: string, draft: object) => write('/menu/edit', t
 export const removeMenu = (token: string, id: number) => write('/menu/delete', token, { id });
 export const departments = (o: Options) => read<{ list: Department[] | null }>('/dept/option', o);
 export const deleteRole = (token: string, id: number) => write('/role/delete', token, { id });
+export const setAccountStatus = (token: string, id: number, status: AccountStatus) => write('/member/status', token, { id, status });
 export const deleteAccount = (token: string, id: number) => write('/member/delete', token, { id });
 export const saveRole = (token: string, role: Role) => write('/role/edit', token, role);
 export const saveAccount = (token: string, account: Account, password: string) =>
@@ -127,4 +131,9 @@ export function grantDiff(base: ReadonlySet<number>, next: ReadonlySet<number>) 
     added: [...next].filter((id) => !base.has(id)).sort((a,b) => a-b),
     removed: [...base].filter((id) => !next.has(id)).sort((a,b) => a-b),
   };
+}
+
+export function mayToggleAccountStatus(access: { isSuper: boolean; can(path: string, method?: 'GET' | 'POST'): boolean }, actorId: number, target: Pick<Account, 'id' | 'status'>) {
+  return actorId !== target.id && target.id > 0 && (target.status === 1 || target.status === 2) &&
+    access.isSuper && access.can('/member/list', 'GET') && access.can('/member/status', 'POST');
 }

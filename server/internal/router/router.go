@@ -118,6 +118,12 @@ func New(deps Dependencies) *gin.Engine {
 			wsGroup.GET("/opsDevice/desktop/ws", deps.Tunnel.HandleWSWithPrincipal(tunnel.SessionDesktop, deps.AuthH.CheckPrincipal))
 		}
 
+		// Self settings require a fresh, active session but are not role-granted admin operations.
+		self := admin.Group("/member")
+		self.Use(middleware.Auth(deps.JWT), middleware.CurrentPrincipal(deps.AuthH.ResolvePrincipal))
+		self.POST("/profile", deps.AuthH.UpdateOwnProfile)
+		self.POST("/password", deps.AuthH.ChangeOwnPassword)
+
 		// Protected admin endpoints (JWT + Casbin RBAC)
 		protected := admin.Group("")
 		protected.Use(
@@ -158,6 +164,7 @@ func New(deps Dependencies) *gin.Engine {
 			protected.GET("/member/list", deps.SysH.MemberList)
 			superOnly.POST("/member/edit", deps.SysH.MemberEdit)
 			superOnly.POST("/member/delete", deps.SysH.MemberDelete)
+			superOnly.POST("/member/status", deps.SysH.MemberStatus)
 
 			// Role & permission management
 			protected.GET("/role/list", deps.SysH.RoleList)

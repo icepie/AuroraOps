@@ -4,6 +4,7 @@
 .monitor-card h2 { margin: 0 0 .875rem; font-weight: 650; }
 .monitor-card dl, .monitor-session-times { display: grid; gap: .75rem; margin: 0; }
 .monitor-card dl > div { display: grid; gap: .25rem; }
+.monitor-card-scope { margin: -.375rem 0 .75rem; color: var(--ao-muted); font-size: .8125rem; }
 .monitor-card dt, .monitor-session-times dt, .monitor-session-person small, .monitor-hint { color: var(--ao-muted); font-size: .8125rem; }
 .monitor-card dd, .monitor-session-times dd { margin: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .monitor-sessions { padding: 0; margin: 0; list-style: none; display: grid; gap: .625rem; }
@@ -24,3 +25,23 @@
   .monitor-session-times > div { display: grid; grid-template-columns: minmax(4.5rem, auto) 1fr; align-items: start; gap: .5rem; }
   .monitor-session-times dd { margin-top: 0; font-size: .875rem; }
 }
+
+.monitor-trends { display: grid; gap: .75rem; min-width: 0; }
+.monitor-trends h2 { font-weight: 650; }
+.monitor-trend-panels { grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); }
+.monitor-trend h3 { margin: 0 0 .75rem; font-size: .95rem; font-weight: 650; }
+.monitor-chart { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .375rem; align-items: stretch; }
+.monitor-chart svg { width: 100%; height: 124px; overflow: visible; }
+.monitor-chart-y, .monitor-chart-x { display: flex; justify-content: space-between; color: var(--ao-muted); font-size: .6875rem; font-variant-numeric: tabular-nums; }
+.monitor-chart-y { flex-direction: column; }
+.monitor-chart-x { grid-column: 2; }
+.monitor-chart-guide { stroke: var(--ao-seam); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.monitor-chart-series { stroke: var(--ao-success); stroke-width: 2; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.monitor-chart-series-alt { stroke: var(--ao-warning); stroke-dasharray: 4 3; }
+.monitor-chart-point { fill: var(--ao-success); stroke: none; }
+.monitor-chart-series-alt.monitor-chart-point { fill: var(--ao-warning); }
+.monitor-chart-legend { display: flex; flex-wrap: wrap; gap: .375rem .875rem; margin: .625rem 0 0; padding: 0; list-style: none; color: var(--ao-muted); font-size: .8125rem; }
+.monitor-chart-legend li { display: flex; gap: .35rem; align-items: center; }
+.monitor-trend-key { width: .875rem; border-top: 2px solid var(--ao-success); }
+.monitor-trend-key-alt { border-top-style: dashed; border-top-color: var(--ao-warning); }
+.monitor-chart-empty { min-height: 124px; display: grid; align-items: center; color: var(--ao-muted); font-size: .8125rem; }
