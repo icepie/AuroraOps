@@ -134,7 +134,6 @@
   import { PageEnum } from '@/enums/pageEnum';
   import { SafetyCertificateOutlined, MobileOutlined } from '@vicons/antd';
   import { GetCaptcha } from '@/api/base';
-  import { aesEcb } from '@/utils/encrypt';
   import DemoAccount from './demo-account.vue';
   import FormOther from '../components/form-other.vue';
   import { useSendCode } from '@/hooks/common';
@@ -213,7 +212,7 @@
 
         const params = {
           username: formInline.value.username,
-          password: aesEcb.encrypt(formInline.value.pass),
+          password: formInline.value.pass,
           cid: formInline.value.cid,
           code: formInline.value.code,
         };
@@ -239,7 +238,7 @@
   async function handleDemoAccountLogin(user: { username: string; password: string }) {
     const params = {
       username: user.username,
-      password: aesEcb.encrypt(user.password),
+      password: user.password,
       isLock: true,
     };
     await handleLoginResp(userStore.login(params));
@@ -306,6 +305,9 @@
         message.info(msg || '登录失败');
         await refreshCode();
       }
+    } catch (error: unknown) {
+      message.destroyAll();
+      message.error(error instanceof Error ? error.message : '登录失败，请稍后重试');
     } finally {
       loading.value = false;
     }

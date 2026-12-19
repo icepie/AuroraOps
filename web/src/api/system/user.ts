@@ -1,5 +1,7 @@
 import { http } from '@/utils/http/axios';
 import { ApiEnum } from '@/enums/apiEnum';
+import { useGlobSetting } from '@/hooks/setting';
+import { requestAccountLogin, type AccountLoginParams } from './account-login';
 
 export interface BasicResponseModel<T = any> {
   code: number;
@@ -122,16 +124,12 @@ export function register(params) {
 /**
  * @description: 用户登录
  */
-export function login(params) {
-  return http.request<BasicResponseModel>(
-    {
-      url: ApiEnum.SiteAccountLogin,
-      method: 'POST',
-      params,
-    },
-    {
-      isTransformResponse: false,
-    }
+export function login(params: AccountLoginParams) {
+  const { apiUrl, urlPrefix } = useGlobSetting();
+  return requestAccountLogin<BasicResponseModel>(
+    window.location.href,
+    `${apiUrl || ''}${urlPrefix || ''}${ApiEnum.SiteAccountLogin}`,
+    params
   );
 }
 
