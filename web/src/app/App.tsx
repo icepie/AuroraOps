@@ -8,6 +8,7 @@ import { SessionProvider } from '../state/session';
 import { TooltipProvider } from '../components/ui';
 import { useWorkspace } from '../state/workspace';
 import { AccessDenied, CustomLinkPage, RouteAccess, WorkspaceIndex, WorkspaceShell } from './WorkspaceShell';
+import { LoginAppearanceSettingsPage } from '../features/settings/login-appearance-settings-page';
 import { BrandingSettingsPage } from '../features/settings/branding-settings-page';
 import { BrandingDocument } from '../features/settings/branding';
 import { DashboardPage } from '../features/dashboard/DashboardPage';
@@ -78,6 +79,9 @@ export function App() {
                 </Route>
                 <Route element={<RouteAccess route="branding" />}>
                   <Route path="/settings/branding" element={<BrandingSettingsPage />} />
+                </Route>
+                <Route element={<RouteAccess route="loginAppearance" />}>
+                  <Route path="/settings/login-appearance" element={<LoginAppearanceSettingsPage />} />
                 </Route>
                 <Route element={<RouteAccess route="accessSettings" />}>
                   <Route path="/settings/access" element={<AccessSettingsPage />} />

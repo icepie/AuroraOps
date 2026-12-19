@@ -9,6 +9,7 @@ import (
 
 	"auroraops/internal/config"
 	"auroraops/internal/middleware"
+	"auroraops/internal/module/appearance"
 	"auroraops/internal/module/auth"
 	"auroraops/internal/module/branding"
 	"auroraops/internal/module/entry"
@@ -23,17 +24,18 @@ import (
 )
 
 type Dependencies struct {
-	Config    *config.Config
-	JWT       *jwtpkg.Manager
-	Enforcer  *rbac.Enforcer
-	AuthH     *auth.Handler
-	BrandingH *branding.Handler
-	EntryH    *entry.Handler
-	ReleasesH *releases.Handler
-	MonitorH  *monitor.Handler
-	SysH      *system.Handler
-	OpsH      *ops.Handler
-	Tunnel    *tunnel.Manager
+	Config      *config.Config
+	JWT         *jwtpkg.Manager
+	Enforcer    *rbac.Enforcer
+	AuthH       *auth.Handler
+	BrandingH   *branding.Handler
+	AppearanceH *appearance.Handler
+	EntryH      *entry.Handler
+	ReleasesH   *releases.Handler
+	MonitorH    *monitor.Handler
+	SysH        *system.Handler
+	OpsH        *ops.Handler
+	Tunnel      *tunnel.Manager
 }
 
 func New(deps Dependencies) *gin.Engine {
@@ -51,6 +53,7 @@ func New(deps Dependencies) *gin.Engine {
 	if dir := deps.Config.Server.StaticAdminDir; dir != "" {
 		if info, err := os.Stat(dir); err == nil && info.IsDir() {
 			r.Static("/assets", filepath.Join(dir, "assets"))
+			r.StaticFile("/third-party/get-bb-LICENSE.txt", filepath.Join(dir, "third-party", "get-bb-LICENSE.txt"))
 			r.StaticFile("/favicon.ico", filepath.Join(dir, "favicon.ico"))
 			r.StaticFile("/app.config.js", filepath.Join(dir, "app.config.js"))
 			// The packaged web build uses the admin prefix for its static assets.
@@ -94,6 +97,9 @@ func New(deps Dependencies) *gin.Engine {
 		// Public site/auth endpoints
 		admin.GET("/site/config", deps.AuthH.SiteConfig)
 		admin.GET("/site/loginConfig", deps.AuthH.LoginConfig)
+		if deps.AppearanceH != nil {
+			admin.GET("/site/appearance", deps.AppearanceH.Public)
+		}
 		admin.POST("/site/accountLogin", deps.AuthH.AccountLogin)
 		admin.POST("/site/logout", middleware.Auth(deps.JWT), deps.AuthH.Logout)
 		if deps.EntryH != nil {
@@ -138,6 +144,9 @@ func New(deps Dependencies) *gin.Engine {
 				superRoleKey = deps.Enforcer.SuperRoleKey()
 			}
 			superOnly.Use(middleware.RequireSuperRole(superRoleKey))
+			if deps.AppearanceH != nil {
+				superOnly.POST("/settings/appearance", deps.AppearanceH.Update)
+			}
 			if deps.BrandingH != nil {
 				superOnly.POST("/settings/branding", deps.BrandingH.Update)
 			}

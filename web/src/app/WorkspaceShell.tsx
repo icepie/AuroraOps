@@ -41,7 +41,7 @@ const pageIcons: Record<string, MenuIconName> = {
   '/org/user':'users', '/org/dept':'folder', '/org/post':'file',
   '/permission/role':'shield', '/permission/menu':'menu',
   '/monitor/online':'users', '/monitor/service':'signal',
-  '/settings/branding':'globe', '/settings/access':'settings', '/settings/releases':'out',
+  '/settings/branding':'globe', '/settings/access':'settings', '/settings/releases':'out', '/settings/login-appearance':'device',
 };
 function NavigationIcon({ icon, iconData, fallback }: Pick<CustomNavigation, 'icon' | 'iconData'> & { fallback?: MenuIconName }) {
   if (iconData) return <img src={iconData} alt="" width="16" height="16" className="admin-navigation-icon" />;

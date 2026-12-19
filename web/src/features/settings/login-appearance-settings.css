@@ -1,0 +1,27 @@
+.ao-login-settings { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: 18px; align-items: start; }
+.ao-login-settings-form { display: grid; gap: 16px; }
+.ao-login-settings-form fieldset { min-width: 0; margin: 0; border: 0; padding: 0; }
+.ao-login-settings-form legend, .ao-login-copyright-input { font-size: 13px; font-weight: 630; }
+.ao-login-settings-form fieldset p { margin: 5px 0 0; }
+.ao-login-option-row { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 7px; }
+.ao-login-option-row label { position: relative; display: inline-flex; align-items: center; gap: 6px; padding: 6px 8px; border: 1px solid var(--ao-border); border-radius: 6px; cursor: pointer; font-size: 12px; }
+.ao-login-option-row label[data-selected="true"] { border-color: var(--ao-ring); background: var(--ao-active); }
+.ao-login-option-row label:focus-within { outline: 2px solid var(--ao-ring); outline-offset: 2px; }
+.ao-login-option-row input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+.ao-login-layout-option { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; width: 20px; height: 14px; border: 1px solid var(--ao-faint); border-radius: 2px; overflow: hidden; }
+.ao-login-layout-option i:first-child { background: var(--ao-faint); }
+.ao-login-layout-option[data-layout='single'] { grid-template-columns: 1fr; }
+.ao-login-layout-option[data-layout='single'] i { display: none; }
+.ao-login-swatch { width: 14px; height: 14px; border: 1px solid var(--ao-border); border-radius: 4px; background: #f1f2f5; }
+.ao-login-swatch[data-color='slate'] { background: #dfe6ee; }
+.ao-login-swatch[data-color='blue'] { background: #dfebfb; }
+.ao-login-swatch[data-color='warm'] { background: #f5e9dc; }
+.ao-login-swatch[data-color='custom'] { background: linear-gradient(120deg, #dfe6ee 33%, #dfebfb 33%, #dfebfb 66%, #f5e9dc 66%); }
+.ao-login-color-inputs { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; margin-top: 10px; }
+.ao-login-color-inputs > label, .ao-login-copyright-input { display: grid; gap: 5px; }
+.ao-login-color-inputs > label { font-size: 12px; }
+.ao-login-color-inputs > label:first-child input { width: 64px; min-height: 34px; padding: 3px; }
+.ao-login-color-inputs > label:nth-child(2) input { width: 148px; }
+.ao-login-settings-preview { display: grid; gap: 10px; min-width: 0; }
+.ao-login-settings-preview > div:first-child { display: flex; justify-content: space-between; align-items: center; }
+.ao-login-settings-preview h2 { font-weight: 650; font-size: 14px; }

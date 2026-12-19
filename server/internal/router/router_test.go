@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"auroraops/internal/config"
+	"auroraops/internal/module/appearance"
 	"auroraops/internal/module/auth"
 	"auroraops/internal/module/branding"
 	"auroraops/internal/module/monitor"
@@ -47,6 +48,9 @@ func setupTestServerWithDB(t *testing.T, dbName string) (http.Handler, *system.S
 	}
 	if err := system.AutoMigrate(gdb); err != nil {
 		t.Fatalf("system automigrate: %v", err)
+	}
+	if err := appearance.AutoMigrate(gdb); err != nil {
+		t.Fatalf("login appearance automigrate: %v", err)
 	}
 	if err := branding.AutoMigrate(gdb); err != nil {
 		t.Fatalf("branding automigrate: %v", err)
@@ -124,15 +128,16 @@ func setupTestServerWithDB(t *testing.T, dbName string) (http.Handler, *system.S
 	}
 
 	engine := router.New(router.Dependencies{
-		Config:    cfg,
-		JWT:       jwtMgr,
-		Enforcer:  enforcer,
-		AuthH:     auth.NewHandler(sysSvc, jwtMgr, auth.NewSessionStore(gdb)),
-		MonitorH:  monitor.NewHandler(),
-		BrandingH: branding.NewHandler(gdb),
-		SysH:      system.NewHandler(sysSvc),
-		OpsH:      ops.NewHandler(gdb, tunnelMgr),
-		Tunnel:    tunnelMgr,
+		Config:      cfg,
+		JWT:         jwtMgr,
+		Enforcer:    enforcer,
+		AuthH:       auth.NewHandler(sysSvc, jwtMgr, auth.NewSessionStore(gdb)),
+		MonitorH:    monitor.NewHandler(),
+		BrandingH:   branding.NewHandler(gdb),
+		AppearanceH: appearance.NewHandler(gdb),
+		SysH:        system.NewHandler(sysSvc),
+		OpsH:        ops.NewHandler(gdb, tunnelMgr),
+		Tunnel:      tunnelMgr,
 	})
 
 	return engine, sysSvc, gdb

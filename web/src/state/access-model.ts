@@ -1,5 +1,5 @@
 type Method = 'GET' | 'POST';
-type RouteId = 'dashboard' | 'devices' | 'users' | 'roles' | 'menus' | 'branding' | 'departments' | 'posts' | 'hardware' | 'online' | 'monitor' | 'accessSettings' | 'releases';
+type RouteId = 'dashboard' | 'devices' | 'users' | 'roles' | 'menus' | 'branding' | 'departments' | 'posts' | 'hardware' | 'online' | 'monitor' | 'accessSettings' | 'releases' | 'loginAppearance';
 const routes = {
   dashboard: { name: 'dashboard_console', serverPath: '/dashboard/console', path: '/dashboard', title: '运维总览', section: 'overview', api: null },
   devices: { name: 'opsDevice', serverPath: '/ops/device', path: '/devices', title: '设备管理', section: 'operations', api: '/opsDevice/list' },
@@ -13,6 +13,7 @@ const routes = {
   monitor: { name: 'monitor_serve_monitor', serverPath: '/monitor/serve_monitor', path: '/monitor/service', title: '服务监控', section: 'monitor', api: '/monitor/service' },
   accessSettings: { name: null, serverPath: null, path: '/settings/access', title: '访问入口', section: 'settings', api: null },
   releases: { name: null, serverPath: null, path: '/settings/releases', title: '客户端发布', section: 'settings', api: null },
+  loginAppearance: { name: null, serverPath: null, path: '/settings/login-appearance', title: '登录页外观', section: 'settings', api: null },
   branding: { name: null, serverPath: null, path: '/settings/branding', title: '品牌设置', section: 'settings', api: null },
 } as const satisfies Record<RouteId, { name: string | null; serverPath: string | null; path: string; title: string; section: string; api: string | null }>;
 
@@ -128,7 +129,7 @@ export function buildAccess(member: unknown, tree: unknown): AccessModel {
   visit(tree.list);
   // Branding has a dedicated admin-only API and does not rely on a synthetic menu record.
   if (superGrant) {
-    for (const id of ['branding', 'accessSettings', 'releases'] as const) {
+    for (const id of ['branding', 'accessSettings', 'releases', 'loginAppearance'] as const) {
       allowed.add(id);
       visible.set(id, { title: routes[id].title });
     }

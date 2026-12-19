@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"auroraops/internal/config"
+	"auroraops/internal/module/appearance"
 	"auroraops/internal/module/auth"
 	"auroraops/internal/module/branding"
 	"auroraops/internal/module/entry"
@@ -59,7 +60,7 @@ func main() {
 			slog.Error("branding auto migrate failed", "error", err)
 			os.Exit(1)
 		}
-		for _, migrate := range []func(*gorm.DB) error{entry.AutoMigrate, releases.AutoMigrate, auth.AutoMigrateSessions} {
+		for _, migrate := range []func(*gorm.DB) error{entry.AutoMigrate, releases.AutoMigrate, auth.AutoMigrateSessions, appearance.AutoMigrate} {
 			if err := migrate(gdb); err != nil {
 				slog.Error("delivery module auto migrate failed", "error", err)
 				os.Exit(1)
@@ -120,17 +121,18 @@ func main() {
 	monitorHandler := monitor.NewHandler(cfg.Server.ReleaseDir)
 	monitorHandler.Start(runCtx)
 	engine := router.New(router.Dependencies{
-		Config:    cfg,
-		JWT:       jwtMgr,
-		Enforcer:  enforcer,
-		AuthH:     auth.NewHandler(sysSvc, jwtMgr, auth.NewSessionStore(gdb)),
-		BrandingH: brandingHandler,
-		EntryH:    entryHandler,
-		ReleasesH: releaseHandler,
-		MonitorH:  monitorHandler,
-		SysH:      system.NewHandler(sysSvc),
-		OpsH:      ops.NewHandler(gdb, tunnelMgr),
-		Tunnel:    tunnelMgr,
+		Config:      cfg,
+		JWT:         jwtMgr,
+		Enforcer:    enforcer,
+		AuthH:       auth.NewHandler(sysSvc, jwtMgr, auth.NewSessionStore(gdb)),
+		BrandingH:   brandingHandler,
+		AppearanceH: appearance.NewHandler(gdb),
+		EntryH:      entryHandler,
+		ReleasesH:   releaseHandler,
+		MonitorH:    monitorHandler,
+		SysH:        system.NewHandler(sysSvc),
+		OpsH:        ops.NewHandler(gdb, tunnelMgr),
+		Tunnel:      tunnelMgr,
 	})
 
 	if cfg.Server.TCPAddress != "" {

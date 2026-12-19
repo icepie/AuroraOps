@@ -19,7 +19,7 @@ const DefaultPath = "/admin"
 var valid = regexp.MustCompile("^/[a-z][a-z0-9-]{1,47}$")
 var reserved = map[string]bool{
 	"/api": true, "/assets": true, "/healthz": true, "/downloads": true, "/metrics": true,
-	"/public": true, "/site": true, "/robots": true, "/favicon": true, "/settings": true,
+	"/public": true, "/third-party": true, "/site": true, "/robots": true, "/favicon": true, "/settings": true,
 }
 
 type setting struct {
