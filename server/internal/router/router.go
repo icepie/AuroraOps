@@ -116,6 +116,14 @@ func New(deps Dependencies) *gin.Engine {
 			admin.GET("/site/branding/icon", deps.BrandingH.Icon)
 		}
 
+		// The monitor socket authenticates in its first frame, not in a URL.
+		if deps.MonitorH != nil && deps.JWT != nil && deps.AuthH != nil && deps.Enforcer != nil {
+			admin.GET("/monitor/service/ws", deps.MonitorH.WebSocket(deps.JWT.Parse,
+				deps.AuthH.CheckPrincipal, func(roleKey string) (bool, error) {
+					return deps.Enforcer.Enforce(roleKey, "/monitor/service", http.MethodGet)
+				}))
+		}
+
 		// WebSocket terminal & desktop endpoints (authenticated via JWT header or ?authorization=/?token=)
 		if deps.Tunnel != nil {
 			wsGroup := admin.Group("")

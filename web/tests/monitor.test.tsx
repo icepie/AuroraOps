@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, it, vi } from 'vitest';
-import { OnlineUsersPage, ServiceMonitorPage, SessionRevokeConfirmation } from '../src/features/monitor';
+import { OnlineUsersPage, ServiceMetricsView, ServiceMonitorPage, SessionRevokeConfirmation } from '../src/features/monitor';
 import * as api from '../src/features/monitor/data';
 import { ResourceTrends, sampleSegments } from '../src/features/monitor/ResourceTrends';
 import { AccessProvider } from '../src/state/access';
@@ -35,9 +35,8 @@ function access(permissions: string[], isSuper = false) {
   return buildAccess({ permissions, isSuper }, { list: [] });
 }
 
-function render(ui: React.ReactNode, grants: ReturnType<typeof access>, metrics: unknown = service) {
+function render(ui: React.ReactNode, grants: ReturnType<typeof access>) {
   const q = new QueryClient();
-  q.setQueryData(api.serviceKey(7), api.decodeService(metrics));
   q.setQueryData(api.onlineKey(7, 1), online);
   return renderToStaticMarkup(<QueryClientProvider client={q}>
     <AccessProvider access={grants}>{ui}</AccessProvider>
@@ -51,11 +50,12 @@ it('distinguishes zero, missing metrics and scope, without showing unsupported m
   expect(api.formatUptime(0)).toBe('0 秒');
   expect(api.decodeService({ ...service, memory: undefined }).memory.processBytes).toBeNull();
   expect(() => api.decodeService({ ...service, scope: 'host' })).toThrow();
-  const markup = render(<ServiceMonitorPage />, access(['GET:/monitor/service']));
+  const markup = renderToStaticMarkup(<ServiceMetricsView value={api.decodeService(service)} />);
   expect(markup).toContain('本服务进程');
   expect(markup).toContain('不可用');
   expect(markup).toContain('1 MiB');
-  expect(render(<ServiceMonitorPage />, access(['POST:/monitor/service']))).not.toContain('1 MiB');
+  expect(render(<ServiceMonitorPage />, access(['GET:/monitor/service']))).toContain('正在连接实时监控');
+  expect(render(<ServiceMonitorPage />, access(['POST:/monitor/service']))).not.toContain('正在连接实时监控');
 });
 
 it('renders real online data without showing revoke to ordinary grants or for current session', () => {
@@ -101,7 +101,7 @@ it('shows scoped disk and network counters, distinguishing absence from genuine 
   expect(api.decodeService(service).disk).toEqual({ usedBytes: null, totalBytes: null });
   expect(api.decodeService({ ...service, network: { receivedBytes: -1, sentBytes: Infinity } }).network)
     .toEqual({ receivedBytes: null, sentBytes: null });
-  const markup = render(<ServiceMonitorPage />, access(['GET:/monitor/service']), raw);
+  const markup = renderToStaticMarkup(<ServiceMetricsView value={metrics} />);
   expect(markup).toContain('应用数据所在文件系统');
   expect(markup).toContain('当前网络命名空间');
   expect(markup).toContain('1 GiB');

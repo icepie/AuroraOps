@@ -7,6 +7,7 @@ import { useAccess } from '../../state/access';
 import { useSession } from '../../state/session';
 import * as monitor from './data';
 import { ResourceTrends } from './ResourceTrends';
+import { useServiceStream } from './use-service-stream';
 import './monitor.css';
 
 const polling = { refetchInterval: 30_000, refetchIntervalInBackground: false, retry: false } as const;
@@ -70,7 +71,7 @@ export function ServiceMetricsView({ value }: { value: monitor.ServiceMetrics })
           <Stat label="累计发送" value={<ScopedBytes value={value.network.sentBytes} />} />
         </dl></section>
     </div>
-    <p className="monitor-hint">仅展示此实例可观测的指标，不代表整台宿主机。页面可见时每 30 秒更新。</p>
+    <p className="monitor-hint">仅展示此实例可观测的指标，不代表整台宿主机。在线时约每 5 秒推送一次。</p>
     <ResourceTrends samples={value.history} />
   </>;
 }
@@ -79,16 +80,28 @@ export function ServiceMonitorPage() {
   const { session } = useSession();
   const access = useAccess();
   const allowed = access.can(monitor.servicePath);
-  const result = useQuery({
-    ...polling, queryKey: monitor.serviceKey(session?.id), enabled: Boolean(session && allowed),
-    queryFn: ({ signal }) => monitor.readService({ token: session!.token, signal }),
-  });
-  useExpired(result.error);
-  const refresh = () => { void result.refetch(); };
+  const { state, connect } = useServiceStream(allowed ? session?.token : undefined);
+  const labels = {
+    connecting: '正在连接实时监控…',
+    live: '实时连接已建立',
+    reconnecting: '实时连接中断，正在重新连接',
+    offline: '自动重连已暂停',
+    forbidden: '实时监控授权已失效或权限已撤销',
+    insecure: '实时监控需要 HTTPS 或本机地址',
+    unsupported: '当前浏览器不支持 WebSocket',
+  } as const;
+  const stale = state.snapshot !== null && state.phase !== 'live';
+  const retryable = state.phase === 'offline' || state.phase === 'reconnecting';
   return <Panel title="服务监控" subtitle="查看 AuroraOps 当前实例的实时运行指标。"
-    actions={allowed && <Refresh running={result.isFetching} onClick={refresh} />}>
-    {!allowed ? <Unavailable /> : result.error ? <Failed error={result.error} retry={refresh} /> :
-      !result.data ? <PendingMonitor /> : <ServiceMetricsView value={result.data} />}
+    actions={allowed && retryable && <Button onClick={connect}>重新连接</Button>}>
+    {!allowed ? <Unavailable /> : <>
+      <p className="monitor-hint monitor-live-status" role="status">
+        <Badge dot tone={state.phase === 'live' ? 'positive' : stale ? 'warning' : 'neutral'}>{labels[state.phase]}</Badge>
+        {stale && <span>以下为最后收到的采样，不是实时数据。</span>}
+      </p>
+      {state.snapshot && <ServiceMetricsView value={state.snapshot} />}
+      {!state.snapshot && state.phase === 'forbidden' && <p className="monitor-hint">如需继续查看，请重新登录或联系管理员。</p>}
+    </>}
   </Panel>;
 }
 

@@ -45,3 +45,5 @@
 .monitor-trend-key { width: .875rem; border-top: 2px solid var(--ao-success); }
 .monitor-trend-key-alt { border-top-style: dashed; border-top-color: var(--ao-warning); }
 .monitor-chart-empty { min-height: 124px; display: grid; align-items: center; color: var(--ao-muted); font-size: .8125rem; }
+
+.monitor-live-status { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

@@ -71,10 +71,11 @@ type Handler struct {
 	last     metricSnapshot
 	point    metricPoint
 	history  rollingHistory
+	updated  chan struct{}
 }
 
 func NewHandler(dataPath ...string) *Handler {
-	h := &Handler{started: time.Now(), dataPath: "."}
+	h := &Handler{started: time.Now(), dataPath: ".", updated: make(chan struct{})}
 	if len(dataPath) > 0 && dataPath[0] != "" {
 		h.dataPath = dataPath[0]
 	}
@@ -151,23 +152,33 @@ func (h *Handler) collect() {
 	h.point = sample(h.last, s)
 	h.last = s
 	h.history.add(h.point)
+	close(h.updated)
+	h.updated = make(chan struct{})
 	h.mu.Unlock()
 }
 
 func (h *Handler) Service(c *gin.Context) {
+	data, _ := h.snapshot(true)
+	response.OK(c, data)
+}
+
+func (h *Handler) snapshot(httpFallback bool) (gin.H, <-chan struct{}) {
 	h.mu.RLock()
-	s, point, history := h.last, h.point, h.history.copyWithin(time.Now())
+	s, point, history, updated := h.last, h.point, h.history.copyWithin(time.Now()), h.updated
 	h.mu.RUnlock()
 	// Tests or embedders can call the handler without starting collection.
 	// This provides a current snapshot but never creates synthetic history.
 	if s.at.IsZero() {
+		if !httpFallback {
+			return nil, updated
+		}
 		s = h.read()
 	}
 	scope := "process"
 	if s.limit != nil {
 		scope = "container"
 	}
-	response.OK(c, gin.H{
+	return gin.H{
 		"scope": scope, "sampleTime": s.at.UTC(),
 		"uptimeSeconds": int64(s.at.Sub(h.started).Seconds()), "goVersion": runtime.Version(),
 		"platform":   runtime.GOOS + "/" + runtime.GOARCH,
@@ -177,5 +188,5 @@ func (h *Handler) Service(c *gin.Context) {
 		"disk":    gin.H{"usedBytes": s.used, "totalBytes": s.total},
 		"network": gin.H{"receivedBytes": s.rx, "sentBytes": s.tx},
 		"history": history,
-	})
+	}, updated
 }
