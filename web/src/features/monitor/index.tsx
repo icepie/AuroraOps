@@ -7,32 +7,21 @@ import {
   Card,
   CardHeader,
   CardTitle,
-  DataTableWrap,
   DescriptionGrid,
   DescriptionItem,
-  Empty,
   Icon,
   MetricCard,
-  PendingRows,
   Progress,
   SkeletonMetricCard,
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
   Tooltip,
 } from '../../components/ui';
 import {
   ConfirmDialog,
-  FilterBar,
+  DataTable,
   PageContent,
   PageHeader,
   PageShell,
-  PageToolbar,
-  PaginationBar,
-  SearchField,
+  type DataTableColumn,
 } from '../../components/patterns';
 import { Failed, Unavailable, useExpired } from '../admin';
 import { useAccess } from '../../state/access';
@@ -408,7 +397,6 @@ export function OnlineUsersPage() {
   const { session } = useSession();
   const access = useAccess();
   const [page, setPage] = useState(1);
-  const [keyword, setKeyword] = useState('');
   const [selection, setSelection] = useState<monitor.OnlineSession | null>(null);
   const [notice, setNotice] = useState('');
   const query = useQueryClient();
@@ -430,59 +418,124 @@ export function OnlineUsersPage() {
     }
   }, [page, data, result.error]);
 
-  const filtered = useMemo(() => {
-    const list = data?.list ?? [];
-    const q = keyword.trim().toLowerCase();
-    if (!q) return list;
-    return list.filter(
-      (item) =>
-        item.username.toLowerCase().includes(q) ||
-        item.realName.toLowerCase().includes(q),
-    );
-  }, [data?.list, keyword]);
-
   const refresh = () => {
     void result.refetch();
   };
+
+  const columns = useMemo<DataTableColumn<monitor.OnlineSession>[]>(() => {
+    const base: DataTableColumn<monitor.OnlineSession>[] = [
+      {
+        id: 'user',
+        accessorFn: (row) => `${row.realName} ${row.username}`.trim(),
+        header: '用户',
+        enableHiding: false,
+        meta: {
+          label: '用户',
+          cellClassName: 'text-foreground',
+          exportValue: (row) => (row.realName ? `${row.realName} (${row.username})` : row.username),
+        },
+        cell: ({ row }) => {
+          const item = row.original;
+          return (
+            <div className="flex items-center gap-2.5">
+              <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-secondary text-xs font-semibold text-foreground">
+                {(item.realName || item.username).trim().slice(0, 1).toUpperCase() || '?'}
+              </span>
+              <div className="min-w-0">
+                <div className="truncate font-medium text-foreground">
+                  {item.realName || item.username}
+                </div>
+                {item.realName && (
+                  <div className="truncate font-mono text-[11px] text-subtle-foreground">
+                    {item.username}
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        },
+      },
+      {
+        id: 'current',
+        accessorFn: (row) => (row.current ? 1 : 0),
+        header: '会话状态',
+        meta: { label: '会话状态', exportValue: (row) => (row.current ? '当前会话' : '在线活跃') },
+        cell: ({ row }) =>
+          row.original.current ? (
+            <Badge dot pill tone="positive">
+              当前会话
+            </Badge>
+          ) : (
+            <Badge dot tone="positive">
+              在线活跃
+            </Badge>
+          ),
+      },
+      {
+        id: 'startedAt',
+        accessorFn: (row) => row.startedAt,
+        header: '登录时间',
+        meta: { label: '登录时间', tabular: true },
+        cell: ({ row }) => <Timestamp value={row.original.startedAt} />,
+      },
+      {
+        id: 'lastSeenAt',
+        accessorFn: (row) => row.lastSeenAt,
+        header: '最后活动',
+        meta: { label: '最后活动', tabular: true },
+        cell: ({ row }) => <Timestamp value={row.original.lastSeenAt} />,
+      },
+      {
+        id: 'expiresAt',
+        accessorFn: (row) => row.expiresAt,
+        header: '到期时间',
+        meta: { label: '到期时间', tabular: true },
+        cell: ({ row }) => <Timestamp value={row.original.expiresAt} />,
+      },
+    ];
+    if (revocable) {
+      base.push({
+        id: 'actions',
+        header: '操作',
+        enableSorting: false,
+        enableHiding: false,
+        size: 96,
+        meta: { label: '操作', align: 'right', pin: 'right', excludeFromExport: true },
+        cell: ({ row }) => {
+          const item = row.original;
+          return !item.current ? (
+            <Button
+              kind="destructive"
+              aria-label={'下线会话：' + item.username}
+              onClick={() => {
+                setSelection(item);
+                setNotice('');
+              }}
+            >
+              下线
+            </Button>
+          ) : (
+            <span className="text-[11px] text-subtle-foreground">—</span>
+          );
+        },
+      });
+    }
+    return base;
+  }, [revocable]);
 
   return (
     <PageShell>
       <PageHeader
         title="在线用户"
-        subtitle="显示过去 15 分钟内有活动且未到期的后台会话。"
+        subtitle="显示过去 15 分钟内有活动且未到期的后台会话，当前会话请通过右上角退出登录。"
         count={data ? `${data.totalCount} 个会话` : undefined}
-        actions={
-          readable && (
-            <Button onClick={refresh} disabled={result.isFetching}>
-              <Icon name="refresh" className={result.isFetching ? 'is-spinning' : undefined} />
-              {result.isFetching ? '正在刷新' : '刷新'}
-            </Button>
-          )
-        }
       />
 
-      {!readable ? (
-        <PageContent>
+      <PageContent size="wide">
+        {!readable ? (
           <Unavailable />
-        </PageContent>
-      ) : (
-        <>
-          <PageToolbar>
-            <FilterBar onSubmit={(e) => e.preventDefault()}>
-              <SearchField
-                value={keyword}
-                onChange={setKeyword}
-                onClear={() => setKeyword('')}
-                placeholder="筛选当前页用户名或姓名…"
-                ariaLabel="筛选在线会话"
-              />
-            </FilterBar>
-            <span className="text-xs text-subtle-foreground">
-              当前会话请通过右上角账户菜单退出登录
-            </span>
-          </PageToolbar>
-
-          <PageContent>
+        ) : (
+          <>
             {notice && (
               <AlertBanner tone="success" icon={<Icon name="check" size={15} />}>
                 {notice}
@@ -503,116 +556,42 @@ export function OnlineUsersPage() {
               />
             )}
 
-            {result.error ? (
-              <Failed error={result.error} retry={refresh} />
-            ) : !data ? (
-              <Card>
-                <PendingRows label="正在读取在线会话" />
-              </Card>
-            ) : filtered.length === 0 ? (
-              <Card>
-                <Empty
-                  filtered={Boolean(keyword.trim())}
-                  title={keyword.trim() ? '没有匹配的在线会话' : '暂无可用会话'}
-                  text={
-                    keyword.trim()
-                      ? '请尝试调整筛选关键字。'
-                      : '过去 15 分钟内没有符合条件的后台会话。'
-                  }
-                />
-              </Card>
-            ) : (
-              <Card className="overflow-hidden">
-                <DataTableWrap label="在线会话表格">
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>用户</TableHead>
-                        <TableHead>会话状态</TableHead>
-                        <TableHead>登录时间</TableHead>
-                        <TableHead>最后活动</TableHead>
-                        <TableHead>到期时间</TableHead>
-                        {revocable && <TableHead className="text-right">操作</TableHead>}
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {filtered.map((item) => (
-                        <TableRow key={item.id}>
-                          <TableCell className="text-foreground">
-                            <div className="flex items-center gap-2.5">
-                              <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-secondary text-xs font-semibold text-foreground">
-                                {(item.realName || item.username).trim().slice(0, 1).toUpperCase() || '?'}
-                              </span>
-                              <div className="min-w-0">
-                                <div className="truncate font-medium text-foreground">
-                                  {item.realName || item.username}
-                                </div>
-                                {item.realName && (
-                                  <div className="truncate font-mono text-[11px] text-subtle-foreground">
-                                    {item.username}
-                                  </div>
-                                )}
-                              </div>
-                            </div>
-                          </TableCell>
-                          <TableCell>
-                            {item.current ? (
-                              <Badge dot pill tone="positive">
-                                当前会话
-                              </Badge>
-                            ) : (
-                              <Badge dot tone="positive">
-                                在线活跃
-                              </Badge>
-                            )}
-                          </TableCell>
-                          <TableCell className="whitespace-nowrap tabular-nums">
-                            <Timestamp value={item.startedAt} />
-                          </TableCell>
-                          <TableCell className="whitespace-nowrap tabular-nums">
-                            <Timestamp value={item.lastSeenAt} />
-                          </TableCell>
-                          <TableCell className="whitespace-nowrap tabular-nums">
-                            <Timestamp value={item.expiresAt} />
-                          </TableCell>
-                          {revocable && (
-                            <TableCell className="text-right">
-                              {!item.current ? (
-                                <Button
-                                  kind="destructive"
-                                  aria-label={'下线会话：' + item.username}
-                                  onClick={() => {
-                                    setSelection(item);
-                                    setNotice('');
-                                  }}
-                                >
-                                  下线
-                                </Button>
-                              ) : (
-                                <span className="text-[11px] text-subtle-foreground">—</span>
-                              )}
-                            </TableCell>
-                          )}
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </DataTableWrap>
-                <PaginationBar
-                  page={data.page}
-                  pageCount={data.pageCount}
-                  totalCount={data.totalCount}
-                  onPageChange={(next) => {
-                    setSelection(null);
-                    setNotice('');
-                    setPage(next);
-                  }}
-                />
-              </Card>
-            )}
-          </PageContent>
-        </>
-      )}
+            <DataTable
+              data={data?.list ?? []}
+              columns={columns}
+              getRowId={(row) => row.id}
+              ariaLabel="在线会话表格"
+              storageKey="online-sessions-table"
+              searchable
+              searchPlaceholder="筛选用户名或姓名…"
+              exportFileName="auroraops-online-sessions"
+              loading={!data && !result.error}
+              loadingLabel="正在读取在线会话"
+              refreshing={result.isFetching}
+              onRefresh={refresh}
+              error={result.error ? <Failed error={result.error} retry={refresh} /> : undefined}
+              empty={{
+                title: '暂无可用会话',
+                description: '过去 15 分钟内没有符合条件的后台会话。',
+              }}
+              pagination={
+                data
+                  ? {
+                      page: data.page,
+                      pageCount: data.pageCount,
+                      totalCount: data.totalCount,
+                      onPageChange: (next) => {
+                        setSelection(null);
+                        setNotice('');
+                        setPage(next);
+                      },
+                    }
+                  : undefined
+              }
+            />
+          </>
+        )}
+      </PageContent>
     </PageShell>
   );
 }

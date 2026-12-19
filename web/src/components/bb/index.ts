@@ -21,6 +21,7 @@ export {
   type ChartConfig,
   type ChartTooltipContentProps,
 } from './chart';
+export { Checkbox, type CheckboxProps } from './checkbox';
 export {
   DescriptionGrid,
   DescriptionItem,

@@ -1,10 +1,11 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useMemo, useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Badge, Button, cn, Empty, Icon, PendingRows } from '../../components/ui';
+import { AlertBanner, Badge, Button, cn, Icon } from '../../components/ui';
+import { DataTable, FilterBar, SearchField, type DataTableColumn } from '../../components/patterns';
 import { useSession } from '../../state/session';
 import { useAccess } from '../../state/access';
 import { AdminDialog, areDraftsDifferent, FormActions } from './AdminDialog';
-import { Failed, Panel, StateField, Status, Table, Unavailable, useExpired } from './index';
+import { Failed, Panel, StateField, Status, Unavailable, useExpired } from './index';
 import * as api from './data';
 import { menuDraft, menuIcons, menuPayload, readMenuIcon, visibleMenus, type MenuDraft } from './menu-model';
 
@@ -38,57 +39,174 @@ export function MenuAdminPage() {
   });
   useExpired(result.error);
   const data = result.data?.list ?? [];
-  const rows = visibleMenus(data, keyword, collapsed);
+  const rows = useMemo(() => visibleMenus(data, keyword, collapsed), [data, keyword, collapsed]);
   function changed(message: string) {
     setTarget(null); setDeleting(null); setNotice(message);
     void query.invalidateQueries({ queryKey: ['admin-menu-list'] });
     void query.invalidateQueries({ queryKey: ['admin-grant-menu-tree'] });
     void query.invalidateQueries({ queryKey: ['workspace-access'] });
   }
+
+  type MenuRowItem = ReturnType<typeof visibleMenus>[number];
+  const columns = useMemo<DataTableColumn<MenuRowItem>[]>(() => {
+    const base: DataTableColumn<MenuRowItem>[] = [
+      {
+        id: 'title',
+        accessorFn: (r) => r.item.title,
+        header: '菜单名称',
+        size: 240,
+        enableHiding: false,
+        enableSorting: false,
+        meta: { label: '菜单名称', cellClassName: 'text-foreground' },
+        cell: ({ row }) => {
+          const { item, depth, hasChildren } = row.original;
+          const open = !collapsed.has(item.id) || Boolean(keyword.trim());
+          return (
+            <span className="ao-menu-name" style={{ paddingInlineStart: Math.min(depth, 6) * 14 }}>
+              {hasChildren ? (
+                <Button
+                  className="ao-menu-disclosure"
+                  size="icon"
+                  kind="quiet"
+                  disabled={Boolean(keyword.trim())}
+                  aria-label={`${open ? '折叠' : '展开'}${item.title}`}
+                  aria-expanded={open}
+                  onClick={() =>
+                    setCollapsed((previous) => {
+                      const next = new Set(previous);
+                      if (next.has(item.id)) next.delete(item.id);
+                      else next.add(item.id);
+                      return next;
+                    })
+                  }
+                >
+                  <Icon name={open ? 'down' : 'next'} size={13} />
+                </Button>
+              ) : (
+                <span className="ao-menu-indent" />
+              )}
+              <MenuIcon item={item} />
+              <span className="font-medium">{item.title}</span>
+              {item.builtin && <Badge pill tone="neutral">内置</Badge>}
+            </span>
+          );
+        },
+      },
+      {
+        id: 'type',
+        accessorFn: (r) => (r.item.frameSrc ? (r.item.isFrame ? '嵌入页面' : '新窗口') : types[r.item.type] ?? '未知'),
+        header: '类型',
+        size: 96,
+        enableSorting: false,
+        meta: { label: '类型' },
+      },
+      {
+        id: 'path',
+        accessorFn: (r) => r.item.frameSrc || r.item.path || '',
+        header: '路径或地址',
+        size: 200,
+        enableSorting: false,
+        meta: { label: '路径或地址', mono: true, cellClassName: 'admin-long' },
+        cell: ({ row }) => <code>{row.original.item.frameSrc || row.original.item.path || '—'}</code>,
+      },
+      {
+        id: 'permissions',
+        accessorFn: (r) => r.item.permissions || '',
+        header: '权限标识',
+        size: 220,
+        enableSorting: false,
+        meta: { label: '权限标识', mono: true, cellClassName: 'admin-long' },
+        cell: ({ row }) => <code>{row.original.item.permissions || '—'}</code>,
+      },
+      {
+        id: 'status',
+        accessorFn: (r) => r.item.status,
+        header: '状态',
+        size: 120,
+        enableSorting: false,
+        meta: { label: '状态', exportValue: (r) => (r.item.status === 1 ? '启用' : '停用') },
+        cell: ({ row }) => (
+          <div className="admin-actions">
+            <Status status={row.original.item.status} />
+            {row.original.item.hidden === 1 && <Badge pill tone="neutral">隐藏</Badge>}
+          </div>
+        ),
+      },
+    ];
+    if (editMenu || canDelete) {
+      base.push({
+        id: 'actions',
+        header: '操作',
+        size: 230,
+        enableSorting: false,
+        enableHiding: false,
+        meta: { label: '操作', align: 'right', pin: 'right', excludeFromExport: true },
+        cell: ({ row }) => {
+          const { item, hasChildren } = row.original;
+          return (
+            <div className="admin-actions justify-end">
+              {editMenu && <Button onClick={() => { setNotice(''); setTarget({ value: item }); }}>编辑</Button>}
+              {editMenu && item.type === 1 && <Button onClick={() => { setNotice(''); setTarget({ value: null, pid: item.id, parent: item.title }); }}>新增子项</Button>}
+              {editMenu && item.type === 2 && !item.frameSrc && (
+                <Button onClick={() => { setNotice(''); setTarget({ value: null, pid: item.id, parent: item.title, buttonOnly: true }); }}>
+                  新增按钮权限
+                </Button>
+              )}
+              {canDelete && item.builtin === false && item.protected === false && !hasChildren && (
+                <Button kind="destructive" onClick={() => { setNotice(''); setDeleting(item); }}>删除</Button>
+              )}
+            </div>
+          );
+        },
+      });
+    }
+    return base;
+  }, [canDelete, collapsed, editMenu, keyword]);
+
   return <Panel title="菜单管理" subtitle="按层级管理菜单、外部入口和按钮权限。"
     actions={editMenu && <Button kind="primary" onClick={() => { setTarget({ value: null, parent: '根目录' }); setNotice(''); }}>新增菜单</Button>}>
-    {notice && <p role="status">{notice}</p>}
+    {notice && <AlertBanner tone="success" icon={<Icon name="check" size={14} />}>{notice}</AlertBanner>}
     {target && editMenu && session && <MenuEditor key={target.value?.id ?? 'new:' + target.pid} target={target} token={session.token}
       cancel={() => setTarget(null)} done={() => changed('菜单已保存。')} />}
     {deleting && canDelete && session && <MenuDelete value={deleting} token={session.token}
       cancel={() => setDeleting(null)} done={() => changed('菜单已删除。')} />}
-    {!allowed ? <Unavailable /> : result.isPending ? <PendingRows /> : result.error ? <Failed error={result.error} retry={() => void result.refetch()} /> :
-      <>
-        <div className="admin-search">
-          <label>搜索菜单<input type="search" maxLength={128} value={keyword} onChange={(e) => setKeyword(e.target.value)} placeholder="名称、路径或权限" /></label>
-          <Button onClick={() => setCollapsed(new Set())} disabled={Boolean(keyword.trim()) || collapsed.size === 0}>全部展开</Button>
-          <Button onClick={() => setCollapsed(new Set(api.flatten(data).filter(({ item }) => item.children?.length).map(({ item }) => item.id)))} disabled={Boolean(keyword.trim())}>全部折叠</Button>
-        </div>
-        {rows.length === 0 ? <Empty title={keyword.trim() ? '没有匹配的菜单' : '暂无菜单'} /> :
-          <Table headers={['菜单名称', '类型', '路径或地址', '权限标识', '状态', ...(editMenu || canDelete ? ['操作'] : [])]}>
-            {rows.map(({ item, depth, hasChildren }) => {
-              const open = !collapsed.has(item.id) || Boolean(keyword.trim());
-              return <tr key={item.id}><th scope="row" style={{ paddingInlineStart: 11 + Math.min(depth, 6) * 14 }}>
-                <span className="ao-menu-name">
-                  {hasChildren ? <Button className="ao-menu-disclosure" size="icon" kind="quiet" disabled={Boolean(keyword.trim())}
-                    aria-label={`${open ? '折叠' : '展开'}${item.title}`} aria-expanded={open} onClick={() => setCollapsed((previous) => {
-                      const next = new Set(previous); if (next.has(item.id)) next.delete(item.id); else next.add(item.id); return next;
-                    })}><Icon name={open ? 'down' : 'next'} size={14} /></Button> : <span className="ao-menu-indent" />}
-                  <MenuIcon item={item} /><span>{item.title}</span>{item.builtin && <Badge tone="neutral">内置</Badge>}
-                </span>
-              </th>
-                <td>{item.frameSrc ? item.isFrame ? '嵌入页面' : '新窗口' : types[item.type] ?? '未知'}</td>
-                <td className="admin-long"><code>{item.frameSrc || item.path || '—'}</code></td>
-                <td className="admin-long"><code>{item.permissions || '—'}</code></td>
-                <td><div className="admin-actions"><Status status={item.status} />{item.hidden === 1 && <Badge tone="neutral">隐藏</Badge>}</div></td>
-                {(editMenu || canDelete) && <td><div className="admin-actions">
-                  {editMenu && <Button onClick={() => { setNotice(''); setTarget({ value: item }); }}>编辑</Button>}
-                  {editMenu && item.type === 1 && <Button onClick={() => { setNotice(''); setTarget({ value: null, pid: item.id, parent: item.title }); }}>新增子项</Button>}
-                  {editMenu && item.type === 2 && !item.frameSrc && <Button onClick={() => {
-                    setNotice(''); setTarget({ value: null, pid: item.id, parent: item.title, buttonOnly: true });
-                  }}>新增按钮权限</Button>}
-                  {canDelete && item.builtin === false && item.protected === false && !hasChildren &&
-                    <Button onClick={() => { setNotice(''); setDeleting(item); }}>删除</Button>}
-                </div></td>}
-              </tr>;
-            })}
-          </Table>}
-      </>}
+    {!allowed ? <Unavailable /> : (
+      <DataTable
+        data={rows}
+        columns={columns}
+        getRowId={(r) => String(r.item.id)}
+        ariaLabel="菜单层级表格"
+        storageKey="admin-menus-table"
+        enableColumnResizing
+        exportFileName="auroraops-menus"
+        minWidthClassName="min-w-[820px]"
+        loading={result.isPending}
+        refreshing={result.isFetching}
+        onRefresh={() => void result.refetch()}
+        error={result.error ? <Failed error={result.error} retry={() => void result.refetch()} /> : undefined}
+        empty={{ title: keyword.trim() ? '没有匹配的菜单' : '暂无菜单', filtered: Boolean(keyword.trim()) }}
+        toolbar={
+          <FilterBar onSubmit={(e) => e.preventDefault()}>
+            <SearchField
+              value={keyword}
+              onChange={setKeyword}
+              onClear={() => setKeyword('')}
+              placeholder="名称、路径或权限…"
+              ariaLabel="搜索菜单"
+            />
+            <Button onClick={() => setCollapsed(new Set())} disabled={Boolean(keyword.trim()) || collapsed.size === 0}>
+              全部展开
+            </Button>
+            <Button
+              onClick={() => setCollapsed(new Set(api.flatten(data).filter(({ item }) => item.children?.length).map(({ item }) => item.id)))}
+              disabled={Boolean(keyword.trim())}
+            >
+              全部折叠
+            </Button>
+          </FilterBar>
+        }
+      />
+    )}
   </Panel>;
 }
 

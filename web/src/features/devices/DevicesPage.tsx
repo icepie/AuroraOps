@@ -1,40 +1,23 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { ApiError } from '../../api/client';
 import type { DeviceFilters, DeviceRow } from '../../api/contracts';
 import { getDeviceGroups, getDevices } from '../../api/operations';
+import { Badge, Button, Feedback, Icon } from '../../components/ui';
 import {
-  Badge,
-  Button,
-  Card,
-  DataTableWrap,
-  Empty,
-  Feedback,
-  Icon,
-  IconButton,
-  PendingRows,
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '../../components/ui';
-import {
+  DataTable,
   FilterBar,
   FilterDropdown,
   PageContent,
   PageHeader,
   PageShell,
-  PageToolbar,
-  PaginationBar,
   SearchField,
+  type DataTableColumn,
 } from '../../components/patterns';
 import { useAccess } from '../../state/access';
 import { useSession } from '../../state/session';
-import { useWorkspace } from '../../state/workspace';
 import { deviceId, missing, statusText, timeLabel } from './device-model';
 
 function parsePage(value: string | null): number {
@@ -83,8 +66,6 @@ export function DevicesPage() {
   if (!canFilterGroup) filters.groupId = '';
   const [search, setSearch] = useState(filters.name);
   const location = useLocation();
-  const compact = useWorkspace((state) => state.compactRows);
-  const toggleDensity = useWorkspace((state) => state.toggleDensity);
 
   useEffect(() => setSearch(filters.name), [filters.name]);
   const token = session?.token;
@@ -123,181 +104,206 @@ export function DevicesPage() {
     ...(groups.data ?? []).map((group) => ({ label: group.label, value: String(group.value) })),
   ];
 
+  const canDetail = canDeviceDetail();
+
+  const columns = useMemo<DataTableColumn<DeviceRow>[]>(
+    () => [
+      {
+        id: 'name',
+        accessorFn: (row) => row.name || row.hostname || '',
+        header: '设备',
+        size: 260,
+        enableHiding: false,
+        meta: {
+          label: '设备',
+          cellClassName: 'text-foreground',
+          exportValue: (row) => [row.name || '未命名设备', row.ip].filter(Boolean).join(' '),
+        },
+        cell: ({ row }) => {
+          const device = row.original;
+          const id = deviceId(String(device.id));
+          const identifier = [
+            device.hostname && device.hostname !== device.name ? device.hostname : '',
+            device.ip,
+          ]
+            .filter(Boolean)
+            .join(' · ');
+          return (
+            <div className="flex min-w-[140px] max-w-[300px] items-center gap-2.5">
+              <span className="hidden size-7 shrink-0 items-center justify-center rounded-md border border-border-seam bg-surface-raised-solid text-muted-foreground sm:flex">
+                <Icon name="device" size={14} />
+              </span>
+              <div className="min-w-0">
+                <div className="truncate font-medium text-foreground">
+                  {id && canDetail ? (
+                    <Link
+                      to={`/devices/${id}`}
+                      state={{ returnTo: '/devices' + location.search }}
+                      className="hover:underline"
+                    >
+                      {device.name || '未命名设备'}
+                    </Link>
+                  ) : (
+                    device.name || '未命名设备'
+                  )}
+                </div>
+                {identifier && (
+                  <div className="truncate font-mono text-[11px] text-subtle-foreground">
+                    {identifier}
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        },
+      },
+      {
+        id: 'online',
+        accessorFn: (row) => (row.online ? 1 : 0),
+        header: '连接',
+        size: 100,
+        meta: {
+          label: '连接状态',
+          exportValue: (row) => (row.online ? '在线' : '离线'),
+        },
+        cell: ({ row }) => (
+          <Badge dot tone={row.original.online ? 'positive' : 'neutral'}>
+            {row.original.online ? '在线' : '离线'}
+          </Badge>
+        ),
+      },
+      {
+        id: 'platform',
+        accessorFn: (row) => formatPlatform(row),
+        header: '平台',
+        size: 170,
+        meta: { label: '平台' },
+        cell: ({ row }) => <span className="truncate">{formatPlatform(row.original)}</span>,
+      },
+      {
+        id: 'groupName',
+        accessorFn: (row) => row.groupName || '',
+        header: '分组',
+        size: 140,
+        meta: { label: '分组', exportValue: (row) => missing(row.groupName) },
+        cell: ({ row }) => <span className="truncate">{missing(row.original.groupName)}</span>,
+      },
+      {
+        id: 'heartbeatAt',
+        accessorFn: (row) => row.heartbeatAt || '',
+        header: '最近心跳',
+        size: 170,
+        meta: { label: '最近心跳', tabular: true, exportValue: (row) => timeLabel(row.heartbeatAt) },
+        cell: ({ row }) => timeLabel(row.original.heartbeatAt),
+      },
+      {
+        id: 'status',
+        accessorFn: (row) => row.status,
+        header: '启用状态',
+        size: 110,
+        meta: { label: '启用状态', exportValue: (row) => statusText(row.status) },
+        cell: ({ row }) => (
+          <Badge pill tone={row.original.status === 2 ? 'warning' : 'neutral'}>
+            {statusText(row.original.status)}
+          </Badge>
+        ),
+      },
+    ],
+    [canDetail, location.search],
+  );
+
   return (
     <PageShell>
       <PageHeader
         title="设备目录"
         subtitle="查看和管理已登记运维设备、在线心跳与分组状态。"
         count={total !== undefined ? `${total.toLocaleString('zh-CN')} 台` : undefined}
-        actions={
-          <>
-            <IconButton icon="rows" label="紧凑行高" aria-pressed={compact} onClick={toggleDensity} />
-            <IconButton
-              icon="refresh"
-              label="刷新设备"
-              onClick={() => void devices.refetch()}
-              disabled={devices.isFetching}
-              spinning={devices.isFetching}
-            />
-          </>
-        }
       />
 
-      <PageToolbar>
-        <FilterBar aria-label="筛选设备" onSubmit={submit}>
-          <SearchField
-            value={search}
-            onChange={setSearch}
-            onClear={() => {
-              setSearch('');
-              update({ name: '' });
-            }}
-            placeholder="按名称、主机名或 IP 搜索…"
-            ariaLabel="按设备名称、主机名或 IP 搜索"
-            disabled={devices.isPending}
-          />
-          <Button type="submit" disabled={devices.isPending}>
-            搜索
-          </Button>
-          <FilterDropdown
-            label="设备启用状态"
-            value={filters.status}
-            options={statusFilters}
-            onSelect={(value) => {
-              if (value === '' || value === '1' || value === '2') update({ status: value });
-            }}
-          />
-          {canFilterGroup && groupOptions.length > 1 && (
-            <FilterDropdown
-              label="设备分组"
-              value={filters.groupId}
-              options={groupOptions}
-              onSelect={(value) => update({ groupId: value })}
-            />
-          )}
-          {applied && (
-            <Button kind="quiet" onClick={() => update({ name: '', status: '', groupId: '' })}>
-              清除筛选
-            </Button>
-          )}
-        </FilterBar>
-      </PageToolbar>
-
-      <PageContent>
-        {devices.isPending ? (
-          <Card>
-            <PendingRows label="正在加载设备" />
-          </Card>
-        ) : devices.isError ? (
-          <Feedback
-            title={devices.error instanceof ApiError && devices.error.code === 403 ? '无权查看设备' : '无法加载设备'}
-            retry={() => void devices.refetch()}
-          >
-            {devices.error.message}
-          </Feedback>
-        ) : (
-          <Card className="overflow-hidden" aria-busy={devices.isFetching}>
-            <DataTableWrap label="设备表格（可横向滚动）">
-              <Table compact={compact}>
-                <caption className="sr-only">设备列表</caption>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>设备</TableHead>
-                    <TableHead>连接</TableHead>
-                    <TableHead>平台</TableHead>
-                    <TableHead>分组</TableHead>
-                    <TableHead>最近心跳</TableHead>
-                    <TableHead>启用状态</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {rows.length === 0 ? (
-                    <TableRow className="hover:bg-transparent">
-                      <TableCell colSpan={6} className="p-0">
-                        <Empty
-                          title={applied ? '没有匹配的设备' : filters.page > 1 ? '这一页没有设备' : '暂无设备'}
-                          filtered={applied}
-                          text={!applied && filters.page === 1 ? '服务端尚未登记设备。' : undefined}
-                          action={
-                            filters.page > 1 ? (
-                              <Button onClick={() => update({ page: 1 }, true)}>返回第一页</Button>
-                            ) : undefined
-                          }
-                        />
-                      </TableCell>
-                    </TableRow>
-                  ) : (
-                    rows.map((device) => {
-                      const id = deviceId(String(device.id));
-                      const identifier = [
-                        device.hostname && device.hostname !== device.name ? device.hostname : '',
-                        device.ip,
-                      ]
-                        .filter(Boolean)
-                        .join(' · ');
-                      return (
-                        <TableRow key={device.id}>
-                          <TableCell className="text-foreground">
-                            <div className="flex min-w-[140px] max-w-[300px] items-center gap-2.5">
-                              <span className="hidden size-7 shrink-0 items-center justify-center rounded-md border border-border-seam bg-surface-raised-solid text-muted-foreground sm:flex">
-                                <Icon name="device" size={14} />
-                              </span>
-                              <div className="min-w-0">
-                                <div className="truncate font-medium text-foreground">
-                                  {id && canDeviceDetail() ? (
-                                    <Link
-                                      to={`/devices/${id}`}
-                                      state={{ returnTo: '/devices' + location.search }}
-                                      className="hover:underline"
-                                    >
-                                      {device.name || '未命名设备'}
-                                    </Link>
-                                  ) : (
-                                    device.name || '未命名设备'
-                                  )}
-                                </div>
-                                {identifier && (
-                                  <div className="truncate font-mono text-[11px] text-subtle-foreground">
-                                    {identifier}
-                                  </div>
-                                )}
-                              </div>
-                            </div>
-                          </TableCell>
-                          <TableCell>
-                            <Badge dot tone={device.online ? 'positive' : 'neutral'}>
-                              {device.online ? '在线' : '离线'}
-                            </Badge>
-                          </TableCell>
-                          <TableCell className="truncate">{formatPlatform(device)}</TableCell>
-                          <TableCell className="truncate">{missing(device.groupName)}</TableCell>
-                          <TableCell className="whitespace-nowrap tabular-nums">
-                            {timeLabel(device.heartbeatAt)}
-                          </TableCell>
-                          <TableCell>
-                            <Badge pill tone={device.status === 2 ? 'warning' : 'neutral'}>
-                              {statusText(device.status)}
-                            </Badge>
-                          </TableCell>
-                        </TableRow>
-                      );
-                    })
-                  )}
-                </TableBody>
-              </Table>
-            </DataTableWrap>
-
-            <PaginationBar
-              page={page?.page ?? filters.page}
-              pageCount={pageCount}
-              totalCount={total}
-              pageSize={filters.pageSize}
-              onPageChange={(next) => update({ page: next }, true)}
-              onPageSizeChange={(size) => update({ pageSize: size })}
-              disabled={devices.isPending}
-            />
-          </Card>
-        )}
+      <PageContent size="wide">
+        <DataTable
+          data={rows}
+          columns={columns}
+          getRowId={(row) => String(row.id)}
+          ariaLabel="设备列表"
+          storageKey="devices-table"
+          enableColumnResizing
+          exportFileName="auroraops-devices"
+          loading={devices.isPending}
+          loadingLabel="正在加载设备"
+          refreshing={devices.isFetching}
+          onRefresh={() => void devices.refetch()}
+          error={
+            devices.isError ? (
+              <Feedback
+                title={
+                  devices.error instanceof ApiError && devices.error.code === 403
+                    ? '无权查看设备'
+                    : '无法加载设备'
+                }
+                retry={() => void devices.refetch()}
+              >
+                {devices.error.message}
+              </Feedback>
+            ) : undefined
+          }
+          toolbar={
+            <FilterBar aria-label="筛选设备" onSubmit={submit}>
+              <SearchField
+                value={search}
+                onChange={setSearch}
+                onClear={() => {
+                  setSearch('');
+                  update({ name: '' });
+                }}
+                placeholder="按名称、主机名或 IP 搜索…"
+                ariaLabel="按设备名称、主机名或 IP 搜索"
+                disabled={devices.isPending}
+              />
+              <Button type="submit" disabled={devices.isPending}>
+                搜索
+              </Button>
+              <FilterDropdown
+                label="设备启用状态"
+                value={filters.status}
+                options={statusFilters}
+                onSelect={(value) => {
+                  if (value === '' || value === '1' || value === '2') update({ status: value });
+                }}
+              />
+              {canFilterGroup && groupOptions.length > 1 && (
+                <FilterDropdown
+                  label="设备分组"
+                  value={filters.groupId}
+                  options={groupOptions}
+                  onSelect={(value) => update({ groupId: value })}
+                />
+              )}
+              {applied && (
+                <Button kind="quiet" onClick={() => update({ name: '', status: '', groupId: '' })}>
+                  清除筛选
+                </Button>
+              )}
+            </FilterBar>
+          }
+          empty={{
+            title: applied ? '没有匹配的设备' : filters.page > 1 ? '这一页没有设备' : '暂无设备',
+            filtered: applied,
+            description: !applied && filters.page === 1 ? '服务端尚未登记设备。' : undefined,
+            action:
+              filters.page > 1 ? (
+                <Button onClick={() => update({ page: 1 }, true)}>返回第一页</Button>
+              ) : undefined,
+          }}
+          pagination={{
+            page: page?.page ?? filters.page,
+            pageCount,
+            totalCount: total,
+            pageSize: filters.pageSize,
+            onPageChange: (next) => update({ page: next }, true),
+            onPageSizeChange: (size) => update({ pageSize: size }),
+          }}
+        />
       </PageContent>
     </PageShell>
   );

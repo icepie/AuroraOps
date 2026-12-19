@@ -1,5 +1,7 @@
+import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
+import type { DeviceRow } from '../../api/contracts';
 import { getDevices } from '../../api/operations';
 import {
   Badge,
@@ -10,21 +12,12 @@ import {
   CardDescription,
   CardHeader,
   CardTitle,
-  DataTableWrap,
-  Empty,
   Icon,
   MetricCard,
-  PendingRows,
   Progress,
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
   type IconName,
 } from '../../components/ui';
-import { PageContent, PageHeader, PageShell } from '../../components/patterns';
+import { DataTable, PageContent, PageHeader, PageShell, type DataTableColumn } from '../../components/patterns';
 import { useAccess } from '../../state/access';
 import { useSession } from '../../state/session';
 import { deviceId, timeLabel } from '../devices/device-model';
@@ -102,6 +95,63 @@ export function DashboardPage() {
   const svc = service.data;
   const svcCpu = svc ? (svc.system.cpuPercent ?? svc.cpu.usagePercent) : null;
   const svcMem = svc ? svc.system.memoryUsedPercent : null;
+  const canDetail = canDeviceDetail();
+
+  const recentColumns = useMemo<DataTableColumn<DeviceRow>[]>(
+    () => [
+      {
+        id: 'name',
+        accessorFn: (row) => row.name || row.hostname || '',
+        header: '设备',
+        meta: { label: '设备', cellClassName: 'text-foreground' },
+        cell: ({ row }) => {
+          const device = row.original;
+          const id = deviceId(String(device.id));
+          return (
+            <div className="min-w-0">
+              <div className="truncate font-medium">
+                {id && canDetail ? (
+                  <Link to={`/devices/${id}`} className="hover:underline">
+                    {device.name || '未命名设备'}
+                  </Link>
+                ) : (
+                  device.name || '未命名设备'
+                )}
+              </div>
+              {device.ip && (
+                <div className="font-mono text-[11px] text-subtle-foreground">{device.ip}</div>
+              )}
+            </div>
+          );
+        },
+      },
+      {
+        id: 'online',
+        accessorFn: (row) => (row.online ? 1 : 0),
+        header: '连接',
+        meta: { label: '连接' },
+        cell: ({ row }) => (
+          <Badge dot tone={row.original.online ? 'positive' : 'neutral'}>
+            {row.original.online ? '在线' : '离线'}
+          </Badge>
+        ),
+      },
+      {
+        id: 'platform',
+        accessorFn: (row) => [row.osName, row.architecture].filter(Boolean).join(' · ') || '—',
+        header: '平台',
+        meta: { label: '平台' },
+      },
+      {
+        id: 'heartbeatAt',
+        accessorFn: (row) => row.heartbeatAt || '',
+        header: '最近心跳',
+        meta: { label: '最近心跳', tabular: true },
+        cell: ({ row }) => timeLabel(row.original.heartbeatAt),
+      },
+    ],
+    [canDetail],
+  );
 
   return (
     <PageShell>
@@ -250,66 +300,27 @@ export function DashboardPage() {
                   </Link>
                 </CardAction>
               </CardHeader>
-              {devices.isPending ? (
-                <PendingRows label="正在加载设备列表" />
-              ) : devices.isError ? (
-                <CardContent className="pt-4">
-                  <p className="text-xs text-muted-foreground">暂时无法加载设备列表，请稍后重试。</p>
-                </CardContent>
-              ) : deviceList.length === 0 ? (
-                <Empty title="暂无登记设备" text="客户端接入并注册后将在此展示。" />
-              ) : (
-                <DataTableWrap label="近期设备状态表">
-                  <Table compact className="min-w-[480px]">
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>设备</TableHead>
-                        <TableHead>连接</TableHead>
-                        <TableHead>平台</TableHead>
-                        <TableHead>最近心跳</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {deviceList.map((device) => {
-                        const id = deviceId(String(device.id));
-                        return (
-                          <TableRow key={device.id}>
-                            <TableCell className="text-foreground">
-                              <div className="min-w-0">
-                                <div className="truncate font-medium">
-                                  {id && canDeviceDetail() ? (
-                                    <Link to={`/devices/${id}`} className="hover:underline">
-                                      {device.name || '未命名设备'}
-                                    </Link>
-                                  ) : (
-                                    device.name || '未命名设备'
-                                  )}
-                                </div>
-                                {device.ip && (
-                                  <div className="font-mono text-[11px] text-subtle-foreground">
-                                    {device.ip}
-                                  </div>
-                                )}
-                              </div>
-                            </TableCell>
-                            <TableCell>
-                              <Badge dot tone={device.online ? 'positive' : 'neutral'}>
-                                {device.online ? '在线' : '离线'}
-                              </Badge>
-                            </TableCell>
-                            <TableCell className="truncate">
-                              {[device.osName, device.architecture].filter(Boolean).join(' · ') || '—'}
-                            </TableCell>
-                            <TableCell className="whitespace-nowrap tabular-nums">
-                              {timeLabel(device.heartbeatAt)}
-                            </TableCell>
-                          </TableRow>
-                        );
-                      })}
-                    </TableBody>
-                  </Table>
-                </DataTableWrap>
-              )}
+              <DataTable
+                data={deviceList}
+                columns={recentColumns}
+                getRowId={(row) => String(row.id)}
+                ariaLabel="近期设备状态表"
+                bordered={false}
+                hideToolbar
+                defaultDensity="compact"
+                minWidthClassName="min-w-[480px]"
+                loading={devices.isPending}
+                loadingLabel="正在加载设备列表"
+                error={
+                  devices.isError ? (
+                    <p className="text-xs text-muted-foreground">暂时无法加载设备列表，请稍后重试。</p>
+                  ) : undefined
+                }
+                empty={{
+                  title: '暂无登记设备',
+                  description: '客户端接入并注册后将在此展示。',
+                }}
+              />
             </Card>
           )}
 

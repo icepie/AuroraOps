@@ -7,6 +7,7 @@ import {
   CardContent,
   CardHeader,
   CardTitle,
+  Checkbox,
   DataTableWrap,
   DescriptionGrid,
   DescriptionItem,
@@ -28,7 +29,9 @@ import {
   Textarea,
 } from '../src/components/bb';
 import {
+  buildCsvContent,
   ConfirmDialog,
+  DataTable,
   FilterBar,
   FormField,
   PageContent,
@@ -36,6 +39,7 @@ import {
   PageShell,
   PaginationBar,
   SearchField,
+  type DataTableColumn,
 } from '../src/components/patterns';
 
 vi.mock('@radix-ui/react-dialog', async (load) => ({
@@ -139,5 +143,75 @@ describe('Reusable BB primitives & admin patterns', () => {
     expect(html).toContain('端口无效');
     expect(html).toContain('确认删除');
     expect(html).toContain('button--destructive');
+  });
+
+  it('renders Checkbox and modern DataTable with sorting, pinning, selection, tree rows, empty state and pagination', () => {
+    type DemoRow = { id: string; name: string; score: number; children?: DemoRow[] };
+    const rows: DemoRow[] = [
+      { id: '1', name: '节点 Alpha', score: 92, children: [{ id: '1-1', name: '子节点 A1', score: 80 }] },
+      { id: '2', name: '节点 Beta', score: 65 },
+    ];
+    const columns: DataTableColumn<DemoRow>[] = [
+      { id: 'name', accessorKey: 'name', header: '名称', enableHiding: false, meta: { label: '名称', pin: 'left' } },
+      { id: 'score', accessorKey: 'score', header: '评分', meta: { label: '评分', align: 'right', mono: true } },
+      { id: 'actions', header: '操作', enableSorting: false, enableHiding: false, meta: { label: '操作', align: 'right', pin: 'right', excludeFromExport: true }, cell: () => <span>编辑</span> },
+    ];
+
+    const html = renderToStaticMarkup(
+      <>
+        <Checkbox indeterminate aria-label="半选测试" />
+        <DataTable
+          data={rows}
+          columns={columns}
+          getRowId={(r) => r.id}
+          getSubRows={(r) => r.children}
+          defaultExpanded
+          selectable
+          searchable
+          enableColumnResizing
+          exportFileName="demo-export"
+          pagination={{ page: 1, pageCount: 3, totalCount: 55, onPageChange: () => {} }}
+          ariaLabel="示例数据表格"
+        />
+        <DataTable
+          data={[]}
+          columns={columns}
+          empty={{ title: '暂无节点', description: '请先添加节点' }}
+          hideToolbar
+        />
+      </>,
+    );
+
+    expect(html).toContain('aria-checked="mixed"');
+    expect(html).toContain('<caption class="sr-only">示例数据表格</caption>');
+    expect(html).toContain('aria-label="示例数据表格（可横向滚动）"');
+    expect(html).toContain('节点 Alpha');
+    expect(html).toContain('子节点 A1');
+    expect(html).toContain('节点 Beta');
+    expect(html).toContain('aria-label="全选当前页"');
+    expect(html).toContain('aria-label="导出当前页 CSV"');
+    expect(html).toContain('aria-label="拖拽调整列宽"');
+    expect(html).toContain('共 55 条 · 第 1 / 3 页');
+    expect(html).toContain('暂无节点');
+  });
+
+  it('builds UTF-8 BOM CSV content with proper quoting, escaping and excludeFromExport', () => {
+    const csv = buildCsvContent(
+      [
+        { name: 'node, "01"', note: 'line1\nline2', count: 42 },
+        { name: 'plain', note: null, count: 0 },
+      ],
+      [
+        { id: 'name', label: '名称', getValue: (r) => r.name },
+        { id: 'note', label: '备注', getValue: (r) => r.note },
+        { id: 'count', label: '数量', getValue: (r) => r.count },
+        { id: 'actions', label: '操作', getValue: () => '编辑', meta: { excludeFromExport: true } },
+      ],
+    );
+    expect(csv.startsWith('\uFEFF')).toBe(true);
+    expect(csv).toContain('名称,备注,数量\r\n');
+    expect(csv).not.toContain('操作');
+    expect(csv).toContain('"node, ""01""","line1\nline2",42\r\n');
+    expect(csv).toContain('plain,,0');
   });
 });

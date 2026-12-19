@@ -1,6 +1,18 @@
 /* Barrel export for reusable admin page layout & CRUD pattern components. */
 export { ConfirmDialog, type ConfirmDialogProps } from './ConfirmDialog';
 export {
+  DataTable,
+  buildCsvContent,
+  downloadCsvFile,
+  type CsvExportColumn,
+  type DataTableColumn,
+  type DataTableColumnMeta,
+  type DataTableDensity,
+  type DataTableEmptyConfig,
+  type DataTablePaginationConfig,
+  type DataTableProps,
+} from './DataTable';
+export {
   FilterBar,
   FilterDropdown,
   SearchField,

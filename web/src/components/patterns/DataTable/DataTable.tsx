@@ -1,0 +1,727 @@
+/* Modern reusable DataTable powered by @tanstack/react-table v9 with getbb visual aesthetics.
+ * Features: sorting (client/server), column visibility (persisted), density switcher,
+ * sticky header & pinned columns, drag column resizing, row selection + bulk bar,
+ * native tree/expandable rows, UTF-8 CSV export, and unified loading/error/empty/pagination states. */
+import { Fragment, useEffect, useMemo, useState, type CSSProperties } from 'react';
+import {
+  useTable,
+  type ColumnPinningPosition,
+  type ColumnPinningState,
+  type ColumnSizingState,
+  type ColumnVisibilityState,
+  type ExpandedState,
+  type RowData,
+  type RowSelectionState,
+  type SortingState,
+} from '@tanstack/react-table';
+import {
+  Button,
+  Card,
+  Checkbox,
+  Empty,
+  Icon,
+  IconButton,
+  MenuContent,
+  MenuGroup,
+  MenuItem,
+  MenuLabel,
+  MenuRadioItem,
+  MenuRoot,
+  MenuSeparator,
+  MenuTrigger,
+  PendingRows,
+  Tooltip,
+  cn,
+} from '../../ui';
+import { PaginationBar } from '../PaginationBar';
+import { SearchField } from '../FilterBar';
+import { buildCsvContent, downloadCsvFile, type CsvExportColumn } from './csv';
+import {
+  dataTableFeatures,
+  type DataTableColumn,
+  type DataTableColumnMeta,
+  type DataTableDensity,
+  type DataTableFeatures,
+  type DataTableProps,
+} from './types';
+
+interface StoredPrefs {
+  density?: DataTableDensity;
+  visibility?: ColumnVisibilityState;
+}
+
+function readStoredPrefs(storageKey?: string): StoredPrefs {
+  if (!storageKey || typeof window === 'undefined') return {};
+  try {
+    const raw = window.localStorage.getItem(`auroraops:table:${storageKey}`);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as StoredPrefs;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeStoredPrefs(storageKey: string | undefined, prefs: StoredPrefs) {
+  if (!storageKey || typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(`auroraops:table:${storageKey}`, JSON.stringify(prefs));
+  } catch {
+    // Ignore storage quota or private-mode errors
+  }
+}
+
+const densityPadding: Record<DataTableDensity, string> = {
+  compact: 'py-1.5',
+  comfortable: 'py-2.5',
+  spacious: 'py-3.5',
+};
+
+const densityLabels: Record<DataTableDensity, string> = {
+  compact: '紧凑',
+  comfortable: '标准',
+  spacious: '宽松',
+};
+
+function alignClass(align?: 'left' | 'center' | 'right') {
+  if (align === 'right') return 'text-right';
+  if (align === 'center') return 'text-center';
+  return 'text-left';
+}
+
+export function DataTable<TData extends RowData>({
+  data,
+  columns,
+  getRowId,
+  ariaLabel = '数据表格',
+  storageKey,
+  bordered = true,
+  defaultDensity = 'comfortable',
+  density: controlledDensity,
+  onDensityChange,
+  stickyHeader = true,
+  maxHeight,
+  searchable = false,
+  searchPlaceholder = '快速筛选当前表格…',
+  enableColumnVisibility = true,
+  enableDensity = true,
+  enableColumnResizing = false,
+  selectable = false,
+  bulkActions,
+  exportFileName,
+  getSubRows,
+  defaultExpanded = true,
+  renderSubRow,
+  manualSorting = false,
+  sorting: controlledSorting,
+  onSortingChange,
+  toolbar,
+  toolbarActions,
+  hideToolbar = false,
+  onRefresh,
+  refreshing = false,
+  loading = false,
+  loadingLabel = '正在加载数据',
+  error,
+  empty,
+  pagination,
+  minWidthClassName = 'min-w-[600px]',
+  className,
+}: DataTableProps<TData>) {
+  const stored = useMemo(() => readStoredPrefs(storageKey), [storageKey]);
+
+  const [internalDensity, setInternalDensity] = useState<DataTableDensity>(
+    stored.density ?? defaultDensity,
+  );
+  const density = controlledDensity ?? internalDensity;
+
+  const [internalSorting, setInternalSorting] = useState<SortingState>([]);
+  const sorting = controlledSorting ?? internalSorting;
+
+  const [columnVisibility, setColumnVisibility] = useState<ColumnVisibilityState>(
+    stored.visibility ?? {},
+  );
+  const [columnSizing, setColumnSizing] = useState<ColumnSizingState>({});
+  const [rowSelection, setRowSelection] = useState<RowSelectionState>({});
+  const [globalFilter, setGlobalFilter] = useState('');
+  const [expanded, setExpanded] = useState<ExpandedState>(
+    getSubRows && defaultExpanded ? true : {},
+  );
+
+  // Sync persisted column visibility & density
+  useEffect(() => {
+    if (!storageKey) return;
+    writeStoredPrefs(storageKey, {
+      density: internalDensity,
+      visibility: columnVisibility,
+    });
+  }, [storageKey, internalDensity, columnVisibility]);
+
+  // Clear selection when data reference changes drastically if row IDs vanish
+  useEffect(() => {
+    setRowSelection({});
+  }, [data]);
+
+  const handleDensityChange = (next: DataTableDensity) => {
+    if (controlledDensity === undefined) setInternalDensity(next);
+    onDensityChange?.(next);
+  };
+
+  // Compute declarative column pinning from column meta.pin
+  const columnPinning = useMemo<ColumnPinningState>(() => {
+    const start: string[] = [];
+    const end: string[] = [];
+    if (selectable) start.push('__select__');
+    if (renderSubRow) start.push('__expand__');
+    for (const col of columns) {
+      const colId =
+        col.id ??
+        ('accessorKey' in col && typeof col.accessorKey === 'string' ? col.accessorKey : undefined);
+      if (!colId) continue;
+      if (col.meta?.pin === 'left') start.push(colId);
+      else if (col.meta?.pin === 'right') end.push(colId);
+    }
+    return { start, end };
+  }, [columns, selectable, renderSubRow]);
+
+  // Prepend selection / expand system columns when enabled
+  const resolvedColumns = useMemo<DataTableColumn<TData>[]>(() => {
+    const prefix: DataTableColumn<TData>[] = [];
+    if (selectable) {
+      prefix.push({
+        id: '__select__',
+        size: 40,
+        minSize: 40,
+        maxSize: 40,
+        enableSorting: false,
+        enableHiding: false,
+        enableResizing: false,
+        meta: { label: '选择', align: 'center', pin: 'left', excludeFromExport: true },
+        header: ({ table }) => (
+          <Checkbox
+            aria-label="全选当前页"
+            checked={table.getIsAllRowsSelected()}
+            indeterminate={table.getIsSomeRowsSelected()}
+            onCheckedChange={(checked) => table.toggleAllRowsSelected(checked)}
+          />
+        ),
+        cell: ({ row }) => (
+          <Checkbox
+            aria-label={`选择第 ${row.index + 1} 行`}
+            checked={row.getIsSelected()}
+            disabled={!row.getCanSelect()}
+            indeterminate={row.getIsSomeSelected()}
+            onCheckedChange={(checked) => row.toggleSelected(checked)}
+          />
+        ),
+      });
+    }
+    if (renderSubRow) {
+      prefix.push({
+        id: '__expand__',
+        size: 36,
+        minSize: 36,
+        maxSize: 36,
+        enableSorting: false,
+        enableHiding: false,
+        enableResizing: false,
+        meta: { label: '展开', align: 'center', pin: 'left', excludeFromExport: true },
+        header: () => null,
+        cell: ({ row }) =>
+          row.getCanExpand() ? (
+            <Button
+              size="icon"
+              kind="quiet"
+              className="size-6"
+              aria-label={row.getIsExpanded() ? '收起详情' : '展开详情'}
+              aria-expanded={row.getIsExpanded()}
+              onClick={row.getToggleExpandedHandler()}
+            >
+              <Icon name={row.getIsExpanded() ? 'down' : 'next'} size={13} />
+            </Button>
+          ) : null,
+      });
+    }
+    return [...prefix, ...columns];
+  }, [columns, selectable, renderSubRow]);
+
+  const table = useTable<DataTableFeatures, TData>({
+    features: dataTableFeatures,
+    data,
+    columns: resolvedColumns,
+    getRowId,
+    getSubRows,
+    getRowCanExpand: renderSubRow ? () => true : undefined,
+    manualSorting,
+    enableColumnResizing,
+    columnResizeMode: 'onChange',
+    enableRowSelection: selectable,
+    state: {
+      sorting,
+      columnVisibility,
+      columnSizing,
+      columnPinning,
+      rowSelection,
+      globalFilter,
+      expanded,
+    },
+    onSortingChange: (updater) => {
+      const next = typeof updater === 'function' ? updater(sorting) : updater;
+      if (controlledSorting === undefined) setInternalSorting(next);
+      onSortingChange?.(next);
+    },
+    onColumnVisibilityChange: setColumnVisibility,
+    onColumnSizingChange: setColumnSizing,
+    onRowSelectionChange: setRowSelection,
+    onGlobalFilterChange: setGlobalFilter,
+    onExpandedChange: setExpanded,
+  });
+
+  const rows = table.getRowModel().rows;
+  const visibleLeafColumns = table.getVisibleLeafColumns();
+  const toggleableColumns = table
+    .getAllLeafColumns()
+    .filter((col) => col.getCanHide());
+  const selectedRows = selectable
+    ? table.getSelectedRowModel().rows.map((r) => r.original)
+    : [];
+  const hiddenCount = toggleableColumns.filter((col) => !col.getIsVisible()).length;
+
+  const isTreeMode = Boolean(getSubRows);
+  const showUtilityBar =
+    !hideToolbar &&
+    Boolean(
+      toolbar ||
+        toolbarActions ||
+        searchable ||
+        isTreeMode ||
+        (enableColumnVisibility && toggleableColumns.length > 0) ||
+        enableDensity ||
+        exportFileName ||
+        onRefresh ||
+        selectedRows.length > 0,
+    );
+
+  function handleExportCsv() {
+    if (!exportFileName) return;
+    const exportCols: CsvExportColumn<TData>[] = visibleLeafColumns
+      .filter((col) => {
+        const meta = col.columnDef.meta as DataTableColumnMeta<TData> | undefined;
+        return !meta?.excludeFromExport;
+      })
+      .map((col) => {
+        const meta = col.columnDef.meta as DataTableColumnMeta<TData> | undefined;
+        const headerLabel =
+          meta?.label ??
+          (typeof col.columnDef.header === 'string' ? col.columnDef.header : col.id);
+        return {
+          id: col.id,
+          label: headerLabel,
+          meta,
+          getValue: (original) => {
+            const match = rows.find((r) => r.original === original);
+            return match ? match.getValue(col.id) : '';
+          },
+        };
+      });
+    const csv = buildCsvContent(
+      rows.map((r) => r.original),
+      exportCols,
+    );
+    downloadCsvFile(exportFileName, csv);
+  }
+
+  function pinnedCellStyle(pin: ColumnPinningPosition, offset: number): CSSProperties | undefined {
+    if (pin === 'start') return { position: 'sticky', left: offset, zIndex: 2 };
+    if (pin === 'end') return { position: 'sticky', right: offset, zIndex: 2 };
+    return undefined;
+  }
+
+  const content = (
+    <div className={cn('min-w-0', className)}>
+      {showUtilityBar && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-seam px-4 py-2.5">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+            {selectedRows.length > 0 ? (
+              <div
+                role="status"
+                className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-surface-raised-solid px-2.5 py-1 text-xs"
+              >
+                <span className="font-medium text-foreground tabular-nums">
+                  已选 {selectedRows.length} 项
+                </span>
+                {bulkActions?.(selectedRows, () => setRowSelection({}))}
+                <Button kind="quiet" className="h-6 px-2 text-xs" onClick={() => setRowSelection({})}>
+                  清除选择
+                </Button>
+              </div>
+            ) : (
+              <>
+                {toolbar}
+                {searchable && (
+                  <SearchField
+                    value={globalFilter}
+                    onChange={setGlobalFilter}
+                    onClear={() => setGlobalFilter('')}
+                    placeholder={searchPlaceholder}
+                    ariaLabel={searchPlaceholder}
+                  />
+                )}
+              </>
+            )}
+          </div>
+
+          <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+            {isTreeMode && (
+              <>
+                <Button
+                  kind="quiet"
+                  onClick={() => table.toggleAllRowsExpanded(true)}
+                  disabled={table.getIsAllRowsExpanded()}
+                >
+                  全部展开
+                </Button>
+                <Button
+                  kind="quiet"
+                  onClick={() => table.toggleAllRowsExpanded(false)}
+                  disabled={!table.getIsSomeRowsExpanded() && !table.getIsAllRowsExpanded()}
+                >
+                  全部折叠
+                </Button>
+              </>
+            )}
+
+            {toolbarActions}
+
+            {enableColumnVisibility && toggleableColumns.length > 0 && (
+              <MenuRoot>
+                <Tooltip label="自定义显示列">
+                  <MenuTrigger asChild>
+                    <Button kind="quiet" aria-label="列显示设置">
+                      <Icon name="columns" size={14} />
+                      <span className="hidden sm:inline">列设置</span>
+                      {hiddenCount > 0 && (
+                        <span className="rounded bg-surface-recessed px-1 text-[10px] text-muted-foreground tabular-nums">
+                          -{hiddenCount}
+                        </span>
+                      )}
+                    </Button>
+                  </MenuTrigger>
+                </Tooltip>
+                <MenuContent align="end" className="min-w-44">
+                  <MenuLabel className="menu-label">显示列</MenuLabel>
+                  {toggleableColumns.map((col) => {
+                    const meta = col.columnDef.meta as DataTableColumnMeta<TData> | undefined;
+                    const label =
+                      meta?.label ??
+                      (typeof col.columnDef.header === 'string' ? col.columnDef.header : col.id);
+                    const visible = col.getIsVisible();
+                    return (
+                      <MenuItem
+                        key={col.id}
+                        onSelect={(event) => {
+                          event.preventDefault();
+                          col.toggleVisibility(!visible);
+                        }}
+                      >
+                        <span className="menu-check">
+                          {visible && <Icon name="check" size={13} />}
+                        </span>
+                        <span className="truncate">{label}</span>
+                      </MenuItem>
+                    );
+                  })}
+                  {hiddenCount > 0 && (
+                    <>
+                      <MenuSeparator className="menu-seam" />
+                      <MenuItem onSelect={() => setColumnVisibility({})}>
+                        重置全部列
+                      </MenuItem>
+                    </>
+                  )}
+                </MenuContent>
+              </MenuRoot>
+            )}
+
+            {enableDensity && (
+              <MenuRoot>
+                <Tooltip label="行高密度">
+                  <MenuTrigger asChild>
+                    <Button kind="quiet" size="icon" aria-label="切换表格密度">
+                      <Icon name="rows" size={14} />
+                    </Button>
+                  </MenuTrigger>
+                </Tooltip>
+                <MenuContent align="end">
+                  <MenuLabel className="menu-label">行高密度</MenuLabel>
+                  <MenuGroup
+                    value={density}
+                    onValueChange={(value) => {
+                      if (value === 'compact' || value === 'comfortable' || value === 'spacious') {
+                        handleDensityChange(value);
+                      }
+                    }}
+                  >
+                    {(['compact', 'comfortable', 'spacious'] as const).map((key) => (
+                      <MenuRadioItem key={key} value={key}>
+                        {densityLabels[key]}
+                      </MenuRadioItem>
+                    ))}
+                  </MenuGroup>
+                </MenuContent>
+              </MenuRoot>
+            )}
+
+            {exportFileName && (
+              <IconButton
+                icon="export"
+                label="导出当前页 CSV"
+                disabled={loading || rows.length === 0}
+                onClick={handleExportCsv}
+              />
+            )}
+
+            {onRefresh && (
+              <IconButton
+                icon="refresh"
+                label="刷新数据"
+                disabled={refreshing}
+                spinning={refreshing}
+                onClick={onRefresh}
+              />
+            )}
+          </div>
+        </div>
+      )}
+
+      {loading ? (
+        <PendingRows label={loadingLabel} />
+      ) : error ? (
+        <div className="p-4">{error}</div>
+      ) : (
+        <div
+          tabIndex={0}
+          role="region"
+          aria-label={`${ariaLabel}（可横向滚动）`}
+          style={maxHeight ? { maxHeight } : undefined}
+          className={cn(
+            'min-w-0 overflow-x-auto focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring',
+            maxHeight && 'overflow-y-auto',
+          )}
+        >
+          <table
+            data-density={density}
+            className={cn(
+              'w-full border-collapse text-left text-xs text-foreground',
+              minWidthClassName,
+            )}
+          >
+            <caption className="sr-only">{ariaLabel}</caption>
+            <thead
+              className={cn(
+                'bg-surface-raised-solid text-muted-foreground',
+                stickyHeader && 'sticky top-0 z-10',
+              )}
+            >
+              {table.getHeaderGroups().map((headerGroup) => (
+                <tr key={headerGroup.id}>
+                  {headerGroup.headers.map((header) => {
+                    const meta = header.column.columnDef.meta as DataTableColumnMeta<TData> | undefined;
+                    const canSort = header.column.getCanSort();
+                    const sortDir = header.column.getIsSorted();
+                    const pin = header.column.getIsPinned();
+                    const pinOffset =
+                      pin === 'start'
+                        ? header.column.getStart('start')
+                        : pin === 'end'
+                          ? header.column.getAfter('end')
+                          : 0;
+                    const sizeStyle: CSSProperties = {
+                      ...(enableColumnResizing || header.column.columnDef.size
+                        ? { width: header.getSize() }
+                        : undefined),
+                      ...pinnedCellStyle(pin, pinOffset),
+                      ...(pin ? { zIndex: 12 } : undefined),
+                    };
+
+                    return (
+                      <th
+                        key={header.id}
+                        scope="col"
+                        colSpan={header.colSpan}
+                        style={sizeStyle}
+                        aria-sort={
+                          sortDir === 'asc'
+                            ? 'ascending'
+                            : sortDir === 'desc'
+                              ? 'descending'
+                              : canSort
+                                ? 'none'
+                                : undefined
+                        }
+                        className={cn(
+                          'relative h-9 select-none whitespace-nowrap border-b border-border-seam bg-surface-raised-solid px-3 text-[11px] font-medium text-subtle-foreground first:pl-4 last:pr-4',
+                          alignClass(meta?.align),
+                          pin === 'end' && 'border-l border-border-seam shadow-[-6px_0_10px_-6px_rgba(0,0,0,0.08)]',
+                          pin === 'start' && 'border-r border-border-seam',
+                          meta?.headerClassName,
+                        )}
+                      >
+                        {header.isPlaceholder ? null : canSort ? (
+                          <button
+                            type="button"
+                            onClick={header.column.getToggleSortingHandler()}
+                            className={cn(
+                              'inline-flex cursor-pointer items-center gap-1 rounded px-1 -mx-1 py-0.5 text-[11px] font-medium transition-colors hover:bg-state-hover hover:text-foreground',
+                              sortDir && 'text-foreground',
+                            )}
+                          >
+                            <table.FlexRender header={header} />
+                            <Icon
+                              name={
+                                sortDir === 'asc'
+                                  ? 'arrowUp'
+                                  : sortDir === 'desc'
+                                    ? 'arrowDown'
+                                    : 'sort'
+                              }
+                              size={12}
+                              className={cn(
+                                'shrink-0',
+                                sortDir ? 'text-foreground' : 'text-subtle-foreground/60',
+                              )}
+                            />
+                          </button>
+                        ) : (
+                          <table.FlexRender header={header} />
+                        )}
+
+                        {enableColumnResizing && header.column.getCanResize() && (
+                          <div
+                            onMouseDown={header.getResizeHandler()}
+                            onTouchStart={header.getResizeHandler()}
+                            onDoubleClick={() => header.column.resetSize()}
+                            role="separator"
+                            aria-orientation="vertical"
+                            aria-label="拖拽调整列宽"
+                            className={cn(
+                              'absolute top-1.5 right-0 bottom-1.5 w-1.5 cursor-col-resize touch-none select-none after:absolute after:inset-y-0 after:right-0.5 after:w-px after:bg-transparent hover:after:bg-ring',
+                              header.column.getIsResizing() && 'after:bg-ring',
+                            )}
+                          />
+                        )}
+                      </th>
+                    );
+                  })}
+                </tr>
+              ))}
+            </thead>
+            <tbody className="[&_tr:last-child_td]:border-b-0 [&_tr:last-child_th]:border-b-0">
+              {rows.length === 0 ? (
+                <tr>
+                  <td colSpan={Math.max(visibleLeafColumns.length, 1)} className="p-0">
+                    <Empty
+                      title={empty?.title ?? (globalFilter.trim() ? '没有匹配的记录' : '暂无数据')}
+                      text={empty?.description}
+                      filtered={empty?.filtered ?? Boolean(globalFilter.trim())}
+                      action={
+                        empty?.action ??
+                        (globalFilter.trim() ? (
+                          <Button kind="quiet" onClick={() => setGlobalFilter('')}>
+                            清空搜索
+                          </Button>
+                        ) : undefined)
+                      }
+                    />
+                  </td>
+                </tr>
+              ) : (
+                rows.map((row) => {
+                  const selected = row.getIsSelected();
+                  return (
+                    <Fragment key={row.id}>
+                      <tr
+                        data-selected={selected ? 'true' : undefined}
+                        className={cn(
+                          'group transition-colors duration-100 hover:bg-surface-raised',
+                          selected && 'bg-surface-selected hover:bg-surface-selected',
+                        )}
+                      >
+                        {row.getVisibleCells().map((cell) => {
+                          const meta = cell.column.columnDef.meta as DataTableColumnMeta<TData> | undefined;
+                          const pin = cell.column.getIsPinned();
+                          const pinOffset =
+                            pin === 'start'
+                              ? cell.column.getStart('start')
+                              : pin === 'end'
+                                ? cell.column.getAfter('end')
+                                : 0;
+                          const pinBg = pin
+                            ? selected
+                              ? 'bg-card'
+                              : 'bg-card group-hover:bg-surface-raised-solid'
+                            : undefined;
+
+                          return (
+                            <td
+                              key={cell.id}
+                              style={pinnedCellStyle(pin, pinOffset)}
+                              className={cn(
+                                'border-b border-border-seam px-3 align-middle text-muted-foreground first:pl-4 last:pr-4',
+                                densityPadding[density],
+                                alignClass(meta?.align),
+                                meta?.mono && 'font-mono text-[11px]',
+                                meta?.tabular && 'whitespace-nowrap tabular-nums',
+                                pinBg,
+                                pin === 'end' && 'border-l border-border-seam shadow-[-6px_0_10px_-6px_rgba(0,0,0,0.08)]',
+                                pin === 'start' && 'border-r border-border-seam',
+                                meta?.cellClassName,
+                              )}
+                            >
+                              <table.FlexRender cell={cell} />
+                            </td>
+                          );
+                        })}
+                      </tr>
+                      {renderSubRow && row.getIsExpanded() && (
+                        <tr className="bg-surface-raised-solid">
+                          <td
+                            colSpan={Math.max(visibleLeafColumns.length, 1)}
+                            className="border-b border-border-seam px-4 py-3"
+                          >
+                            {renderSubRow(row)}
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {pagination && (
+        <PaginationBar
+          page={pagination.page}
+          pageCount={pagination.pageCount}
+          totalCount={pagination.totalCount}
+          pageSize={pagination.pageSize}
+          pageSizeOptions={pagination.pageSizeOptions}
+          onPageChange={pagination.onPageChange}
+          onPageSizeChange={pagination.onPageSizeChange}
+          disabled={loading}
+        />
+      )}
+    </div>
+  );
+
+  return bordered ? (
+    <Card className="overflow-hidden" aria-busy={refreshing || loading}>
+      {content}
+    </Card>
+  ) : (
+    content
+  );
+}

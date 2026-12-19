@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError } from '../../api/client';
 import {
@@ -7,7 +7,6 @@ import {
   Button,
   Card,
   DataTableWrap,
-  Empty,
   Feedback,
   Icon,
   PendingRows,
@@ -17,7 +16,14 @@ import {
   TableHeader,
   TableRow,
 } from '../../components/ui';
-import { PageContent, PageHeader, PageShell, PaginationBar } from '../../components/patterns';
+import {
+  DataTable,
+  PageContent,
+  PageHeader,
+  PageShell,
+  PaginationBar,
+  type DataTableColumn,
+} from '../../components/patterns';
 import { useSession } from '../../state/session';
 import { useAccess } from '../../state/access';
 import * as api from './data';
@@ -132,6 +138,64 @@ export function RoleAdminPage() {
     if (deletedLast && page > 1) setPage(page - 1); else void result.refetch();
   };
   const rows = result.data?.list ?? [];
+  const roleColumns = useMemo<DataTableColumn<api.Role>[]>(
+    () => [
+      {
+        id: 'name',
+        accessorFn: (r) => r.name,
+        header: '角色名称',
+        enableHiding: false,
+        meta: { label: '角色名称', cellClassName: 'font-medium text-foreground' },
+      },
+      {
+        id: 'key',
+        accessorFn: (r) => r.key,
+        header: '权限标识',
+        meta: { label: '权限标识', mono: true },
+        cell: ({ row }) => <code>{row.original.key}</code>,
+      },
+      {
+        id: 'status',
+        accessorFn: (r) => r.status,
+        header: '状态',
+        meta: { label: '状态', exportValue: (r) => stateLabel(r.status) },
+        cell: ({ row }) => <Status status={row.original.status} />,
+      },
+      {
+        id: 'remark',
+        accessorFn: (r) => r.remark || '',
+        header: '备注',
+        meta: { label: '备注', exportValue: (r) => r.remark || '' },
+        cell: ({ row }) => row.original.remark || '—',
+      },
+      {
+        id: 'actions',
+        header: '操作',
+        enableSorting: false,
+        enableHiding: false,
+        meta: { label: '操作', align: 'right', pin: 'right', excludeFromExport: true },
+        cell: ({ row }) => {
+          const role = row.original;
+          return (
+            <div className="admin-actions justify-end">
+              {canEdit && role.id !== roleId && (
+                <Button onClick={() => { setGranting(null); setDeleting(null); setEditing(role); setNotice(''); }}>编辑</Button>
+              )}
+              {access.isSuper && role.id === roleId ? (
+                <Badge pill tone="positive">全部权限</Badge>
+              ) : (
+                canReview && <Button onClick={() => { setEditing(null); setDeleting(null); setGranting(role); setNotice(''); }}>权限</Button>
+              )}
+              {canDelete && roleId !== null && role.id !== roleId && (
+                <Button kind="destructive" onClick={() => { setEditing(null); setGranting(null); setDeleting(role); setNotice(''); }}>删除</Button>
+              )}
+            </div>
+          );
+        },
+      },
+    ],
+    [access.isSuper, canDelete, canEdit, canReview, roleId],
+  );
   return <Panel title="角色管理" subtitle="维护角色，按菜单检查或分配操作权限。"
     actions={allowed && canEdit && <Button kind="primary" onClick={() => { setGranting(null); setDeleting(null); setEditing(newRole); setNotice(''); }}>新建角色</Button>}>
     {!allowed ? <Unavailable /> : <>
@@ -143,21 +207,22 @@ export function RoleAdminPage() {
         cancel={() => setGranting(null)} done={() => complete('角色权限已保存。')} />}
       {deleting && canDelete && roleId !== null && deleting.id !== roleId && <DeleteConfirmation key={deleting.id} kind="角色" label={deleting.name}
         action={() => api.deleteRole(session!.token, deleting.id)} cancel={() => setDeleting(null)} done={() => complete('角色已删除。', rows.length === 1)} />}
-      {result.isPending ? <PendingRows /> : result.error ? <Failed error={result.error} retry={() => void result.refetch()} /> :
-        rows.length === 0 ? <Empty title="暂无角色" text="没有符合条件的角色。" /> :
-          <Table headers={['角色名称', '权限标识', '状态', '备注', '操作']}>
-            {rows.map((role) => <tr key={role.id}>
-              <td>{role.name}</td><td><code>{role.key}</code></td><td><Status status={role.status} /></td><td>{role.remark || '—'}</td>
-              <td><div className="admin-actions">
-                {canEdit && role.id !== roleId && <Button onClick={() => { setGranting(null); setDeleting(null); setEditing(role); setNotice(''); }}>编辑</Button>}
-                {access.isSuper && role.id === roleId ? <Badge tone="positive">全部权限</Badge> :
-                  canReview && <Button onClick={() => { setEditing(null); setDeleting(null); setGranting(role); setNotice(''); }}>权限</Button>}
-                {canDelete && roleId !== null && role.id !== roleId && <Button onClick={() => {
-                  setEditing(null); setGranting(null); setDeleting(role); setNotice('');
-                }}>删除</Button>}
-              </div></td></tr>)}
-          </Table>}
-      {result.data && <Pager page={page} count={result.data.pageCount} total={result.data.totalCount} setPage={setPage} />}
+      <DataTable
+        data={rows}
+        columns={roleColumns}
+        getRowId={(r) => String(r.id)}
+        ariaLabel="角色列表"
+        storageKey="admin-roles-table"
+        searchable
+        searchPlaceholder="搜索当前页角色名称或标识…"
+        exportFileName="auroraops-roles"
+        loading={result.isPending}
+        refreshing={result.isFetching}
+        onRefresh={() => void result.refetch()}
+        error={result.error ? <Failed error={result.error} retry={() => void result.refetch()} /> : undefined}
+        empty={{ title: '暂无角色', description: '没有符合条件的角色。' }}
+        pagination={result.data ? { page, pageCount: result.data.pageCount, totalCount: result.data.totalCount, onPageChange: setPage } : undefined}
+      />
     </>}
   </Panel>;
 }
@@ -347,30 +412,133 @@ export function UserAdminPage() {
       </form>
       {canReadDepartments && departments.error && <div className="admin-actions" role="status">暂时无法获取部门选项。
         <Button onClick={() => void departments.refetch()}>重试</Button></div>}
-      {result.isPending ? <PendingRows /> : result.error ? <Failed error={result.error} retry={() => void result.refetch()} /> :
-        rows.length === 0 ? <Empty title="暂无用户" text="没有符合条件的用户。" /> :
-          <Table headers={['用户', '联系方式', '角色', '部门', '状态', ...(hasActions ? ['操作'] : [])]}>
-            {rows.map((row) => <tr key={row.id}>
-              <th scope="row" className="ao-account-profile"><strong>{row.realName || row.username}</strong>
-                {row.realName && <small>{row.username}</small>}{row.id === session?.id && <small>当前账号</small>}</th>
-              <td className="ao-account-contact">{row.email || row.mobile ? <>{row.email && <span>{row.email}</span>}{row.mobile && <span>{row.mobile}</span>}</> : '—'}</td>
-              <td>{roleNames.get(row.roleId) ?? (row.roleId || '—')}</td><td>{deptNames.get(row.deptId) ?? (row.deptId || '—')}</td>
-              <td><Status status={row.status} /></td>{hasActions && <td><div className="admin-actions">
-                {canEdit && <Button onClick={() => { setDeleting(null); setStatusTarget(null); setEditing(row); setNotice(''); }}>编辑</Button>}
-                {session && api.mayToggleAccountStatus(access, session.id, row) && <Button onClick={() => {
-                  setEditing(null); setDeleting(null); setStatusTarget(row); setNotice('');
-                }}>{row.status === 1 ? '停用' : '启用'}</Button>}
-                {canDelete && row.id !== session?.id && <Button onClick={() => {
-                  setEditing(null); setStatusTarget(null); setDeleting(row); setNotice('');
-                }}>删除</Button>}
-              </div></td>}</tr>)}
-          </Table>}
-      {result.data && <div className="ao-account-pagination">
-        <label>每页条数<select value={pageSize} onChange={(e) => { setPageSize(Number(e.target.value)); setPage(1); }}>
-          <option value={10}>10</option><option value={20}>20</option><option value={50}>50</option><option value={100}>100</option>
-        </select></label>
-        <Pager page={page} count={result.data.pageCount} total={result.data.totalCount} setPage={setPage} />
-      </div>}
+      <DataTable
+        data={rows}
+        columns={(() => {
+          const cols: DataTableColumn<api.Account>[] = [
+            {
+              id: 'user',
+              accessorFn: (r) => `${r.realName} ${r.username}`.trim(),
+              header: '用户',
+              enableHiding: false,
+              meta: {
+                label: '用户',
+                cellClassName: 'ao-account-profile',
+                exportValue: (r) => (r.realName ? `${r.realName} (${r.username})` : r.username),
+              },
+              cell: ({ row }) => {
+                const r = row.original;
+                return (
+                  <div className="ao-account-profile">
+                    <strong>{r.realName || r.username}</strong>
+                    {r.realName && <small>{r.username}</small>}
+                    {r.id === session?.id && <small>当前账号</small>}
+                  </div>
+                );
+              },
+            },
+            {
+              id: 'contact',
+              accessorFn: (r) => [r.email, r.mobile].filter(Boolean).join(' / '),
+              header: '联系方式',
+              meta: { label: '联系方式', cellClassName: 'ao-account-contact' },
+              cell: ({ row }) => {
+                const r = row.original;
+                return r.email || r.mobile ? (
+                  <>
+                    {r.email && <span>{r.email}</span>}
+                    {r.mobile && <span>{r.mobile}</span>}
+                  </>
+                ) : (
+                  '—'
+                );
+              },
+            },
+            {
+              id: 'role',
+              accessorFn: (r) => roleNames.get(r.roleId) ?? String(r.roleId || ''),
+              header: '角色',
+              meta: { label: '角色' },
+              cell: ({ row }) => roleNames.get(row.original.roleId) ?? (row.original.roleId || '—'),
+            },
+            {
+              id: 'dept',
+              accessorFn: (r) => deptNames.get(r.deptId) ?? String(r.deptId || ''),
+              header: '部门',
+              meta: { label: '部门' },
+              cell: ({ row }) => deptNames.get(row.original.deptId) ?? (row.original.deptId || '—'),
+            },
+            {
+              id: 'status',
+              accessorFn: (r) => r.status,
+              header: '状态',
+              meta: { label: '状态', exportValue: (r) => stateLabel(r.status) },
+              cell: ({ row }) => <Status status={row.original.status} />,
+            },
+          ];
+          if (hasActions) {
+            cols.push({
+              id: 'actions',
+              header: '操作',
+              enableSorting: false,
+              enableHiding: false,
+              meta: { label: '操作', align: 'right', pin: 'right', excludeFromExport: true },
+              cell: ({ row }) => {
+                const r = row.original;
+                return (
+                  <div className="admin-actions justify-end">
+                    {canEdit && <Button onClick={() => { setDeleting(null); setStatusTarget(null); setEditing(r); setNotice(''); }}>编辑</Button>}
+                    {session && api.mayToggleAccountStatus(access, session.id, r) && (
+                      <Button onClick={() => { setEditing(null); setDeleting(null); setStatusTarget(r); setNotice(''); }}>
+                        {r.status === 1 ? '停用' : '启用'}
+                      </Button>
+                    )}
+                    {canDelete && r.id !== session?.id && (
+                      <Button kind="destructive" onClick={() => { setEditing(null); setStatusTarget(null); setDeleting(r); setNotice(''); }}>删除</Button>
+                    )}
+                  </div>
+                );
+              },
+            });
+          }
+          return cols;
+        })()}
+        getRowId={(r) => String(r.id)}
+        ariaLabel="用户列表"
+        storageKey="admin-users-table"
+        enableColumnResizing
+        exportFileName="auroraops-users"
+        loading={result.isPending}
+        refreshing={result.isFetching}
+        onRefresh={() => void result.refetch()}
+        error={result.error ? <Failed error={result.error} retry={() => void result.refetch()} /> : undefined}
+        empty={{ title: '暂无用户', description: '没有符合条件的用户。' }}
+        toolbarActions={
+          <label className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+            <span>每页条数</span>
+            <select
+              className="h-7 rounded-md border border-border bg-card px-2 text-xs text-foreground"
+              value={pageSize}
+              onChange={(e) => { setPageSize(Number(e.target.value)); setPage(1); }}
+            >
+              <option value={10}>10</option>
+              <option value={20}>20</option>
+              <option value={50}>50</option>
+              <option value={100}>100</option>
+            </select>
+          </label>
+        }
+        pagination={
+          result.data
+            ? {
+                page,
+                pageCount: result.data.pageCount,
+                totalCount: result.data.totalCount,
+                onPageChange: setPage,
+              }
+            : undefined
+        }
+      />
     </>}
   </Panel>;
 }

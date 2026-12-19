@@ -1,4 +1,4 @@
-import { forwardRef } from 'react';
+import { createContext, forwardRef, useContext } from 'react';
 import type { ButtonHTMLAttributes, ComponentPropsWithoutRef, ReactElement, ReactNode } from 'react';
 import * as Tip from '@radix-ui/react-tooltip';
 import { HugeiconsIcon } from '@hugeicons/react';
@@ -10,6 +10,7 @@ import ArrowDown02Icon from '@hugeicons/core-free-icons/ArrowDown02Icon';
 import ArrowLeft01Icon from '@hugeicons/core-free-icons/ArrowLeft01Icon';
 import ArrowRight01Icon from '@hugeicons/core-free-icons/ArrowRight01Icon';
 import ArrowUp02Icon from '@hugeicons/core-free-icons/ArrowUp02Icon';
+import ArrowUpDownIcon from '@hugeicons/core-free-icons/ArrowUpDownIcon';
 import Cancel01Icon from '@hugeicons/core-free-icons/Cancel01Icon';
 import ChartLineData01Icon from '@hugeicons/core-free-icons/ChartLineData01Icon';
 import CheckListIcon from '@hugeicons/core-free-icons/CheckListIcon';
@@ -22,17 +23,21 @@ import Delete02Icon from '@hugeicons/core-free-icons/Delete02Icon';
 import Download01Icon from '@hugeicons/core-free-icons/Download01Icon';
 import Edit02Icon from '@hugeicons/core-free-icons/Edit02Icon';
 import File01Icon from '@hugeicons/core-free-icons/File01Icon';
+import FileExportIcon from '@hugeicons/core-free-icons/FileExportIcon';
 import FilterHorizontalIcon from '@hugeicons/core-free-icons/FilterHorizontalIcon';
 import Folder01Icon from '@hugeicons/core-free-icons/Folder01Icon';
 import GlobalIcon from '@hugeicons/core-free-icons/GlobalIcon';
 import HardDriveIcon from '@hugeicons/core-free-icons/HardDriveIcon';
 import InformationCircleIcon from '@hugeicons/core-free-icons/InformationCircleIcon';
+import LayoutTable01Icon from '@hugeicons/core-free-icons/LayoutTable01Icon';
 import LinkSquare02Icon from '@hugeicons/core-free-icons/LinkSquare02Icon';
 import LockIcon from '@hugeicons/core-free-icons/LockIcon';
 import Logout01Icon from '@hugeicons/core-free-icons/Logout01Icon';
 import Menu01Icon from '@hugeicons/core-free-icons/Menu01Icon';
 import Moon02Icon from '@hugeicons/core-free-icons/Moon02Icon';
+import MoreHorizontalIcon from '@hugeicons/core-free-icons/MoreHorizontalIcon';
 import Notification01Icon from '@hugeicons/core-free-icons/Notification01Icon';
+import PinIcon from '@hugeicons/core-free-icons/PinIcon';
 import RadioIcon from '@hugeicons/core-free-icons/RadioIcon';
 import RefreshIcon from '@hugeicons/core-free-icons/RefreshIcon';
 import Search01Icon from '@hugeicons/core-free-icons/Search01Icon';
@@ -101,6 +106,11 @@ const icons = {
   network: Wifi01Icon,
   arrowUp: ArrowUp02Icon,
   arrowDown: ArrowDown02Icon,
+  sort: ArrowUpDownIcon,
+  columns: LayoutTable01Icon,
+  export: FileExportIcon,
+  more: MoreHorizontalIcon,
+  pin: PinIcon,
 } as const;
 
 export type IconName = keyof typeof icons;
@@ -191,11 +201,15 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
   );
 });
 
+const TooltipProviderActiveContext = createContext(false);
+
 export function TooltipProvider({ children }: { children: ReactNode }) {
   return (
-    <Tip.Provider delayDuration={300} skipDelayDuration={120}>
-      {children}
-    </Tip.Provider>
+    <TooltipProviderActiveContext.Provider value={true}>
+      <Tip.Provider delayDuration={300} skipDelayDuration={120}>
+        {children}
+      </Tip.Provider>
+    </TooltipProviderActiveContext.Provider>
   );
 }
 
@@ -208,7 +222,8 @@ export function Tooltip({
   label: string;
   side?: 'top' | 'right' | 'bottom' | 'left';
 }) {
-  return (
+  const hasProvider = useContext(TooltipProviderActiveContext);
+  const content = (
     <Tip.Root>
       <Tip.Trigger asChild>{children}</Tip.Trigger>
       <Tip.Portal>
@@ -223,6 +238,7 @@ export function Tooltip({
       </Tip.Portal>
     </Tip.Root>
   );
+  return hasProvider ? content : <Tip.Provider delayDuration={300}>{content}</Tip.Provider>;
 }
 
 export function IconButton({
