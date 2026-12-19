@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, NavLink, Navigate, Outlet, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { getDynamicRoutes, getMember } from '../api/operations';
@@ -9,6 +9,16 @@ import { AccessProvider, useAccess } from '../state/access';
 import { buildAccess, type AccessRouteId, type CustomNavigation } from '../state/access-model';
 import { useSession } from '../state/session';
 import { useWorkspace } from '../state/workspace';
+import './sidebar-collapse.css';
+
+const desktopSidebar = '(min-width: 851px)';
+function subscribeDesktop(onChange: () => void) {
+  const media = window.matchMedia(desktopSidebar);
+  media.addEventListener('change', onChange);
+  return () => media.removeEventListener('change', onChange);
+}
+function isDesktop() { return window.matchMedia(desktopSidebar).matches; }
+function isServerDesktop() { return false; }
 
 const sections = [
   { id: 'overview', title: '工作台', icon: 'overview' },
@@ -26,12 +36,19 @@ const namedMenuIcons: Record<string, MenuIconName> = {
   SafetyCertificateOutlined:'shield', LinkOutlined:'out', FolderOutlined:'folder', SettingOutlined:'settings',
   UserOutlined:'users', DesktopOutlined:'device', FileOutlined:'file', BellOutlined:'bell', GlobeOutlined:'globe',
 };
-function NavigationIcon({ icon, iconData }: Pick<CustomNavigation, 'icon' | 'iconData'>) {
+const pageIcons: Record<string, MenuIconName> = {
+  '/dashboard':'overview', '/devices':'device', '/ops/hardware':'signal',
+  '/org/user':'users', '/org/dept':'folder', '/org/post':'file',
+  '/permission/role':'shield', '/permission/menu':'menu',
+  '/monitor/online':'users', '/monitor/service':'signal',
+  '/settings/branding':'globe', '/settings/access':'settings', '/settings/releases':'out',
+};
+function NavigationIcon({ icon, iconData, fallback }: Pick<CustomNavigation, 'icon' | 'iconData'> & { fallback?: MenuIconName }) {
   if (iconData) return <img src={iconData} alt="" width="16" height="16" className="admin-navigation-icon" />;
   const mapped = icon && Object.prototype.hasOwnProperty.call(namedMenuIcons, icon) ? namedMenuIcons[icon] :
     menuIconNames.includes(icon as MenuIconName) ? icon as MenuIconName : undefined;
   if (mapped) return <Icon name={mapped} size={16} />;
-  return null;
+  return fallback ? <Icon name={fallback} size={16} /> : null;
 }
 
 export function WorkspaceShell() {
@@ -42,6 +59,10 @@ export function WorkspaceShell() {
   const theme = useWorkspace((state) => state.theme);
   const setTheme = useWorkspace((state) => state.setTheme);
   const [open, setOpen] = useState(false);
+  const desktop = useSyncExternalStore(subscribeDesktop, isDesktop, isServerDesktop);
+  const compactSidebar = useWorkspace((state) => state.compactSidebar);
+  const toggleSidebar = useWorkspace((state) => state.toggleSidebar);
+  const compact = desktop && compactSidebar;
   const [folded, setFolded] = useState<Set<string>>(() => new Set());
   const auth = useQuery({
     queryKey: ['workspace-access', session?.id],
@@ -105,7 +126,7 @@ export function WorkspaceShell() {
   const onDetail = activeRoute?.path === '/devices' && location.pathname.startsWith('/devices/');
 
   return (
-    <div className="workspace">
+    <div className={cn("workspace", compact && "workspace--compact-nav")}>
       <a className="skip-link" href="#workspace-main" onClick={(event) => {
         event.preventDefault();
         document.getElementById('workspace-main')?.focus();
@@ -121,22 +142,22 @@ export function WorkspaceShell() {
           {sections.map((section) => {
             const items = access?.navigation.filter((item) => item.section === section.id) ?? [];
             if (items.length === 0) return null;
-            const expanded = !folded.has(section.id);
+            const expanded = compact || !folded.has(section.id);
             return <div className="admin-nav-section" key={section.id}>
-              <button type="button" className="admin-nav-heading" aria-expanded={expanded} aria-controls={`admin-section-${section.id}`}
+              <button type="button" className="admin-nav-heading" hidden={compact} aria-expanded={expanded} aria-controls={`admin-section-${section.id}`}
                 onClick={() => setFolded((current) => {
                   const next = new Set(current);
                   if (next.has(section.id)) next.delete(section.id); else next.add(section.id);
                   return next;
                 })}><Icon name={section.icon} size={16} /><span>{section.title}</span><Icon name={expanded ? 'down' : 'next'} size={13} /></button>
               <ul className="admin-nav-items" id={`admin-section-${section.id}`} hidden={!expanded}>
-                {items.map((route) => <li key={route.path}><NavLink to={route.path} onClick={() => {
+                {items.map((route) => <li key={route.path}><NavLink to={route.path} title={compact ? route.title : undefined} aria-label={compact ? route.title : undefined} onClick={() => {
                   if (open) {
                     setOpen(false);
                     window.requestAnimationFrame(() => document.getElementById('workspace-main')?.focus());
                   }
                 }}
-                  className={({ isActive }) => cn('admin-nav-link', isActive && 'admin-nav-active')}><NavigationIcon icon={route.icon} iconData={route.iconData} />{route.title}</NavLink></li>)}
+                  className={({ isActive }) => cn('admin-nav-link', isActive && 'admin-nav-active')}><NavigationIcon icon={route.icon} iconData={route.iconData} fallback={pageIcons[route.path]} /><span className="admin-nav-label">{route.title}</span></NavLink></li>)}
               </ul>
             </div>;
           })}
@@ -144,15 +165,23 @@ export function WorkspaceShell() {
             <div className="admin-nav-heading"><Icon name="globe" size={16} /><span>自定义菜单</span></div>
             <ul className="admin-nav-items">
               {access.customNavigation.map((item) => <li key={item.id} title={item.directory || undefined}>
-                {item.embed ? <NavLink to={'/links/' + item.id} className={({ isActive }) => cn('admin-nav-link', isActive && 'admin-nav-active')}>
-                  <NavigationIcon icon={item.icon} iconData={item.iconData} />{item.title}</NavLink> :
-                  <a className="admin-nav-link" href={item.url} target="_blank" rel="noopener noreferrer">
-                    <NavigationIcon icon={item.icon} iconData={item.iconData} />{item.title}<Icon name="out" size={12} /></a>}
+                {item.embed ? <NavLink to={'/links/' + item.id} title={compact ? item.title : undefined} aria-label={compact ? item.title : undefined} className={({ isActive }) => cn('admin-nav-link', isActive && 'admin-nav-active')}>
+                  <NavigationIcon icon={item.icon} iconData={item.iconData} fallback="out" /><span className="admin-nav-label">{item.title}</span></NavLink> :
+                  <a className="admin-nav-link" href={item.url} title={compact ? item.title : undefined} aria-label={compact ? item.title : undefined} target="_blank" rel="noopener noreferrer">
+                    <NavigationIcon icon={item.icon} iconData={item.iconData} fallback="out" /><span className="admin-nav-label">{item.title}</span><Icon name="out" size={12} className="admin-nav-external" /></a>}
               </li>)}
             </ul>
           </div> : null}
         </nav>
-        <div className="admin-sidebar-foot">运维管理平台</div>
+        <div className="admin-sidebar-foot">
+          <span>运维管理平台</span>
+          <Tooltip label={compact ? '展开侧栏' : '折叠侧栏'}>
+            <Button className="admin-collapse-toggle" kind="quiet" size="icon" aria-label={compact ? '展开侧栏' : '折叠侧栏'}
+              aria-expanded={!compact} aria-controls="admin-sidebar" onClick={toggleSidebar}>
+              <Icon name={compact ? 'right' : 'left'} size={17} />
+            </Button>
+          </Tooltip>
+        </div>
       </aside>
       {open && <button type="button" tabIndex={-1} className="admin-nav-scrim" aria-label="关闭导航" onClick={() => {
         setOpen(false);
