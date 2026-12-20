@@ -14,6 +14,7 @@ export interface Member {
   id: number;
   username: string;
   realName: string;
+  avatar?: string;
   roleKey: string;
   isSuper?: boolean;
   roleId: number;

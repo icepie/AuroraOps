@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Link, NavLink, Navigate, Outlet, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { getDynamicRoutes, getMember } from '../api/operations';
 import { ApiError } from '../api/client';
+import { AccountAvatar } from '../components/AccountAvatar';
 import {
   BrandMark,
   Button,
@@ -446,9 +447,7 @@ export function WorkspaceShell() {
             <MenuRoot>
               <MenuTrigger asChild>
                 <Button kind="quiet" className="account-button" aria-label={`账户菜单：${name}`}>
-                  <span className="user-avatar" aria-hidden="true">
-                    {name.trim().slice(0, 1).toUpperCase() || '?'}
-                  </span>
+                  <AccountAvatar memberID={auth.data?.member.id ?? session.id} avatar={auth.data?.member.avatar} />
                   <span className="user-name">{name}</span>
                   <Icon name="down" size={12} />
                 </Button>
