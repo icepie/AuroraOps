@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"auroraops/internal/module/system"
 	"auroraops/internal/module/tunnel"
 	"auroraops/internal/pkg/response"
 	"github.com/gin-gonic/gin"
@@ -61,6 +62,11 @@ func (h *Handler) DeviceList(c *gin.Context) {
 	page, pageSize := parsePage(c)
 	ctx := c.Request.Context()
 	q := h.db.WithContext(ctx).Model(&OpsDevice{})
+	if ids, ok := h.departmentFilter(c); !ok {
+		return
+	} else if ids != nil {
+		q = q.Where("department_id IN ?", ids)
+	}
 	if name := strings.TrimSpace(c.Query("name")); name != "" {
 		q = q.Where("name LIKE ? OR hostname LIKE ? OR ip LIKE ?", "%"+name+"%", "%"+name+"%", "%"+name+"%")
 	}
@@ -139,7 +145,10 @@ func (h *Handler) DeviceView(c *gin.Context) {
 }
 
 func (h *Handler) DeviceEdit(c *gin.Context) {
-	var req OpsDevice
+	var req struct {
+		OpsDevice
+		DepartmentID *int64 `json:"departmentId"`
+	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.Fail(c, response.CodeBadRequest, err.Error())
 		return
@@ -165,13 +174,29 @@ func (h *Handler) DeviceEdit(c *gin.Context) {
 			return
 		}
 	}
+	if req.DepartmentID != nil {
+		system.DeviceDepartmentMu.Lock()
+		defer system.DeviceDepartmentMu.Unlock()
+		if *req.DepartmentID != 0 {
+			ids, err := system.DeviceDepartmentIDs(ctx, h.db, *req.DepartmentID)
+			if err != nil {
+				response.Fail(c, response.CodeInternal, err.Error())
+				return
+			}
+			if len(ids) == 0 {
+				response.Fail(c, response.CodeBadRequest, "所选部门不存在或已停用")
+				return
+			}
+		}
+		req.OpsDevice.DepartmentID = *req.DepartmentID
+	}
 	if req.ID == 0 {
-		if err := h.db.WithContext(ctx).Create(&req).Error; err != nil {
+		if err := h.db.WithContext(ctx).Create(&req.OpsDevice).Error; err != nil {
 			response.Fail(c, response.CodeInternal, err.Error())
 			return
 		}
 	} else {
-		if err := h.db.WithContext(ctx).Model(&OpsDevice{}).Where("id = ?", req.ID).Updates(map[string]interface{}{
+		updates := map[string]interface{}{
 			"group_id":       req.GroupID,
 			"location_id":    req.LocationID,
 			"name":           req.Name,
@@ -187,7 +212,11 @@ func (h *Handler) DeviceEdit(c *gin.Context) {
 			"sort":           req.Sort,
 			"remark":         req.Remark,
 			"status":         req.Status,
-		}).Error; err != nil {
+		}
+		if req.DepartmentID != nil {
+			updates["department_id"] = *req.DepartmentID
+		}
+		if err := h.db.WithContext(ctx).Model(&OpsDevice{}).Where("id = ?", req.ID).Updates(updates).Error; err != nil {
 			response.Fail(c, response.CodeInternal, err.Error())
 			return
 		}
@@ -404,6 +433,12 @@ func (h *Handler) AssetList(c *gin.Context) {
 	page, pageSize := parsePage(c)
 	ctx := c.Request.Context()
 	q := h.db.WithContext(ctx).Model(&OpsAsset{})
+	if ids, ok := h.departmentFilter(c); !ok {
+		return
+	} else if ids != nil {
+		devices := h.db.WithContext(ctx).Model(&OpsDevice{}).Select("id").Where("department_id IN ?", ids)
+		q = q.Where("device_id IN (?)", devices)
+	}
 	if did := strings.TrimSpace(c.Query("deviceId")); did != "" && did != "0" {
 		q = q.Where("device_id = ?", did)
 	}
@@ -559,6 +594,11 @@ func (h *Handler) HardwareOverview(c *gin.Context) {
 	page, pageSize := parsePage(c)
 	ctx := c.Request.Context()
 	q := h.db.WithContext(ctx).Model(&OpsDevice{})
+	if ids, ok := h.departmentFilter(c); !ok {
+		return
+	} else if ids != nil {
+		q = q.Where("department_id IN ?", ids)
+	}
 	if kw := strings.TrimSpace(c.Query("name")); kw != "" {
 		q = q.Where("name LIKE ? OR hostname LIKE ? OR ip LIKE ?", "%"+kw+"%", "%"+kw+"%", "%"+kw+"%")
 	}
@@ -658,4 +698,25 @@ func (h *Handler) loadGroupNames(c *gin.Context) map[uint64]string {
 		m[g.ID] = g.Name
 	}
 	return m
+}
+
+func (h *Handler) departmentFilter(c *gin.Context) ([]int64, bool) {
+	raw := strings.TrimSpace(c.Query("departmentId"))
+	if raw == "" || raw == "0" {
+		return nil, true
+	}
+	id, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || id <= 0 {
+		response.Fail(c, response.CodeBadRequest, "无效的部门ID")
+		return nil, false
+	}
+	ids, err := system.DeviceDepartmentIDs(c.Request.Context(), h.db, id)
+	if err != nil {
+		response.Fail(c, response.CodeInternal, err.Error())
+		return nil, false
+	}
+	if ids == nil {
+		ids = []int64{}
+	}
+	return ids, true
 }

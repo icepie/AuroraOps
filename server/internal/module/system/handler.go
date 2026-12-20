@@ -314,6 +314,8 @@ func (h *Handler) DeptList(c *gin.Context) {
 }
 
 func (h *Handler) DeptEdit(c *gin.Context) {
+	DeviceDepartmentMu.Lock()
+	defer DeviceDepartmentMu.Unlock()
 	var req AdminDept
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.Fail(c, response.CodeBadRequest, err.Error())
@@ -346,7 +348,30 @@ func (h *Handler) DeptDelete(c *gin.Context) {
 		response.Fail(c, response.CodeBadRequest, err.Error())
 		return
 	}
-	if err := h.svc.db.WithContext(c.Request.Context()).Delete(&AdminDept{}, req.ID).Error; err != nil {
+	DeviceDepartmentMu.Lock()
+	defer DeviceDepartmentMu.Unlock()
+	db := h.svc.db.WithContext(c.Request.Context())
+	var count int64
+	if err := db.Model(&AdminDept{}).Where("pid = ?", req.ID).Count(&count).Error; err != nil {
+		response.Fail(c, response.CodeInternal, err.Error())
+		return
+	}
+	if count > 0 {
+		response.Fail(c, response.CodeBadRequest, "请先移除下级部门")
+		return
+	}
+	table := db.NamingStrategy.TableName("OpsDevice")
+	if db.Migrator().HasTable(table) {
+		if err := db.Table(table).Where("department_id = ?", req.ID).Count(&count).Error; err != nil {
+			response.Fail(c, response.CodeInternal, err.Error())
+			return
+		}
+		if count > 0 {
+			response.Fail(c, response.CodeBadRequest, "部门仍有设备，请先解除关联")
+			return
+		}
+	}
+	if err := db.Delete(&AdminDept{}, req.ID).Error; err != nil {
 		response.Fail(c, response.CodeInternal, err.Error())
 		return
 	}

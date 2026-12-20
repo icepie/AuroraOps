@@ -33,6 +33,7 @@ type OpsLocation struct {
 type OpsDevice struct {
 	ID                uint64         `json:"id" gorm:"primaryKey;autoIncrement;column:id"`
 	GroupID           uint64         `json:"groupId" gorm:"column:group_id;index;default:0"`
+	DepartmentID      int64          `json:"departmentId" gorm:"column:department_id;index;not null;default:0"`
 	LocationID        uint64         `json:"locationId" gorm:"column:location_id;index;default:0"`
 	Name              string         `json:"name" gorm:"column:name;size:128;not null"`
 	Hostname          string         `json:"hostname" gorm:"column:hostname;size:128;default:''"`

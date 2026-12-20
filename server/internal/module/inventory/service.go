@@ -12,6 +12,7 @@ import (
 
 	"auroraops/internal/module/enrollment"
 	"auroraops/internal/module/ops"
+	"auroraops/internal/module/system"
 	"gorm.io/gorm"
 )
 
@@ -264,9 +265,10 @@ func (s *Service) ListChangeBatches(ctx context.Context, deviceID uint64, limit 
 }
 
 type ChangeBatchScope struct {
-	DeviceID   uint64
-	LocationID uint64
-	Keyword    string
+	DeviceID     uint64
+	LocationID   uint64
+	DepartmentID int64
+	Keyword      string
 }
 
 func (s *Service) ListScopedChangeBatches(ctx context.Context, scope ChangeBatchScope, limit int) ([]ChangeBatchDTO, error) {
@@ -278,7 +280,7 @@ func (s *Service) ListScopedChangeBatches(ctx context.Context, scope ChangeBatch
 		q = q.Where("device_id = ?", scope.DeviceID)
 	}
 	keyword := strings.TrimSpace(scope.Keyword)
-	if scope.LocationID > 0 || keyword != "" {
+	if scope.LocationID > 0 || scope.DepartmentID > 0 || keyword != "" {
 		devices := s.db.WithContext(ctx).Model(&ops.OpsDevice{}).Select("id")
 		if scope.LocationID > 0 {
 			locationIDs, err := ops.LocationSubtreeIDs(ctx, s.db, scope.LocationID)
@@ -286,6 +288,16 @@ func (s *Service) ListScopedChangeBatches(ctx context.Context, scope ChangeBatch
 				return nil, err
 			}
 			devices = devices.Where("location_id IN ?", locationIDs)
+		}
+		if scope.DepartmentID > 0 {
+			ids, err := system.DeviceDepartmentIDs(ctx, s.db, scope.DepartmentID)
+			if err != nil {
+				return nil, err
+			}
+			if len(ids) == 0 {
+				return []ChangeBatchDTO{}, nil
+			}
+			devices = devices.Where("department_id IN ?", ids)
 		}
 		if keyword != "" {
 			like := "%" + keyword + "%"

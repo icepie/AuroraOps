@@ -616,6 +616,69 @@ func TestInventoryHTTPFullLifecycleRBACAndPersistence(t *testing.T) {
 		t.Fatalf("invalid location scope should never fall back to global: %+v", invalid)
 	}
 
+	// An enrolled device is initially unassigned; only permitted admin requests
+	// may bind it to an active department. Filters must not infer ownership.
+	dept := system.AdminDept{Name: "Fixture division", Status: system.StatusEnabled}
+	if err := gdb.Create(&dept).Error; err != nil {
+		t.Fatal(err)
+	}
+	child := system.AdminDept{Name: "Fixture team", Pid: dept.ID, Status: system.StatusEnabled}
+	if err := gdb.Create(&child).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range []struct {
+		id    any
+		token string
+		code  int
+	}{
+		{child.ID, opsToken, response.CodeForbidden},
+		{-2, superToken, response.CodeBadRequest},
+		{99999999, superToken, response.CodeBadRequest},
+		{child.ID, superToken, response.CodeOK},
+	} {
+		got := doJSON(t, engine, http.MethodPost, "/admin/opsDevice/edit", row.token, map[string]any{"id": devAID, "name": "Fixture device A", "locationId": location.ID, "departmentId": row.id})
+		if got.Code != row.code {
+			t.Fatalf("department assignment id %v expected %v, got %+v", row.id, row.code, got)
+		}
+	}
+	omitted := doJSON(t, engine, http.MethodPost, "/admin/opsDevice/edit", superToken, map[string]any{"id": devAID, "name": "Fixture device A", "locationId": location.ID})
+	if omitted.Code != response.CodeOK {
+		t.Fatalf("legacy edit: %+v", omitted)
+	}
+	device := doJSON(t, engine, http.MethodGet, fmt.Sprintf("/admin/opsDevice/view?id=%d", devAID), superToken, nil)
+	if device.Code != response.CodeOK || device.Data.(map[string]any)["departmentId"] != float64(child.ID) {
+		t.Fatalf("legacy edit cleared assigned department: %+v", device)
+	}
+	for path, key := range map[string]string{"/admin/opsDevice/list": "list", "/admin/opsHardware/overview": "list", "/admin/opsAsset/list": "list", "/admin/opsAsset/changes": "list"} {
+		result := doJSON(t, engine, http.MethodGet, fmt.Sprintf("%s?departmentId=%d", path, dept.ID), superToken, nil)
+		if result.Code != response.CodeOK || len(result.Data.(map[string]any)[key].([]any)) == 0 {
+			t.Fatalf("missing department results at %s: %+v", path, result)
+		}
+		empty := doJSON(t, engine, http.MethodGet, path+"?departmentId=99999999", superToken, nil)
+		if empty.Code != response.CodeOK || len(empty.Data.(map[string]any)[key].([]any)) != 0 {
+			t.Fatalf("unknown department widened %s: %+v", path, empty)
+		}
+	}
+	deniedDelete := doJSON(t, engine, http.MethodPost, "/admin/dept/delete", superToken, map[string]any{"id": child.ID})
+	if deniedDelete.Code != response.CodeBadRequest {
+		t.Fatalf("referenced department was deleted: %+v", deniedDelete)
+	}
+	if err := gdb.Model(&dept).Update("status", 2).Error; err != nil {
+		t.Fatal(err)
+	}
+	invalidAncestor := doJSON(t, engine, http.MethodPost, "/admin/opsDevice/edit", superToken, map[string]any{"id": devAID, "name": "Fixture device A", "departmentId": child.ID})
+	if invalidAncestor.Code != response.CodeBadRequest {
+		t.Fatalf("disabled ancestor still allows assignment: %+v", invalidAncestor)
+	}
+	clear := doJSON(t, engine, http.MethodPost, "/admin/opsDevice/edit", superToken, map[string]any{"id": devAID, "name": "Fixture device A", "locationId": location.ID, "departmentId": 0})
+	if clear.Code != response.CodeOK {
+		t.Fatalf("explicit clear failed: %+v", clear)
+	}
+	freedDelete := doJSON(t, engine, http.MethodPost, "/admin/dept/delete", superToken, map[string]any{"id": child.ID})
+	if freedDelete.Code != response.CodeOK {
+		t.Fatalf("unreferenced leaf should be deletable: %+v", freedDelete)
+	}
+
 	// 9. Persistence durability check: reopen temporary SQLite DB and verify state intact.
 	reopenedDB, err := db.Open(cfg.Database)
 	if err != nil {

@@ -77,6 +77,14 @@ func (h *Handler) AdminDeviceChanges(c *gin.Context) {
 		}
 		scope.LocationID = parsed
 	}
+	if raw := strings.TrimSpace(c.Query("departmentId")); raw != "" {
+		id, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || id < 0 {
+			response.Fail(c, response.CodeBadRequest, "无效的部门ID")
+			return
+		}
+		scope.DepartmentID = id
+	}
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "50"))
 	batches, err := h.svc.ListScopedChangeBatches(c.Request.Context(), scope, limit)
 	if err != nil {
