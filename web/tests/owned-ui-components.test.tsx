@@ -83,10 +83,12 @@ describe('App-owned Toast runtime and accessible markup', () => {
     unsubscribe();
   });
 
-  it('renders semantic ARIA live regions, dismiss action, action buttons, and theme tokens', () => {
+  it('renders semantic ARIA live regions, dismiss action, action buttons, and GetBB-aligned neutral toast presentation', () => {
     const store = createToastStore();
     expect(renderToStaticMarkup(<Toaster store={store} />)).toBe('');
 
+    store.message('系统消息');
+    store.warning('会话即将过期');
     store.success('品牌设置已保存', {
       description: '新图标已应用到当前实例。',
       action: { label: '查看预览', onClick: vi.fn() },
@@ -97,7 +99,9 @@ describe('App-owned Toast runtime and accessible markup', () => {
     const html = renderToStaticMarkup(<Toaster store={store} position="top-right" />);
     expect(html).toContain('role="region"');
     expect(html).toContain('aria-label="通知提示"');
+    expect(html).toContain('data-bb-toaster=""');
     expect(html).toContain('data-toaster-position="top-right"');
+    expect(html).toContain('data-expanded="false"');
     expect(html).toContain('role="status"');
     expect(html).toContain('aria-live="polite"');
     expect(html).toContain('role="alert"');
@@ -107,17 +111,52 @@ describe('App-owned Toast runtime and accessible markup', () => {
     expect(html).toContain('查看预览');
     expect(html).toContain('忽略');
     expect(html).toContain('aria-label="关闭通知"');
+
+    // GetBB neutral card geometry: 356px desktop / full-width <=600px, rounded-md, neutral border-border, px-4 py-3
+    expect(html).toContain('bb-app-toast');
     expect(html).toContain('bg-popover');
-    expect(html).toContain('border-surface-success-border');
-    expect(html).toContain('border-surface-destructive-border');
+    expect(html).toContain('border-border');
+    expect(html).toContain('rounded-md');
+    expect(html).toContain('px-4 py-3');
+    expect(html).toContain('w-[var(--width,356px)]');
+    expect(html).toContain('max-[600px]:w-[calc(100vw-32px)]');
+    expect(html).not.toContain('border-surface-success-border');
+    expect(html).not.toContain('border-surface-warning-border');
+    expect(html).not.toContain('border-surface-destructive-border');
+    expect(html).not.toContain('text-success-foreground');
+    expect(html).not.toContain('text-warning-text');
+    expect(html).not.toContain('text-destructive-text');
+
+    // Newest toast ('error') renders at front (index 0); 4th toast is collapsed-hidden until expanded
+    const frontIdx = html.indexOf('网络请求失败');
+    const secondIdx = html.indexOf('品牌设置已保存');
+    expect(frontIdx).toBeGreaterThan(-1);
+    expect(secondIdx).toBeGreaterThan(frontIdx);
+    expect(html).toContain('data-front="true"');
+    expect(html).toContain('data-front="false"');
+    expect(html).toContain('data-visible="true"');
+    expect(html).toContain('data-visible="false"');
 
     // Non-dismissible toast does not render close button and exposes loading spin motion hook
     const nonDismissibleHtml = renderToStaticMarkup(
       <AppToastContent tone="loading" title="处理中…" dismissible={false} />,
     );
     expect(nonDismissibleHtml).not.toContain('aria-label="关闭通知"');
-    expect(nonDismissibleHtml).toContain('is-spinning');
+    expect(nonDismissibleHtml).toContain('bb-toast-spin');
     expect(nonDismissibleHtml).toContain('data-motion="spin"');
+    expect(nonDismissibleHtml).toContain('text-foreground');
+
+    // Scoped toast.css aligns shadow, dark canvas surface, offsets, stacking, narrow width, and reduced motion
+    const toastCss = fs.readFileSync(path.join(webRoot, 'src/components/bb/toast.css'), 'utf8');
+    expect(toastCss).toContain('0px 2px 0px 0px hsl(0 0% 20% / 0.15)');
+    expect(toastCss).toContain('0px 2px 0px 0px hsl(0 0% 0% / 0.3)');
+    expect(toastCss).toContain('--popover: var(--canvas)');
+    expect(toastCss).toContain('--offset-desktop: 32px');
+    expect(toastCss).toContain('var(--bb-app-chrome-row-height, 3rem) + 16px');
+    expect(toastCss).toContain('--gap: 14px');
+    expect(toastCss).toContain('z-index: 49');
+    expect(toastCss).toContain('@media (max-width: 600px)');
+    expect(toastCss).toContain('@media (prefers-reduced-motion: reduce)');
   });
 });
 

@@ -99,10 +99,10 @@ def main():
     package = f"{NAME}-{args.edition}"
     other = f"{NAME}-{'performance' if args.edition == 'stable' else 'stable'}"
     stable = args.edition == "stable"
-    unit_source = "auroraops-system-go.service" if stable else SERVICE
+    unit_source = "auroraops-system-go.service" if stable else "auroraops-system-rs.service"
     desktop = (BASE / "auroraops-client.desktop").read_bytes()
-    if stable:
-        desktop = desktop.replace(b"/run/auroraops/service.sock", b"/run/auroraops-system/service.sock")
+    ipc = b"/run/auroraops-system/service.sock" if stable else b"/run/auroraops-system-rs/service.sock"
+    desktop = desktop.replace(b"/run/auroraops/service.sock", ipc)
     files = [
         ("usr/libexec/auroraops/client", binary, 0o755),
         ("usr/libexec/auroraops/service", render("service-start.sh", edition=args.edition), 0o755),
@@ -137,7 +137,7 @@ def main():
                 path.write_bytes(content)
                 path.chmod(mode)
             spec = base / "client.spec"
-            spec.write_bytes(render("client.spec", name=package, other=other, version=args.version, setup_service="enable" if stable else "preset"))
+            spec.write_bytes(render("client.spec", name=package, other=other, version=args.version, setup_service="enable"))
             subprocess.run(["rpmbuild", "-bb", "--target", arch, "--define", f"_topdir {base}", str(spec)], check=True)
             paths = list((base / "RPMS" / arch).glob(f"{package}-{args.version}-1.*.rpm"))
             if len(paths) != 1:

@@ -4,6 +4,7 @@ mod inventory;
 mod ipc;
 mod service;
 mod state;
+mod system_mode;
 mod tray;
 
 use std::path::PathBuf;
@@ -35,6 +36,8 @@ enum Commands {
         #[arg(long, default_value = "")]
         ca_cert: String,
     },
+    /// Linux system service with protected paths and an administrator-approved origin
+    SystemService,
     /// Run native CPUI desktop GUI in user session
     Gui {
         #[arg(long)]
@@ -88,6 +91,7 @@ fn main() -> Result<()> {
                     core_name: "rust".to_string(),
                     gui_name: "cpui".to_string(),
                     access_policy: ipc::AccessPolicy::default(),
+                    machine_origin: None,
                 })?);
                 eprintln!(
                     "auroraops-client-rs service listening on {} ({}) uuid={}",
@@ -98,11 +102,22 @@ fn main() -> Result<()> {
                 daemon.serve().await
             })
         }
+        Commands::SystemService => {
+            let daemon = Arc::new(service::Daemon::new(system_mode::config(VERSION)?)?);
+            tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .build()?
+                .block_on(daemon.serve())
+        }
         Commands::Gui {
             ipc_addr,
             page,
             mode,
         } => {
+            #[cfg(target_os = "linux")]
+            if unsafe { libc::geteuid() } == 0 {
+                anyhow::bail!("run the Linux GUI as a regular user, not root");
+            }
             let addr = ipc_addr.unwrap_or_else(ipc::default_address);
             gui::run(addr, VERSION.to_string(), page, mode)
         }
@@ -129,13 +144,10 @@ mod tests {
             "https://127.0.0.1:8443"
         ])
         .is_err());
-        assert!(Cli::try_parse_from([
-            "auroraops-client-rs",
-            "gui",
-            "--auto-token",
-            "etok_demo"
-        ])
-        .is_err());
+        assert!(
+            Cli::try_parse_from(["auroraops-client-rs", "gui", "--auto-token", "etok_demo"])
+                .is_err()
+        );
 
         // Normal production flags remain accepted.
         assert!(Cli::try_parse_from([

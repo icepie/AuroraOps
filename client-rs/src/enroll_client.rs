@@ -208,6 +208,18 @@ impl EnrollClient {
     /// Builds a strictly TLS-verified HTTPS client.
     /// Plaintext HTTP and invalid certificate bypasses are strictly forbidden.
     pub fn new(server_url: &str, ca_cert_path: Option<&str>) -> Result<Self> {
+        Self::new_with_policy(server_url, ca_cert_path, false)
+    }
+
+    pub fn new_machine(server_url: &str) -> Result<Self> {
+        Self::new_with_policy(server_url, None, true)
+    }
+
+    fn new_with_policy(
+        server_url: &str,
+        ca_cert_path: Option<&str>,
+        machine: bool,
+    ) -> Result<Self> {
         let trimmed = server_url.trim().trim_end_matches('/').to_string();
         let parsed = Url::parse(&trimmed).with_context(|| format!("invalid URL {trimmed}"))?;
         if parsed.scheme() != "https" || parsed.host_str().is_none() {
@@ -219,6 +231,11 @@ impl EnrollClient {
             .min_tls_version(reqwest::tls::Version::TLS_1_2)
             .danger_accept_invalid_certs(false);
 
+        if machine {
+            builder = builder
+                .no_proxy()
+                .redirect(reqwest::redirect::Policy::none());
+        }
         if matches!(
             parsed.host_str(),
             Some("127.0.0.1" | "localhost" | "[::1]" | "::1")
@@ -267,8 +284,8 @@ impl EnrollClient {
         field_key: &str,
         file_path: &Path,
     ) -> Result<StageImageResponse> {
-        let file_bytes = fs::read(file_path)
-            .with_context(|| format!("read image {}", file_path.display()))?;
+        let file_bytes =
+            fs::read(file_path).with_context(|| format!("read image {}", file_path.display()))?;
         let filename = file_path
             .file_name()
             .and_then(|n| n.to_str())
@@ -311,7 +328,10 @@ impl EnrollClient {
     pub async fn register(&self, payload: &RegisterRequest) -> Result<RegisterResponse> {
         let resp = self
             .http
-            .post(format!("{}/api/v1/client/enrollment/register", self.base_url))
+            .post(format!(
+                "{}/api/v1/client/enrollment/register",
+                self.base_url
+            ))
             .json(payload)
             .send()
             .await?;
@@ -358,7 +378,10 @@ impl EnrollClient {
     ) -> Result<InventoryIngestResponse> {
         let resp = self
             .http
-            .post(format!("{}/api/v1/client/inventory/snapshots", self.base_url))
+            .post(format!(
+                "{}/api/v1/client/inventory/snapshots",
+                self.base_url
+            ))
             .header("X-Device-UUID", device_uuid)
             .header("X-Device-Credential", device_credential)
             .header("Idempotency-Key", &snapshot.snapshot_id)
@@ -386,10 +409,17 @@ impl EnrollClient {
     }
 }
 
-async fn decode_envelope<T: DeserializeOwned>(resp: reqwest::Response) -> Result<T> {
+async fn decode_envelope<T: DeserializeOwned>(mut resp: reqwest::Response) -> Result<T> {
     let status = resp.status();
-    let text = resp.text().await?;
-    let env: ApiEnvelope = serde_json::from_str(&text)
+    const MAX_REPLY: usize = 4 * 1024 * 1024;
+    let mut raw = Vec::new();
+    while let Some(chunk) = resp.chunk().await? {
+        if chunk.len() > MAX_REPLY - raw.len() {
+            bail!("HTTPS response exceeded the size limit");
+        }
+        raw.extend_from_slice(&chunk);
+    }
+    let env: ApiEnvelope = serde_json::from_slice(&raw)
         .map_err(|e| anyhow!("http {}: invalid server JSON: {e}", status.as_u16()))?;
     if !status.is_success() || env.code != 0 {
         bail!(

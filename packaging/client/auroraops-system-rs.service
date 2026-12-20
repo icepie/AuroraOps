@@ -1,0 +1,30 @@
+[Unit]
+Description=AuroraOps Linux endpoint service (performance)
+After=network.target
+
+[Service]
+Type=simple
+User=root
+Group=auroraops
+RuntimeDirectory=auroraops-system-rs
+RuntimeDirectoryMode=0750
+StateDirectory=auroraops-system-rs
+StateDirectoryMode=0700
+ExecStart=/usr/libexec/auroraops/client system-service
+Restart=on-failure
+RestartSec=5s
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+
+[Install]
+WantedBy=multi-user.target

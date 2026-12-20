@@ -92,6 +92,17 @@ class PackagingTest(unittest.TestCase):
                 self.assertIn(b"ExecStart=/usr/libexec/auroraops/client system-service\n", unit)
                 self.assertIn(b"--ipc-addr /run/auroraops-system/service.sock", desktop)
                 self.assertNotIn(b"service --", desktop)
+            performance = args.copy()
+            performance[performance.index("stable")] = "performance"
+            subprocess.run(performance,check=True,capture_output=True)
+            rp = ar_members(next(Path(out).glob("*performance*.deb")))
+            with tarfile.open(fileobj=io.BytesIO(rp["data.tar.gz"])) as data:
+                unit = data.extractfile("usr/lib/systemd/system/auroraops-client.service").read()
+                desktop = data.extractfile("usr/share/applications/auroraops-client.desktop").read()
+                self.assertIn(b"User=root\nGroup=auroraops\n", unit)
+                self.assertIn(b"StateDirectory=auroraops-system-rs\n", unit)
+                self.assertIn(b"ExecStart=/usr/libexec/auroraops/client system-service", unit)
+                self.assertIn(b"--ipc-addr /run/auroraops-system-rs/service.sock", desktop)
             wrong = "arm64" if ARCH == "amd64" else "amd64"
             result = subprocess.run(args + ["--arch", wrong], capture_output=True)
             self.assertNotEqual(result.returncode, 0)

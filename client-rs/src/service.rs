@@ -19,6 +19,7 @@ pub struct ServiceConfig {
     pub core_name: String,
     pub gui_name: String,
     pub access_policy: AccessPolicy,
+    pub machine_origin: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -123,12 +124,25 @@ pub struct DiagnosticsSnapshot {
 pub struct Daemon {
     cfg: ServiceConfig,
     store: Arc<StateStore>,
+    enrollment_lock: tokio::sync::Mutex<()>,
 }
 
 impl Daemon {
-    pub fn new(cfg: ServiceConfig) -> Result<Self> {
+    pub fn new(mut cfg: ServiceConfig) -> Result<Self> {
+        if let Some(origin) = cfg.machine_origin.as_mut() {
+            if !cfg.ca_cert_path.is_empty() {
+                anyhow::bail!("machine service uses the OS trust store");
+            }
+            if !origin.is_empty() {
+                *origin = machine_origin(origin)?;
+            }
+        }
         let store = Arc::new(StateStore::open(&cfg.state_dir)?);
-        Ok(Self { cfg, store })
+        Ok(Self {
+            cfg,
+            store,
+            enrollment_lock: tokio::sync::Mutex::new(()),
+        })
     }
 
     pub fn device_uuid(&self) -> String {
@@ -145,6 +159,21 @@ impl Daemon {
             return Some(cfg_ca.to_string());
         }
         None
+    }
+
+    fn endpoint_client(&self, origin: &str, ca_path: &str) -> Result<EnrollClient> {
+        if let Some(approved) = &self.cfg.machine_origin {
+            if !ca_path.is_empty() {
+                anyhow::bail!("machine service cannot open a desktop-supplied certificate file");
+            }
+            if approved.is_empty()
+                || machine_origin(origin).as_deref().ok() != Some(approved.as_str())
+            {
+                anyhow::bail!("server is not the machine administrator's approved HTTPS origin");
+            }
+            return EnrollClient::new_machine(approved);
+        }
+        EnrollClient::new(origin, self.resolve_ca(ca_path).as_deref())
     }
 
     fn handle_list_nearby_servers(&self, id: String) -> Response {
@@ -186,7 +215,12 @@ impl Daemon {
                         ipc::METHOD_CHANGE_DEVICE_PASSWORD.into(),
                         ipc::METHOD_FLUSH_DIAGNOSTICS.into(),
                         ipc::METHOD_REPORT_INVENTORY.into(),
-                    ],
+                    ]
+                    .into_iter()
+                    .filter(|m: &String| {
+                        m != ipc::METHOD_STAGE_IMAGE || self.cfg.machine_origin.is_none()
+                    })
+                    .collect(),
                 },
             ),
 
@@ -216,8 +250,7 @@ impl Daemon {
                     Ok(v) => v,
                     Err(e) => return ipc::err_response(id, "bad_params", e.to_string()),
                 };
-                let ca = self.resolve_ca(&p.ca_cert_path);
-                let client = match EnrollClient::new(&p.server_url, ca.as_deref()) {
+                let client = match self.endpoint_client(&p.server_url, &p.ca_cert_path) {
                     Ok(c) => c,
                     Err(e) => return ipc::err_response(id, "invalid_server", e.to_string()),
                 };
@@ -242,8 +275,7 @@ impl Daemon {
                     Ok(v) => v,
                     Err(e) => return ipc::err_response(id, "bad_params", e.to_string()),
                 };
-                let ca = self.resolve_ca(&p.ca_cert_path);
-                let client = match EnrollClient::new(&p.server_url, ca.as_deref()) {
+                let client = match self.endpoint_client(&p.server_url, &p.ca_cert_path) {
                     Ok(c) => c,
                     Err(e) => return ipc::err_response(id, "invalid_server", e.to_string()),
                 };
@@ -258,6 +290,14 @@ impl Daemon {
             }
 
             ipc::METHOD_STAGE_IMAGE => {
+                if self.cfg.machine_origin.is_some() {
+                    return ipc::err_response(
+                        id,
+                        "image_staging_unavailable",
+                        "machine service cannot open desktop-selected local files",
+                    );
+                }
+
                 let p: StageImageParams = match serde_json::from_value(req.params) {
                     Ok(v) => v,
                     Err(e) => return ipc::err_response(id, "bad_params", e.to_string()),
@@ -301,6 +341,15 @@ impl Daemon {
             }
 
             ipc::METHOD_ENROLL => {
+                let _guard = self.enrollment_lock.lock().await;
+                if self.cfg.machine_origin.is_some() && self.store.snapshot().enrolled {
+                    return ipc::err_response(
+                        id,
+                        "already_enrolled",
+                        "machine service must be reprovisioned by its administrator",
+                    );
+                }
+
                 let p: EnrollParams = match serde_json::from_value(req.params) {
                     Ok(v) => v,
                     Err(e) => return ipc::err_response(id, "bad_params", e.to_string()),
@@ -313,11 +362,32 @@ impl Daemon {
                     );
                 }
                 let ca = self.resolve_ca(&p.ca_cert_path);
-                let client = match EnrollClient::new(&p.server_url, ca.as_deref()) {
+                let client = match self.endpoint_client(&p.server_url, &p.ca_cert_path) {
                     Ok(c) => c,
                     Err(e) => return ipc::err_response(id, "invalid_server", e.to_string()),
                 };
                 let st = self.store.snapshot();
+                let (os_name, kernel_version) = if self.cfg.machine_origin.is_some() {
+                    let snapshot = crate::inventory::collect(crate::inventory::CollectOptions {
+                        snapshot_id: String::new(),
+                        trigger: "manual".into(),
+                        client_core: "rust".into(),
+                        client_gui: "cpui".into(),
+                        client_version: self.cfg.version.clone(),
+                        include_serials: false,
+                    });
+                    snapshot
+                        .sections
+                        .os
+                        .value
+                        .map(|v| (v.os_name, v.kernel_version))
+                        .unwrap_or_default()
+                } else {
+                    (
+                        System::long_os_version().unwrap_or_else(|| std::env::consts::OS.into()),
+                        System::kernel_version().unwrap_or_default(),
+                    )
+                };
                 let reg_req = RegisterRequest {
                     location_id: p.location_id.filter(|id| *id != 0),
                     enrollment_token: p.enrollment_token.clone(),
@@ -327,9 +397,9 @@ impl Daemon {
                     hostname: System::host_name().unwrap_or_default(),
                     ip: String::new(),
                     mac_address: String::new(),
-                    os_name: System::long_os_version().unwrap_or_else(|| std::env::consts::OS.into()),
+                    os_name,
                     architecture: std::env::consts::ARCH.to_string(),
-                    kernel_version: System::kernel_version().unwrap_or_default(),
+                    kernel_version,
                     client_version: self.cfg.version.clone(),
                     client_core: self.cfg.core_name.clone(),
                     client_gui: self.cfg.gui_name.clone(),
@@ -380,8 +450,7 @@ impl Daemon {
                 if !st.enrolled {
                     return ipc::err_response(id, "not_enrolled", "device is not enrolled");
                 }
-                let ca = self.resolve_ca(&st.ca_cert_path);
-                let client = match EnrollClient::new(&st.server_url, ca.as_deref()) {
+                let client = match self.endpoint_client(&st.server_url, &st.ca_cert_path) {
                     Ok(c) => c,
                     Err(e) => return ipc::err_response(id, "invalid_server", e.to_string()),
                 };
@@ -415,8 +484,7 @@ impl Daemon {
                 if let Err(e) = self.store.verify_device_password(&p.device_password) {
                     return ipc::err_response(id, "device_password_invalid", e.to_string());
                 }
-                let ca = self.resolve_ca(&st.ca_cert_path);
-                let client = match EnrollClient::new(&st.server_url, ca.as_deref()) {
+                let client = match self.endpoint_client(&st.server_url, &st.ca_cert_path) {
                     Ok(c) => c,
                     Err(e) => return ipc::err_response(id, "invalid_server", e.to_string()),
                 };
@@ -489,8 +557,7 @@ impl Daemon {
                         serde_json::json!({ "ackedIds": [], "accepted": 0, "deduplicated": 0, "rejected": 0 }),
                     );
                 }
-                let ca = self.resolve_ca(&st.ca_cert_path);
-                let client = match EnrollClient::new(&st.server_url, ca.as_deref()) {
+                let client = match self.endpoint_client(&st.server_url, &st.ca_cert_path) {
                     Ok(c) => c,
                     Err(e) => return ipc::err_response(id, "invalid_server", e.to_string()),
                 };
@@ -521,14 +588,12 @@ impl Daemon {
                     #[serde(default)]
                     include_serials: bool,
                 }
-                let p: ReportInvParams =
-                    serde_json::from_value(req.params).unwrap_or_default();
+                let p: ReportInvParams = serde_json::from_value(req.params).unwrap_or_default();
                 let st = self.store.snapshot();
                 if !st.enrolled {
                     return ipc::err_response(id, "not_enrolled", "device is not enrolled");
                 }
-                let ca = self.resolve_ca(&st.ca_cert_path);
-                let client = match EnrollClient::new(&st.server_url, ca.as_deref()) {
+                let client = match self.endpoint_client(&st.server_url, &st.ca_cert_path) {
                     Ok(c) => c,
                     Err(e) => return ipc::err_response(id, "invalid_server", e.to_string()),
                 };
@@ -576,7 +641,7 @@ impl Daemon {
     #[cfg(unix)]
     pub async fn serve(self: Arc<Self>) -> Result<()> {
         use std::os::unix::fs::PermissionsExt;
-        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
         use tokio::net::UnixListener;
 
         let addr = PathBuf::from(&self.cfg.ipc_addr);
@@ -588,15 +653,21 @@ impl Daemon {
             .with_context(|| format!("bind unix IPC socket {}", addr.display()))?;
         std::fs::set_permissions(&addr, std::fs::Permissions::from_mode(0o660))?;
 
+        let slots = Arc::new(tokio::sync::Semaphore::new(32));
         loop {
             let (stream, _) = listener.accept().await?;
+            let Ok(slot) = Arc::clone(&slots).try_acquire_owned() else {
+                continue;
+            };
             let daemon = Arc::clone(&self);
             tokio::spawn(async move {
+                let _slot = slot;
                 let caller = match ipc::inspect_unix_peer(&stream, &daemon.cfg.access_policy) {
                     Ok(c) => c,
                     Err(e) => {
                         let mut s = stream;
-                        let resp = ipc::err_response(String::new(), "unauthorized_peer", e.to_string());
+                        let resp =
+                            ipc::err_response(String::new(), "unauthorized_peer", e.to_string());
                         if let Ok(mut b) = serde_json::to_vec(&resp) {
                             b.push(b'\n');
                             let _ = s.write_all(&b).await;
@@ -605,12 +676,19 @@ impl Daemon {
                     }
                 };
                 let (read_half, mut write_half) = stream.into_split();
-                let mut reader = BufReader::new(read_half);
-                let mut line = String::new();
-                if reader.read_line(&mut line).await.is_err() || line.trim().is_empty() {
+                const FRAME: u64 = 1 << 20;
+                let mut reader = BufReader::new(read_half.take(FRAME + 1));
+                let mut line = Vec::new();
+                let deadline = std::time::Duration::from_secs(15);
+                if !matches!(
+                    tokio::time::timeout(deadline, reader.read_until(b'\n', &mut line)).await,
+                    Ok(Ok(_))
+                ) || line.len() as u64 > FRAME
+                    || !line.ends_with(b"\n")
+                {
                     return;
                 }
-                let resp = match serde_json::from_str::<Request>(line.trim()) {
+                let resp = match serde_json::from_slice::<Request>(&line) {
                     Ok(req) => {
                         if req.version != ipc::PROTOCOL_VERSION {
                             ipc::err_response(
@@ -636,7 +714,7 @@ impl Daemon {
                 };
                 if let Ok(mut b) = serde_json::to_vec(&resp) {
                     b.push(b'\n');
-                    let _ = write_half.write_all(&b).await;
+                    let _ = tokio::time::timeout(deadline, write_half.write_all(&b)).await;
                 }
             });
         }
@@ -648,6 +726,25 @@ impl Daemon {
             "Windows Named Pipe server binding requires Windows SCM verification (see docs/客户端开发指南.md)"
         )
     }
+}
+
+pub fn machine_origin(input: &str) -> Result<String> {
+    let url = url::Url::parse(input.trim()).context("invalid HTTPS origin")?;
+    if url.scheme() != "https"
+        || url.host_str().is_none()
+        || url.cannot_be_a_base()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.path() != "/"
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || input.contains('@')
+        || input.contains('\\')
+        || !input.trim().to_ascii_lowercase().starts_with("https://")
+    {
+        anyhow::bail!("machine service requires a single HTTPS origin without credentials, path, query or fragment");
+    }
+    Ok(url.origin().ascii_serialization())
 }
 
 fn classify_connect_error(msg: &str) -> &'static str {
@@ -681,6 +778,82 @@ mod tests {
     use crate::state::PublicStatus;
 
     #[tokio::test]
+    async fn linux_system_guard_blocks_unapproved_peer_inputs() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = |origin: &str| ServiceConfig {
+            state_dir: dir.path().join(if origin == "" {
+                "unconfigured"
+            } else {
+                "configured"
+            }),
+            ipc_addr: String::new(),
+            ca_cert_path: String::new(),
+            version: "test".into(),
+            core_name: "rust".into(),
+            gui_name: "cpui".into(),
+            access_policy: AccessPolicy::default(),
+            machine_origin: Some(origin.to_string()),
+        };
+        let unset = Daemon::new(config("")).unwrap();
+        let trusted = Daemon::new(config("https://example.invalid:443/")).unwrap();
+        let call = |method: &str, params| Request {
+            version: ipc::PROTOCOL_VERSION,
+            id: "fixture".into(),
+            method: method.into(),
+            params,
+        };
+        for daemon in [&unset, &trusted] {
+            for method in [
+                ipc::METHOD_PROBE_SERVER,
+                ipc::METHOD_FETCH_SCHEMA,
+                ipc::METHOD_ENROLL,
+            ] {
+                let result = daemon
+                    .handle_request(call(
+                        method,
+                        serde_json::json!({
+                            "serverUrl":"https://unlisted.invalid","caCertPath":"/invalid-fixture",
+                            "enrollmentToken":"synthetic-fixture","deviceName":"fixture",
+                            "devicePassword":"fixture-password","location":""
+                        }),
+                    ))
+                    .await;
+                assert_eq!(result.code, "invalid_server", "{method} {result:?}");
+            }
+            let denied = daemon
+                .handle_request(call(
+                    ipc::METHOD_STAGE_IMAGE,
+                    serde_json::json!({"filePath":"/unread-fixture"}),
+                ))
+                .await;
+            assert_eq!(denied.code, "image_staging_unavailable");
+            let capabilities = daemon
+                .handle_request(call(ipc::METHOD_GET_CAPABILITIES, Value::Null))
+                .await;
+            assert!(!capabilities.result["writeMethods"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|m| m == ipc::METHOD_STAGE_IMAGE));
+        }
+        assert!(trusted
+            .endpoint_client("https://example.invalid", "/unread-fixture")
+            .is_err());
+        assert!(trusted
+            .endpoint_client("https://example.invalid", "")
+            .is_ok());
+        assert!(trusted
+            .endpoint_client("http://example.invalid", "")
+            .is_err());
+        assert!(trusted
+            .endpoint_client("https://example.invalid:4843", "")
+            .is_err());
+        assert!(trusted
+            .endpoint_client("https://example.invalid/path", "")
+            .is_err());
+    }
+
+    #[tokio::test]
     async fn unix_ipc_roundtrip_and_write_isolation() {
         let tmp = tempfile::tempdir().unwrap();
         let sock = tmp.path().join("rs.sock");
@@ -692,6 +865,7 @@ mod tests {
                 version: "0.1.0-test".into(),
                 core_name: "rust".into(),
                 gui_name: "cpui".into(),
+                machine_origin: None,
                 access_policy: AccessPolicy {
                     allowed_read_uids: vec![],
                     allowed_write_uids: vec![999_999], // block write from current UID
@@ -721,7 +895,13 @@ mod tests {
 
         let nearby: NearbyServersResult = tokio::task::spawn_blocking({
             let addr = addr.clone();
-            move || ipc::call_sync::<(), NearbyServersResult>(&addr, ipc::METHOD_LIST_NEARBY_SERVERS, None)
+            move || {
+                ipc::call_sync::<(), NearbyServersResult>(
+                    &addr,
+                    ipc::METHOD_LIST_NEARBY_SERVERS,
+                    None,
+                )
+            }
         })
         .await
         .unwrap()
@@ -797,11 +977,9 @@ mod tests {
         let ca_issuer = rcgen::Issuer::new(ca_params, &ca_key);
         let leaf_cert = leaf_params.signed_by(&leaf_key, &ca_issuer).unwrap();
 
-        let certs = vec![
-            leaf_cert.der().clone(),
-            ca_cert.der().clone(),
-        ];
-        let priv_key = rustls::pki_types::PrivateKeyDer::try_from(leaf_key.serialize_der()).unwrap();
+        let certs = vec![leaf_cert.der().clone(), ca_cert.der().clone()];
+        let priv_key =
+            rustls::pki_types::PrivateKeyDer::try_from(leaf_key.serialize_der()).unwrap();
         let tls_cfg = rustls::ServerConfig::builder()
             .with_no_client_auth()
             .with_single_cert(certs, priv_key)
@@ -813,7 +991,8 @@ mod tests {
         let server_url = format!("https://127.0.0.1:{port}");
 
         let seen_snaps: Arc<Mutex<HashMap<String, Value>>> = Arc::new(Mutex::new(HashMap::new()));
-        let received_snaps: Arc<Mutex<Vec<crate::inventory::Snapshot>>> = Arc::new(Mutex::new(Vec::new()));
+        let received_snaps: Arc<Mutex<Vec<crate::inventory::Snapshot>>> =
+            Arc::new(Mutex::new(Vec::new()));
         let seen_clone = Arc::clone(&seen_snaps);
         let recv_clone = Arc::clone(&received_snaps);
 
@@ -867,7 +1046,8 @@ mod tests {
 
                     let (status, resp_json) = match path {
                         "/api/v1/client/enrollment/register" => {
-                            let req_val: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
+                            let req_val: Value =
+                                serde_json::from_slice(body).unwrap_or(Value::Null);
                             (
                                 "200 OK",
                                 serde_json::json!({
@@ -889,9 +1069,8 @@ mod tests {
                             let cred_ok = headers
                                 .get("x-device-credential")
                                 .is_some_and(|v| v == "rs_inv_cred_001");
-                            let uuid_ok = headers
-                                .get("x-device-uuid")
-                                .is_some_and(|v| !v.is_empty());
+                            let uuid_ok =
+                                headers.get("x-device-uuid").is_some_and(|v| !v.is_empty());
                             if !cred_ok || !uuid_ok {
                                 (
                                     "401 Unauthorized",
@@ -970,6 +1149,7 @@ mod tests {
                 core_name: "rust".into(),
                 gui_name: "cpui".into(),
                 access_policy: AccessPolicy::default(),
+                machine_origin: None,
             })
             .unwrap(),
         );
@@ -1028,7 +1208,9 @@ mod tests {
                 ipc::call_sync::<Value, crate::enroll_client::InventoryIngestResponse>(
                     &addr,
                     ipc::METHOD_REPORT_INVENTORY,
-                    Some(&serde_json::json!({ "snapshotId": "rs-ipc-snap-01", "trigger": "manual" })),
+                    Some(
+                        &serde_json::json!({ "snapshotId": "rs-ipc-snap-01", "trigger": "manual" }),
+                    ),
                 )
             }
         })
@@ -1046,7 +1228,9 @@ mod tests {
                 ipc::call_sync::<Value, crate::enroll_client::InventoryIngestResponse>(
                     &addr,
                     ipc::METHOD_REPORT_INVENTORY,
-                    Some(&serde_json::json!({ "snapshotId": "rs-ipc-snap-01", "trigger": "manual" })),
+                    Some(
+                        &serde_json::json!({ "snapshotId": "rs-ipc-snap-01", "trigger": "manual" }),
+                    ),
                 )
             }
         })

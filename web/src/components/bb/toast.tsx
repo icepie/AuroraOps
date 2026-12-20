@@ -1,5 +1,6 @@
 /* Adapted from get-bb/bb@feac1ee3f2bd688486932c96b30e91faefe5bd5f
  * apps/app/src/components/ui/app-toast.tsx, app-toast-runtime.ts, AppToasterView.tsx,
+ * apps/app/src/app.css, apps/app/src/components/ui/theme.css,
  * and packages/shared-ui/src/components/ui/activity-motion.tsx
  * (MIT, Michael Yong); see LICENSE.MIT. */
 import * as React from 'react';
@@ -12,6 +13,7 @@ import InformationCircleIcon from '@hugeicons/core-free-icons/InformationCircleI
 import Loading03Icon from '@hugeicons/core-free-icons/Loading03Icon';
 import { BBButton } from './button';
 import { cn } from './utils';
+import './toast.css';
 
 export type AppToastTone = 'message' | 'success' | 'warning' | 'error' | 'loading';
 
@@ -188,22 +190,6 @@ const toneIconMap = {
   loading: Loading03Icon,
 } as const;
 
-const toneAccentClassMap: Record<AppToastTone, string> = {
-  message: 'text-foreground',
-  success: 'text-success-foreground',
-  warning: 'text-warning-text',
-  error: 'text-destructive-text',
-  loading: 'text-muted-foreground',
-};
-
-const toneSurfaceClassMap: Record<AppToastTone, string> = {
-  message: 'border-border',
-  success: 'border-surface-success-border',
-  warning: 'border-surface-warning-border',
-  error: 'border-surface-destructive-border',
-  loading: 'border-border',
-};
-
 export interface AppToastContentProps {
   id?: string | number;
   tone: AppToastTone;
@@ -236,10 +222,7 @@ function ToastActionButton({
       type="button"
       variant="link"
       size="sm"
-      className={cn(
-        'h-auto shrink-0 px-0 py-0 text-xs underline underline-offset-4',
-        priority === 'primary' ? 'text-foreground' : 'text-muted-foreground',
-      )}
+      className="h-auto shrink-0 px-0 py-0 text-xs text-muted-foreground underline underline-offset-4"
       onClick={handleClick}
     >
       {action.label}
@@ -272,46 +255,54 @@ export function AppToastContent({
       aria-atomic="true"
       data-toast-tone={tone}
       className={cn(
-        'pointer-events-auto w-[min(22.25rem,calc(100vw-2rem))] shrink-0 rounded-lg border bg-popover px-3.5 py-3 text-popover-foreground shadow-[var(--bb-shadow-overlay)]',
-        toneSurfaceClassMap[tone],
+        'bb-app-toast pointer-events-auto w-[var(--width,356px)] max-w-[calc(100vw-32px)] shrink-0 rounded-md border border-border bg-popover px-4 py-3 text-popover-foreground max-[600px]:w-[calc(100vw-32px)]',
         className,
       )}
     >
-      <div className="flex min-w-0 items-start gap-2.5">
-        <span
-          className={cn('mt-0.5 flex size-4 shrink-0 items-center justify-center', toneAccentClassMap[tone])}
-          data-motion={tone === 'loading' ? 'spin' : undefined}
+      <div className="bb-app-toast-body flex min-w-0 items-start gap-3">
+        <div
+          data-toast-icon=""
+          className="mt-0.5 flex size-4 shrink-0 items-center justify-center text-foreground"
           aria-hidden="true"
         >
-          <HugeiconsIcon
-            icon={toneIconMap[tone]}
-            size={16}
-            strokeWidth={1.8}
-            className={cn(tone === 'loading' && 'is-spinning')}
-            aria-hidden="true"
-            focusable="false"
-          />
-        </span>
+          <span
+            data-icon-root=""
+            data-motion={tone === 'loading' ? 'spin' : undefined}
+            className={cn(
+              'inline-flex size-4 shrink-0 items-center justify-center',
+              tone === 'loading' && 'bb-toast-spin',
+            )}
+          >
+            <HugeiconsIcon
+              icon={toneIconMap[tone]}
+              className="size-full"
+              aria-hidden="true"
+              focusable="false"
+            />
+          </span>
+        </div>
 
         <div className="min-w-0 flex-1">
-          <div
-            data-testid="app-toast-title"
-            className="line-clamp-4 whitespace-pre-wrap break-words text-sm font-medium leading-5 text-foreground [overflow-wrap:anywhere]"
-          >
-            {title}
+          <div className="flex min-w-0 items-center gap-2">
+            <div
+              data-testid="app-toast-title"
+              className="min-w-0 w-full line-clamp-4 whitespace-pre-wrap break-words text-sm font-medium leading-5 [overflow-wrap:anywhere]"
+            >
+              {title}
+            </div>
           </div>
           {(description || hasActions) && (
-            <div className="mt-1 flex min-w-0 flex-col items-start gap-1.5 text-xs leading-5 text-muted-foreground">
+            <div className="mt-0.5 flex min-w-0 flex-col items-start gap-2 text-xs leading-5 text-muted-foreground">
               {description && (
                 <div
                   data-testid="app-toast-description"
-                  className="line-clamp-4 whitespace-pre-wrap break-words [overflow-wrap:anywhere]"
+                  className="min-w-0 w-full line-clamp-4 whitespace-pre-wrap break-words [overflow-wrap:anywhere]"
                 >
                   {description}
                 </div>
               )}
               {hasActions && (
-                <div className="flex flex-wrap items-center gap-3 pt-0.5">
+                <div className="flex flex-wrap gap-2">
                   {action && (
                     <ToastActionButton action={action} priority="primary" onAfterClick={dismissSelf} />
                   )}
@@ -329,11 +320,16 @@ export function AppToastContent({
             type="button"
             variant="ghost"
             size="icon"
-            className="-mr-1 -mt-1 size-6 shrink-0 text-muted-foreground hover:text-foreground"
+            className="-mr-1 -mt-1 size-6 shrink-0 text-muted-foreground"
             aria-label="关闭通知"
             onClick={dismissSelf}
           >
-            <HugeiconsIcon icon={Cancel01Icon} size={14} strokeWidth={1.8} aria-hidden="true" focusable="false" />
+            <HugeiconsIcon
+              icon={Cancel01Icon}
+              className="size-3.5"
+              aria-hidden="true"
+              focusable="false"
+            />
           </BBButton>
         )}
       </div>
@@ -342,39 +338,157 @@ export function AppToastContent({
 }
 
 const COMPACT_MEDIA_QUERY = '(max-width: 767px)';
+const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)';
+const VISIBLE_COLLAPSED_TOASTS = 3;
+const TOAST_STACK_GAP = 14;
+const EXIT_DURATION_MS = 200;
+const SWIPE_DISMISS_THRESHOLD = 45;
+const SWIPE_VELOCITY_THRESHOLD = 0.11;
 
-function subscribeCompactViewport(onChange: () => void) {
+type SwipeDirection = 'top' | 'bottom' | 'left' | 'right';
+
+const COMPACT_SWIPE_DIRECTIONS: readonly SwipeDirection[] = ['top', 'left', 'right'];
+const DESKTOP_BOTTOM_SWIPE_DIRECTIONS: readonly SwipeDirection[] = ['bottom', 'right'];
+const DESKTOP_TOP_SWIPE_DIRECTIONS: readonly SwipeDirection[] = ['top', 'right'];
+
+function subscribeMediaQuery(query: string, onChange: () => void) {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return () => {};
-  const media = window.matchMedia(COMPACT_MEDIA_QUERY);
+  const media = window.matchMedia(query);
   media.addEventListener('change', onChange);
   return () => media.removeEventListener('change', onChange);
 }
 
-function getCompactViewportSnapshot() {
+function getMediaQuerySnapshot(query: string) {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
-  return window.matchMedia(COMPACT_MEDIA_QUERY).matches;
+  return window.matchMedia(query).matches;
+}
+
+function subscribeCompactViewport(onChange: () => void) {
+  return subscribeMediaQuery(COMPACT_MEDIA_QUERY, onChange);
+}
+
+function getCompactViewportSnapshot() {
+  return getMediaQuerySnapshot(COMPACT_MEDIA_QUERY);
+}
+
+function subscribeReducedMotion(onChange: () => void) {
+  return subscribeMediaQuery(REDUCED_MOTION_QUERY, onChange);
+}
+
+function getReducedMotionSnapshot() {
+  return getMediaQuerySnapshot(REDUCED_MOTION_QUERY);
+}
+
+function measureNaturalToastHeight(host: HTMLElement): number {
+  const card = host.querySelector<HTMLElement>('.bb-app-toast');
+  const body = host.querySelector<HTMLElement>('.bb-app-toast-body');
+  if (!card || !body) return host.getBoundingClientRect().height;
+  const style = window.getComputedStyle(card);
+  const verticalChrome =
+    (Number.parseFloat(style.paddingTop) || 0) +
+    (Number.parseFloat(style.paddingBottom) || 0) +
+    (Number.parseFloat(style.borderTopWidth) || 0) +
+    (Number.parseFloat(style.borderBottomWidth) || 0);
+  return Math.ceil(body.getBoundingClientRect().height + verticalChrome);
+}
+
+interface ExitingToastEntry {
+  key: string;
+  item: ToastRecord;
+  offset: number;
+  initialHeight: number;
+  front: boolean;
+  swipeDirection?: SwipeDirection;
 }
 
 function ToastItemHost({
   item,
+  index,
+  total,
+  yPosition,
+  expanded,
+  visible,
+  offset,
+  frontHeight,
+  initialHeight,
   paused,
+  reducedMotion,
+  swipeDirections,
+  removed = false,
+  exitSwipeDirection,
+  onHeightChange,
+  onSwipingChange,
   onDismiss,
   onAutoClose,
 }: {
   item: ToastRecord;
+  index: number;
+  total: number;
+  yPosition: 'top' | 'bottom';
+  expanded: boolean;
+  visible: boolean;
+  offset: number;
+  frontHeight?: number;
+  initialHeight?: number;
   paused: boolean;
-  onDismiss: (id: string | number) => void;
+  reducedMotion: boolean;
+  swipeDirections: readonly SwipeDirection[];
+  removed?: boolean;
+  exitSwipeDirection?: SwipeDirection;
+  onHeightChange?: (id: string, height: number) => void;
+  onSwipingChange?: (swiping: boolean) => void;
+  onDismiss: (id: string | number, swipeDirection?: SwipeDirection) => void;
   onAutoClose: (id: string | number) => void;
 }) {
+  const hostRef = React.useRef<HTMLDivElement | null>(null);
   const remainingRef = React.useRef(item.duration);
   const startedAtRef = React.useRef<number | null>(null);
+  const [mounted, setMounted] = React.useState(reducedMotion || removed);
+  const [swiping, setSwiping] = React.useState(false);
+
+  const pointerStartRef = React.useRef<{
+    x: number;
+    y: number;
+    pointerId: number;
+    time: number;
+    axis: 'x' | 'y' | null;
+    button: Element | null;
+    dragged: boolean;
+  } | null>(null);
+  const suppressedClickRef = React.useRef<Element | null>(null);
+
+  React.useEffect(() => {
+    if (reducedMotion || removed) {
+      setMounted(true);
+      return;
+    }
+    const raf = window.requestAnimationFrame(() => setMounted(true));
+    return () => window.cancelAnimationFrame(raf);
+  }, [reducedMotion, removed]);
+
+  React.useLayoutEffect(() => {
+    if (removed || !onHeightChange) return;
+    const host = hostRef.current;
+    if (!host) return;
+    const idKey = String(item.id);
+    const update = () => {
+      const next = measureNaturalToastHeight(host);
+      if (next > 0) onHeightChange(idKey, next);
+    };
+    update();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(update);
+    const body = host.querySelector('.bb-app-toast-body');
+    observer.observe(body ?? host);
+    return () => observer.disconnect();
+  }, [item.id, item.title, item.description, item.action, item.cancel, removed, onHeightChange]);
 
   React.useEffect(() => {
     remainingRef.current = item.duration;
   }, [item.id, item.duration, item.createdAt]);
 
   React.useEffect(() => {
-    if (!Number.isFinite(item.duration) || item.duration <= 0) return;
+    if (removed || !Number.isFinite(item.duration) || item.duration <= 0) return;
     if (paused) {
       if (startedAtRef.current !== null) {
         const elapsed = Date.now() - startedAtRef.current;
@@ -399,20 +513,171 @@ function ToastItemHost({
         startedAtRef.current = null;
       }
     };
-  }, [item.id, item.duration, item.createdAt, paused, onAutoClose]);
+  }, [item.id, item.duration, item.createdAt, paused, removed, onAutoClose]);
+
+  const resetSwipe = React.useCallback(() => {
+    pointerStartRef.current = null;
+    setSwiping(false);
+    onSwipingChange?.(false);
+    const host = hostRef.current;
+    if (host) {
+      host.style.setProperty('--swipe-amount-x', '0px');
+      host.style.setProperty('--swipe-amount-y', '0px');
+    }
+  }, [onSwipingChange]);
+
+  const handleClickCapture = (event: React.MouseEvent<HTMLDivElement>) => {
+    const suppressed = suppressedClickRef.current;
+    if (!suppressed || !(event.target instanceof Node) || !suppressed.contains(event.target)) return;
+    suppressedClickRef.current = null;
+    event.preventDefault();
+    event.stopPropagation();
+  };
+
+  const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (removed || !item.dismissible || event.button === 2) return;
+    const interactiveTarget =
+      event.target instanceof Element ? event.target.closest('button, a[href]') : null;
+    if (interactiveTarget && event.pointerType !== 'touch') return;
+    resetSwipe();
+    try {
+      (interactiveTarget ?? event.currentTarget).setPointerCapture(event.pointerId);
+    } catch {
+      // Ignore synthetic pointer events without capture support.
+    }
+    setSwiping(true);
+    onSwipingChange?.(true);
+    pointerStartRef.current = {
+      x: event.clientX,
+      y: event.clientY,
+      pointerId: event.pointerId,
+      time: Date.now(),
+      axis: null,
+      button: interactiveTarget,
+      dragged: false,
+    };
+  };
+
+  const handlePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    const start = pointerStartRef.current;
+    const host = hostRef.current;
+    if (!start || !host || start.pointerId !== event.pointerId || !item.dismissible) return;
+    const selection = window.getSelection?.()?.toString();
+    if (selection && selection.length > 0) return;
+
+    const dx = event.clientX - start.x;
+    const dy = event.clientY - start.y;
+    if (start.button && Math.max(Math.abs(dx), Math.abs(dy)) > 4) {
+      start.dragged = true;
+    }
+    if (start.axis === null && (Math.abs(dx) > 1 || Math.abs(dy) > 1)) {
+      start.axis = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
+    }
+
+    let swipeX = 0;
+    let swipeY = 0;
+    if (start.axis === 'x') {
+      const dir: SwipeDirection = dx >= 0 ? 'right' : 'left';
+      swipeX = swipeDirections.includes(dir) ? dx : dx * 0.15;
+    } else if (start.axis === 'y') {
+      const dir: SwipeDirection = dy >= 0 ? 'bottom' : 'top';
+      swipeY = swipeDirections.includes(dir) ? dy : dy * 0.15;
+    }
+    host.style.setProperty('--swipe-amount-x', `${swipeX}px`);
+    host.style.setProperty('--swipe-amount-y', `${swipeY}px`);
+  };
+
+  const handlePointerUp = (event: React.PointerEvent<HTMLDivElement>) => {
+    const start = pointerStartRef.current;
+    const host = hostRef.current;
+    if (!start || start.pointerId !== event.pointerId || !item.dismissible) return;
+
+    if (start.dragged && start.button) {
+      suppressedClickRef.current = start.button;
+      window.setTimeout(() => {
+        suppressedClickRef.current = null;
+      }, 0);
+    }
+
+    const swipeX = Number.parseFloat(host?.style.getPropertyValue('--swipe-amount-x') || '0') || 0;
+    const swipeY = Number.parseFloat(host?.style.getPropertyValue('--swipe-amount-y') || '0') || 0;
+    const elapsed = Math.max(1, Date.now() - start.time);
+    const amount = start.axis === 'x' ? swipeX : swipeY;
+    const velocity = Math.abs(amount) / elapsed;
+    const dir: SwipeDirection | undefined =
+      start.axis === 'x'
+        ? swipeX >= 0
+          ? 'right'
+          : 'left'
+        : start.axis === 'y'
+          ? swipeY >= 0
+            ? 'bottom'
+            : 'top'
+          : undefined;
+
+    if (
+      dir &&
+      swipeDirections.includes(dir) &&
+      (Math.abs(amount) >= SWIPE_DISMISS_THRESHOLD || velocity > SWIPE_VELOCITY_THRESHOLD)
+    ) {
+      pointerStartRef.current = null;
+      setSwiping(false);
+      onSwipingChange?.(false);
+      onDismiss(item.id, dir);
+      return;
+    }
+
+    resetSwipe();
+  };
+
+  const handlePointerCancel = (event: React.PointerEvent<HTMLDivElement>) => {
+    const start = pointerStartRef.current;
+    if (start && start.pointerId === event.pointerId) resetSwipe();
+  };
+
+  const front = index === 0;
+  const hostStyle: React.CSSProperties = {
+    '--z-index': total - index,
+    '--toasts-before': index,
+    '--offset': `${offset}px`,
+    ...(frontHeight !== undefined ? { '--front-height': `${frontHeight}px` } : {}),
+    ...(initialHeight !== undefined ? { '--initial-height': `${initialHeight}px` } : {}),
+  } as React.CSSProperties;
 
   return (
-    <AppToastContent
-      id={item.id}
-      tone={item.tone}
-      title={item.title}
-      description={item.description}
-      action={item.action}
-      cancel={item.cancel}
-      dismissible={item.dismissible}
-      className={item.className}
-      onDismiss={() => onDismiss(item.id)}
-    />
+    <div
+      ref={hostRef}
+      data-bb-toast-item=""
+      data-y-position={yPosition}
+      data-front={front ? 'true' : 'false'}
+      data-expanded={expanded ? 'true' : 'false'}
+      data-mounted={mounted ? 'true' : 'false'}
+      data-visible={visible ? 'true' : 'false'}
+      data-swiping={swiping ? 'true' : 'false'}
+      data-removed={removed ? 'true' : 'false'}
+      data-swipe-out={removed && exitSwipeDirection ? 'true' : 'false'}
+      data-swipe-direction={exitSwipeDirection}
+      aria-hidden={removed ? 'true' : undefined}
+      style={hostStyle}
+      onClickCapture={handleClickCapture}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerUp}
+      onPointerCancel={handlePointerCancel}
+      onLostPointerCapture={handlePointerCancel}
+    >
+      <AppToastContent
+        id={item.id}
+        tone={item.tone}
+        title={item.title}
+        description={item.description}
+        action={item.action}
+        cancel={item.cancel}
+        dismissible={item.dismissible}
+        className={item.className}
+        onDismiss={() => onDismiss(item.id)}
+      />
+    </div>
   );
 }
 
@@ -435,11 +700,113 @@ export function Toaster({
     getCompactViewportSnapshot,
     () => false,
   );
-  const [paused, setPaused] = React.useState(false);
+  const reducedMotion = React.useSyncExternalStore(
+    subscribeReducedMotion,
+    getReducedMotionSnapshot,
+    () => false,
+  );
+  const [hovered, setHovered] = React.useState(false);
+  const [focused, setFocused] = React.useState(false);
+  const [swipingAny, setSwipingAny] = React.useState(false);
+  const [heights, setHeights] = React.useState<Record<string, number>>({});
+  const [exiting, setExiting] = React.useState<ExitingToastEntry[]>([]);
+
+  const prevToastsRef = React.useRef<readonly ToastRecord[]>(toasts);
+  const heightsRef = React.useRef<Record<string, number>>(heights);
+  const pendingSwipeDirRef = React.useRef<Map<string, SwipeDirection>>(new Map());
+  const exitTimersRef = React.useRef<Map<string, number>>(new Map());
+
+  heightsRef.current = heights;
 
   const effectivePosition: ToasterPosition = position ?? (compact ? 'top-center' : 'bottom-right');
+  const yPosition: 'top' | 'bottom' = effectivePosition === 'bottom-right' ? 'bottom' : 'top';
+  const swipeDirections = compact
+    ? COMPACT_SWIPE_DIRECTIONS
+    : yPosition === 'bottom'
+      ? DESKTOP_BOTTOM_SWIPE_DIRECTIONS
+      : DESKTOP_TOP_SWIPE_DIRECTIONS;
 
-  const handleDismiss = React.useCallback((id: string | number) => store.dismiss(id, 'manual'), [store]);
+  // Visual stack order matches Sonner / GetBB: newest toast at index 0 (front).
+  const orderedToasts = React.useMemo(() => [...toasts].reverse(), [toasts]);
+
+  const expanded = (hovered || focused) && orderedToasts.length > 1;
+  const paused = hovered || focused || swipingAny;
+
+  React.useEffect(() => {
+    if (orderedToasts.length <= 1) {
+      setHovered(false);
+      setFocused(false);
+    }
+  }, [orderedToasts.length]);
+
+  // Track removed toasts for brief exit animation (skipped under reduced motion).
+  React.useEffect(() => {
+    const prev = prevToastsRef.current;
+    prevToastsRef.current = toasts;
+    if (reducedMotion) {
+      setExiting((existing) => (existing.length > 0 ? [] : existing));
+      return;
+    }
+
+    const currentIds = new Set(toasts.map((item) => String(item.id)));
+    const prevOrdered = [...prev].reverse();
+    const newlyRemoved: ExitingToastEntry[] = [];
+    let runningOffset = 0;
+
+    for (let idx = 0; idx < prevOrdered.length; idx += 1) {
+      const item = prevOrdered[idx];
+      if (!item) continue;
+      const idKey = String(item.id);
+      const itemHeight = heightsRef.current[idKey] ?? 68;
+      if (!currentIds.has(idKey)) {
+        const swipeDirection = pendingSwipeDirRef.current.get(idKey);
+        pendingSwipeDirRef.current.delete(idKey);
+        newlyRemoved.push({
+          key: `exit-${idKey}-${item.createdAt}`,
+          item,
+          offset: runningOffset,
+          initialHeight: itemHeight,
+          front: idx === 0,
+          swipeDirection,
+        });
+      }
+      runningOffset += itemHeight + TOAST_STACK_GAP;
+    }
+
+    if (newlyRemoved.length === 0) return;
+
+    setExiting((existing) => [...existing, ...newlyRemoved]);
+    for (const entry of newlyRemoved) {
+      const timer = window.setTimeout(() => {
+        exitTimersRef.current.delete(entry.key);
+        setExiting((existing) => existing.filter((candidate) => candidate.key !== entry.key));
+      }, EXIT_DURATION_MS);
+      exitTimersRef.current.set(entry.key, timer);
+    }
+  }, [toasts, reducedMotion]);
+
+  React.useEffect(() => {
+    const timers = exitTimersRef.current;
+    return () => {
+      for (const timer of timers.values()) window.clearTimeout(timer);
+      timers.clear();
+    };
+  }, []);
+
+  const handleHeightChange = React.useCallback((idKey: string, nextHeight: number) => {
+    setHeights((prev) => (prev[idKey] === nextHeight ? prev : { ...prev, [idKey]: nextHeight }));
+  }, []);
+
+  const handleDismiss = React.useCallback(
+    (id: string | number, swipeDirection?: SwipeDirection) => {
+      if (swipeDirection) {
+        pendingSwipeDirRef.current.set(String(id), swipeDirection);
+      }
+      store.dismiss(id, 'manual');
+    },
+    [store],
+  );
+
   const handleAutoClose = React.useCallback((id: string | number) => store.dismiss(id, 'auto'), [store]);
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
@@ -454,44 +821,103 @@ export function Toaster({
     }
   };
 
-  if (toasts.length === 0) return null;
+  if (orderedToasts.length === 0 && exiting.length === 0) return null;
 
-  const positionClass =
-    effectivePosition === 'top-center'
-      ? 'top-[calc(env(safe-area-inset-top,0px)+var(--bb-app-chrome-row-height)+12px)] left-1/2 -translate-x-1/2 items-center'
-      : effectivePosition === 'top-right'
-        ? 'top-[calc(env(safe-area-inset-top,0px)+var(--bb-app-chrome-row-height)+12px)] right-4 items-end'
-        : 'bottom-4 right-4 items-end';
+  const frontId = orderedToasts[0] ? String(orderedToasts[0].id) : undefined;
+  const frontHeight = frontId !== undefined ? heights[frontId] : undefined;
+
+  const offsets: number[] = [];
+  let expandedTotalHeight = 0;
+  for (let index = 0; index < orderedToasts.length; index += 1) {
+    offsets.push(expandedTotalHeight);
+    const idKey = String(orderedToasts[index]!.id);
+    const h = heights[idKey];
+    if (h !== undefined) {
+      expandedTotalHeight += h + (index < orderedToasts.length - 1 ? TOAST_STACK_GAP : 0);
+    }
+  }
+
+  const collapsedVisibleCount = Math.min(orderedToasts.length, VISIBLE_COLLAPSED_TOASTS);
+  const collapsedHeight =
+    frontHeight !== undefined
+      ? frontHeight + Math.max(0, collapsedVisibleCount - 1) * TOAST_STACK_GAP
+      : undefined;
+  const toasterHeight = expanded
+    ? expandedTotalHeight > 0
+      ? expandedTotalHeight
+      : undefined
+    : collapsedHeight;
+
+  const regionStyle: React.CSSProperties =
+    toasterHeight !== undefined
+      ? ({ '--toaster-height': `${toasterHeight}px` } as React.CSSProperties)
+      : {};
 
   return (
     <div
       role="region"
       aria-label={ariaLabel}
+      data-bb-toaster=""
       data-toaster-position={effectivePosition}
-      onMouseEnter={() => setPaused(true)}
-      onMouseLeave={() => setPaused(false)}
-      onFocusCapture={() => setPaused(true)}
+      data-expanded={expanded ? 'true' : 'false'}
+      style={regionStyle}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      onFocusCapture={() => setFocused(true)}
       onBlurCapture={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
-          setPaused(false);
+          setFocused(false);
         }
       }}
       onKeyDown={handleKeyDown}
-      className={cn(
-        'pointer-events-none fixed z-[80] flex max-w-[calc(100vw-2rem)] flex-col gap-2',
-        positionClass,
-        className,
-      )}
+      className={cn(className)}
     >
-      {toasts.map((item) => (
+      {exiting.map((entry) => (
         <ToastItemHost
-          key={String(item.id)}
-          item={item}
-          paused={paused}
+          key={entry.key}
+          item={entry.item}
+          index={entry.front ? 0 : 1}
+          total={orderedToasts.length + 1}
+          yPosition={yPosition}
+          expanded={expanded}
+          visible
+          offset={entry.offset}
+          frontHeight={frontHeight ?? entry.initialHeight}
+          initialHeight={entry.initialHeight}
+          paused
+          reducedMotion={reducedMotion}
+          swipeDirections={swipeDirections}
+          removed
+          exitSwipeDirection={entry.swipeDirection}
           onDismiss={handleDismiss}
           onAutoClose={handleAutoClose}
         />
       ))}
+      {orderedToasts.map((item, index) => {
+        const idKey = String(item.id);
+        const isVisible = expanded || index < VISIBLE_COLLAPSED_TOASTS;
+        return (
+          <ToastItemHost
+            key={idKey}
+            item={item}
+            index={index}
+            total={orderedToasts.length}
+            yPosition={yPosition}
+            expanded={expanded}
+            visible={isVisible}
+            offset={offsets[index] ?? 0}
+            frontHeight={frontHeight}
+            initialHeight={heights[idKey]}
+            paused={paused}
+            reducedMotion={reducedMotion}
+            swipeDirections={swipeDirections}
+            onHeightChange={handleHeightChange}
+            onSwipingChange={setSwipingAny}
+            onDismiss={handleDismiss}
+            onAutoClose={handleAutoClose}
+          />
+        );
+      })}
     </div>
   );
 }
