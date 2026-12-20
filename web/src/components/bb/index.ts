@@ -75,6 +75,13 @@ export {
   type OptionPickerProps,
   type PickerOption,
 } from './option-picker';
+export {
+  OverflowFade,
+  type OverflowFadePlacement,
+  type OverflowFadeProps,
+  type OverflowFadeSize,
+  type OverflowFadeTone,
+} from './overflow-fade';
 export { Progress, type ProgressProps, type ProgressTone } from './progress';
 export {
   Select,

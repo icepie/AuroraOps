@@ -30,6 +30,15 @@
       background-color: color-mix(in oklab, var(--foreground) 34%, transparent);
     }
   }
+
+  /* Opt out of thin scrollbars on horizontally scrolling chrome strips (aligned with get-bb/bb app.css). */
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
 }
 
 /* Preserved semantic hooks for AuroraOps facade & existing tests */
@@ -272,7 +281,8 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .workspace, .workspace *, .workspace *::before, .workspace *::after {
+  .workspace, .workspace *, .workspace *::before, .workspace *::after,
+  [data-workspace-tabs], [data-workspace-tabs] *, [data-workspace-tabs] *::before, [data-workspace-tabs] *::after {
     animation-duration: 0.01ms !important;
     animation-delay: 0ms !important;
     animation-iteration-count: 1 !important;
