@@ -1,8 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState, type FormEvent } from 'react';
-import { ApiError } from '../../api/client';
 import {
-  AlertBanner,
+  appToast,
   Button,
   Card,
   CardContent,
@@ -11,7 +10,6 @@ import {
   CardTitle,
   Feedback,
   FilePicker,
-  Icon,
   Input,
   PendingRows,
 } from '../../components/ui';
@@ -30,6 +28,8 @@ import {
   type Branding,
   type BrandingDraft,
 } from './branding';
+
+import { isExpiredMutation, notifyExpiredMutation } from './mutation-notices';
 
 type AssetEdit = File | 'default' | undefined;
 
@@ -63,16 +63,10 @@ export function BrandingSettingsPage() {
 
 function BrandingSettings({ token }: { token: string }) {
   const state = useBrandingQuery();
-  const [saved, setSaved] = useState('');
   return (
     <PageShell>
       <PageHeader title="品牌设置" subtitle="设置当前安装的软件名称、标识和浏览器标签页图标。" />
       <PageContent size="narrow">
-        {saved && (
-          <AlertBanner tone="success" icon={<Icon name="check" size={14} />}>
-            {saved}
-          </AlertBanner>
-        )}
         {state.isPending ? (
           <Card>
             <PendingRows label="正在读取品牌设置" />
@@ -87,8 +81,6 @@ function BrandingSettings({ token }: { token: string }) {
               key={state.data.version}
               token={token}
               saved={state.data}
-              onSave={() => setSaved('品牌设置已保存。')}
-              onEdit={() => setSaved('')}
             />
           )
         )}
@@ -100,13 +92,9 @@ function BrandingSettings({ token }: { token: string }) {
 function BrandingEditor({
   token,
   saved,
-  onSave,
-  onEdit,
 }: {
   token: string;
   saved: Branding;
-  onSave: () => void;
-  onEdit: () => void;
 }) {
   const queryClient = useQueryClient();
   const { invalidate } = useSession();
@@ -126,10 +114,10 @@ function BrandingEditor({
       setLogo(undefined);
       setIcon(undefined);
       queryClient.setQueryData(brandingKey, next);
-      onSave();
+      appToast.success('品牌设置已保存。', { id: 'branding-saved' });
     },
     onError: (error) => {
-      if (error instanceof ApiError && error.code === 401) invalidate();
+      notifyExpiredMutation(error, invalidate);
     },
   });
 
@@ -142,13 +130,11 @@ function BrandingEditor({
     if (kind === 'logo') setLogo(asset);
     else setIcon(asset);
     if (fileError?.kind === kind) setFileError(undefined);
-    onEdit();
   }
 
   async function selectImage(kind: AssetKind, file?: File) {
     if (!file || busy) return;
     setChecking(kind);
-    onEdit();
     try {
       const issue = await checkImage(file, kind);
       if (issue) setFileError({ kind, message: issue });
@@ -174,7 +160,6 @@ function BrandingEditor({
     setIcon(saved.iconUrl === brandDefaults.iconUrl ? undefined : 'default');
     setFileError(undefined);
     save.reset();
-    onEdit();
   }
 
   return (
@@ -209,7 +194,6 @@ function BrandingEditor({
                   aria-invalid={!nameValid}
                   onChange={(event) => {
                     setName(event.target.value);
-                    onEdit();
                   }}
                 />
               </FormField>
@@ -296,7 +280,7 @@ function BrandingEditor({
         </Card>
       </div>
 
-      {save.error && <Feedback title="品牌设置未保存">{save.error.message}</Feedback>}
+      {save.error && !isExpiredMutation(save.error) && <Feedback title="品牌设置未保存">{save.error.message}</Feedback>}
       <div className="flex flex-wrap gap-2">
         <Button type="submit" kind="primary" disabled={!dirty || !nameValid || busy || !!fileError}>
           {save.isPending ? '正在保存…' : '保存设置'}
@@ -312,7 +296,6 @@ function BrandingEditor({
             setIcon(undefined);
             setFileError(undefined);
             save.reset();
-            onEdit();
           }}
         >
           撤销更改

@@ -7,7 +7,7 @@ import { DeviceContextWorkspacePage, DeviceScanPage } from '../features/devices/
 import { EnrollmentSettingsPage } from '../features/enrollment/EnrollmentSettingsPage';
 import { LoginPage } from '../features/login/LoginPage';
 import { SessionProvider } from '../state/session';
-import { TooltipProvider } from '../components/ui';
+import { Toaster, TooltipProvider } from '../components/ui';
 import { useWorkspace } from '../state/workspace';
 import { AccessDenied, CustomLinkPage, RouteAccess, WorkspaceIndex, WorkspaceShell } from './WorkspaceShell';
 import { LoginAppearanceSettingsPage } from '../features/settings/login-appearance-settings-page';
@@ -126,6 +126,7 @@ export function App() {
             </Routes>
           </HashRouter>
         </SessionProvider>}
+        <Toaster ariaLabel="操作通知" />
       </TooltipProvider>
     </QueryClientProvider>
   );

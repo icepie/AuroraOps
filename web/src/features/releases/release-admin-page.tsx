@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ApiError } from '../../api/client';
 import {
   AlertBanner,
+  appToast,
   Badge,
   Button,
   Card,
@@ -44,6 +45,7 @@ import {
   type Platform,
   type ReleaseAction,
 } from './data';
+import { isExpiredMutation, notifyExpiredMutation } from '../settings/mutation-notices';
 import './releases.css';
 
 export function ReleaseAdminPage() {
@@ -65,7 +67,6 @@ export function ReleaseAdminPage() {
 function ReleaseManager({ token }: { token: string }) {
   const { invalidate } = useSession();
   const query = useQueryClient();
-  const [notice, setNotice] = useState('');
   const [confirmation, setConfirmation] = useState<{ item: ClientRelease; action: ReleaseAction }>();
   const [editor, setEditor] = useState<ClientRelease | 'new'>();
   const showForm = !!editor;
@@ -84,16 +85,18 @@ function ReleaseManager({ token }: { token: string }) {
       setReleasePublication(token, item.id, action),
     onSuccess: async (item) => {
       setConfirmation(undefined);
-      setNotice(
+      appToast.success(
         item.published
           ? `${item.filename} 已发布，可在下载页获取。`
           : `${item.filename} 已下架，原下载地址已停止提供文件。`,
+        { id: `release-publication-${item.id}` },
       );
       await refresh();
     },
+    onError: (error) => notifyExpiredMutation(error, invalidate),
   });
 
-  const expired = [listing.error, publication.error].some((error) => error instanceof ApiError && error.code === 401);
+  const expired = isExpiredMutation(listing.error);
   useEffect(() => {
     if (expired) invalidate();
   }, [expired, invalidate]);
@@ -125,7 +128,6 @@ function ReleaseManager({ token }: { token: string }) {
               kind="primary"
               onClick={() => {
                 setEditor('new');
-                setNotice('');
               }}
               disabled={showForm || !!confirmation || publication.isPending}
             >
@@ -137,12 +139,6 @@ function ReleaseManager({ token }: { token: string }) {
       />
 
       <PageContent size="narrow">
-        {notice && (
-          <AlertBanner tone="success" icon={<Icon name="check" size={14} />}>
-            {notice}
-          </AlertBanner>
-        )}
-
         {editor && (
           <DraftEditor
             token={token}
@@ -150,7 +146,7 @@ function ReleaseManager({ token }: { token: string }) {
             cancel={closeForm}
             onSaved={async (item) => {
               closeForm();
-              setNotice(`${item.filename} ${editor === 'new' ? '已保存为草稿，尚未公开' : '草稿已更新'}。`);
+              appToast.success(`${item.filename} ${editor === 'new' ? '已保存为草稿，尚未公开' : '草稿已更新'}。`, { id: `release-draft-${item.id}` });
               await refresh();
             }}
           />
@@ -200,7 +196,6 @@ function ReleaseManager({ token }: { token: string }) {
                               disabled={publication.isPending || !!confirmation || showForm}
                               onClick={() => {
                                 setEditor(item);
-                                setNotice('');
                               }}
                             >
                               编辑草稿
@@ -211,7 +206,6 @@ function ReleaseManager({ token }: { token: string }) {
                             disabled={publication.isPending || !!confirmation || showForm}
                             onClick={() => {
                               publication.reset();
-                              setNotice('');
                               setConfirmation({ item, action: item.published ? 'unpublish' : 'publish' });
                             }}
                           >
@@ -235,7 +229,7 @@ function ReleaseManager({ token }: { token: string }) {
                         <PublishConfirmation
                           target={confirming}
                           busy={publication.isPending}
-                          error={publication.error?.message}
+                          error={isExpiredMutation(publication.error) ? undefined : publication.error?.message}
                           cancel={() => {
                             publication.reset();
                             setConfirmation(undefined);
@@ -294,7 +288,7 @@ function PublishConfirmation({
           ? '发布后，任何能访问下载页的人都可下载该文件和查看发布说明。'
           : '下架后将从下载页移除该文件，旧链接也不能继续下载。你可以重新发布。'}
       </p>
-      {error && <p className="mt-1 text-destructive-text">{error}</p>}
+      {error && <p role="alert" className="mt-1 text-destructive-text">{error}</p>}
     </AlertBanner>
   );
 }
@@ -330,7 +324,7 @@ export function DraftEditor({
     },
     onSuccess: onSaved,
     onError: (error) => {
-      if (error instanceof ApiError && error.code === 401) invalidate();
+      notifyExpiredMutation(error, invalidate);
     },
   });
 
@@ -469,7 +463,7 @@ export function DraftEditor({
             </FormField>
           </fieldset>
 
-          {upload.error && (
+          {upload.error && !isExpiredMutation(upload.error) && (
             <Feedback title={initial ? '草稿未更新' : '安装包未上传'}>{upload.error.message}</Feedback>
           )}
           <div className="flex flex-wrap items-center gap-2">
