@@ -189,7 +189,8 @@ describe('Reusable BB primitives & admin patterns', () => {
     expect(html).toContain('子节点 A1');
     expect(html).toContain('节点 Beta');
     expect(html).toContain('aria-label="全选当前页"');
-    expect(html).toContain('aria-label="导出当前页 CSV"');
+    expect(html).toContain('aria-label="导出当前页数据（Excel / CSV）"');
+    expect(html).toContain('aria-label="收起子行"');
     expect(html).toContain('aria-label="拖拽调整列宽"');
     expect(html).toContain('共 55 条 · 第 1 / 3 页');
     expect(html).toContain('暂无节点');

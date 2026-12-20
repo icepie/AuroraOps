@@ -3,7 +3,7 @@ import type { DataTableColumnMeta } from './types';
 
 function escapeCsvCell(value: unknown): string {
   if (value === null || value === undefined) return '';
-  const text = String(value);
+  const text = value instanceof Date ? value.toISOString() : String(value);
   if (/[",\r\n]/.test(text)) {
     return `"${text.replace(/"/g, '""')}"`;
   }
@@ -35,7 +35,10 @@ export function buildCsvContent<TData>(
 }
 
 export function downloadCsvFile(filename: string, csvContent: string) {
-  const safeName = filename.endsWith('.csv') ? filename : `${filename}.csv`;
+  const trimmed = filename.trim() || 'export';
+  const safeName = /\.csv$/i.test(trimmed)
+    ? trimmed
+    : `${trimmed.replace(/\.xlsx$/i, '')}.csv`;
   const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');

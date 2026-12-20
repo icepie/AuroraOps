@@ -40,9 +40,13 @@ export const dataTableFeatures = tableFeatures({
 
 export type DataTableFeatures = typeof dataTableFeatures;
 export type DataTableDensity = 'compact' | 'comfortable' | 'spacious';
+/** Tree row export scope when `getSubRows` is provided.
+ * - `'expanded'` (default): exports only currently expanded/visible rows on the current page.
+ * - `'all'`: exports all loaded tree rows on the current page, including collapsed descendants. */
+export type DataTableExportTreeScope = 'expanded' | 'all';
 
 export interface DataTableColumnMeta<TData = unknown> {
-  /** Human-readable column label for visibility menu & CSV header. */
+  /** Human-readable column label for visibility menu & CSV/Excel header. */
   label?: string;
   align?: 'left' | 'center' | 'right';
   mono?: boolean;
@@ -51,8 +55,8 @@ export interface DataTableColumnMeta<TData = unknown> {
   pin?: 'left' | 'right';
   headerClassName?: string;
   cellClassName?: string;
-  /** Custom value serializer used when exporting CSV. */
-  exportValue?: (row: TData) => string | number | boolean | null | undefined;
+  /** Custom value serializer used when exporting CSV / Excel (.xlsx). */
+  exportValue?: (row: TData) => string | number | boolean | Date | null | undefined;
   excludeFromExport?: boolean;
 }
 
@@ -110,8 +114,12 @@ export interface DataTableProps<TData extends RowData> {
   selectable?: boolean;
   /** Bulk action bar renderer shown when >= 1 rows are selected. */
   bulkActions?: (selectedRows: TData[], clearSelection: () => void) => ReactNode;
-  /** Enable CSV export button with given filename (without .csv suffix). */
+  /** Enable CSV & Excel (.xlsx) export menu with given filename (without .csv / .xlsx suffix). */
   exportFileName?: string;
+  /** Optional worksheet name used for Excel (.xlsx) export (defaults to sanitized ariaLabel or exportFileName). */
+  exportSheetName?: string;
+  /** Tree row export scope when `getSubRows` is provided (default `'expanded'`). */
+  exportTreeScope?: DataTableExportTreeScope;
   /** Tree data children accessor. */
   getSubRows?: (row: TData) => TData[] | undefined;
   /** Expand all tree rows by default (default true when getSubRows provided). */

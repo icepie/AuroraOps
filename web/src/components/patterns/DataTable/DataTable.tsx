@@ -1,7 +1,7 @@
 /* Modern reusable DataTable powered by @tanstack/react-table v9 with getbb visual aesthetics.
  * Features: sorting (client/server), column visibility (persisted), density switcher,
  * sticky header & pinned columns, drag column resizing, row selection + bulk bar,
- * native tree/expandable rows, UTF-8 CSV export, and unified loading/error/empty/pagination states. */
+ * native tree/expandable rows, Excel (.xlsx) & UTF-8 CSV export, and unified loading/error/empty/pagination states. */
 import { Fragment, useEffect, useMemo, useState, type CSSProperties } from 'react';
 import {
   useTable,
@@ -35,7 +35,13 @@ import {
 } from '../../ui';
 import { PaginationBar } from '../PaginationBar';
 import { SearchField } from '../FilterBar';
-import { buildCsvContent, downloadCsvFile, type CsvExportColumn } from './csv';
+import { buildCsvContent, downloadCsvFile } from './csv';
+import {
+  describeExportScope,
+  resolveExportColumns,
+  resolveExportRows,
+} from './export-scope';
+import { buildXlsxBlob, downloadXlsxFile } from './xlsx';
 import {
   dataTableFeatures,
   type DataTableColumn,
@@ -109,6 +115,8 @@ export function DataTable<TData extends RowData>({
   selectable = false,
   bulkActions,
   exportFileName,
+  exportSheetName,
+  exportTreeScope = 'expanded',
   getSubRows,
   defaultExpanded = true,
   renderSubRow,
@@ -147,6 +155,7 @@ export function DataTable<TData extends RowData>({
   const [expanded, setExpanded] = useState<ExpandedState>(
     getSubRows && defaultExpanded ? true : {},
   );
+  const [exporting, setExporting] = useState(false);
 
   // Sync persisted column visibility & density
   useEffect(() => {
@@ -167,12 +176,14 @@ export function DataTable<TData extends RowData>({
     onDensityChange?.(next);
   };
 
+  const hasExpandColumn = Boolean(renderSubRow || getSubRows);
+
   // Compute declarative column pinning from column meta.pin
   const columnPinning = useMemo<ColumnPinningState>(() => {
     const start: string[] = [];
     const end: string[] = [];
     if (selectable) start.push('__select__');
-    if (renderSubRow) start.push('__expand__');
+    if (hasExpandColumn) start.push('__expand__');
     for (const col of columns) {
       const colId =
         col.id ??
@@ -182,7 +193,7 @@ export function DataTable<TData extends RowData>({
       else if (col.meta?.pin === 'right') end.push(colId);
     }
     return { start, end };
-  }, [columns, selectable, renderSubRow]);
+  }, [columns, selectable, hasExpandColumn]);
 
   // Prepend selection / expand system columns when enabled
   const resolvedColumns = useMemo<DataTableColumn<TData>[]>(() => {
@@ -216,7 +227,8 @@ export function DataTable<TData extends RowData>({
         ),
       });
     }
-    if (renderSubRow) {
+    if (hasExpandColumn) {
+      const treeOnly = Boolean(getSubRows && !renderSubRow);
       prefix.push({
         id: '__expand__',
         size: 36,
@@ -233,7 +245,16 @@ export function DataTable<TData extends RowData>({
               size="icon"
               kind="quiet"
               className="size-6"
-              aria-label={row.getIsExpanded() ? '收起详情' : '展开详情'}
+              style={treeOnly && row.depth > 0 ? { marginInlineStart: Math.min(row.depth, 6) * 12 } : undefined}
+              aria-label={
+                renderSubRow
+                  ? row.getIsExpanded()
+                    ? '收起详情'
+                    : '展开详情'
+                  : row.getIsExpanded()
+                    ? '收起子行'
+                    : '展开子行'
+              }
               aria-expanded={row.getIsExpanded()}
               onClick={row.getToggleExpandedHandler()}
             >
@@ -243,7 +264,7 @@ export function DataTable<TData extends RowData>({
       });
     }
     return [...prefix, ...columns];
-  }, [columns, selectable, renderSubRow]);
+  }, [columns, selectable, hasExpandColumn, getSubRows, renderSubRow]);
 
   const table = useTable<DataTableFeatures, TData>({
     features: dataTableFeatures,
@@ -302,33 +323,38 @@ export function DataTable<TData extends RowData>({
         selectedRows.length > 0,
     );
 
+  const exportRows = exportFileName ? resolveExportRows(table, isTreeMode, exportTreeScope) : [];
+  const exportCols = exportFileName ? resolveExportColumns(visibleLeafColumns, exportRows) : [];
+  const exportDisabled = loading || exporting || exportRows.length === 0 || exportCols.length === 0;
+  const exportScope = describeExportScope({
+    isTreeMode,
+    exportTreeScope,
+    rowCount: exportRows.length,
+    columnCount: exportCols.length,
+  });
+
   function handleExportCsv() {
-    if (!exportFileName) return;
-    const exportCols: CsvExportColumn<TData>[] = visibleLeafColumns
-      .filter((col) => {
-        const meta = col.columnDef.meta as DataTableColumnMeta<TData> | undefined;
-        return !meta?.excludeFromExport;
-      })
-      .map((col) => {
-        const meta = col.columnDef.meta as DataTableColumnMeta<TData> | undefined;
-        const headerLabel =
-          meta?.label ??
-          (typeof col.columnDef.header === 'string' ? col.columnDef.header : col.id);
-        return {
-          id: col.id,
-          label: headerLabel,
-          meta,
-          getValue: (original) => {
-            const match = rows.find((r) => r.original === original);
-            return match ? match.getValue(col.id) : '';
-          },
-        };
-      });
+    if (!exportFileName || exportDisabled) return;
     const csv = buildCsvContent(
-      rows.map((r) => r.original),
+      exportRows.map((r) => r.original),
       exportCols,
     );
     downloadCsvFile(exportFileName, csv);
+  }
+
+  async function handleExportXlsx() {
+    if (!exportFileName || exportDisabled) return;
+    setExporting(true);
+    try {
+      const blob = await buildXlsxBlob(
+        exportRows.map((r) => r.original),
+        exportCols,
+        { sheetName: exportSheetName ?? ariaLabel ?? exportFileName },
+      );
+      downloadXlsxFile(exportFileName, blob);
+    } finally {
+      setExporting(false);
+    }
   }
 
   function pinnedCellStyle(pin: ColumnPinningPosition, offset: number): CSSProperties | undefined {
@@ -377,14 +403,17 @@ export function DataTable<TData extends RowData>({
                 <Button
                   kind="quiet"
                   onClick={() => table.toggleAllRowsExpanded(true)}
-                  disabled={table.getIsAllRowsExpanded()}
+                  disabled={table.getIsAllRowsExpanded() || !table.getCanSomeRowsExpand()}
                 >
                   全部展开
                 </Button>
                 <Button
                   kind="quiet"
                   onClick={() => table.toggleAllRowsExpanded(false)}
-                  disabled={!table.getIsSomeRowsExpanded() && !table.getIsAllRowsExpanded()}
+                  disabled={
+                    (!table.getIsSomeRowsExpanded() && !table.getIsAllRowsExpanded()) ||
+                    !table.getCanSomeRowsExpand()
+                  }
                 >
                   全部折叠
                 </Button>
@@ -473,12 +502,55 @@ export function DataTable<TData extends RowData>({
             )}
 
             {exportFileName && (
-              <IconButton
-                icon="export"
-                label="导出当前页 CSV"
-                disabled={loading || rows.length === 0}
-                onClick={handleExportCsv}
-              />
+              <MenuRoot>
+                {exportDisabled ? (
+                  <MenuTrigger asChild>
+                    <Button
+                      kind="quiet"
+                      aria-label={exportScope.triggerLabel}
+                      disabled
+                    >
+                      <Icon name="export" size={14} />
+                      <span className="hidden sm:inline">{exporting ? '导出中…' : '导出'}</span>
+                    </Button>
+                  </MenuTrigger>
+                ) : (
+                  <Tooltip label={exportScope.tooltip}>
+                    <MenuTrigger asChild>
+                      <Button
+                        kind="quiet"
+                        aria-label={exportScope.triggerLabel}
+                      >
+                        <Icon name="export" size={14} />
+                        <span className="hidden sm:inline">导出</span>
+                      </Button>
+                    </MenuTrigger>
+                  </Tooltip>
+                )}
+                <MenuContent align="end" className="min-w-64">
+                  <MenuLabel className="menu-label">导出当前页数据</MenuLabel>
+                  <p className="px-2 pb-1.5 text-[11px] leading-relaxed text-muted-foreground">
+                    {exportScope.scopeSummary}
+                  </p>
+                  <MenuSeparator className="menu-seam" />
+                  <MenuItem
+                    disabled={exportDisabled}
+                    onSelect={() => {
+                      void handleExportXlsx();
+                    }}
+                  >
+                    <Icon name="file" size={14} className="shrink-0 text-muted-foreground" />
+                    <span>导出 Excel (.xlsx)</span>
+                  </MenuItem>
+                  <MenuItem
+                    disabled={exportDisabled}
+                    onSelect={handleExportCsv}
+                  >
+                    <Icon name="export" size={14} className="shrink-0 text-muted-foreground" />
+                    <span>导出 CSV (.csv)</span>
+                  </MenuItem>
+                </MenuContent>
+              </MenuRoot>
             )}
 
             {onRefresh && (
@@ -642,6 +714,7 @@ export function DataTable<TData extends RowData>({
                     <Fragment key={row.id}>
                       <tr
                         data-selected={selected ? 'true' : undefined}
+                        data-depth={isTreeMode ? row.depth : undefined}
                         className={cn(
                           'group transition-colors duration-100 hover:bg-surface-raised',
                           selected && 'bg-surface-selected hover:bg-surface-selected',
