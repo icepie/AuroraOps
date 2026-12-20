@@ -6,6 +6,7 @@ import {
   decodeDeviceStatusFrame, deviceStatusSocketURL, overlayDeviceStatuses, startDeviceStatusStream, visibleDeviceIDs,
 } from '../src/features/devices/status-stream';
 import { useDeviceStatus } from '../src/features/devices/use-device-status';
+import { binaryDeviceStatusProtocol, decodeBinaryDeviceStatusFrame } from '../src/features/devices/status-binary';
 
 const timestamp = '2026-01-01T10:00:00Z';
 const frame = (...rows: { id: number; online: boolean; lastSeen: string | null }[]) =>
@@ -20,8 +21,8 @@ class FakeSocket {
   onclose: ((event: { code: number }) => void) | null = null;
   send = vi.fn();
   close = vi.fn();
-  constructor(readonly url: string) { FakeSocket.opened.push(this); }
-  frame(text: string) { this.onmessage?.({ data: text }); }
+  constructor(readonly url: string, readonly protocol?: string) { FakeSocket.opened.push(this); }
+  frame(text: unknown) { this.onmessage?.({ data: text }); }
   simulateClose(code: number) { this.onclose?.({ code }); }
 }
 
@@ -29,7 +30,7 @@ function start() {
   FakeSocket.opened = [];
   const changed = vi.fn();
   const close = startDeviceStatusStream({
-    href: target, token: 'test-token', ids: [2, 1, 2, 0],
+    href: target, token: 'test-token', ids: [2, 1, 2, 0], preferBinary: false,
     update: changed, connect: (address) => new FakeSocket(address),
   });
   return { changed, close, socket: FakeSocket.opened[0] };
@@ -147,5 +148,79 @@ describe('device list live status', () => {
       await act(async () => root.unmount());
       el.remove();
     }
+  });
+});
+
+
+describe('binary device status v1', () => {
+  const golden = '4144533100020000000000000001000000000000000000000000010000000103ffffffffffffffff';
+  const empty = '414453310000';
+  const buffers = (hex: string) => Uint8Array.from(hex.match(/../g)!.map((pair) => parseInt(pair, 16))).buffer;
+  const ids = new Set([1, 4294967297]);
+
+  it('decodes the Go golden frame including high ID, missing, and negative timestamps', () => {
+    const rows = decodeBinaryDeviceStatusFrame(buffers(golden), ids);
+    expect(rows?.get(1)).toEqual({ id: 1, online: false, lastSeen: null });
+    expect(rows?.get(4294967297)).toEqual({ id: 4294967297, online: true, lastSeen: '1969-12-31T23:59:59.999Z' });
+    expect(decodeBinaryDeviceStatusFrame(buffers(empty), ids)?.size).toBe(0);
+  });
+
+  it('fails closed on version, range, flags, omission encoding, count, truncation and unauthorized IDs', () => {
+    const reject = (offset: number, x: number) => {
+      const bad = new Uint8Array(buffers(golden)); bad[offset] = x;
+      expect(decodeBinaryDeviceStatusFrame(bad.buffer, ids)).toBeNull();
+    };
+    reject(3, 50); // Unsupported ADS version.
+    reject(5, 1); // Count/length mismatch.
+    reject(6, 32); // Unsafe integer ID.
+    reject(14, 4); // Reserved flags.
+    reject(22, 1); // Nonzero timestamp without presence flag.
+    reject(32, 127); // Out-of-range timestamp.
+    expect(decodeBinaryDeviceStatusFrame(buffers(golden).slice(0, -1), ids)).toBeNull();
+    expect(decodeBinaryDeviceStatusFrame(buffers(golden), new Set([1]))).toBeNull();
+    expect(decodeBinaryDeviceStatusFrame(golden, ids)).toBeNull();
+  });
+
+  it('does not downgrade after binary authentication, invalid frames, or policy rejection', () => {
+    vi.useFakeTimers();
+    FakeSocket.opened = [];
+    const changed = vi.fn();
+    const close = startDeviceStatusStream({ href: target, token: 'binary-token', ids: [...ids],
+      connect: (url, protocol) => new FakeSocket(url, protocol), update: changed });
+    const first = FakeSocket.opened[0];
+    expect(first.protocol).toBe(binaryDeviceStatusProtocol);
+    expect(new URL(first.url).search).toBe('');
+    first.onopen?.();
+    expect(JSON.parse(first.send.mock.lastCall![0]).token).toBe('binary-token');
+    first.frame(buffers(golden));
+    expect(changed.mock.lastCall?.[0].get(4294967297)?.online).toBe(true);
+    first.frame(frame(update));
+    expect(changed).toHaveBeenLastCalledWith(null);
+    vi.advanceTimersByTime(60_000);
+    expect(FakeSocket.opened).toHaveLength(1);
+    close();
+  });
+
+  it('falls back once without credentials on an older server rejecting the upgrade', () => {
+    vi.useFakeTimers();
+    FakeSocket.opened = [];
+    const changed = vi.fn();
+    const close = startDeviceStatusStream({ href: target, token: 'legacy-token', ids: [2],
+      connect: (url, protocol) => new FakeSocket(url, protocol), update: changed });
+    const proposed = FakeSocket.opened[0];
+    expect(proposed.protocol).toBe(binaryDeviceStatusProtocol);
+    proposed.simulateClose(1006);
+    expect(proposed.send).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(0);
+    const legacy = FakeSocket.opened[1];
+    expect(legacy.protocol).toBeUndefined();
+    expect(legacy.url).toBe(proposed.url);
+    legacy.onopen?.();
+    legacy.frame(frame(update));
+    expect(changed.mock.lastCall?.[0].get(2)).toEqual(update);
+    legacy.simulateClose(1008);
+    vi.advanceTimersByTime(60_000);
+    expect(FakeSocket.opened).toHaveLength(2);
+    close();
   });
 });

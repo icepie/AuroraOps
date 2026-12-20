@@ -1,6 +1,9 @@
 package router_test
 
 import (
+	"bytes"
+
+	"auroraops/internal/pkg/statuswire"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -166,4 +169,86 @@ func TestDeviceStatusStreamWSSReadOnlyScopedAndRevocable(t *testing.T) {
 		t.Fatal(err)
 	}
 	policyClose(writeWS)
+}
+
+func TestDeviceStatusBinaryWSNegotiationAndJSONCompatibility(t *testing.T) {
+	handler, _, db := setupTestServerWithDB(t, "device_status_binary")
+	admin := login(t, handler, "admin", "super123")
+	ordinary := login(t, handler, "opsuser", "ops123")
+	seen := time.Now().UTC().Truncate(time.Millisecond)
+	rows := []ops.OpsDevice{{Name: "QA connected", HeartbeatAt: &seen}, {Name: "QA idle"}}
+	if err := db.Create(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewTLSServer(handler)
+	defer srv.Close()
+	path := "wss" + strings.TrimPrefix(srv.URL, "https") + "/admin/opsDevice/status/ws"
+	tls := srv.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
+	dial := func(protocol, tok string) *websocket.Conn {
+		t.Helper()
+		d := websocket.Dialer{TLSClientConfig: tls, HandshakeTimeout: 2 * time.Second}
+		if protocol != "" {
+			d.Subprotocols = []string{protocol}
+		}
+		ws, _, err := d.Dial(path, http.Header{"Origin": []string{srv.URL}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { ws.Close() })
+		if err := ws.SetReadDeadline(time.Now().Add(6 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		if ws.Subprotocol() != protocol {
+			t.Fatalf("unexpected negotiated version %q", ws.Subprotocol())
+		}
+		if err := ws.WriteJSON(map[string]any{"type": "authenticate", "token": tok, "ids": []uint64{rows[0].ID, rows[1].ID}}); err != nil {
+			t.Fatal(err)
+		}
+		return ws
+	}
+	d := websocket.Dialer{TLSClientConfig: tls, HandshakeTimeout: 2 * time.Second, Subprotocols: []string{"unsupported-version"}}
+	ws, res, err := d.Dial(path, http.Header{"Origin": []string{srv.URL}})
+	if ws != nil {
+		ws.Close()
+	}
+	if res != nil && res.Body != nil {
+		res.Body.Close()
+	}
+	if err == nil || res == nil || res.StatusCode != 400 {
+		t.Fatalf("unrecognized subprotocol not rejected: %v %v", res, err)
+	}
+	ws = dial(statuswire.BinaryProtocol, ordinary)
+	if _, _, err := ws.ReadMessage(); !websocket.IsCloseError(err, websocket.ClosePolicyViolation) {
+		t.Fatalf("ordinary role without list grant received data: %v", err)
+	}
+	ws = dial(statuswire.BinaryProtocol, admin)
+	k, b, err := ws.ReadMessage()
+	if err != nil || k != websocket.BinaryMessage {
+		t.Fatalf("binary snapshot: %v", err)
+	}
+	expected, err := statuswire.EncodeBinaryV1([]statuswire.Row{
+		{ID: rows[0].ID, Online: true, LastSeen: &seen}, {ID: rows[1].ID},
+	})
+	if err != nil || !bytes.Equal(b, expected) {
+		t.Fatalf("unexpected binary projection %x", b)
+	}
+	legacy := dial("", admin)
+	k, j, err := legacy.ReadMessage()
+	if err != nil || k != websocket.TextMessage {
+		t.Fatalf("legacy JSON: %v", err)
+	}
+	var old struct {
+		Type string           `json:"type"`
+		Data []statuswire.Row `json:"data"`
+	}
+	if err := json.Unmarshal(j, &old); err != nil || old.Type != "snapshot" || len(old.Data) != 2 || old.Data[0].LastSeen == nil || !old.Data[0].LastSeen.Equal(seen) {
+		t.Fatalf("legacy payload wrong: %v %s", err, j)
+	}
+	t.Logf("canonical two-row WebSocket application payload: binary=%d bytes, JSON=%d bytes (uncompressed, not including frame/TLS overhead)", len(b), len(j))
+	if y := doJSON(t, handler, http.MethodPost, "/admin/site/logout", admin, nil); y.Code != 0 {
+		t.Fatalf("logout: %+v", y)
+	}
+	if _, _, err := ws.ReadMessage(); !websocket.IsCloseError(err, websocket.ClosePolicyViolation) {
+		t.Fatalf("binary mode stayed open on logout: %v", err)
+	}
 }

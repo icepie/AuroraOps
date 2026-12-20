@@ -22,25 +22,28 @@ import (
 	"auroraops/internal/module/system"
 	"auroraops/internal/module/tunnel"
 	jwtpkg "auroraops/internal/pkg/jwt"
+	"auroraops/internal/pkg/offlineupdate"
 	"auroraops/internal/pkg/rbac"
+	"auroraops/internal/pkg/statuswire"
 	"github.com/gin-gonic/gin"
 )
 
 type Dependencies struct {
-	Config      *config.Config
-	JWT         *jwtpkg.Manager
-	Enforcer    *rbac.Enforcer
-	AuthH       *auth.Handler
-	BrandingH   *branding.Handler
-	AppearanceH *appearance.Handler
-	EntryH      *entry.Handler
-	ReleasesH   *releases.Handler
-	MonitorH    *monitor.Handler
-	SysH        *system.Handler
-	OpsH        *ops.Handler
-	EnrollH     *enrollment.Handler
-	InventoryH  *inventory.Handler
-	Tunnel      *tunnel.Manager
+	OfflineUpdateH *offlineupdate.HTTPHandler
+	Config         *config.Config
+	JWT            *jwtpkg.Manager
+	Enforcer       *rbac.Enforcer
+	AuthH          *auth.Handler
+	BrandingH      *branding.Handler
+	AppearanceH    *appearance.Handler
+	EntryH         *entry.Handler
+	ReleasesH      *releases.Handler
+	MonitorH       *monitor.Handler
+	SysH           *system.Handler
+	OpsH           *ops.Handler
+	EnrollH        *enrollment.Handler
+	InventoryH     *inventory.Handler
+	Tunnel         *tunnel.Manager
 }
 
 func New(deps Dependencies) *gin.Engine {
@@ -149,7 +152,7 @@ func New(deps Dependencies) *gin.Engine {
 			admin.GET("/opsDevice/status/ws", monitor.DeviceStatusSocket(deps.JWT.Parse,
 				deps.AuthH.CheckPrincipal, func(roleKey string) (bool, error) {
 					return deps.Enforcer.Enforce(roleKey, "/opsDevice/list", http.MethodGet)
-				}, func(ctx context.Context, claims *jwtpkg.Claims, ids []uint64) (any, error) {
+				}, func(ctx context.Context, claims *jwtpkg.Claims, ids []uint64) ([]statuswire.Row, error) {
 					return deps.OpsH.DeviceStatusSnapshot(ctx, claims, ids, deps.Enforcer.SuperRoleKey())
 				}))
 		}
@@ -170,6 +173,15 @@ func New(deps Dependencies) *gin.Engine {
 
 		// Protected admin endpoints (JWT + Casbin RBAC)
 		protected := admin.Group("")
+		if deps.OfflineUpdateH != nil {
+			protected.Use(func(c *gin.Context) {
+				if c.Request.Method == http.MethodPost && c.FullPath() == pathpkg.Join(deps.Config.Server.AdminPrefix, "/settings/offline-update/quarantine") {
+					deps.OfflineUpdateH.Guard(c)
+					return
+				}
+				c.Next()
+			})
+		}
 		protected.Use(
 			middleware.Auth(deps.JWT),
 			middleware.CurrentPrincipal(deps.AuthH.ResolvePrincipal),
@@ -191,6 +203,9 @@ func New(deps Dependencies) *gin.Engine {
 			if deps.EntryH != nil {
 				superOnly.GET("/settings/access", deps.EntryH.Admin)
 				superOnly.POST("/settings/access", deps.EntryH.Update)
+			}
+			if deps.OfflineUpdateH != nil && deps.JWT != nil && deps.Enforcer != nil {
+				superOnly.POST("/settings/offline-update/quarantine", deps.OfflineUpdateH.Upload)
 			}
 			if deps.ReleasesH != nil {
 				superOnly.GET("/settings/releases", deps.ReleasesH.AdminList)

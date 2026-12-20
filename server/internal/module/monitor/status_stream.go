@@ -10,11 +10,10 @@ import (
 	"time"
 
 	jwtpkg "auroraops/internal/pkg/jwt"
+	"auroraops/internal/pkg/statuswire"
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
 )
-
-const maxStatusIDs = 100
 
 // DeviceStatusSocket exposes one read-only visible-row subscription. Clients
 // reconnect when visible rows change; there is no privileged input channel.
@@ -22,12 +21,13 @@ func DeviceStatusSocket(
 	parse func(string) (*jwtpkg.Claims, error),
 	principal func(context.Context, *jwtpkg.Claims) (bool, error),
 	authorize func(string) (bool, error),
-	snapshot func(context.Context, *jwtpkg.Claims, []uint64) (any, error),
+	snapshot func(context.Context, *jwtpkg.Claims, []uint64) ([]statuswire.Row, error),
 ) gin.HandlerFunc {
 	slots := make(chan struct{}, 32)
-	upgrader := websocket.Upgrader{HandshakeTimeout: authLimit, ReadBufferSize: 1024, WriteBufferSize: 2048, CheckOrigin: sameMonitorOrigin}
+	upgrader := websocket.Upgrader{HandshakeTimeout: authLimit, ReadBufferSize: 1024, WriteBufferSize: 2048, CheckOrigin: sameMonitorOrigin, Subprotocols: []string{statuswire.BinaryProtocol}}
 	return func(c *gin.Context) {
-		if c.Request.URL.RawQuery != "" || c.GetHeader("Sec-WebSocket-Protocol") != "" {
+		offers := c.Request.Header.Values("Sec-WebSocket-Protocol")
+		if c.Request.URL.RawQuery != "" || len(offers) > 1 || (len(offers) == 1 && offers[0] != statuswire.BinaryProtocol) {
 			c.AbortWithStatus(http.StatusBadRequest)
 			return
 		}
@@ -113,12 +113,19 @@ func DeviceStatusSocket(
 					socketClose(ws, websocket.ClosePolicyViolation)
 					return
 				}
-				frame, err := json.Marshal(gin.H{"type": "snapshot", "data": data})
+				messageType := websocket.TextMessage
+				var frame []byte
+				if ws.Subprotocol() == statuswire.BinaryProtocol {
+					messageType = websocket.BinaryMessage
+					frame, err = statuswire.EncodeBinaryV1(data)
+				} else {
+					frame, err = json.Marshal(gin.H{"type": "snapshot", "data": data})
+				}
 				if err != nil || len(frame) > 16<<10 {
 					socketClose(ws, websocket.CloseInternalServerErr)
 					return
 				}
-				if ws.SetWriteDeadline(time.Now().Add(writeLimit)) != nil || ws.WriteMessage(websocket.TextMessage, frame) != nil {
+				if ws.SetWriteDeadline(time.Now().Add(writeLimit)) != nil || ws.WriteMessage(messageType, frame) != nil {
 					return
 				}
 			}
@@ -153,7 +160,7 @@ func statusSubscription(kind int, body []byte) (string, []uint64, bool) {
 	}
 	d := json.NewDecoder(bytes.NewReader(body))
 	d.DisallowUnknownFields()
-	if d.Decode(&v) != nil || v.Type != "authenticate" || v.Token == "" || len(v.IDs) < 1 || len(v.IDs) > maxStatusIDs ||
+	if d.Decode(&v) != nil || v.Type != "authenticate" || v.Token == "" || len(v.IDs) < 1 || len(v.IDs) > statuswire.MaxRows ||
 		!errors.Is(d.Decode(new(any)), io.EOF) {
 		return "", nil, false
 	}

@@ -38,13 +38,8 @@ func Quarantine(dir string, source io.Reader, key ed25519.PublicKey, options Opt
 		return out, err
 	}
 	defer directory.Close()
-	info, err := directory.Stat()
-	if err != nil {
+	if err := validateDirectory(directory); err != nil {
 		return out, err
-	}
-	owner, ok := info.Sys().(*syscall.Stat_t)
-	if !info.IsDir() || info.Mode().Perm() != 0700 || !ok || int(owner.Uid) != os.Geteuid() {
-		return out, errors.New("quarantine requires a directory owned by the effective UID with mode 0700")
 	}
 	if _, err := root.Lstat(verifiedName); err == nil {
 		return out, ErrQuarantineOccupied
@@ -129,4 +124,25 @@ func Quarantine(dir string, source io.Reader, key ed25519.PublicKey, options Opt
 	}
 	report.Mode = "quarantined-only"
 	return QuarantineReport{Report: report, ArchiveSHA256: hex.EncodeToString(digest.Sum(nil)), ArchiveBytes: n}, nil
+}
+
+func checkDirectory(dir string) error {
+	file, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	return validateDirectory(file)
+}
+
+func validateDirectory(directory *os.File) error {
+	info, err := directory.Stat()
+	if err != nil {
+		return err
+	}
+	owner, ok := info.Sys().(*syscall.Stat_t)
+	if !info.IsDir() || info.Mode().Perm() != 0700 || !ok || int(owner.Uid) != os.Geteuid() {
+		return errors.New("quarantine requires a directory owned by the effective UID with mode 0700")
+	}
+	return nil
 }

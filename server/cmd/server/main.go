@@ -26,6 +26,7 @@ import (
 	"auroraops/internal/pkg/db"
 	jwtpkg "auroraops/internal/pkg/jwt"
 	"auroraops/internal/pkg/objectstorage"
+	"auroraops/internal/pkg/offlineupdate"
 	"auroraops/internal/pkg/rbac"
 	"auroraops/internal/router"
 	"gorm.io/gorm"
@@ -143,21 +144,31 @@ func main() {
 	enrollHandler := enrollment.NewHandler(enrollSvc)
 	invSvc := inventory.NewService(gdb, enrollSvc)
 	invHandler := inventory.NewHandler(invSvc)
+	if cfg.OfflineUpdate.Enabled && (len(cfg.JWT.Secret) < 32 || cfg.JWT.Secret == config.Default().JWT.Secret) {
+		slog.Error("offline update requires a configured nondefault JWT secret")
+		os.Exit(1)
+	}
+	offlineUpdateHandler, err := offlineupdate.NewHTTPHandler(cfg.OfflineUpdate, cfg.Server.StaticAdminDir, cfg.Server.ReleaseDir, enrollImgDir)
+	if err != nil {
+		slog.Error("invalid offline update configuration", "error", err)
+		os.Exit(1)
+	}
 	engine := router.New(router.Dependencies{
-		Config:      cfg,
-		JWT:         jwtMgr,
-		Enforcer:    enforcer,
-		AuthH:       auth.NewHandler(sysSvc, jwtMgr, auth.NewSessionStore(gdb)),
-		BrandingH:   brandingHandler,
-		AppearanceH: appearance.NewHandler(gdb),
-		EntryH:      entryHandler,
-		ReleasesH:   releaseHandler,
-		MonitorH:    monitorHandler,
-		SysH:        system.NewHandler(sysSvc),
-		OpsH:        ops.NewHandler(gdb, tunnelMgr),
-		EnrollH:     enrollHandler,
-		InventoryH:  invHandler,
-		Tunnel:      tunnelMgr,
+		Config:         cfg,
+		OfflineUpdateH: offlineUpdateHandler,
+		JWT:            jwtMgr,
+		Enforcer:       enforcer,
+		AuthH:          auth.NewHandler(sysSvc, jwtMgr, auth.NewSessionStore(gdb)),
+		BrandingH:      brandingHandler,
+		AppearanceH:    appearance.NewHandler(gdb),
+		EntryH:         entryHandler,
+		ReleasesH:      releaseHandler,
+		MonitorH:       monitorHandler,
+		SysH:           system.NewHandler(sysSvc),
+		OpsH:           ops.NewHandler(gdb, tunnelMgr),
+		EnrollH:        enrollHandler,
+		InventoryH:     invHandler,
+		Tunnel:         tunnelMgr,
 	})
 
 	if cfg.Server.TCPAddress != "" {

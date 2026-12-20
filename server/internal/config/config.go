@@ -5,18 +5,21 @@ import (
 	"os"
 	"strings"
 
+	"auroraops/internal/pkg/offlineupdate"
+
 	"gopkg.in/yaml.v3"
 )
 
 type Config struct {
-	Server    ServerConfig    `yaml:"server"`
-	Database  DatabaseConfig  `yaml:"database"`
-	Storage   StorageConfig   `yaml:"storage"`
-	Redis     RedisConfig     `yaml:"redis"`
-	JWT       JWTConfig       `yaml:"jwt"`
-	RBAC      RBACConfig      `yaml:"rbac"`
-	Bootstrap BootstrapConfig `yaml:"bootstrap"`
-	Log       LogConfig       `yaml:"log"`
+	OfflineUpdate offlineupdate.HTTPConfig `yaml:"offlineUpdate"`
+	Server        ServerConfig             `yaml:"server"`
+	Database      DatabaseConfig           `yaml:"database"`
+	Storage       StorageConfig            `yaml:"storage"`
+	Redis         RedisConfig              `yaml:"redis"`
+	JWT           JWTConfig                `yaml:"jwt"`
+	RBAC          RBACConfig               `yaml:"rbac"`
+	Bootstrap     BootstrapConfig          `yaml:"bootstrap"`
+	Log           LogConfig                `yaml:"log"`
 }
 
 type ServerConfig struct {

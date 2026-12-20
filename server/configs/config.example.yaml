@@ -50,3 +50,15 @@ bootstrap:
 log:
   level: "info" # debug | info | warn | error
   format: "text" # text | json
+
+# Optional Linux super-admin upload into a private, verify-only single slot.
+# Use a same-network-namespace HTTPS proxy that overwrites X-Forwarded-Proto;
+# isolate the backend listener on loopback.
+offlineUpdate:
+  enabled: false
+  # directory: /var/lib/auroraops/offline-quarantine  # pre-create as service UID, mode 0700
+  # browserOrigin: https://admin.example.test         # exact origin, no path or slash
+  # deployment: linux-standalone                     # or linux-container
+  # currentVersion: "1.0.0"
+  # lastReleaseSequence: 0                           # only for verified first use
+  # trustedPublicKey: |                              # single Ed25519 PKIX PUBLIC KEY from a trusted source

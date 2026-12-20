@@ -1,6 +1,7 @@
 import { allowsCredentials } from '../../api/client';
+import { binaryDeviceStatusProtocol, decodeBinaryDeviceStatusFrame, maxDeviceStatusRows } from './status-binary';
 
-const maxIDs = 100;
+const maxIDs = maxDeviceStatusRows;
 const maxFrameChars = 16 * 1024;
 const retryDelays = [1000, 2000, 4000, 8000, 16000] as const;
 const terminalCodes = new Set([1000, 1008, 4001, 4003, 4401, 4403]);
@@ -9,6 +10,7 @@ export type DeviceStatus = { id: number; online: boolean; lastSeen: string | nul
 export type DeviceStatuses = ReadonlyMap<number, DeviceStatus>;
 type Timer = ReturnType<typeof setTimeout>;
 interface StreamSocket {
+  readonly protocol?: string;
   onopen: (() => void) | null;
   onmessage: ((event: { data: unknown }) => void) | null;
   onclose: ((event: { code: number }) => void) | null;
@@ -20,7 +22,8 @@ interface StreamOptions {
   token: string;
   ids: readonly number[];
   update(snapshot: DeviceStatuses | null): void;
-  connect?: (url: string) => StreamSocket;
+  connect?: (url: string, protocol?: string) => StreamSocket;
+  preferBinary?: boolean;
 }
 
 export function deviceStatusSocketURL(href: string): string | null {
@@ -75,9 +78,11 @@ export function overlayDeviceStatuses<T extends { id: number; online: boolean; h
   });
 }
 
-function browserSocket(url: string): StreamSocket {
-  const socket = new WebSocket(url);
+function browserSocket(url: string, protocol?: string): StreamSocket {
+  const socket = protocol ? new WebSocket(url, protocol) : new WebSocket(url);
+  socket.binaryType = 'arraybuffer';
   return {
+    get protocol() { return socket.protocol; },
     get onopen() { return null; },
     set onopen(handler) { socket.onopen = handler; },
     get onmessage() { return null; },
@@ -89,7 +94,7 @@ function browserSocket(url: string): StreamSocket {
   };
 }
 
-export function startDeviceStatusStream({ href, token, ids, update, connect }: StreamOptions) {
+export function startDeviceStatusStream({ href, token, ids, update, connect, preferBinary = true }: StreamOptions) {
   const address = deviceStatusSocketURL(href);
   const visible = visibleDeviceIDs(ids);
   const makeSocket = connect ?? (typeof WebSocket === 'undefined' ? undefined : browserSocket);
@@ -100,6 +105,7 @@ export function startDeviceStatusStream({ href, token, ids, update, connect }: S
   let watchdog: Timer | undefined;
   let retry: Timer | undefined;
   let attempts = 0;
+  let offerBinary = preferBinary && typeof DataView === 'function' && typeof ArrayBuffer === 'function';
 
   function disconnect() {
     clearTimeout(watchdog);
@@ -128,25 +134,46 @@ export function startDeviceStatusStream({ href, token, ids, update, connect }: S
     if (!alive || !address || !makeSocket) return;
     let socket: StreamSocket;
     let validFrames = 0;
-    try { socket = makeSocket(address); } catch { failed(); return; }
+    let opened = false;
+    let binary = false;
+    const offered = offerBinary ? binaryDeviceStatusProtocol : undefined;
+    function legacy() {
+      if (!offered || opened || !alive || !offerBinary) return false;
+      offerBinary = false;
+      disconnect();
+      // A server from before binary support may reject this upgrade without
+      // any readable close code. This retry occurs before credentials were sent.
+      retry = setTimeout(() => { retry = undefined; open(); }, 0);
+      return true;
+    }
+    try { socket = makeSocket(address, offered); } catch { if (!legacy()) failed(); return; }
     current = socket;
     reset(10_000);
     socket.onopen = () => {
       if (!alive || current !== socket) return;
+      opened = true;
+      if (socket.protocol && socket.protocol !== offered) { failed(1008); return; }
+      binary = socket.protocol === binaryDeviceStatusProtocol;
       try { socket.send(JSON.stringify({ type: 'authenticate', token, ids: visible })); }
       catch { failed(); return; }
       reset(10_000);
     };
     socket.onmessage = ({ data }) => {
       if (!alive || current !== socket) return;
-      const snapshot = decodeDeviceStatusFrame(data, subscribed);
-      if (snapshot === null) return;
+      const snapshot = binary ? decodeBinaryDeviceStatusFrame(data, subscribed) : decodeDeviceStatusFrame(data, subscribed);
+      // A malformed frame on a negotiated binary stream is a protocol failure,
+      // not a reason to reinterpret data or downgrade after authentication.
+      if (snapshot === null) { if (binary) failed(1008); return; }
       // Do not reset the retry budget after a single frame on a flapping socket.
       if (++validFrames === 3) attempts = 0;
       update(snapshot);
       reset(8_000);
     };
-    socket.onclose = ({ code }) => { if (alive && current === socket) failed(code); };
+    socket.onclose = ({ code }) => {
+      if (!alive || current !== socket) return;
+      if (code === 1006 && legacy()) return;
+      failed(code);
+    };
   }
 
   open();
