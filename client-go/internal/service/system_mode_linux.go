@@ -109,7 +109,7 @@ func loadSystemSettings(dir string) (systemSettings, error) {
 		return s, errors.New("invalid operator UID")
 	}
 	if s.ApprovedOrigin != "" {
-		s.ApprovedOrigin, err = machineHTTPSOrigin(s.ApprovedOrigin)
+		s.ApprovedOrigin, err = MachineHTTPSOrigin(s.ApprovedOrigin)
 		if err != nil {
 			return s, err
 		}

@@ -9,7 +9,8 @@ import (
 	"auroraops-client/internal/enrollclient"
 )
 
-func machineHTTPSOrigin(raw string) (string, error) {
+// MachineHTTPSOrigin normalizes the one administrator-approved HTTPS origin.
+func MachineHTTPSOrigin(raw string) (string, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || u.Opaque != "" || !strings.EqualFold(u.Scheme, "https") || u.Hostname() == "" ||
 		u.User != nil || (u.Path != "" && u.Path != "/") || u.RawPath != "" || u.RawQuery != "" ||
@@ -36,7 +37,7 @@ func (d *Daemon) newEndpointClient(serverURL, caPath string) (*enrollclient.Clie
 	if strings.TrimSpace(caPath) != "" {
 		return nil, errors.New("machine service cannot open a desktop-supplied certificate file")
 	}
-	origin, err := machineHTTPSOrigin(serverURL)
+	origin, err := MachineHTTPSOrigin(serverURL)
 	if err != nil || origin != d.cfg.ApprovedMachineOrigin {
 		return nil, errors.New("server is not the machine administrator's approved HTTPS origin")
 	}

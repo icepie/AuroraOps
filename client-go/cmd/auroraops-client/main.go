@@ -30,6 +30,10 @@ func main() {
 		runService(os.Args[2:])
 	case "system-service":
 		runSystemService(os.Args[2:])
+	case "windows-install-service":
+		if err := runWindowsInstallService(os.Args[2:]); err != nil {
+			log.Fatalf("Windows system-service setup: %v", err)
+		}
 	case "windows-service":
 		if err := runWindowsService(os.Args[2:]); err != nil {
 			log.Fatalf("Windows service failed: %v", err)

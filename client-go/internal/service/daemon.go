@@ -65,7 +65,7 @@ func New(cfg Config) (*Daemon, error) {
 		cfg.IPCAddr = ipc.DefaultAddress()
 	}
 	if cfg.ApprovedMachineOrigin != "" {
-		origin, err := machineHTTPSOrigin(cfg.ApprovedMachineOrigin)
+		origin, err := MachineHTTPSOrigin(cfg.ApprovedMachineOrigin)
 		if err != nil {
 			return nil, err
 		}
