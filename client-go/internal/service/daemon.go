@@ -255,9 +255,9 @@ func (d *Daemon) handleIPC(ctx context.Context, _ ipc.CallerIdentity, req ipc.Re
 		return ipc.OKResult(res)
 
 	case ipc.MethodEnroll:
+		d.enrollment.Lock()
+		defer d.enrollment.Unlock()
 		if d.cfg.ApprovedMachineOrigin != "" || d.cfg.linuxSystemMode {
-			d.enrollment.Lock()
-			defer d.enrollment.Unlock()
 			if d.store.Snapshot().Enrolled {
 				return ipc.ErrResponse("already_enrolled", "machine service must be reprovisioned by its administrator")
 			}
@@ -382,6 +382,8 @@ func (d *Daemon) handleIPC(ctx context.Context, _ ipc.CallerIdentity, req ipc.Re
 		return ipc.OKResult(map[string]any{"changed": true})
 
 	case ipc.MethodFlushDiagnostics:
+		d.enrollment.Lock()
+		defer d.enrollment.Unlock()
 		st := d.store.Snapshot()
 		if !st.Enrolled {
 			return ipc.ErrResponse("not_enrolled", "device is not enrolled")
@@ -391,14 +393,14 @@ func (d *Daemon) handleIPC(ctx context.Context, _ ipc.CallerIdentity, req ipc.Re
 		}
 		cli, err := d.newEndpointClient(st.ServerURL, st.CACertPath)
 		if err != nil {
-			return ipc.ErrResponse("invalid_server", err.Error())
+			return ipc.ErrResponse("invalid_server", "diagnostic server settings are invalid")
 		}
-		res, err := cli.UploadDiagnostics(ctx, st.DeviceUUID, st.DeviceCredential, st.PendingDiagnostics)
+		res, err := flushDiagnosticBatches(st.PendingDiagnostics, func(events []state.DiagnosticEvent) (*enrollclient.DiagnosticIngestResponse, error) {
+			return cli.UploadDiagnostics(ctx, st.DeviceUUID, st.DeviceCredential, events)
+		}, d.store.AckDiagnostics)
 		if err != nil {
-			_ = d.store.RecordError(err.Error())
 			return ipc.ErrResponse("diagnostics_upload_failed", err.Error())
 		}
-		_ = d.store.AckDiagnostics(res.AckedIDs)
 		return ipc.OKResult(res)
 
 	case ipc.MethodReportInventory:

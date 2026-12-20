@@ -1,3 +1,5 @@
+mod diagnostics;
+
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -162,6 +164,15 @@ impl Daemon {
     }
 
     fn endpoint_client(&self, origin: &str, ca_path: &str) -> Result<EnrollClient> {
+        self.endpoint_client_with_policy(origin, ca_path, false)
+    }
+
+    fn endpoint_client_with_policy(
+        &self,
+        origin: &str,
+        ca_path: &str,
+        diagnostics: bool,
+    ) -> Result<EnrollClient> {
         if let Some(approved) = &self.cfg.machine_origin {
             if !ca_path.is_empty() {
                 anyhow::bail!("machine service cannot open a desktop-supplied certificate file");
@@ -173,7 +184,11 @@ impl Daemon {
             }
             return EnrollClient::new_machine(approved);
         }
-        EnrollClient::new(origin, self.resolve_ca(ca_path).as_deref())
+        if diagnostics {
+            EnrollClient::new_for_diagnostics(origin, self.resolve_ca(ca_path).as_deref())
+        } else {
+            EnrollClient::new(origin, self.resolve_ca(ca_path).as_deref())
+        }
     }
 
     fn handle_list_nearby_servers(&self, id: String) -> Response {
@@ -547,33 +562,42 @@ impl Daemon {
             }
 
             ipc::METHOD_FLUSH_DIAGNOSTICS => {
+                let _guard = self.enrollment_lock.lock().await;
                 let st = self.store.snapshot();
                 if !st.enrolled {
                     return ipc::err_response(id, "not_enrolled", "device is not enrolled");
                 }
                 if st.pending_diagnostics.is_empty() {
-                    return ipc::ok_response(
-                        id,
-                        serde_json::json!({ "ackedIds": [], "accepted": 0, "deduplicated": 0, "rejected": 0 }),
-                    );
+                    return ipc::ok_response(id, diagnostics::empty_result());
                 }
-                let client = match self.endpoint_client(&st.server_url, &st.ca_cert_path) {
+                let client = match self.endpoint_client_with_policy(
+                    &st.server_url,
+                    &st.ca_cert_path,
+                    true,
+                ) {
                     Ok(c) => c,
-                    Err(e) => return ipc::err_response(id, "invalid_server", e.to_string()),
-                };
-                match client
-                    .upload_diagnostics(
-                        &st.device_uuid,
-                        &st.device_credential,
-                        &st.pending_diagnostics,
-                    )
-                    .await
-                {
-                    Ok(res) => {
-                        let _ = self.store.ack_diagnostics(&res.acked_ids);
-                        ipc::ok_response(id, res)
+                    Err(_) => {
+                        return ipc::err_response(
+                            id,
+                            "invalid_server",
+                            "diagnostic server settings are invalid",
+                        )
                     }
-                    Err(e) => ipc::err_response(id, "diagnostics_upload_failed", e.to_string()),
+                };
+                match diagnostics::flush(
+                    &st.pending_diagnostics,
+                    |events| {
+                        let client = &client;
+                        let device = &st.device_uuid;
+                        let credential = &st.device_credential;
+                        async move { client.upload_diagnostics(device, credential, &events).await }
+                    },
+                    |ids| self.store.ack_diagnostics(ids),
+                )
+                .await
+                {
+                    Ok(res) => ipc::ok_response(id, res),
+                    Err(message) => ipc::err_response(id, "diagnostics_upload_failed", message),
                 }
             }
 

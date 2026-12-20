@@ -183,7 +183,6 @@ pub struct StageImageResponse {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DiagnosticIngestResponse {
-    #[serde(default)]
     pub acked_ids: Vec<String>,
     pub accepted: i32,
     pub deduplicated: i32,
@@ -208,17 +207,22 @@ impl EnrollClient {
     /// Builds a strictly TLS-verified HTTPS client.
     /// Plaintext HTTP and invalid certificate bypasses are strictly forbidden.
     pub fn new(server_url: &str, ca_cert_path: Option<&str>) -> Result<Self> {
-        Self::new_with_policy(server_url, ca_cert_path, false)
+        Self::new_with_policy(server_url, ca_cert_path, false, false)
     }
 
     pub fn new_machine(server_url: &str) -> Result<Self> {
-        Self::new_with_policy(server_url, None, true)
+        Self::new_with_policy(server_url, None, true, true)
+    }
+
+    pub fn new_for_diagnostics(server_url: &str, ca_cert_path: Option<&str>) -> Result<Self> {
+        Self::new_with_policy(server_url, ca_cert_path, false, true)
     }
 
     fn new_with_policy(
         server_url: &str,
         ca_cert_path: Option<&str>,
         machine: bool,
+        no_redirects: bool,
     ) -> Result<Self> {
         let trimmed = server_url.trim().trim_end_matches('/').to_string();
         let parsed = Url::parse(&trimmed).with_context(|| format!("invalid URL {trimmed}"))?;
@@ -231,10 +235,11 @@ impl EnrollClient {
             .min_tls_version(reqwest::tls::Version::TLS_1_2)
             .danger_accept_invalid_certs(false);
 
+        if no_redirects {
+            builder = builder.redirect(reqwest::redirect::Policy::none());
+        }
         if machine {
-            builder = builder
-                .no_proxy()
-                .redirect(reqwest::redirect::Policy::none());
+            builder = builder.no_proxy();
         }
         if matches!(
             parsed.host_str(),

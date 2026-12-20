@@ -388,11 +388,13 @@ impl StateStore {
         }
         let set: HashSet<&str> = acked_ids.iter().map(|s| s.as_str()).collect();
         let mut g = self.inner.lock().unwrap();
-        g.data
-            .pending_diagnostics
+        let mut next = g.data.clone();
+        next.pending_diagnostics
             .retain(|ev| !set.contains(ev.event_id.as_str()));
-        g.data.last_diag_upload_at = Utc::now().to_rfc3339();
-        atomic_write_state(&self.dir, &self.state_path, &g.data)
+        next.last_diag_upload_at = Utc::now().to_rfc3339();
+        atomic_write_state(&self.dir, &self.state_path, &next)?;
+        g.data = next;
+        Ok(())
     }
 }
 

@@ -302,16 +302,30 @@ func (c *Client) UploadInventory(ctx context.Context, deviceUUID, deviceCredenti
 }
 
 func (c *Client) UploadDiagnostics(ctx context.Context, deviceUUID, deviceCredential string, events []state.DiagnosticEvent) (*DiagnosticIngestResponse, error) {
-	var out DiagnosticIngestResponse
+	var reply struct {
+		AckedIDs     *[]string `json:"ackedIds"`
+		Accepted     *int      `json:"accepted"`
+		Deduplicated *int      `json:"deduplicated"`
+		Rejected     *int      `json:"rejected"`
+	}
 	headers := map[string]string{
 		"X-Device-UUID":       deviceUUID,
 		"X-Device-Credential": deviceCredential,
 	}
 	body := map[string]any{"events": events}
-	if err := c.doJSON(ctx, http.MethodPost, "/api/v1/client/diagnostics/logs", body, headers, &out); err != nil {
+	strict := *c
+	// Credentials are custom headers; never forward them on a redirect.
+	endpoint := *c.httpClient
+	endpoint.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	strict.httpClient = &endpoint
+	strict.strictStatus = true
+	if err := strict.doJSON(ctx, http.MethodPost, "/api/v1/client/diagnostics/logs", body, headers, &reply); err != nil {
 		return nil, err
 	}
-	return &out, nil
+	if reply.AckedIDs == nil || reply.Accepted == nil || reply.Deduplicated == nil || reply.Rejected == nil {
+		return nil, fmt.Errorf("diagnostic acknowledgment is incomplete")
+	}
+	return &DiagnosticIngestResponse{AckedIDs: *reply.AckedIDs, Accepted: *reply.Accepted, Deduplicated: *reply.Deduplicated, Rejected: *reply.Rejected}, nil
 }
 
 func (c *Client) doJSON(ctx context.Context, method, path string, body any, headers map[string]string, out any) error {

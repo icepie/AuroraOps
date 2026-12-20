@@ -426,7 +426,12 @@ func (s *Store) AckDiagnostics(ackedIDs []string) error {
 			remaining = append(remaining, ev)
 		}
 	}
+	previousQueue, previousLast, previousUpdated := s.state.PendingDiagnostics, s.state.LastDiagUploadAt, s.state.UpdatedAt
 	s.state.PendingDiagnostics = remaining
 	s.state.LastDiagUploadAt = time.Now().UTC().Format(time.RFC3339)
-	return s.writeLocked()
+	if err := s.writeLocked(); err != nil {
+		s.state.PendingDiagnostics, s.state.LastDiagUploadAt, s.state.UpdatedAt = previousQueue, previousLast, previousUpdated
+		return err
+	}
+	return nil
 }
