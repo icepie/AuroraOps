@@ -1,0 +1,15 @@
+#!/bin/sh
+set -eu
+case "$1" in
+  remove|purge)
+    if [ "$1" = purge ]; then
+        deb-systemd-helper purge auroraops-client.service
+    else
+        deb-systemd-helper mask auroraops-client.service
+    fi
+    if [ -d /run/systemd/system ]; then
+        systemctl daemon-reload
+    fi
+    ;;
+esac
+# Preserve the service identity and configuration until explicitly discarded.

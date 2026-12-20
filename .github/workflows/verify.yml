@@ -56,3 +56,9 @@ jobs:
       - uses: actions/checkout@v4
       - run: cargo test --locked --no-default-features inventory
         working-directory: client-rs
+
+  client-package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/test-client-package.py

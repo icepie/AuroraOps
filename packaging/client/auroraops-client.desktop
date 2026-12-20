@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=AuroraOps
+Comment=AuroraOps endpoint status
+Exec=/usr/libexec/auroraops/client gui --ipc-addr /run/auroraops/service.sock
+Icon=auroraops-client
+Categories=System;
+Terminal=false

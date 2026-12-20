@@ -1,0 +1,28 @@
+#!/bin/sh
+set -eu
+unit=auroraops-client.service
+if [ "$1" = configure ]; then
+    getent group auroraops >/dev/null || addgroup --quiet --system auroraops
+    if ! getent passwd auroraops >/dev/null; then
+        adduser --quiet --system --ingroup auroraops --home /var/lib/auroraops \
+            --no-create-home --shell /usr/sbin/nologin auroraops
+    fi
+    if [ "$(id -u auroraops)" -eq 0 ] || [ "$(id -gn auroraops)" != auroraops ]; then
+        printf '%s\n' 'Existing auroraops account cannot be used as an unprivileged service user.' >&2
+        exit 1
+    fi
+    deb-systemd-helper unmask "$unit"
+    if deb-systemd-helper debian-installed "$unit"; then
+        deb-systemd-helper update-state "$unit"
+    else
+        deb-systemd-helper enable "$unit"
+    fi
+    if [ -d /run/systemd/system ]; then
+        systemctl daemon-reload
+        if [ -z "${2:-}" ] && systemctl is-enabled --quiet "$unit"; then
+            deb-systemd-invoke start "$unit"
+        elif [ -n "${2:-}" ] && systemctl is-active --quiet "$unit"; then
+            deb-systemd-invoke restart "$unit"
+        fi
+    fi
+fi
