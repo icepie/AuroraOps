@@ -31,3 +31,4 @@ export {
   type PageSectionProps,
 } from './PageLayout';
 export { PaginationBar, type PaginationBarProps } from './PaginationBar';
+export { SingleSelect, type SingleSelectOption, type SingleSelectProps } from './SingleSelect';

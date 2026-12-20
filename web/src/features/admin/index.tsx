@@ -22,7 +22,9 @@ import {
   PageHeader,
   PageShell,
   PaginationBar,
+  SingleSelect,
   type DataTableColumn,
+  type SingleSelectOption,
 } from '../../components/patterns';
 import { useSession } from '../../state/session';
 import { useAccess } from '../../state/access';
@@ -92,10 +94,32 @@ export function useExpired(...errors: unknown[]) {
   const expired = errors.some((error) => error instanceof ApiError && error.code === 401);
   useEffect(() => { if (expired) invalidate(); }, [expired, invalidate]);
 }
+const STATUS_OPTIONS: readonly SingleSelectOption<number>[] = [
+  { value: 1, label: '启用' },
+  { value: 2, label: '停用' },
+];
+const FILTER_STATUS_OPTIONS: readonly SingleSelectOption<number>[] = [
+  { value: 0, label: '全部状态' },
+  { value: 1, label: '启用' },
+  { value: 2, label: '停用' },
+];
+const PAGE_SIZE_OPTIONS: readonly SingleSelectOption<number>[] = [
+  { value: 10, label: '10' },
+  { value: 20, label: '20' },
+  { value: 50, label: '50' },
+  { value: 100, label: '100' },
+];
+
 export function StateField({ value, onChange, disabled = false }: { value: number; onChange(value: number): void; disabled?: boolean }) {
-  return <label>状态<select value={value} onChange={(event) => onChange(Number(event.target.value))} disabled={disabled}>
-    <option value={1}>启用</option><option value={2}>停用</option>
-  </select></label>;
+  return (
+    <SingleSelect
+      label="状态"
+      value={value}
+      options={STATUS_OPTIONS}
+      onValueChange={onChange}
+      disabled={disabled}
+    />
+  );
 }
 
 export { MenuAdminPage } from './MenuAdminPage';
@@ -227,7 +251,7 @@ export function RoleAdminPage() {
   </Panel>;
 }
 
-function RoleEditor({ value, token, cancel, done }: { value: api.Role; token: string; cancel(): void; done(): void }) {
+export function RoleEditor({ value, token, cancel, done }: { value: api.Role; token: string; cancel(): void; done(): void }) {
   const [draft, setDraft] = useState(value);
   const [validation, setValidation] = useState('');
   const save = useMutation({ mutationFn: (next: api.Role) => api.saveRole(token, next), onSuccess: done });
@@ -246,7 +270,7 @@ function RoleEditor({ value, token, cancel, done }: { value: api.Role; token: st
     <fieldset disabled={save.isPending} className="admin-fields">
       <label>角色名称<input required value={draft.name} maxLength={64} onChange={(e) => setDraft({ ...draft, name: e.target.value })} /></label>
       <label>权限标识<input required value={draft.key} readOnly={Boolean(value.id)} maxLength={64} pattern="[a-zA-Z0-9_-]+" onChange={(e) => setDraft({ ...draft, key: e.target.value })} /></label>
-      <StateField value={draft.status} onChange={(status) => setDraft({ ...draft, status })} />
+      <StateField value={draft.status} onChange={(status) => setDraft({ ...draft, status })} disabled={save.isPending} />
       <label>排序<input type="number" required value={draft.sort} onChange={(e) => setDraft({ ...draft, sort: Number(e.target.value) })} /></label>
       <label>备注<input value={draft.remark} maxLength={255} onChange={(e) => setDraft({ ...draft, remark: e.target.value })} /></label>
     </fieldset>
@@ -393,17 +417,39 @@ export function UserAdminPage() {
         <label>用户名或姓名<input type="search" value={draftFilters.username} maxLength={64} onChange={(e) => updateFilter('username', e.target.value)} /></label>
         <label>邮箱<input type="search" value={draftFilters.email ?? ''} maxLength={128} onChange={(e) => updateFilter('email', e.target.value)} /></label>
         <label>手机号<input type="search" inputMode="tel" value={draftFilters.mobile ?? ''} maxLength={32} onChange={(e) => updateFilter('mobile', e.target.value)} /></label>
-        <label>账号状态<select value={draftFilters.status ?? 0} onChange={(e) => {
-          const selected = Number(e.target.value);
-          updateFilter('status', selected === 1 || selected === 2 ? selected : undefined);
-        }}><option value={0}>全部状态</option><option value={1}>启用</option><option value={2}>停用</option></select></label>
-        {can('/role/list') && roles.data && <label>角色<select value={draftFilters.roleId} onChange={(e) => updateFilter('roleId', Number(e.target.value))}>
-          <option value={0}>全部角色</option>{roles.data.map((role) => <option key={role.id} value={role.id}>{role.name}</option>)}
-        </select></label>}
-        {canReadDepartments && departments.data && <label>部门<select value={draftFilters.deptId} onChange={(e) => updateFilter('deptId', Number(e.target.value))}>
-          <option value={0}>全部部门</option>{api.flatten(departments.data.list).map(({ item, depth }) =>
-            <option key={item.value} value={item.value}>{'　'.repeat(depth)}{item.label}</option>)}
-        </select></label>}
+        <SingleSelect
+          label="账号状态"
+          value={draftFilters.status ?? 0}
+          options={FILTER_STATUS_OPTIONS}
+          onValueChange={(selected) => {
+            updateFilter('status', selected === 1 || selected === 2 ? selected : undefined);
+          }}
+        />
+        {can('/role/list') && roles.data && (
+          <SingleSelect
+            label="角色"
+            value={draftFilters.roleId}
+            options={[
+              { value: 0, label: '全部角色' },
+              ...roles.data.map((role) => ({ value: role.id, label: role.name })),
+            ]}
+            onValueChange={(roleId) => updateFilter('roleId', roleId)}
+          />
+        )}
+        {canReadDepartments && departments.data && (
+          <SingleSelect
+            label="部门"
+            value={draftFilters.deptId}
+            options={[
+              { value: 0, label: '全部部门' },
+              ...api.flatten(departments.data.list).map(({ item, depth }) => ({
+                value: item.value,
+                label: `${'　'.repeat(depth)}${item.label}`,
+              })),
+            ]}
+            onValueChange={(deptId) => updateFilter('deptId', deptId)}
+          />
+        )}
         <Button type="submit">查询</Button>
         {hasFilters && <Button onClick={() => {
           const clean = { username: '', roleId: 0, deptId: 0 };
@@ -514,19 +560,18 @@ export function UserAdminPage() {
         error={result.error ? <Failed error={result.error} retry={() => void result.refetch()} /> : undefined}
         empty={{ title: '暂无用户', description: '没有符合条件的用户。' }}
         toolbarActions={
-          <label className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-            <span>每页条数</span>
-            <select
-              className="h-7 rounded-md border border-border bg-card px-2 text-xs text-foreground"
-              value={pageSize}
-              onChange={(e) => { setPageSize(Number(e.target.value)); setPage(1); }}
-            >
-              <option value={10}>10</option>
-              <option value={20}>20</option>
-              <option value={50}>50</option>
-              <option value={100}>100</option>
-            </select>
-          </label>
+          <SingleSelect
+            label="每页条数"
+            layout="inline"
+            size="compact"
+            align="end"
+            value={pageSize}
+            options={PAGE_SIZE_OPTIONS}
+            onValueChange={(nextSize) => {
+              setPageSize(nextSize);
+              setPage(1);
+            }}
+          />
         }
         pagination={
           result.data
@@ -592,17 +637,42 @@ export function AccountEditor({ value, token, self, roles, departments, departme
     <fieldset disabled={save.isPending} className="admin-fields">
       <label>用户名<input required maxLength={64} readOnly={Boolean(value.id)} value={draft.username} onChange={(e) => setDraft({ ...draft, username: e.target.value })} /></label>
       <label>姓名<input data-dialog-focus={value.id ? true : undefined} maxLength={64} value={draft.realName} onChange={(e) => setDraft({ ...draft, realName: e.target.value })} /></label>
-      <label>角色<select required disabled={self} value={draft.roleId || ''} onChange={(e) => setDraft({ ...draft, roleId: Number(e.target.value) })}>
-        <option value="" disabled>选择角色</option>
-        {!choices.some((role) => role.id === value.roleId) && value.roleId > 0 && <option value={value.roleId}>当前角色（#{value.roleId}）</option>}
-        {choices.map((role) => <option key={role.id} value={role.id}>{role.name}{role.status !== 1 ? '（停用）' : ''}</option>)}
-      </select></label>
-      {departments !== undefined && <label>部门<select value={draft.deptId} onChange={(e) => setDraft({ ...draft, deptId: Number(e.target.value) })}>
-        <option value={0}>不指定</option>
-        {value.deptId > 0 && !deptRows.some(({ item }) => item.value === value.deptId) && <option value={value.deptId}>当前部门（#{value.deptId}）</option>}
-        {deptRows.map(({ item, depth }) => <option key={item.value} value={item.value}>{'　'.repeat(depth)}{item.label}</option>)}
-      </select></label>}
-      <StateField value={draft.status} onChange={(status) => setDraft({ ...draft, status })} disabled={self} />
+      <SingleSelect
+        label="角色"
+        required
+        disabled={self || save.isPending}
+        placeholder="选择角色"
+        value={draft.roleId > 0 ? draft.roleId : undefined}
+        options={[
+          ...(!choices.some((role) => role.id === value.roleId) && value.roleId > 0
+            ? [{ value: value.roleId, label: `当前角色（#${value.roleId}）` }]
+            : []),
+          ...choices.map((role) => ({
+            value: role.id,
+            label: `${role.name}${role.status !== 1 ? '（停用）' : ''}`,
+          })),
+        ]}
+        onValueChange={(roleId) => setDraft({ ...draft, roleId })}
+      />
+      {departments !== undefined && (
+        <SingleSelect
+          label="部门"
+          disabled={save.isPending}
+          value={draft.deptId}
+          options={[
+            { value: 0, label: '不指定' },
+            ...(value.deptId > 0 && !deptRows.some(({ item }) => item.value === value.deptId)
+              ? [{ value: value.deptId, label: `当前部门（#${value.deptId}）` }]
+              : []),
+            ...deptRows.map(({ item, depth }) => ({
+              value: item.value,
+              label: `${'　'.repeat(depth)}${item.label}`,
+            })),
+          ]}
+          onValueChange={(deptId) => setDraft({ ...draft, deptId })}
+        />
+      )}
+      <StateField value={draft.status} onChange={(status) => setDraft({ ...draft, status })} disabled={self || save.isPending} />
       <label>{value.id ? '新密码（留空则不改）' : '初始密码'}<input type="password" autoComplete="new-password" required={!value.id}
         value={password} onChange={(e) => setPassword(e.target.value)} /></label>
       <label>邮箱<input type="email" maxLength={128} value={draft.email} onChange={(e) => setDraft({ ...draft, email: e.target.value })} /></label>

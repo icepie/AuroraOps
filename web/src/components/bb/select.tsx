@@ -1,41 +1,93 @@
-/* Adapted from get-bb/bb@7e6d2810497560de3be42e16e19466455f5bd846
- * packages/shared-ui/src/components/ui/select.tsx (MIT, Michael Yong); see LICENSE.MIT. */
+/* Adapted from get-bb/bb@feac1ee
+ * packages/shared-ui/src/components/ui/select.tsx (MIT, Michael Yong); see ./LICENSE.MIT.
+ * AuroraOps uses the Radix Popper branch at every viewport with AuroraOps tokens and
+ * upstream anchor-detachment closing (overlay-anchor.ts). */
 import * as React from 'react';
 import * as SelectPrimitive from '@radix-ui/react-select';
 import { HugeiconsIcon } from '@hugeicons/react';
 import ArrowDown01Icon from '@hugeicons/core-free-icons/ArrowDown01Icon';
 import ArrowUp01Icon from '@hugeicons/core-free-icons/ArrowUp01Icon';
 import Tick02Icon from '@hugeicons/core-free-icons/Tick02Icon';
+import { useCloseWhenAnchorDetaches } from './overlay-anchor';
 import { cn } from './utils';
 
-export const Select = SelectPrimitive.Root;
+interface SelectOverlayContextValue {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}
+
+const SelectOverlayContext = React.createContext<SelectOverlayContextValue>({
+  open: false,
+  onOpenChange: () => {},
+});
+
+export function Select({
+  open: controlledOpen,
+  defaultOpen = false,
+  onOpenChange: controlledOnOpenChange,
+  children,
+  ...props
+}: React.ComponentProps<typeof SelectPrimitive.Root>) {
+  const [uncontrolledOpen, setUncontrolledOpen] = React.useState(defaultOpen);
+  const isOpenControlled = controlledOpen !== undefined;
+  const open = isOpenControlled ? controlledOpen : uncontrolledOpen;
+  const onOpenChange = React.useCallback(
+    (next: boolean) => {
+      if (!isOpenControlled) setUncontrolledOpen(next);
+      controlledOnOpenChange?.(next);
+    },
+    [controlledOnOpenChange, isOpenControlled],
+  );
+  const overlay = React.useMemo(
+    () => ({ open, onOpenChange }),
+    [onOpenChange, open],
+  );
+
+  return (
+    <SelectOverlayContext.Provider value={overlay}>
+      <SelectPrimitive.Root
+        {...props}
+        open={open}
+        onOpenChange={onOpenChange}
+      >
+        {children}
+      </SelectPrimitive.Root>
+    </SelectOverlayContext.Provider>
+  );
+}
+
 export const SelectGroup = SelectPrimitive.Group;
 export const SelectValue = SelectPrimitive.Value;
 
 export const SelectTrigger = React.forwardRef<
   React.ComponentRef<typeof SelectPrimitive.Trigger>,
   React.ComponentPropsWithoutRef<typeof SelectPrimitive.Trigger>
->(({ className, children, ...props }, ref) => (
-  <SelectPrimitive.Trigger
-    ref={ref}
-    className={cn(
-      'flex h-8 w-full min-w-0 cursor-pointer items-center justify-between gap-2 whitespace-nowrap rounded-md border border-border bg-card px-2.5 py-1.5 text-left text-sm text-foreground transition-colors duration-150 hover:bg-state-hover hover:duration-0 data-[placeholder]:text-subtle-foreground focus:outline-2 focus:outline-offset-2 focus:outline-ring disabled:cursor-not-allowed disabled:opacity-50 [&>span]:truncate max-md:pointer-coarse:h-10 max-md:pointer-coarse:text-base',
-      className,
-    )}
-    {...props}
-  >
-    {children}
-    <SelectPrimitive.Icon asChild>
-      <HugeiconsIcon
-        icon={ArrowDown01Icon}
-        size={14}
-        className="shrink-0 text-subtle-foreground"
-        aria-hidden="true"
-        focusable="false"
-      />
-    </SelectPrimitive.Icon>
-  </SelectPrimitive.Trigger>
-));
+>(({ className, children, ...props }, ref) => {
+  const overlay = React.useContext(SelectOverlayContext);
+  const anchorRef = useCloseWhenAnchorDetaches(ref, overlay.open, overlay.onOpenChange);
+
+  return (
+    <SelectPrimitive.Trigger
+      ref={anchorRef}
+      className={cn(
+        'group flex h-8 w-full min-w-0 cursor-pointer items-center justify-between gap-2 whitespace-nowrap rounded-md border border-border bg-card px-2.5 py-1.5 text-left text-sm font-normal text-foreground transition-colors duration-150 hover:bg-state-hover hover:duration-0 data-[state=open]:border-input data-[state=open]:bg-state-hover data-[placeholder]:text-subtle-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:bg-surface-recessed disabled:opacity-60 disabled:hover:bg-surface-recessed data-[disabled]:cursor-not-allowed data-[disabled]:bg-surface-recessed data-[disabled]:opacity-60 [&>span]:truncate max-md:pointer-coarse:h-10 max-md:pointer-coarse:text-base',
+        className,
+      )}
+      {...props}
+    >
+      {children}
+      <SelectPrimitive.Icon asChild>
+        <HugeiconsIcon
+          icon={ArrowDown01Icon}
+          size={14}
+          className="shrink-0 text-subtle-foreground transition-transform duration-150 group-data-[state=open]:rotate-180"
+          aria-hidden="true"
+          focusable="false"
+        />
+      </SelectPrimitive.Icon>
+    </SelectPrimitive.Trigger>
+  );
+});
 SelectTrigger.displayName = SelectPrimitive.Trigger.displayName;
 
 export const SelectScrollUpButton = React.forwardRef<
@@ -116,7 +168,7 @@ export const SelectItem = React.forwardRef<
   <SelectPrimitive.Item
     ref={ref}
     className={cn(
-      'relative flex w-full cursor-default select-none items-center rounded-md py-1.5 pl-2.5 pr-8 text-xs text-foreground outline-none focus:bg-state-hover data-[disabled]:pointer-events-none data-[disabled]:opacity-50 max-md:pointer-coarse:min-h-10',
+      'relative flex w-full cursor-default select-none items-center rounded-md py-1.5 pl-2.5 pr-8 text-xs text-foreground outline-none focus:bg-state-hover data-[highlighted]:bg-state-hover data-[state=checked]:font-medium data-[disabled]:pointer-events-none data-[disabled]:opacity-50 max-md:pointer-coarse:min-h-10',
       className,
     )}
     {...props}

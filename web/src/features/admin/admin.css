@@ -13,9 +13,9 @@
   display: grid; gap: 5px; font-size: 12px; font-weight: 500; color: var(--foreground);
 }
 .admin-fields input,
-.admin-fields select,
+.admin-fields select:not([aria-hidden="true"]),
 .admin-search input,
-.admin-search select,
+.admin-search select:not([aria-hidden="true"]),
 .ao-dialog-textfield input:not([type="file"]),
 .ao-admin-dialog textarea {
   min-height: 32px;
@@ -29,9 +29,9 @@
   transition: border-color 140ms ease, background-color 140ms ease;
 }
 .admin-fields input:disabled,
-.admin-fields select:disabled,
+.admin-fields select:not([aria-hidden="true"]):disabled,
 .admin-search input:disabled,
-.admin-search select:disabled {
+.admin-search select:not([aria-hidden="true"]):disabled {
   background: var(--surface-recessed);
   opacity: 0.6;
 }
@@ -91,7 +91,7 @@
 .ao-grant-summary ul { margin: 6px 0 0; padding-inline-start: 18px; }
 .ao-admin-dialog textarea { min-height: 76px; resize: vertical; }
 .ao-admin-dialog .admin-fields input,
-.ao-admin-dialog .admin-fields select,
+.ao-admin-dialog .admin-fields select:not([aria-hidden="true"]),
 .ao-admin-dialog textarea { min-width: 0; width: 100%; }
 .ao-admin-dialog-wide .admin-tree { max-height: min(48vh, 430px); }
 
@@ -123,8 +123,10 @@
 
 /* Account management specific helpers */
 .ao-account-search { gap: 10px; }
-.ao-account-search label { flex: 0 1 150px; min-width: 0; }
-.ao-account-search label :is(input, select) { width: 100%; }
+.ao-account-search > label,
+.ao-account-search > .ao-select-field { flex: 0 1 150px; min-width: 0; }
+.ao-account-search > label :is(input, select:not([aria-hidden="true"])),
+.ao-account-search > .ao-select-field [role="combobox"] { width: 100%; }
 .ao-account-profile { text-align: start; min-width: 120px; font-weight: 500; color: var(--foreground); }
 .ao-account-profile small, .ao-account-contact span { display: block; }
 .ao-account-profile small { font-weight: 400; font-size: 11px; color: var(--subtle-foreground); }
@@ -150,7 +152,10 @@
 
 @media (max-width: 650px) {
   .ao-admin-dialog .admin-fields { grid-template-columns: minmax(0, 1fr); }
-  .admin-search label, .admin-search input, .admin-search select { min-width: 0; max-width: 100%; }
+  .admin-search label,
+  .admin-search .ao-select-field,
+  .admin-search input,
+  .admin-search select:not([aria-hidden="true"]) { min-width: 0; max-width: 100%; }
 }
 
 /* Menu form: keep labels readable and give long destinations a full row. */

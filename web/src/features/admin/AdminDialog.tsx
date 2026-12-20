@@ -53,7 +53,7 @@ export function AdminDialog({ title, caption, children, onClose, pending = false
           returnTarget.current = document.activeElement;
         }
         const target = content.current?.querySelector<HTMLElement>('[data-dialog-focus]:not([disabled])') ??
-          content.current?.querySelector<HTMLElement>('input:not([type="hidden"]):not([disabled]):not([readonly]),select:not([disabled]),textarea:not([disabled])') ??
+          content.current?.querySelector<HTMLElement>('input:not([type="hidden"]):not([disabled]):not([readonly]),select:not([disabled]):not([aria-hidden="true"]),[role="combobox"]:not([disabled]),textarea:not([disabled])') ??
           content.current?.querySelector<HTMLElement>('[data-dialog-title]');
         target?.focus();
       }}

@@ -153,7 +153,7 @@ export function DeptAdminPage() {
   );
 }
 
-function DeptEditor({ value, token, cancel, done }: { value: api.DeptRecord; token: string; cancel(): void; done(): void }) {
+export function DeptEditor({ value, token, cancel, done }: { value: api.DeptRecord; token: string; cancel(): void; done(): void }) {
   const [draft, setDraft] = useState(value);
   const [validation, setValidation] = useState('');
   const action = useMutation({ mutationFn: () => api.saveDept(token, { ...draft, name: draft.name.trim(), code: draft.code.trim() }), onSuccess: done });
@@ -176,7 +176,7 @@ function DeptEditor({ value, token, cancel, done }: { value: api.DeptRecord; tok
           <label>联系电话<input type="tel" maxLength={32} value={draft.phone} onChange={(e) => setDraft({ ...draft, phone: e.target.value })} /></label>
           <label>联系邮箱<input type="email" maxLength={128} value={draft.email} onChange={(e) => setDraft({ ...draft, email: e.target.value })} /></label>
           <label>排序<input type="number" required value={draft.sort} onChange={(e) => setDraft({ ...draft, sort: Number(e.target.value) })} /></label>
-          <StateField value={draft.status} onChange={(status) => setDraft({ ...draft, status })} />
+          <StateField value={draft.status} onChange={(status) => setDraft({ ...draft, status })} disabled={action.isPending} />
         </fieldset>
         <FormActions saving={action.isPending} cancel={cancel} text="保存部门" />
       </form>
@@ -280,7 +280,7 @@ export function PostAdminPage() {
   );
 }
 
-function PostEditor({ value, token, cancel, done }: { value: api.PostRecord; token: string; cancel(): void; done(): void }) {
+export function PostEditor({ value, token, cancel, done }: { value: api.PostRecord; token: string; cancel(): void; done(): void }) {
   const [draft, setDraft] = useState(value);
   const [validation, setValidation] = useState('');
   const action = useMutation({ mutationFn: () => api.savePost(token, { ...draft, name: draft.name.trim(), code: draft.code.trim() }), onSuccess: done });
@@ -300,7 +300,7 @@ function PostEditor({ value, token, cancel, done }: { value: api.PostRecord; tok
           <label>岗位名称<input required maxLength={64} value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} /></label>
           <label>岗位编码<input required maxLength={64} value={draft.code} onChange={(e) => setDraft({ ...draft, code: e.target.value })} /></label>
           <label>排序<input type="number" required value={draft.sort} onChange={(e) => setDraft({ ...draft, sort: Number(e.target.value) })} /></label>
-          <StateField value={draft.status} onChange={(status) => setDraft({ ...draft, status })} />
+          <StateField value={draft.status} onChange={(status) => setDraft({ ...draft, status })} disabled={action.isPending} />
           <label>备注<input maxLength={255} value={draft.remark} onChange={(e) => setDraft({ ...draft, remark: e.target.value })} /></label>
         </fieldset>
         <FormActions saving={action.isPending} cancel={cancel} text="保存岗位" />

@@ -117,8 +117,9 @@ it('SSR form fixture protects own role and status, and delete requires a distinc
   const access = buildAccess({ isSuper: true, permissions: ['*'], roleId: 2 }, menus);
   const html = render(<AccountEditor value={member} token="fixture-token" self roles={[role]}
     cancel={() => {}} done={() => {}} />, access);
-  expect(html).toMatch(/角色<select required="" disabled=""/);
-  expect(html).toMatch(/状态<select disabled=""/);
+  expect(html).toMatch(/<label id="([^"]+)-label" for="\1"[^>]*>角色<\/label><button[^>]*role="combobox"[^>]*aria-required="true"[^>]*disabled=""[^>]*id="\1" aria-labelledby="\1-label"/);
+  expect(html).toMatch(/<label id="([^"]+)-label" for="\1"[^>]*>状态<\/label><button[^>]*role="combobox"[^>]*disabled=""[^>]*id="\1" aria-labelledby="\1-label"/);
+  expect(html).not.toMatch(/<select(?![^>]*aria-hidden="true")/);
   expect(html).toContain('新密码（留空则不改）');
   const action = vi.fn();
   const confirmation = render(<DeleteConfirmation kind="角色" label="示例角色" action={action} cancel={() => {}} done={() => {}} />, access);

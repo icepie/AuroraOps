@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertBanner, Badge, Button, cn, Icon } from '../../components/ui';
-import { DataTable, FilterBar, SearchField, type DataTableColumn } from '../../components/patterns';
+import { DataTable, FilterBar, SearchField, SingleSelect, type DataTableColumn, type SingleSelectOption } from '../../components/patterns';
 import { useSession } from '../../state/session';
 import { useAccess } from '../../state/access';
 import { AdminDialog, areDraftsDifferent, FormActions } from './AdminDialog';
@@ -217,7 +217,12 @@ function Toggle({ label, checked, disabled, onChange }: {
     onChange={(e) => onChange(Number(e.target.checked))} /><span>{label}</span></label>;
 }
 
-function MenuEditor({ target, token, cancel, done }: { target: Target; token: string; cancel(): void; done(): void }) {
+const FRAME_MODE_OPTIONS: readonly SingleSelectOption<number>[] = [
+  { value: 0, label: '新窗口' },
+  { value: 1, label: '沙盒嵌入' },
+];
+
+export function MenuEditor({ target, token, cancel, done }: { target: Target; token: string; cancel(): void; done(): void }) {
   const { value } = target;
   const original = useRef({ ...menuDraft(value, target.pid), ...(target.buttonOnly ? { type: 3 } : {}) });
   const [draft, setDraft] = useState(original.current);
@@ -252,28 +257,41 @@ function MenuEditor({ target, token, cancel, done }: { target: Target; token: st
     setValidation('');
     save.mutate(result.value);
   }
+  const menuTypeOptions: SingleSelectOption<number>[] = [
+    { value: 1, label: '目录' },
+    { value: 2, label: value && !value.frameSrc ? '内部页面' : '外部页面' },
+    ...(Boolean(draft.pid) || draft.type === 3 ? [{ value: 3, label: '按钮权限' }] : []),
+  ];
+  const busy = save.isPending || uploading;
   return <AdminDialog title={value ? `编辑菜单：${value.title}` : '新增菜单'} wide
     caption={target.parent ? `上级：${target.parent}` : undefined}
-    onClose={cancel} pending={save.isPending || uploading} dirty={areDraftsDifferent(original.current, draft)}>
+    onClose={cancel} pending={busy} dirty={areDraftsDifferent(original.current, draft)}>
     <form className="admin-editor ao-menu-editor" onSubmit={submit}>
       {validation && <p className="ao-admin-error" role="alert">{validation}</p>}
       {save.error && <Failed error={save.error} />}
-      <fieldset className="admin-fields ao-menu-details" disabled={save.isPending || uploading}>
+      <fieldset className="admin-fields ao-menu-details" disabled={busy}>
         <legend>基本信息</legend>
         <label>菜单名称<input value={draft.title} required maxLength={64} onChange={(e) => assign('title', e.target.value)} /></label>
-        <label>菜单类型<select value={draft.type} disabled={Boolean(value || target.buttonOnly)} onChange={(e) => assign('type', Number(e.target.value))}>
-          <option value={1}>目录</option><option value={2}>{value && !value.frameSrc ? '内部页面' : '外部页面'}</option>
-          {(Boolean(draft.pid) || draft.type === 3) && <option value={3}>按钮权限</option>}
-        </select></label>
+        <SingleSelect
+          label="菜单类型"
+          value={draft.type}
+          options={menuTypeOptions}
+          disabled={Boolean(value || target.buttonOnly) || busy}
+          onValueChange={(nextType) => assign('type', nextType)}
+        />
         <label>菜单标识<input value={draft.name} required={!current} maxLength={64} readOnly={current} onChange={(e) => assign('name', e.target.value)} /></label>
         {draft.type !== 3 && <label>路径<input value={draft.path} maxLength={200} readOnly={current} onChange={(e) => assign('path', e.target.value)} placeholder="release-notes" /></label>}
         <label>排序<input required type="number" min={0} max={999999} value={draft.sort} onChange={(e) => assign('sort', Number(e.target.value))} /></label>
-        <StateField value={draft.status} onChange={(status) => assign('status', status)} disabled={protectedMenu} />
+        <StateField value={draft.status} onChange={(status) => assign('status', status)} disabled={protectedMenu || busy} />
         {editLink && <>
           <label className="ao-menu-full-row">HTTPS 地址<input type="url" required maxLength={255} value={draft.frameSrc} onChange={(e) => assign('frameSrc', e.target.value)} placeholder="https://example.com" /></label>
-          <label>打开方式<select value={draft.isFrame} onChange={(e) => assign('isFrame', Number(e.target.value))}>
-            <option value={0}>新窗口</option><option value={1}>沙盒嵌入</option>
-          </select></label>
+          <SingleSelect
+            label="打开方式"
+            value={draft.isFrame}
+            options={FRAME_MODE_OPTIONS}
+            disabled={busy}
+            onValueChange={(isFrame) => assign('isFrame', isFrame)}
+          />
         </>}
       </fieldset>
       {editLink && draft.isFrame === 1 && <p>部分站点禁止嵌入，遇到拦截时改用新窗口。</p>}
