@@ -28,6 +28,9 @@ func machineHTTPSOrigin(raw string) (string, error) {
 
 func (d *Daemon) newEndpointClient(serverURL, caPath string) (*enrollclient.Client, error) {
 	if d.cfg.ApprovedMachineOrigin == "" {
+		if d.cfg.linuxSystemMode {
+			return nil, errors.New("the system daemon has no approved server origin")
+		}
 		return enrollclient.New(serverURL, d.resolveCA(caPath))
 	}
 	if strings.TrimSpace(caPath) != "" {

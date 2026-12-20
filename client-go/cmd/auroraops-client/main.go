@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"syscall"
 
 	"auroraops-client/internal/gui"
@@ -27,6 +28,8 @@ func main() {
 	switch mode {
 	case "service":
 		runService(os.Args[2:])
+	case "system-service":
+		runSystemService(os.Args[2:])
 	case "windows-service":
 		if err := runWindowsService(os.Args[2:]); err != nil {
 			log.Fatalf("Windows service failed: %v", err)
@@ -99,6 +102,21 @@ func runService(args []string) {
 	}
 }
 
+func runSystemService(args []string) {
+	if len(args) != 0 {
+		log.Fatal("system-service accepts no arguments")
+	}
+	daemon, err := service.NewSystemDaemon(version)
+	if err != nil {
+		log.Fatalf("system service policy unavailable: %v", err)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	if err := daemon.Run(ctx); err != nil {
+		log.Fatalf("system service exited: %v", err)
+	}
+}
+
 func parseGUIFlags(args []string) (gui.Options, error) {
 	fs := flag.NewFlagSet("gui", flag.ContinueOnError)
 	ipcAddr := fs.String("ipc-addr", ipc.DefaultAddress(), "local IPC endpoint of running service")
@@ -116,6 +134,10 @@ func parseGUIFlags(args []string) (gui.Options, error) {
 }
 
 func runGUI(args []string) {
+	if runtime.GOOS == "linux" && os.Geteuid() == 0 {
+		log.Fatal("run the Linux GUI as a regular user, not root")
+	}
+
 	opts, err := parseGUIFlags(args)
 	if err != nil {
 		os.Exit(2)

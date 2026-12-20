@@ -26,6 +26,7 @@ type Config struct {
 	CoreName              string
 	GUIName               string
 	AccessPolicy          ipc.AccessPolicy
+	linuxSystemMode       bool
 	ApprovedMachineOrigin string // nonempty only for an explicitly configured privileged service
 }
 
@@ -156,7 +157,7 @@ func (d *Daemon) handleIPC(ctx context.Context, _ ipc.CallerIdentity, req ipc.Re
 			ipc.MethodEnroll, ipc.MethodFetchProfile, ipc.MethodUpdateProfile,
 			ipc.MethodChangeDevicePassword, ipc.MethodFlushDiagnostics, ipc.MethodReportInventory,
 		}
-		if d.cfg.ApprovedMachineOrigin == "" {
+		if d.cfg.ApprovedMachineOrigin == "" && !d.cfg.linuxSystemMode {
 			writes = append(writes, ipc.MethodStageImage)
 		}
 		return ipc.OKResult(ipc.Capabilities{
@@ -218,7 +219,7 @@ func (d *Daemon) handleIPC(ctx context.Context, _ ipc.CallerIdentity, req ipc.Re
 		return ipc.OKResult(schema)
 
 	case ipc.MethodStageImage:
-		if d.cfg.ApprovedMachineOrigin != "" {
+		if d.cfg.ApprovedMachineOrigin != "" || d.cfg.linuxSystemMode {
 			return ipc.ErrResponse("image_staging_unavailable", "machine service cannot open image paths supplied by the desktop client")
 		}
 		var p StageImageParams
@@ -254,7 +255,7 @@ func (d *Daemon) handleIPC(ctx context.Context, _ ipc.CallerIdentity, req ipc.Re
 		return ipc.OKResult(res)
 
 	case ipc.MethodEnroll:
-		if d.cfg.ApprovedMachineOrigin != "" {
+		if d.cfg.ApprovedMachineOrigin != "" || d.cfg.linuxSystemMode {
 			d.enrollment.Lock()
 			defer d.enrollment.Unlock()
 			if d.store.Snapshot().Enrolled {
@@ -274,7 +275,7 @@ func (d *Daemon) handleIPC(ctx context.Context, _ ipc.CallerIdentity, req ipc.Re
 			return ipc.ErrResponse("invalid_server", err.Error())
 		}
 		st := d.store.Snapshot()
-		sysInfo := collectHostSummary()
+		sysInfo := collectHostSummary(d.cfg.linuxSystemMode)
 		regRes, err := cli.Register(ctx, enrollclient.RegisterRequest{
 			EnrollmentToken: p.EnrollmentToken,
 			DeviceUUID:      st.DeviceUUID,
@@ -494,14 +495,22 @@ type hostSummary struct {
 	MAC      string
 }
 
-func collectHostSummary() hostSummary {
+func collectHostSummary(useNativeOnly bool) hostSummary {
 	out := hostSummary{
 		OSName: runtime.GOOS,
 	}
 	if h, err := os.Hostname(); err == nil {
 		out.Hostname = h
 	}
-	if info, err := host.Info(); err == nil && info != nil {
+	if useNativeOnly {
+		result := inventory.Collect(inventory.CollectOptions{})
+		if info := result.Sections.OS.Value; info != nil {
+			if info.OSName != "" {
+				out.OSName = info.OSName
+			}
+			out.Kernel = info.KernelVersion
+		}
+	} else if info, err := host.Info(); err == nil && info != nil {
 		if info.Platform != "" {
 			out.OSName = strings.TrimSpace(info.Platform + " " + info.PlatformVersion)
 		}

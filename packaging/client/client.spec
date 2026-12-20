@@ -36,8 +36,9 @@ fi
 if [ -d /run/systemd/system ]; then
     systemctl daemon-reload || exit $?
     if [ "$1" -eq 1 ]; then
-        # Distro/administrator presets decide whether this unit starts.
-        systemctl preset auroraops-client.service || exit $?
+        # Stable is explicitly enabled on first installation; the performance
+        # edition retains the existing distribution preset behavior.
+        systemctl @SETUP_SERVICE@ auroraops-client.service || exit $?
         if systemctl is-enabled --quiet auroraops-client.service; then
             systemctl start auroraops-client.service || exit $?
         fi
