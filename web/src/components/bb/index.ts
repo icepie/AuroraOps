@@ -1,5 +1,14 @@
 /* Barrel export for reusable getbb-aligned UI primitives. */
 export { AlertBanner, type AlertBannerProps } from './alert';
+export {
+  ApplicationPicker,
+  filterApplicationOptions,
+  isImeComposing,
+  isNonImeKey,
+  nextApplicationOptionIndex,
+  type ApplicationOption,
+  type ApplicationPickerProps,
+} from './application-picker';
 export { BBBadge, type BBBadgeProps, type BadgeTone } from './badge';
 export { BBButton, type BBButtonProps } from './button';
 export {
@@ -52,8 +61,20 @@ export {
   DropdownMenuTrigger,
 } from './dropdown';
 export { EmptyState, type EmptyStateProps } from './empty-state';
+export {
+  FilePicker,
+  formatFileBytes,
+  isFileAccepted,
+  type FilePickerHandle,
+  type FilePickerProps,
+} from './file-picker';
 export { Input } from './input';
 export { MetricCard, type MetricCardProps } from './metric-card';
+export {
+  OptionPicker,
+  type OptionPickerProps,
+  type PickerOption,
+} from './option-picker';
 export { Progress, type ProgressProps, type ProgressTone } from './progress';
 export {
   Select,
@@ -81,4 +102,22 @@ export {
 } from './table';
 export { Tabs, TabsContent, TabsList, TabsTrigger, type TabsProps } from './tabs';
 export { Textarea } from './textarea';
+export {
+  AppToastContent,
+  DEFAULT_MAX_VISIBLE_TOASTS,
+  DEFAULT_TOAST_DURATION,
+  Toaster,
+  appToast,
+  createToastStore,
+  defaultToastStore,
+  type AppToastContentProps,
+  type AppToastMethod,
+  type AppToastOptions,
+  type AppToastTone,
+  type ToastAction,
+  type ToastRecord,
+  type ToastStore,
+  type ToasterPosition,
+  type ToasterProps,
+} from './toast';
 export { cn } from './utils';

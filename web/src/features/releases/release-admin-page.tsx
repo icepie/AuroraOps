@@ -11,9 +11,15 @@ import {
   CardTitle,
   Empty,
   Feedback,
+  FilePicker,
   Icon,
   Input,
   PendingRows,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
   Textarea,
 } from '../../components/ui';
 import { FormField, PageContent, PageHeader, PageShell } from '../../components/patterns';
@@ -293,7 +299,7 @@ function PublishConfirmation({
   );
 }
 
-function DraftEditor({
+export function DraftEditor({
   token,
   initial,
   cancel,
@@ -310,6 +316,7 @@ function DraftEditor({
   const [arch, setArch] = useState<Architecture | ''>(initial?.arch ?? '');
   const [notes, setNotes] = useState(initial?.notes ?? '');
   const [file, setFile] = useState<File>();
+  const [submitted, setSubmitted] = useState(false);
   const versionInput = useRef<HTMLInputElement>(null);
   useEffect(() => {
     versionInput.current?.focus();
@@ -328,8 +335,15 @@ function DraftEditor({
   });
 
   const fileIssue = file ? artifactError(file) : '';
+  const versionError = submitted && !version.trim() ? '请填写版本号。' : '';
+  const platformError = submitted && !platform ? '请选择操作系统。' : '';
+  const archError = submitted && !arch ? '请选择处理器架构。' : '';
+  const missingFileError = !initial && submitted && !file ? '请选择安装包文件。' : '';
+  const artifactValidationError = fileIssue || missingFileError;
+
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    setSubmitted(true);
     if (!version.trim() || !platform || !arch || (!initial && (!file || fileIssue)) || upload.isPending) return;
     upload.mutate({ version, platform, arch, notes });
   }
@@ -343,45 +357,65 @@ function DraftEditor({
         <form className="space-y-4" onSubmit={submit}>
           <fieldset className="grid grid-cols-1 gap-4 border-0 p-0 sm:grid-cols-3" disabled={upload.isPending}>
             <legend className="sr-only">安装包信息</legend>
-            <FormField label="版本号" required hint={versionHint}>
+            <FormField label="版本号" htmlFor="release-version" required hint={versionHint} error={versionError || undefined}>
               <Input
+                id="release-version"
                 ref={versionInput}
                 value={version}
                 onChange={(event) => setVersion(event.target.value)}
                 required
                 maxLength={80}
+                aria-invalid={Boolean(versionError)}
                 placeholder="如 1.2.0"
               />
             </FormField>
-            <FormField label="操作系统" required>
-              <select
-                className="h-8 w-full rounded-md border border-border bg-card px-2.5 text-sm text-foreground"
-                value={platform}
-                onChange={(event) => setPlatform(event.currentTarget.value as Platform | '')}
+            <FormField label="操作系统" htmlFor="release-platform" required error={platformError || undefined}>
+              <Select
+                name="platform"
                 required
+                disabled={upload.isPending}
+                value={platform || undefined}
+                onValueChange={(next) => setPlatform(next as Platform)}
               >
-                <option value="">选择系统</option>
-                {Object.entries(platforms).map(([value, title]) => (
-                  <option key={value} value={value}>
-                    {title}
-                  </option>
-                ))}
-              </select>
+                <SelectTrigger
+                  id="release-platform"
+                  aria-label="操作系统"
+                  aria-invalid={Boolean(platformError) || undefined}
+                >
+                  <SelectValue placeholder="选择系统">{platform ? platforms[platform] : undefined}</SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  {Object.entries(platforms).map(([value, title]) => (
+                    <SelectItem key={value} value={value}>
+                      {title}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </FormField>
-            <FormField label="处理器架构" required>
-              <select
-                className="h-8 w-full rounded-md border border-border bg-card px-2.5 text-sm text-foreground"
-                value={arch}
-                onChange={(event) => setArch(event.currentTarget.value as Architecture | '')}
+            <FormField label="处理器架构" htmlFor="release-arch" required error={archError || undefined}>
+              <Select
+                name="arch"
                 required
+                disabled={upload.isPending}
+                value={arch || undefined}
+                onValueChange={(next) => setArch(next as Architecture)}
               >
-                <option value="">选择架构</option>
-                {Object.entries(architectures).map(([value, title]) => (
-                  <option key={value} value={value}>
-                    {title}
-                  </option>
-                ))}
-              </select>
+                <SelectTrigger
+                  id="release-arch"
+                  aria-label="处理器架构"
+                  aria-invalid={Boolean(archError) || undefined}
+                >
+                  <SelectValue placeholder="选择架构">{arch ? architectures[arch] : undefined}</SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  {Object.entries(architectures).map(([value, title]) => (
+                    <SelectItem key={value} value={value}>
+                      {title}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </FormField>
 
             {initial ? (
@@ -391,6 +425,7 @@ function DraftEditor({
             ) : (
               <FormField
                 label="安装包文件"
+                htmlFor="release-artifact"
                 required
                 className="sm:col-span-3"
                 hint={
@@ -398,20 +433,34 @@ function DraftEditor({
                     ? `${displayBytes(file.size)}。上传后服务端将计算 SHA-256。`
                     : '单个文件上限 256 MiB。'
                 }
-                error={fileIssue || undefined}
+                error={artifactValidationError || undefined}
               >
-                <Input
-                  type="file"
-                  className="h-auto min-h-9 py-1.5 file:mr-3"
-                  onChange={(event) => setFile(event.currentTarget.files?.[0])}
+                <FilePicker
+                  id="release-artifact"
+                  name="artifact"
                   required
-                  aria-invalid={!!fileIssue}
+                  disabled={upload.isPending}
+                  file={file ?? null}
+                  invalid={Boolean(artifactValidationError)}
+                  placeholder="未选择安装包文件"
+                  chooseLabel="选择安装包"
+                  replaceLabel="更换安装包"
+                  resetLabel="清除"
+                  onChange={(nextFile) => {
+                    setFile(nextFile ?? undefined);
+                    if (upload.error) upload.reset();
+                  }}
+                  onReset={() => {
+                    setFile(undefined);
+                    if (upload.error) upload.reset();
+                  }}
                 />
               </FormField>
             )}
 
-            <FormField label="发布说明（选填）" className="sm:col-span-3">
+            <FormField label="发布说明（选填）" htmlFor="release-notes" className="sm:col-span-3">
               <Textarea
+                id="release-notes"
                 value={notes}
                 onChange={(event) => setNotes(event.target.value)}
                 rows={3}

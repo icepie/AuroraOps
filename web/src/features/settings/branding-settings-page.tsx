@@ -10,6 +10,7 @@ import {
   CardHeader,
   CardTitle,
   Feedback,
+  FilePicker,
   Icon,
   Input,
   PendingRows,
@@ -218,6 +219,15 @@ function BrandingEditor({
                 const url = kind === 'logo' ? saved.logoUrl : saved.iconUrl;
                 const defaultUrl = kind === 'logo' ? brandDefaults.logoUrl : brandDefaults.iconUrl;
                 const error = fileError?.kind === kind ? fileError.message : '';
+                const selectedFile = asset instanceof File ? asset : null;
+                const statusText =
+                  asset === 'default'
+                    ? '保存后恢复默认图片'
+                    : selectedFile
+                      ? selectedFile.name
+                      : url === defaultUrl
+                        ? '当前使用默认图片'
+                        : '当前使用自定义图片';
                 return (
                   <div className="space-y-2 border-t border-border-seam pt-4" key={kind}>
                     <FormField
@@ -226,38 +236,34 @@ function BrandingEditor({
                       hint={`PNG 或 JPEG，不超过 2 MB；宽高最多 ${maxAssetDimension[kind]} 像素。`}
                       error={error || undefined}
                     >
-                      <Input
-                        type="file"
+                      <FilePicker
                         id={`brand-${kind}`}
-                        className="h-auto min-h-9 py-1.5 file:mr-3"
+                        name={kind}
                         accept="image/png,image/jpeg"
-                        aria-invalid={!!error}
-                        onChange={(event) => {
-                          const file = event.currentTarget.files?.[0];
-                          event.currentTarget.value = '';
-                          void selectImage(kind, file);
+                        file={selectedFile}
+                        clearInputAfterSelect
+                        disabled={busy}
+                        busy={checking === kind}
+                        busyText="正在检查图片…"
+                        invalid={!!error}
+                        statusText={statusText}
+                        chooseLabel="选择图片"
+                        replaceLabel="更换图片"
+                        resetLabel="撤销此项"
+                        canReset={Boolean(asset || error)}
+                        onChange={(nextFile) => {
+                          void selectImage(kind, nextFile ?? undefined);
                         }}
+                        onReset={() => updateAsset(kind, undefined)}
+                        extraActions={
+                          url !== defaultUrl && asset !== 'default' ? (
+                            <Button disabled={busy} onClick={() => updateAsset(kind, 'default')}>
+                              恢复此项默认
+                            </Button>
+                          ) : undefined
+                        }
                       />
                     </FormField>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="min-w-0 break-all text-xs text-muted-foreground">
-                        {checking === kind
-                          ? '正在检查图片…'
-                          : asset === 'default'
-                            ? '保存后恢复默认图片'
-                            : asset
-                              ? asset.name
-                              : url === defaultUrl
-                                ? '当前使用默认图片'
-                                : '当前使用自定义图片'}
-                      </span>
-                      {(asset || error) && (
-                        <Button onClick={() => updateAsset(kind, undefined)}>撤销此项</Button>
-                      )}
-                      {url !== defaultUrl && asset !== 'default' && (
-                        <Button onClick={() => updateAsset(kind, 'default')}>恢复此项默认</Button>
-                      )}
-                    </div>
                   </div>
                 );
               })}

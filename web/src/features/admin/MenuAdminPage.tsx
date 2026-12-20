@@ -2,6 +2,7 @@ import { useMemo, useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertBanner, Badge, Button, cn, Icon } from '../../components/ui';
 import { DataTable, FilterBar, SearchField, SingleSelect, type DataTableColumn, type SingleSelectOption } from '../../components/patterns';
+import { FilePicker } from '../../components/bb';
 import { useSession } from '../../state/session';
 import { useAccess } from '../../state/access';
 import { AdminDialog, areDraftsDifferent, FormActions } from './AdminDialog';
@@ -317,11 +318,16 @@ export function MenuEditor({ target, token, cancel, done }: { target: Target; to
           {draft.iconData && <span>当前：上传图标</span>}
           {(draft.icon || draft.iconData) && <Button onClick={() => setDraft((prev) => ({ ...prev, icon: '', iconData: '' }))}>清除图标</Button>}
         </div>
-        <label className="ao-dialog-textfield">上传 PNG 或 JPEG（最大 128 × 128、64 KiB）
-          <input type="file" accept="image/png,image/jpeg" onChange={(e) => {
-            const file = e.target.files?.[0]; e.target.value = ''; void upload(file);
-          }} />
-        </label>
+        <FilePicker
+          ariaLabel="上传菜单图标"
+          accept="image/png,image/jpeg"
+          placeholder="PNG 或 JPEG，最大 128 × 128、64 KiB"
+          statusText={draft.iconData ? '已上传图标' : undefined}
+          busy={uploading}
+          showReset={false}
+          clearInputAfterSelect
+          onChange={(file) => { if (file) void upload(file); }}
+        />
       </fieldset>
       <FormActions saving={save.isPending || uploading} cancel={cancel} text="保存菜单" />
     </form>
