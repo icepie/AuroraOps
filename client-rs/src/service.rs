@@ -77,6 +77,8 @@ pub struct StageImageParams {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EnrollParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location_id: Option<u64>,
     pub server_url: String,
     #[serde(default)]
     pub ca_cert_path: String,
@@ -317,6 +319,7 @@ impl Daemon {
                 };
                 let st = self.store.snapshot();
                 let reg_req = RegisterRequest {
+                    location_id: p.location_id.filter(|id| *id != 0),
                     enrollment_token: p.enrollment_token.clone(),
                     device_uuid: st.device_uuid.clone(),
                     device_name: p.device_name.trim().to_string(),
@@ -350,7 +353,7 @@ impl Daemon {
                     ca.as_deref().unwrap_or(""),
                     reg_res.device_id,
                     &p.device_name,
-                    &p.location,
+                    reg_res.location.as_deref().unwrap_or(&p.location),
                     &reg_res.binding_state,
                     reg_res.profile_version,
                     reg_res.profile_values,

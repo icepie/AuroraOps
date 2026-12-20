@@ -57,7 +57,46 @@ pub struct FieldDefinition {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct EnrollmentLocation {
+    pub id: u64,
+    pub label: String,
+}
+
+#[cfg(any(feature = "gui", test))]
+pub fn enrollment_location_choices(locations: &[EnrollmentLocation]) -> Vec<(u64, String)> {
+    use std::collections::{HashMap, HashSet};
+    const UNBOUND: &str = "不绑定位置";
+    let mut counts = HashMap::new();
+    let mut ids = HashSet::new();
+    let mut options = vec![(0, UNBOUND.to_string())];
+    for location in locations {
+        let label = location.label.trim();
+        if options.len() >= 17 {
+            break;
+        }
+        if location.id == 0
+            || location.id > (1 << 53) - 1
+            || label.is_empty()
+            || !ids.insert(location.id)
+        {
+            continue;
+        }
+        *counts.entry(label).or_insert(0usize) += 1;
+        options.push((location.id, label.to_string()));
+    }
+    for (id, label) in options.iter_mut().skip(1) {
+        if label == UNBOUND || counts.get(label.as_str()).copied().unwrap_or(0) > 1 {
+            *label = format!("{label}（编号 {id}）");
+        }
+    }
+    options
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SchemaResponse {
+    #[serde(default)]
+    pub locations: Vec<EnrollmentLocation>,
     pub protocol_version: String,
     pub server_name: String,
     pub template_version: i32,
@@ -70,6 +109,8 @@ pub struct SchemaResponse {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RegisterRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location_id: Option<u64>,
     pub enrollment_token: String,
     pub device_uuid: String,
     pub device_name: String,
@@ -89,6 +130,8 @@ pub struct RegisterRequest {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RegisterResponse {
+    #[serde(default)]
+    pub location: Option<String>,
     pub device_id: u64,
     pub device_uuid: String,
     pub binding_state: String,
@@ -357,4 +400,47 @@ async fn decode_envelope<T: DeserializeOwned>(resp: reqwest::Response) -> Result
         );
     }
     serde_json::from_value(env.data).context("decode server data payload")
+}
+
+#[cfg(test)]
+mod enrollment_location_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn legacy_schema_has_no_locations_and_keeps_optional_unbound_choice() {
+        let schema: SchemaResponse = serde_json::from_value(json!({
+            "protocolVersion": "1", "serverName": "Legacy test", "templateVersion": 1,
+            "locationHint": "rack note",
+        }))
+        .unwrap();
+        assert_eq!(schema.location_hint, "rack note");
+        assert_eq!(
+            enrollment_location_choices(&schema.locations),
+            vec![(0, "不绑定位置".to_owned())],
+        );
+    }
+
+    #[test]
+    fn only_scoped_valid_ids_become_choices_and_default_is_never_a_real_node() {
+        let schema: SchemaResponse = serde_json::from_value(json!({
+            "protocolVersion": "1", "serverName": "Scope test", "templateVersion": 1,
+            "locations": [
+                {"id": 0, "label": "invalid"},
+                {"id": 43, "label": " Demo Room "},
+                {"id": 44, "label": "Demo Room"},
+                {"id": 44, "label": "duplicate id"},
+                {"id": 45, "label": " "},
+            ],
+        }))
+        .unwrap();
+        assert_eq!(
+            enrollment_location_choices(&schema.locations),
+            vec![
+                (0, "不绑定位置".to_owned()),
+                (43, "Demo Room（编号 43）".to_owned()),
+                (44, "Demo Room（编号 44）".to_owned()),
+            ],
+        );
+    }
 }

@@ -316,10 +316,7 @@ func TestCrossBinaryLoopbackTLSEnrollment(t *testing.T) {
 		}
 
 		// 3. Trusted TLS probe + schema fetch + real PNG staging + enrollment!
-		var selectedLocation uint64
-		if expectedCore == "go" {
-			selectedLocation = location.ID
-		}
+		selectedLocation := location.ID
 		tok := issueToken(name, selectedLocation)
 		okProbe := callUnixIPC(t, sockPath, "probe_server", map[string]any{"serverUrl": tlsSrv.URL, "caCertPath": caPath})
 		if !okProbe.OK {

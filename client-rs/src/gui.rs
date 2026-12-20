@@ -14,7 +14,9 @@ mod native {
     use cpui::{Align, App, Appearance, Bitmap, Color, IconName, Options, Style, Ui};
     use serde_json::{Map, Value};
 
-    use crate::enroll_client::{FieldDefinition, ProfileResponse, SchemaResponse, ServerInfo};
+    use crate::enroll_client::{
+        enrollment_location_choices, FieldDefinition, ProfileResponse, SchemaResponse, ServerInfo,
+    };
     use crate::ipc;
     use crate::service::{
         ChangeDevicePasswordParams, DiagnosticsSnapshot, EnrollParams, FetchSchemaParams,
@@ -85,6 +87,8 @@ mod native {
         token_input: String,
         device_name_input: String,
         location_input: String,
+        location_choices: Vec<(u64, String)>,
+        location_choice: u64,
         password_input: String,
         password_confirm: String,
         edit_password_input: String,
@@ -142,6 +146,8 @@ mod native {
                 token_input: String::new(),
                 device_name_input: String::new(),
                 location_input: String::new(),
+                location_choices: Vec::new(),
+                location_choice: 0,
                 password_input: String::new(),
                 password_confirm: String::new(),
                 edit_password_input: String::new(),
@@ -287,6 +293,8 @@ mod native {
                         self.location_input = schema.location_hint.clone();
                     }
                     self.fields = schema.fields;
+                    self.location_choices = enrollment_location_choices(&schema.locations);
+                    self.location_choice = 0;
                     self.wizard_step = 2;
                     self.failure = None;
                     self.toast("证书与登记码校验通过，请完善设备资料");
@@ -351,6 +359,7 @@ mod native {
                 enrollment_token: self.token_input.trim().to_string(),
                 device_name: self.device_name_input.trim().to_string(),
                 location: self.location_input.trim().to_string(),
+                location_id: (self.location_choice != 0).then_some(self.location_choice),
                 device_password: self.password_input.clone(),
                 profile_values: self.collect_profile_values(),
             };
@@ -360,6 +369,9 @@ mod native {
                 Some(&params),
             ) {
                 Ok(st) => {
+                    self.location_input = st.location.clone();
+                    self.location_choice = 0;
+                    self.location_choices.clear();
                     self.status = Some(st);
                     self.token_input.clear();
                     self.password_input.clear();
@@ -367,6 +379,13 @@ mod native {
                     self.wizard_step = 3;
                     self.toast("设备登记完成（管理连接尚未建立，不伪造在线）");
                     self.refresh_from_service();
+                }
+                Err(e)
+                    if self.location_choice != 0
+                        && e.to_string()
+                            .contains("selected enrollment location is unavailable") =>
+                {
+                    self.toast("所选位置已不可用。可选“不绑定位置”，或返回上一步重新读取位置。");
                 }
                 Err(e) => self.toast(format!("登记失败: {e}")),
             }
@@ -1117,8 +1136,22 @@ mod native {
                                         ui.heading("填写设备资料").text_size(18);
                                         ui.text("设备名称（必填）").text_sm();
                                         ui.text_input(&mut self.device_name_input).w_fill();
-                                        ui.text("设备位置（可选）").text_sm();
-                                        ui.text_input(&mut self.location_input).w_fill();
+                                        if self.location_choices.len() > 1 {
+                                            ui.text("设备位置（可选）").text_sm();
+                                            ui.combobox(&mut self.location_choice, &self.location_choices)
+                                                .placeholder("搜索可用位置")
+                                                .w_fill();
+                                        }
+                                        if self.location_choice == 0 {
+                                            ui.text("设备位置备注（可选）").text_sm();
+                                            ui.text_input(&mut self.location_input)
+                                                .placeholder("可留空")
+                                                .w_fill();
+                                        } else {
+                                            ui.text("登记成功后会绑定组织位置；此处不修改位置备注。")
+                                                .text_sm()
+                                                .text_color(theme.muted_foreground);
+                                        }
                                         for f in &self.fields {
                                             ui.text(&f.label).text_sm();
                                             let entry = self
@@ -1128,9 +1161,9 @@ mod native {
                                             ui.text_input(entry).w_fill();
                                         }
                                         ui.text("设置设备密码（至少 6 位）").text_sm();
-                                        ui.text_input(&mut self.password_input).w_fill();
+                                        ui.text_input(&mut self.password_input).password().w_fill();
                                         ui.text("确认设备密码").text_sm();
-                                        ui.text_input(&mut self.password_confirm).w_fill();
+                                        ui.text_input(&mut self.password_confirm).password().w_fill();
                                         ui.row().gap(8).children(|ui| {
                                             if ui.button("上一步").outline().clicked() {
                                                 self.wizard_step = 1;
@@ -1314,7 +1347,7 @@ mod native {
                                             ui.text("位置（可选）").text_sm();
                                             ui.text_input(&mut self.location_input).w_fill();
                                             ui.text("本机设备密码").text_sm();
-                                            ui.text_input(&mut self.edit_password_input).w_fill();
+                                            ui.text_input(&mut self.edit_password_input).password().w_fill();
                                             if ui.button("校验密码并保存").primary().clicked() {
                                                 self.save_profile_changes();
                                             }
@@ -1326,11 +1359,11 @@ mod native {
                                                 .text_sm()
                                                 .text_color(theme.muted_foreground);
                                             ui.text("当前设备密码").text_sm();
-                                            ui.text_input(&mut self.old_pwd_input).w_fill();
+                                            ui.text_input(&mut self.old_pwd_input).password().w_fill();
                                             ui.text("新设备密码（至少 6 位）").text_sm();
-                                            ui.text_input(&mut self.new_pwd_input).w_fill();
+                                            ui.text_input(&mut self.new_pwd_input).password().w_fill();
                                             ui.text("确认新设备密码").text_sm();
-                                            ui.text_input(&mut self.confirm_new_pwd).w_fill();
+                                            ui.text_input(&mut self.confirm_new_pwd).password().w_fill();
                                             if ui.button("修改设备密码").outline().clicked() {
                                                 self.change_device_password();
                                             }
