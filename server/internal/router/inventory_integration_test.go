@@ -711,6 +711,31 @@ func TestInventoryHTTPFullLifecycleRBACAndPersistence(t *testing.T) {
 		t.Fatalf("unreferenced leaf should be deletable: %+v", freedDelete)
 	}
 
+	// Exact asset navigation must not mix records across device leaves or ignore
+	// the selected location and keyword. Invalid IDs must not widen the query.
+	for _, path := range []string{"/admin/opsHardware/overview", "/admin/opsAsset/changes"} {
+		selected := doJSON(t, engine, http.MethodGet, fmt.Sprintf("%s?deviceId=%d&locationId=%d", path, devAID, location.ID), superToken, nil)
+		if selected.Code != response.CodeOK {
+			t.Fatalf("exact device request failed at %s: %+v", path, selected)
+		}
+		list := selected.Data.(map[string]any)["list"].([]any)
+		if len(list) == 0 {
+			t.Fatalf("missing selected device at %s", path)
+		}
+		for _, entry := range list {
+			if entry.(map[string]any)["deviceId"] != float64(devAID) {
+				t.Fatalf("exact selection mixed devices at %s: %+v", path, entry)
+			}
+		}
+		empty := doJSON(t, engine, http.MethodGet, fmt.Sprintf("%s?deviceId=%d&locationId=%d&name=definitely-no-matching-assets", path, devAID, location.ID), superToken, nil)
+		if empty.Code != response.CodeOK || len(empty.Data.(map[string]any)["list"].([]any)) != 0 {
+			t.Fatalf("exact selection ignored keyword at %s: %+v", path, empty)
+		}
+		bad := doJSON(t, engine, http.MethodGet, path+"?deviceId=invalid", superToken, nil)
+		if bad.Code != response.CodeBadRequest {
+			t.Fatalf("invalid exact selector widened query at %s: %+v", path, bad)
+		}
+	}
 	// 9. Persistence durability check: reopen temporary SQLite DB and verify state intact.
 	reopenedDB, err := db.Open(cfg.Database)
 	if err != nil {

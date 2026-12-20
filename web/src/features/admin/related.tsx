@@ -1,4 +1,4 @@
-import { DeviceDepartmentFilter } from '../devices/DeviceDepartment';
+import { DeviceDepartmentFilter, useDeviceDepartments } from '../devices/DeviceDepartment';
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
@@ -9,6 +9,7 @@ import { useAccess } from '../../state/access';
 import { useSession } from '../../state/session';
 import { deviceId } from '../devices/device-model';
 import { flattenLocationChoices } from '../locations/data';
+import { AssetScopeTree } from '../inventory/AssetScopeTree';
 import { HardwareObservedChangesSection } from '../inventory/ObservedInventoryPanel';
 import { AdminDialog, areDraftsDifferent, FormActions } from './AdminDialog';
 import * as api from './data';
@@ -320,15 +321,17 @@ export function HardwarePage() {
   const [keyword, setKeyword] = useState('');
   const [locationId, setLocationId] = useState('');
   const [departmentId, setDepartmentId] = useState('');
+  const [selectedDevice, setSelectedDevice] = useState<{id: number; label: string} | null>(null);
+  const exactId = selectedDevice?.id ?? 0;
   const effectiveDepartmentId = can('/dept/option') ? Number(departmentId) : 0;
   const [page, setPage] = useState(1);
   const allowed = can('/opsHardware/overview');
   const canFilterLocation = can('/opsLocation/option');
   const effectiveLocationId = canFilterLocation && locationId ? Number(locationId) : 0;
   const records = useQuery({
-    queryKey: ['admin-hardware', session?.id, page, keyword, effectiveLocationId, effectiveDepartmentId],
+    queryKey: ['admin-hardware', session?.id, page, keyword, effectiveLocationId, effectiveDepartmentId, exactId],
     enabled: Boolean(session && allowed),
-    queryFn: ({ signal }) => api.hardwareRecords({ token: session!.token, signal }, page, keyword, effectiveLocationId, effectiveDepartmentId),
+    queryFn: ({ signal }) => api.hardwareRecords({ token: session!.token, signal }, page, keyword, effectiveLocationId, effectiveDepartmentId, exactId),
   });
   const locations = useQuery({
     queryKey: ['ops-location-options', session?.id],
@@ -336,6 +339,7 @@ export function HardwarePage() {
     queryFn: ({ signal }) => getLocationOptions(session!.token, signal),
     staleTime: 90_000,
   });
+  const departments = useDeviceDepartments(allowed);
   useExpired(records.error);
   const rows = records.data?.list ?? [];
   const canDetail = canDeviceDetail();
@@ -428,6 +432,14 @@ export function HardwarePage() {
         <Unavailable />
       ) : (
         <div className="space-y-4">
+          {(canFilterLocation || departments.allowed || selectedDevice) && <AssetScopeTree
+            scopes={{
+              location: { allowed: canFilterLocation, tree: locations.data?.list, selected: effectiveLocationId, set: (id) => { setLocationId(id ? String(id) : ''); setPage(1); }, failed: locations.isError, loading: locations.isPending, retry: () => void locations.refetch() },
+              department: { allowed: departments.allowed, tree: departments.query.data?.list, selected: effectiveDepartmentId, set: (id) => { setDepartmentId(id ? String(id) : ''); setPage(1); }, failed: departments.query.isError, loading: departments.query.isPending, retry: () => void departments.query.refetch() },
+            }}
+            rows={rows} page={page} pageCount={records.data?.pageCount} waiting={records.isPending} failed={records.isError}
+            device={selectedDevice} selectDevice={(value) => { setSelectedDevice(value); setPage(1); }}
+          />}
           <DataTable
             data={rows}
             columns={columns}
@@ -441,7 +453,7 @@ export function HardwarePage() {
             refreshing={records.isFetching}
             onRefresh={() => void records.refetch()}
             error={records.error ? <Failed error={records.error} retry={() => void records.refetch()} /> : undefined}
-            empty={{ title: '暂无匹配设备', filtered: Boolean(keyword || effectiveLocationId || effectiveDepartmentId) }}
+            empty={{ title: '暂无匹配设备', filtered: Boolean(keyword || effectiveLocationId || effectiveDepartmentId || exactId) }}
             toolbar={
               <FilterBar onSubmit={(e) => { e.preventDefault(); setPage(1); setKeyword(name.trim()); }}>
                 <SearchField
@@ -461,8 +473,8 @@ export function HardwarePage() {
                 )}
                 <DeviceDepartmentFilter value={departmentId} onSelect={(value) => { setDepartmentId(value); setPage(1); }} />
                 <Button type="submit">查询</Button>
-                {(keyword || effectiveLocationId > 0 || effectiveDepartmentId > 0) && (
-                  <Button kind="quiet" onClick={() => { setName(''); setKeyword(''); setLocationId(''); setDepartmentId(''); setPage(1); }}>
+                {(keyword || effectiveLocationId > 0 || effectiveDepartmentId > 0 || exactId > 0) && (
+                  <Button kind="quiet" onClick={() => { setName(''); setKeyword(''); setLocationId(''); setDepartmentId(''); setSelectedDevice(null); setPage(1); }}>
                     清除筛选
                   </Button>
                 )}
@@ -470,7 +482,7 @@ export function HardwarePage() {
             }
             pagination={records.data ? { page, pageCount: records.data.pageCount, totalCount: records.data.totalCount, onPageChange: setPage } : undefined}
           />
-          <HardwareObservedChangesSection locationId={effectiveLocationId} departmentId={effectiveDepartmentId} keyword={keyword} />
+          <HardwareObservedChangesSection locationId={effectiveLocationId} departmentId={effectiveDepartmentId} deviceId={exactId} keyword={keyword} />
         </div>
       )}
     </Panel>

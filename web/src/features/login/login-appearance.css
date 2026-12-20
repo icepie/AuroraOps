@@ -1,22 +1,263 @@
-/* Redesigned AuroraOps Login — pure getbb achromatic aesthetic, zero color-preset clutter. */
+/* AuroraOps Login — scoped commercial visual system aligned with getbb's
+ * restrained achromatic rhythm, hairline surfaces, and display contrast steps.
+ * Strictly scoped to .ao-login-root; never modifies global tokens or styles. */
+
 .ao-login-root {
+  --ao-login-heading: #1c1c1c;
+  --ao-login-panel: var(--sidebar);
+  --ao-login-card-bg: var(--card);
+  --ao-login-card-border: var(--border);
+  --ao-login-card-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.04),
+    0 14px 36px -20px rgba(0, 0, 0, 0.12);
+  --ao-login-vignette-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.03),
+    0 12px 30px -20px rgba(0, 0, 0, 0.1);
+  --ao-login-dot-color: rgba(43, 43, 43, 0.16);
+  --ao-login-logo-bg: var(--card);
+  --ao-login-logo-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+
   position: relative;
   display: flex;
   flex-direction: column;
+  min-height: 100vh;
   min-height: 100dvh;
   background: var(--background);
   color: var(--foreground);
 }
 
-.ao-login-grid-bg {
-  background-image:
-    radial-gradient(circle at 1px 1px, color-mix(in oklab, var(--foreground) 8%, transparent) 1px, transparent 0);
-  background-size: 22px 22px;
+:root[data-theme='dark'] .ao-login-root,
+.dark .ao-login-root {
+  --ao-login-heading: #ededed;
+  --ao-login-card-bg: #1b1b1b;
+  --ao-login-card-border: #333333;
+  --ao-login-card-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.45),
+    0 22px 48px -24px rgba(0, 0, 0, 0.72);
+  --ao-login-vignette-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.4),
+    0 18px 40px -22px rgba(0, 0, 0, 0.65);
+  --ao-login-dot-color: rgba(224, 224, 224, 0.16);
+  --ao-login-logo-bg: #202020;
+  --ao-login-logo-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
 }
 
+@supports (color: oklch(0.5 0 0)) and (color: color-mix(in oklab, black 10%, white)) {
+  .ao-login-root {
+    --ao-login-heading: oklch(0.21 0 0);
+    --ao-login-dot-color: color-mix(in oklab, var(--ink) 20%, transparent);
+    --ao-login-card-shadow:
+      0 1px 2px color-mix(in oklab, var(--ink) 6%, transparent),
+      0 16px 38px -22px color-mix(in oklab, var(--ink) 18%, transparent);
+    --ao-login-vignette-shadow:
+      0 1px 2px color-mix(in oklab, var(--ink) 5%, transparent),
+      0 14px 32px -22px color-mix(in oklab, var(--ink) 15%, transparent);
+  }
+
+  :root[data-theme='dark'] .ao-login-root,
+  .dark .ao-login-root {
+    --ao-login-heading: oklch(0.93 0 0);
+    --ao-login-card-bg: color-mix(in oklab, var(--ink) 3.8%, var(--canvas));
+    --ao-login-card-border: color-mix(in oklab, var(--ink) 19%, var(--canvas));
+    --ao-login-dot-color: color-mix(in oklab, var(--ink) 22%, transparent);
+    --ao-login-logo-bg: color-mix(in oklab, var(--ink) 5.5%, var(--canvas));
+  }
+}
+
+/* Asymmetric desktop split: editorial showcase + focused authentication plane */
+.ao-login-split {
+  display: grid;
+  flex: 1 1 auto;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@media (min-width: 1024px) {
+  .ao-login-split:not(.ao-login-split--preview) {
+    grid-template-columns: minmax(0, 1.12fr) minmax(0, 0.88fr);
+  }
+}
+
+.ao-login-split--preview {
+  grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
+}
+
+/* Editorial showcase panel (dual layout left column) */
+.ao-login-brand-panel {
+  position: relative;
+  background: var(--ao-login-panel);
+  isolation: isolate;
+}
+
+/* Radially masked dot field — getbb .mark-study / .home-close cadence:
+ * anchors the focal composition without cluttering outer edges or form inputs. */
+.ao-login-atmosphere {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background-image: radial-gradient(
+    circle,
+    var(--ao-login-dot-color) 0.75px,
+    transparent 0.95px
+  );
+  background-size: 18px 18px;
+  background-position: center;
+  -webkit-mask-image: radial-gradient(
+    ellipse 74% 64% at 46% 48%,
+    #000 18%,
+    transparent 74%
+  );
+  mask-image: radial-gradient(
+    ellipse 74% 64% at 46% 48%,
+    #000 18%,
+    transparent 74%
+  );
+}
+
+.ao-login-atmosphere--single {
+  -webkit-mask-image: radial-gradient(
+    ellipse 52% 48% at 50% 48%,
+    #000 8%,
+    transparent 70%
+  );
+  mask-image: radial-gradient(
+    ellipse 52% 48% at 50% 48%,
+    #000 8%,
+    transparent 70%
+  );
+}
+
+.ao-login-grid-bg {
+  background-image: radial-gradient(
+    circle,
+    var(--ao-login-dot-color) 0.75px,
+    transparent 0.95px
+  );
+  background-size: 18px 18px;
+}
+
+/* Brand mark tile */
+.ao-login-logo-tile {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  border: 1px solid var(--ao-login-card-border);
+  background: var(--ao-login-logo-bg);
+  box-shadow: var(--ao-login-logo-shadow);
+}
+
+/* Eyebrow divider row (inspired by getbb .release-link cadence) */
+.ao-login-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--muted-foreground);
+}
+
+.ao-login-eyebrow-tag {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ao-login-heading);
+  padding-right: 10px;
+  border-right: 1px solid var(--border);
+}
+
+/* Display headline (getbb --heading contrast step & tight editorial tracking) */
+.ao-login-display {
+  color: var(--ao-login-heading);
+  font-size: clamp(26px, 2.35vw, 34px);
+  line-height: 1.2;
+  font-weight: 580;
+  letter-spacing: -0.036em;
+  text-wrap: balance;
+}
+
+.ao-login-display--preview {
+  color: var(--ao-login-heading);
+  font-size: 13px;
+  line-height: 1.3;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+/* Vignette preview card in editorial pane */
+.ao-login-vignette {
+  border: 1px solid var(--ao-login-card-border);
+  background: var(--ao-login-card-bg);
+  box-shadow: var(--ao-login-vignette-shadow);
+}
+
+/* Auth surface card (getbb connect-ui WebCard rhythm) */
+.ao-login-card {
+  border: 1px solid var(--ao-login-card-border);
+  background: var(--ao-login-card-bg);
+  box-shadow: var(--ao-login-card-shadow);
+}
+
+.ao-login-form-title {
+  color: var(--ao-login-heading);
+  font-size: 20px;
+  line-height: 1.3;
+  font-weight: 600;
+  letter-spacing: -0.028em;
+}
+
+/* Crisp login inputs with generous target height and restrained hover/focus */
+.ao-login-input {
+  height: 40px;
+  border-color: var(--input);
+  background: var(--background);
+}
+
+.ao-login-input:hover:not(:disabled):not(:focus-visible) {
+  border-color: var(--muted-foreground);
+}
+
+.ao-login-submit {
+  height: 40px;
+  font-size: 13.5px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+
+/* Preview container override inside admin login-appearance settings */
 .ao-login-preview {
   min-height: 320px;
   border-radius: 8px;
   border: 1px solid var(--border);
   overflow: hidden;
+}
+
+.ao-login-preview .ao-login-card {
+  box-shadow: none;
+}
+
+.ao-login-preview .ao-login-vignette {
+  box-shadow: none;
+}
+
+/* Subtle entrance cadence matching getbb --ease-out-expo, disabled for preview & reduced motion */
+@keyframes ao-login-rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ao-login-root:not(.ao-login-preview) .ao-login-enter {
+    animation: ao-login-rise 0.42s cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  .ao-login-root:not(.ao-login-preview) .ao-login-enter-delay {
+    animation: ao-login-rise 0.48s cubic-bezier(0.16, 1, 0.3, 1) 0.06s both;
+  }
 }

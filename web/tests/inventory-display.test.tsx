@@ -100,7 +100,7 @@ it('renders synthetic multi-platform hardware overview with device links when de
     navMenus,
   );
   const html = renderWithProviders(<HardwarePage />, access, ['/ops/hardware'], (q) => {
-    q.setQueryData(['admin-hardware', 12, 1, '', 0, 0], {
+    q.setQueryData(['admin-hardware', 12, 1, '', 0, 0, 0], {
       list: syntheticHardwareRows,
       totalCount: syntheticHardwareRows.length,
       page: 1,
@@ -124,7 +124,7 @@ it('renders synthetic multi-platform hardware overview with device links when de
 it('omits device detail links when caller only has hardware overview permission', () => {
   const access = buildAccess({ permissions: ['GET:/opsHardware/overview'] }, navMenus);
   const html = renderWithProviders(<HardwarePage />, access, ['/ops/hardware'], (q) => {
-    q.setQueryData(['admin-hardware', 12, 1, '', 0, 0], {
+    q.setQueryData(['admin-hardware', 12, 1, '', 0, 0, 0], {
       list: [syntheticHardwareRows[0]],
       totalCount: 1,
       page: 1,
@@ -140,7 +140,7 @@ it('omits device detail links when caller only has hardware overview permission'
 it('renders empty state and RBAC denial states cleanly on HardwarePage', () => {
   const allowed = buildAccess({ permissions: ['GET:/opsHardware/overview'] }, navMenus);
   const emptyHtml = renderWithProviders(<HardwarePage />, allowed, ['/ops/hardware'], (q) => {
-    q.setQueryData(['admin-hardware', 12, 1, '', 0, 0], {
+    q.setQueryData(['admin-hardware', 12, 1, '', 0, 0, 0], {
       list: [],
       totalCount: 0,
       page: 1,
@@ -468,7 +468,7 @@ it('renders HardwarePage recent observed changes states (forbidden, empty, popul
   // Forbidden on /opsAsset/changes while allowed on /opsHardware/overview
   const hwOnlyAccess = buildAccess({ permissions: ['GET:/opsHardware/overview'] }, navMenus);
   const hwOnlyHtml = renderWithProviders(<HardwarePage />, hwOnlyAccess, ['/ops/hardware'], (q) => {
-    q.setQueryData(['admin-hardware', 12, 1, '', 0, 0], {
+    q.setQueryData(['admin-hardware', 12, 1, '', 0, 0, 0], {
       list: [syntheticHardwareRows[0]],
       totalCount: 1,
       page: 1,
@@ -485,14 +485,14 @@ it('renders HardwarePage recent observed changes states (forbidden, empty, popul
     navMenus,
   );
   const emptyChangesHtml = renderWithProviders(<HardwarePage />, changesAccess, ['/ops/hardware'], (q) => {
-    q.setQueryData(['admin-hardware', 12, 1, '', 0, 0], {
+    q.setQueryData(['admin-hardware', 12, 1, '', 0, 0, 0], {
       list: [syntheticHardwareRows[0]],
       totalCount: 1,
       page: 1,
       pageSize: 20,
       pageCount: 1,
     });
-    q.setQueryData(['hardware-observed-changes', 12, 0, 0, ''], { list: [] });
+    q.setQueryData(['hardware-observed-changes', 12, 0, 0, 0, ''], { list: [] });
   });
   expect(emptyChangesHtml).toContain('暂无硬件观测变更记录');
 
@@ -528,14 +528,14 @@ it('renders HardwarePage recent observed changes states (forbidden, empty, popul
     ],
   };
   const popHtml = renderWithProviders(<HardwarePage />, changesAccess, ['/ops/hardware'], (q) => {
-    q.setQueryData(['admin-hardware', 12, 1, '', 0, 0], {
+    q.setQueryData(['admin-hardware', 12, 1, '', 0, 0, 0], {
       list: [syntheticHardwareRows[0]],
       totalCount: 1,
       page: 1,
       pageSize: 20,
       pageCount: 1,
     });
-    q.setQueryData(['hardware-observed-changes', 12, 0, 0, ''], { list: [batch] });
+    q.setQueryData(['hardware-observed-changes', 12, 0, 0, 0, ''], { list: [batch] });
   });
   expect(popHtml).toContain('snap-hw-diff-01');
   expect(popHtml).toContain('部分观测');

@@ -608,6 +608,7 @@ func (h *Handler) AssetStatus(c *gin.Context) {
 // ---------- OpsHardware Overview ----------
 
 type hardwareOverviewRow struct {
+	DepartmentID int64      `json:"departmentId"`
 	DeviceID     uint64     `json:"deviceId"`
 	DeviceName   string     `json:"deviceName"`
 	Hostname     string     `json:"hostname"`
@@ -632,6 +633,14 @@ func (h *Handler) HardwareOverview(c *gin.Context) {
 		return
 	} else if ids != nil {
 		q = q.Where("department_id IN ?", ids)
+	}
+	if raw := strings.TrimSpace(c.Query("deviceId")); raw != "" {
+		id, err := strconv.ParseUint(raw, 10, 64)
+		if err != nil || id == 0 {
+			response.Fail(c, response.CodeBadRequest, "无效的设备ID")
+			return
+		}
+		q = q.Where("id = ?", id)
 	}
 	if kw := strings.TrimSpace(c.Query("name")); kw != "" {
 		q = q.Where("name LIKE ? OR hostname LIKE ? OR ip LIKE ?", "%"+kw+"%", "%"+kw+"%", "%"+kw+"%")
@@ -683,6 +692,7 @@ func (h *Handler) HardwareOverview(c *gin.Context) {
 		lm := locMeta[d.LocationID]
 		row := hardwareOverviewRow{
 			DeviceID:     d.ID,
+			DepartmentID: d.DepartmentID,
 			DeviceName:   d.Name,
 			Hostname:     d.Hostname,
 			IP:           d.IP,

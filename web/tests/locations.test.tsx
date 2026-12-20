@@ -378,7 +378,7 @@ describe('standalone Location Management tree model, API contracts, and UI', () 
       <HardwarePage />,
       access,
       (q) => {
-        q.setQueryData(['admin-hardware', 9, 1, '', 0, 0], {
+        q.setQueryData(['admin-hardware', 9, 1, '', 0, 0, 0], {
           list: [
             {
               deviceId: 11,

@@ -54,11 +54,13 @@ export function LoginPage() {
 
   return (
     <LoginFrame appearance={appearance} brand={brand}>
-      <div className="mb-6 space-y-1">
-        <h1 id="login-heading" className="text-xl font-semibold tracking-tight text-foreground">
-          登录工作区
+      <div className="mb-6 space-y-1.5">
+        <h1 id="login-heading" className="ao-login-form-title">
+          登录控制台
         </h1>
-        <p className="text-xs text-muted-foreground">输入您的管理员或运维账号凭据以继续。</p>
+        <p className="text-[13px] leading-relaxed text-muted-foreground">
+          使用管理员或运维账号验证身份并进入当前环境。
+        </p>
       </div>
 
       <div className="space-y-4">
@@ -87,7 +89,7 @@ export function LoginPage() {
               placeholder="请输入用户名"
               disabled={!secure || busy}
               value={username}
-              className="h-9"
+              className="ao-login-input"
               aria-describedby={submitError ? 'signin-error' : undefined}
               onChange={(event) => {
                 setUsername(event.target.value);
@@ -107,7 +109,7 @@ export function LoginPage() {
                 placeholder="请输入密码"
                 disabled={!secure || busy}
                 value={password}
-                className="h-9 pr-14"
+                className="ao-login-input pr-14"
                 aria-describedby={submitError ? 'signin-error' : undefined}
                 onChange={(event) => {
                   setPassword(event.target.value);
@@ -120,7 +122,7 @@ export function LoginPage() {
                 aria-label={showPassword ? '隐藏密码' : '显示密码'}
                 aria-pressed={showPassword}
                 onClick={() => setShowPassword((v) => !v)}
-                className="absolute right-1.5 rounded px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground disabled:opacity-50"
+                className="absolute right-2 rounded-md px-2 py-1 text-[11.5px] font-medium text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground disabled:opacity-50"
               >
                 {showPassword ? '隐藏' : '显示'}
               </button>
@@ -133,15 +135,22 @@ export function LoginPage() {
             </AlertBanner>
           )}
 
-          <Button
-            type="submit"
-            kind="primary"
-            disabled={!secure || busy}
-            className="h-9 w-full text-sm font-medium"
-          >
-            {busy ? '正在登录…' : '登录'}
-          </Button>
+          <div className="pt-1">
+            <Button
+              type="submit"
+              kind="primary"
+              disabled={!secure || busy}
+              className="ao-login-submit w-full"
+            >
+              {busy ? '正在验证凭据…' : '登录控制台'}
+            </Button>
+          </div>
         </form>
+
+        <p className="flex items-start gap-1.5 border-t border-border-seam pt-4 text-[11.5px] leading-relaxed text-subtle-foreground">
+          <Icon name="shield" size={13} className="mt-0.5 shrink-0" />
+          <span>会话仅保留在当前窗口，刷新或关闭后需重新验证。</span>
+        </p>
       </div>
     </LoginFrame>
   );

@@ -4,7 +4,6 @@ import {
   BrandMark,
   Button,
   Icon,
-  InteractiveDotField,
   MenuContent,
   MenuGroup,
   MenuLabel,
@@ -22,6 +21,7 @@ import './login-appearance.css';
 function LoginTopControls() {
   const theme = useWorkspace((state) => state.theme);
   const setTheme = useWorkspace((state) => state.setTheme);
+
   return (
     <div className="flex items-center gap-1.5">
       <a
@@ -35,7 +35,10 @@ function LoginTopControls() {
         <Tooltip label="切换外观">
           <MenuTrigger asChild>
             <Button aria-label="切换外观" kind="quiet" size="icon">
-              <Icon name={theme === 'dark' ? 'moon' : theme === 'light' ? 'sun' : 'settings'} size={15} />
+              <Icon
+                name={theme === 'dark' ? 'moon' : theme === 'light' ? 'sun' : 'settings'}
+                size={15}
+              />
             </Button>
           </MenuTrigger>
         </Tooltip>
@@ -57,56 +60,166 @@ function LoginTopControls() {
   );
 }
 
-function OpsVignette({ compact = false }: { compact?: boolean }) {
-  const items = [
-    { icon: 'device' as const, name: '终端资产纳管', meta: '在线状态 · 硬件清单 · 远程唤醒', status: '就绪', tone: 'positive' as const },
-    { icon: 'activity' as const, name: '实时服务监控', meta: 'CPU · 内存 · 磁盘 · 网卡实时流', status: '5s 推送', tone: 'info' as const },
-    { icon: 'shieldCheck' as const, name: '细粒度权限控制', meta: '角色菜单授权 · 会话审计与吊销', status: 'RBAC', tone: 'neutral' as const },
-  ];
+function LoginBrandRow({
+  brand,
+  compact = false,
+  className,
+}: {
+  brand: Pick<Branding, 'name' | 'logoUrl'>;
+  compact?: boolean;
+  className?: string;
+}) {
+  return (
+    <div className={cn('flex items-center gap-2.5', compact ? 'mb-3' : 'mb-4', className)}>
+      <span
+        className={cn(
+          'ao-login-logo-tile',
+          compact ? 'size-7 rounded-[7px]' : 'size-9 rounded-[9px]',
+        )}
+      >
+        <BrandMark size={compact ? 17 : 21} src={brand.logoUrl} />
+      </span>
+      <div className="min-w-0 leading-tight">
+        <div
+          className={cn(
+            'truncate font-semibold tracking-tight text-foreground',
+            compact ? 'text-xs' : 'text-[14px]',
+          )}
+        >
+          {brand.name}
+        </div>
+        <div
+          className={cn(
+            'truncate text-muted-foreground',
+            compact ? 'text-[10px]' : 'mt-0.5 text-xs',
+          )}
+        >
+          运维管理控制台
+        </div>
+      </div>
+    </div>
+  );
+}
 
+const VIGNETTE_ITEMS = [
+  {
+    icon: 'device' as const,
+    name: '设备资产纳管',
+    meta: '在线状态追踪 · 硬件规格盘点 · 远程唤醒',
+    status: '实时同步',
+    tone: 'positive' as const,
+  },
+  {
+    icon: 'server' as const,
+    name: '远程终端与桌面',
+    meta: '加密交互会话 · 跨平台受控端集中接入',
+    status: '加密通道',
+    tone: 'info' as const,
+  },
+  {
+    icon: 'shieldCheck' as const,
+    name: '权限与运行观测',
+    meta: '主机指标流 · 细粒度菜单授权 · 会话吊销',
+    status: 'RBAC',
+    tone: 'neutral' as const,
+  },
+];
+
+const VIGNETTE_PILLARS = ['独立部署', '内网可控', '会话审计'] as const;
+
+function OpsVignette({ compact = false }: { compact?: boolean }) {
   return (
     <div
       className={cn(
-        'w-full overflow-hidden rounded-xl border border-border bg-card',
-        compact ? 'text-[10px]' : 'max-w-[420px]',
+        'ao-login-vignette w-full overflow-hidden rounded-xl',
+        compact ? 'text-[10px]' : 'max-w-[460px]',
       )}
       aria-hidden="true"
     >
-      <div className={cn('flex items-center justify-between border-b border-border-seam bg-surface-raised-solid', compact ? 'px-2.5 py-1.5' : 'px-3.5 py-2.5')}>
-        <div className="flex items-center gap-1.5">
-          <span className="size-2 rounded-full bg-border" />
-          <span className="size-2 rounded-full bg-border" />
-          <span className="size-2 rounded-full bg-border" />
-        </div>
-        <span className={cn('font-mono text-subtle-foreground', compact ? 'text-[9px]' : 'text-[11px]')}>
-          ops.console / workspace
+      <div
+        className={cn(
+          'flex items-center justify-between border-b border-border-seam bg-surface-raised-solid',
+          compact ? 'px-2.5 py-1.5' : 'px-4 py-2.5',
+        )}
+      >
+        <span
+          className={cn(
+            'inline-flex items-center gap-1.5 font-medium text-muted-foreground',
+            compact ? 'text-[9px]' : 'text-[11px]',
+          )}
+        >
+          <Icon name="overview" size={compact ? 10 : 12} />
+          <span>控制台能力概览</span>
+        </span>
+        <span
+          className={cn(
+            'inline-flex items-center gap-1.5 font-mono text-subtle-foreground',
+            compact ? 'text-[8.5px]' : 'text-[11px]',
+          )}
+        >
+          <span className="size-1.5 rounded-full bg-success" />
+          <span>同源鉴权</span>
         </span>
       </div>
+
       <div className="divide-y divide-border-seam">
-        {items.map((item) => (
+        {VIGNETTE_ITEMS.map((item) => (
           <div
             key={item.name}
-            className={cn('flex items-center justify-between gap-3', compact ? 'px-2.5 py-2' : 'px-3.5 py-3')}
+            className={cn(
+              'flex items-center justify-between gap-3',
+              compact ? 'px-2.5 py-2' : 'px-4 py-3',
+            )}
           >
-            <div className="flex min-w-0 items-center gap-2.5">
-              <span className={cn('flex shrink-0 items-center justify-center rounded-md bg-surface-recessed text-muted-foreground', compact ? 'size-5' : 'size-7')}>
-                <Icon name={item.icon} size={compact ? 11 : 14} />
+            <div className="flex min-w-0 items-center gap-3">
+              <span
+                className={cn(
+                  'flex shrink-0 items-center justify-center rounded-md border border-border-seam bg-surface-recessed text-muted-foreground',
+                  compact ? 'size-5' : 'size-8',
+                )}
+              >
+                <Icon name={item.icon} size={compact ? 11 : 15} />
               </span>
               <div className="min-w-0">
-                <div className={cn('truncate font-medium text-foreground', compact ? 'text-[10px]' : 'text-xs')}>
+                <div
+                  className={cn(
+                    'truncate font-medium text-foreground',
+                    compact ? 'text-[10px]' : 'text-[13px]',
+                  )}
+                >
                   {item.name}
                 </div>
                 {!compact && (
-                  <div className="truncate text-[11px] text-subtle-foreground">{item.meta}</div>
+                  <div className="mt-0.5 truncate text-[11.5px] text-subtle-foreground">
+                    {item.meta}
+                  </div>
                 )}
               </div>
             </div>
-            <Badge dot pill tone={item.tone} className={compact ? 'px-1.5 py-0 text-[9px]' : undefined}>
+            <Badge
+              dot
+              pill
+              tone={item.tone}
+              className={compact ? 'px-1.5 py-0 text-[8.5px]' : 'shrink-0'}
+            >
               {item.status}
             </Badge>
           </div>
         ))}
       </div>
+
+      {!compact && (
+        <div className="grid grid-cols-3 divide-x divide-border-seam border-t border-border-seam bg-surface-raised">
+          {VIGNETTE_PILLARS.map((pillar) => (
+            <div
+              key={pillar}
+              className="px-3 py-2 text-center text-[11px] font-medium text-muted-foreground"
+            >
+              {pillar}
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -135,46 +248,45 @@ export function LoginFrame({
         )}
         data-login-layout="single"
       >
-        {!preview && <InteractiveDotField gap={24} baseRadius={1.2} influenceRadius={165} />}
         {!preview && (
-          <header className="relative z-10 flex h-12 items-center justify-between px-4 sm:px-6">
-            <div className="flex min-w-0 items-center gap-2">
-              <BrandMark size={22} src={brand.logoUrl} />
-              <span className="truncate text-sm font-semibold tracking-tight text-foreground">
-                {brand.name}
-              </span>
-            </div>
+          <div className="ao-login-atmosphere ao-login-atmosphere--single" aria-hidden="true" />
+        )}
+
+        {!preview && (
+          <header className="ao-login-enter relative z-10 flex h-14 items-center justify-end px-4 sm:px-7">
             <LoginTopControls />
           </header>
         )}
 
-        <div className={cn('relative z-10 flex flex-1 flex-col items-center justify-center', preview ? 'p-4' : 'px-4 py-10')}>
-          <section
-            aria-labelledby={preview ? undefined : 'login-heading'}
+        <div
+          className={cn(
+            'relative z-10 flex flex-1 flex-col items-center justify-center',
+            preview ? 'p-4' : 'px-5 pb-14 pt-6 sm:px-6',
+          )}
+        >
+          <div
             className={cn(
-              'w-full rounded-xl border border-border bg-card/95 backdrop-blur-[2px]',
-              preview ? 'max-w-[260px] p-4' : 'max-w-[380px] p-7 sm:p-8',
+              'ao-login-enter-delay w-full',
+              preview ? 'max-w-[260px]' : 'max-w-[404px]',
             )}
           >
-            <div className={cn('flex items-center gap-2.5', preview ? 'mb-3' : 'mb-6')}>
-              <span className={cn('flex shrink-0 items-center justify-center rounded-lg border border-border-seam bg-surface-raised-solid', preview ? 'size-7' : 'size-9')}>
-                <BrandMark size={preview ? 18 : 22} src={brand.logoUrl} />
-              </span>
-              <div className="min-w-0">
-                <div className={cn('truncate font-semibold tracking-tight text-foreground', preview ? 'text-xs' : 'text-sm')}>
-                  {brand.name}
-                </div>
-                <div className={cn('truncate text-subtle-foreground', preview ? 'text-[10px]' : 'text-[11px]')}>
-                  运维管理控制台
-                </div>
-              </div>
-            </div>
-            {children}
-          </section>
+            <LoginBrandRow brand={brand} compact={preview} />
+            <section
+              aria-labelledby={preview ? undefined : 'login-heading'}
+              className={cn('ao-login-card w-full rounded-xl', preview ? 'p-3.5' : 'p-6 sm:p-7')}
+            >
+              {children}
+            </section>
+          </div>
         </div>
 
         {copyright && (
-          <footer className={cn('ao-login-copyright relative z-10 text-center text-subtle-foreground', preview ? 'px-3 pb-2.5 text-[10px]' : 'px-4 pb-6 text-xs')}>
+          <footer
+            className={cn(
+              'ao-login-copyright relative z-10 text-center text-subtle-foreground',
+              preview ? 'px-3 pb-2.5 text-[10px]' : 'px-4 pb-6 text-xs',
+            )}
+          >
             <small>{copyright}</small>
           </footer>
         )}
@@ -184,77 +296,132 @@ export function LoginFrame({
 
   return (
     <Frame
-      className={cn(
-        'ao-login-root overflow-hidden',
-        preview && 'ao-login-preview',
-      )}
+      className={cn('ao-login-root overflow-hidden', preview && 'ao-login-preview')}
       data-login-layout="dual"
     >
-      <div className={cn('grid flex-1', preview ? 'grid-cols-2' : 'grid-cols-1 lg:grid-cols-2')}>
+      <div className={cn('ao-login-split', preview && 'ao-login-split--preview')}>
         {/* Left editorial showcase panel */}
         <aside
           aria-label="系统品牌"
           className={cn(
-            'ao-login-brand-panel relative flex-col justify-between overflow-hidden border-r border-border-seam bg-sidebar',
-            preview ? 'ao-login-grid-bg flex p-4' : 'hidden p-8 lg:flex xl:p-12',
+            'ao-login-brand-panel flex-col overflow-hidden border-r border-border-seam',
+            preview ? 'ao-login-grid-bg flex p-4' : 'hidden px-10 py-8 lg:flex xl:px-14 xl:py-10',
           )}
         >
-          {!preview && <InteractiveDotField gap={22} baseRadius={1.2} influenceRadius={170} />}
-          <div className="relative z-10 flex items-center gap-2.5">
-            <span className={cn('flex shrink-0 items-center justify-center rounded-lg border border-border bg-card', preview ? 'size-7' : 'size-9')}>
-              <BrandMark size={preview ? 18 : 22} src={brand.logoUrl} />
-            </span>
-            <span className={cn('truncate font-semibold tracking-tight text-foreground', preview ? 'text-xs' : 'text-sm')}>
-              {brand.name}
-            </span>
-          </div>
+          {!preview && <div className="ao-login-atmosphere" aria-hidden="true" />}
 
-          <div className={cn('relative z-10 my-auto flex flex-col items-start', preview ? 'gap-2.5 py-3' : 'gap-6 py-8')}>
-            <div className={cn('space-y-1.5', !preview && 'max-w-md')}>
-              <h2 className={cn('font-semibold tracking-tight text-foreground', preview ? 'text-sm leading-tight' : 'text-2xl leading-tight xl:text-[28px]')}>
-                统一设备运维与实时观测工作台
-              </h2>
+          <div
+            className={cn(
+              'relative z-10 mx-auto flex h-full w-full flex-col justify-between',
+              !preview && 'max-w-[500px]',
+            )}
+          >
+            <div className="ao-login-enter flex items-center gap-2.5">
+              <span
+                className={cn(
+                  'ao-login-logo-tile',
+                  preview ? 'size-7 rounded-[7px]' : 'size-9 rounded-[9px]',
+                )}
+              >
+                <BrandMark size={preview ? 17 : 21} src={brand.logoUrl} />
+              </span>
+              <span
+                className={cn(
+                  'truncate font-semibold tracking-tight text-foreground',
+                  preview ? 'text-xs' : 'text-[15px]',
+                )}
+              >
+                {brand.name}
+              </span>
               {!preview && (
-                <p className="text-sm leading-relaxed text-muted-foreground">
-                  面向自托管与内网交付的轻量级运维控制台，提供终端资产纳管、跨平台服务监控与细粒度 RBAC 权限管理。
-                </p>
+                <>
+                  <span className="h-3.5 w-px bg-border" aria-hidden="true" />
+                  <span className="truncate text-xs text-subtle-foreground">运维控制台</span>
+                </>
               )}
             </div>
-            <OpsVignette compact={preview} />
-          </div>
 
-          <div className={cn('relative z-10 flex items-center justify-between gap-3 text-subtle-foreground', preview ? 'text-[9px]' : 'text-xs')}>
-            <span>独立部署 · 同源鉴权 · 实时推送</span>
-            {copyright && !preview && (
-              <span className="ao-login-copyright truncate">
-                <small>{copyright}</small>
-              </span>
-            )}
+            <div
+              className={cn(
+                'ao-login-enter-delay my-auto flex flex-col items-start',
+                preview ? 'gap-2.5 py-3' : 'gap-7 py-8',
+              )}
+            >
+              <div className={cn(!preview ? 'space-y-3.5' : 'space-y-1')}>
+                {!preview && (
+                  <div className="ao-login-eyebrow">
+                    <span className="ao-login-eyebrow-tag">自托管部署</span>
+                    <span>统一设备运维与实时观测</span>
+                  </div>
+                )}
+                <h2 className={preview ? 'ao-login-display--preview' : 'ao-login-display'}>
+                  {preview ? (
+                    '统一设备运维与实时观测'
+                  ) : (
+                    <>
+                      把设备运维与实时观测，
+                      <br />
+                      收拢在一处掌控。
+                    </>
+                  )}
+                </h2>
+                {!preview && (
+                  <p className="max-w-[44ch] text-[14px] leading-[1.65] text-muted-foreground">
+                    面向自托管与内网团队的轻量级控制台，集中完成设备资产纳管、远程终端与桌面接入以及细粒度权限控制。
+                  </p>
+                )}
+              </div>
+
+              <OpsVignette compact={preview} />
+            </div>
+
+            <div
+              className={cn(
+                'flex items-center justify-between gap-4 border-t border-border-seam text-subtle-foreground',
+                preview ? 'pt-2 text-[9px]' : 'pt-4 text-xs',
+              )}
+            >
+              <span className="truncate">支持 HTTPS 与本机可信环境接入</span>
+              {copyright && !preview && (
+                <span className="ao-login-copyright shrink-0 truncate">
+                  <small>{copyright}</small>
+                </span>
+              )}
+            </div>
           </div>
         </aside>
 
-        {/* Right authentication form column */}
-        <div className="relative flex min-w-0 flex-col overflow-hidden bg-background">
-          {!preview && <InteractiveDotField gap={26} baseRadius={1.0} influenceRadius={140} className="opacity-55" />}
+        {/* Right authentication column */}
+        <div className="relative flex min-w-0 flex-col bg-background">
           {!preview && (
-            <header className="relative z-10 flex h-12 items-center justify-between px-4 sm:px-6">
-              <div className="flex min-w-0 items-center gap-2 lg:invisible">
-                <BrandMark size={22} src={brand.logoUrl} />
-                <span className="truncate text-sm font-semibold tracking-tight text-foreground">
-                  {brand.name}
-                </span>
-              </div>
+            <header className="ao-login-enter relative z-10 flex h-14 items-center justify-end px-4 sm:px-7">
               <LoginTopControls />
             </header>
           )}
 
-          <div className={cn('relative z-10 flex flex-1 flex-col items-center justify-center', preview ? 'p-4' : 'px-5 py-10 sm:px-8')}>
-            <section
-              aria-labelledby={preview ? undefined : 'login-heading'}
-              className={cn('w-full', preview ? 'max-w-[190px]' : 'max-w-[360px]')}
+          <div
+            className={cn(
+              'relative z-10 flex flex-1 flex-col items-center justify-center',
+              preview ? 'p-4' : 'px-5 pb-12 pt-4 sm:px-8',
+            )}
+          >
+            <div
+              className={cn(
+                'ao-login-enter-delay w-full',
+                preview ? 'max-w-[204px]' : 'max-w-[396px]',
+              )}
             >
-              {children}
-            </section>
+              {!preview && <LoginBrandRow brand={brand} className="lg:hidden" />}
+              <section
+                aria-labelledby={preview ? undefined : 'login-heading'}
+                className={cn(
+                  'ao-login-card w-full rounded-xl',
+                  preview ? 'p-3' : 'p-6 sm:p-8',
+                )}
+              >
+                {children}
+              </section>
+            </div>
           </div>
 
           {copyright && (

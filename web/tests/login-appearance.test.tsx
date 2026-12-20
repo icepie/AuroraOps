@@ -58,6 +58,43 @@ it('renders exactly the selected layout without background color overrides and e
   expect(frame('')).not.toContain('ao-login-copyright');
 });
 
+it('preserves the official AuroraOps logo without duplicating it in single layout and supports compact preview mode', () => {
+  const dual = renderToStaticMarkup(
+    <TooltipProvider>
+      <LoginFrame appearance={{ layout: 'dual', copyright: '© AuroraOps' }} brand={brandDefaults}>
+        <p>Login form</p>
+      </LoginFrame>
+    </TooltipProvider>,
+  );
+  expect(dual).toContain('src="/assets/auroraops-mark.svg"');
+  expect(dual).toContain('ao-login-split');
+  expect(dual).toContain('ao-login-card');
+  expect(dual).toContain('控制台能力概览');
+
+  const single = renderToStaticMarkup(
+    <TooltipProvider>
+      <LoginFrame appearance={{ layout: 'single', copyright: '© AuroraOps' }} brand={brandDefaults}>
+        <p>Login form</p>
+      </LoginFrame>
+    </TooltipProvider>,
+  );
+  const logoMatches = single.match(/class="brand-mark"/g) ?? [];
+  expect(logoMatches).toHaveLength(1);
+  expect(single).toContain('src="/assets/auroraops-mark.svg"');
+  expect(single).toContain('ao-login-card');
+
+  const previewDual = renderToStaticMarkup(
+    <TooltipProvider>
+      <LoginFrame appearance={{ layout: 'dual', copyright: '© Preview' }} brand={brandDefaults} preview>
+        <p>Preview form</p>
+      </LoginFrame>
+    </TooltipProvider>,
+  );
+  expect(previewDual).toContain('ao-login-preview');
+  expect(previewDual).toContain('ao-login-split--preview');
+  expect(previewDual).not.toContain('切换外观');
+});
+
 it('gates settings on verified super role and omits background color controls', () => {
   const query = new QueryClient();
   query.setQueryData(['login-appearance'], defaultLoginAppearance);

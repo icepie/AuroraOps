@@ -325,15 +325,15 @@ export function DeviceObservedInventorySection({ deviceId }: { deviceId: string 
   );
 }
 
-export function HardwareObservedChangesSection({ locationId = 0, departmentId = 0, keyword = '' }: { locationId?: number; departmentId?: number; keyword?: string }) {
+export function HardwareObservedChangesSection({ locationId = 0, departmentId = 0, deviceId = 0, keyword = '' }: { locationId?: number; departmentId?: number; deviceId?: number; keyword?: string }) {
   const { session, invalidate } = useSession();
   const { can, canDeviceDetail } = useAccess();
   const allowed = can('/opsAsset/changes');
   const canDetail = canDeviceDetail();
 
   const query = useQuery({
-    queryKey: ['hardware-observed-changes', session?.id, locationId, departmentId, keyword],
-    queryFn: ({ signal }) => listInventoryChanges(session!.token, { limit: 20, locationId, departmentId, keyword }, signal),
+    queryKey: ['hardware-observed-changes', session?.id, locationId, departmentId, deviceId, keyword],
+    queryFn: ({ signal }) => listInventoryChanges(session!.token, { limit: 20, locationId, departmentId, deviceId, keyword }, signal),
     enabled: Boolean(session && allowed),
     retry: false,
   });
@@ -384,7 +384,7 @@ export function HardwareObservedChangesSection({ locationId = 0, departmentId = 
       ) : batches.length === 0 ? (
         <div className="p-4">
           <Feedback tone="info" title="暂无硬件观测变更记录">
-            {locationId || departmentId || keyword ? '当前筛选范围内暂无硬件或系统变化。' : '客户端上报新快照并检测到硬件或系统变化后，将在此展示只读变更历史。'}
+            {locationId || departmentId || deviceId || keyword ? '当前筛选范围内暂无硬件或系统变化。' : '客户端上报新快照并检测到硬件或系统变化后，将在此展示只读变更历史。'}
           </Feedback>
         </div>
       ) : (
