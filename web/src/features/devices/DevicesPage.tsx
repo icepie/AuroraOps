@@ -19,6 +19,8 @@ import {
 } from '../../components/patterns';
 import { useAccess } from '../../state/access';
 import { useSession } from '../../state/session';
+import { overlayDeviceStatuses } from './status-stream';
+import { useDeviceStatus } from './use-device-status';
 import { DeviceDepartmentFilter } from './DeviceDepartment';
 import { deviceId, missing, statusText, timeLabel } from './device-model';
 
@@ -115,7 +117,13 @@ export function DevicesPage() {
   }
 
   const page = devices.data;
-  const rows = page?.list ?? [];
+  const baseline = page?.list ?? [];
+  const live = useDeviceStatus(
+    devices.isError ? undefined : token,
+    writeFilters(filters).toString(),
+    baseline.map((row) => row.id),
+  );
+  const rows = overlayDeviceStatuses(baseline, live);
   const total = page?.totalCount;
   const pageCount = page?.pageCount ?? 0;
   const applied = Boolean(filters.name || filters.status || filters.groupId || filters.locationId || filters.departmentId);
