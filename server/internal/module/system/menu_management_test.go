@@ -54,7 +54,7 @@ func TestManagedBuiltinsKeepIdentityAndManagementEntry(t *testing.T) {
 			t.Fatalf("edit %s: %+v, %v; wantErr=%v", m.Name, got, err, wantErr)
 		}
 	}
-	update(dev, map[string]any{"title": "设备资产", "sort": 90, "status": 2}, false)
+	update(dev, map[string]any{"title": "设备资产", "sort": 90, "status": 2}, true)
 	update(dev, map[string]any{"name": "swapped"}, true)
 	update(dev, map[string]any{"path": "other"}, true)
 	for _, m := range []AdminMenu{management, folder} {
@@ -71,7 +71,7 @@ func TestManagedBuiltinsKeepIdentityAndManagementEntry(t *testing.T) {
 	if err := gdb.First(&loaded, dev.ID).Error; err != nil {
 		t.Fatal(err)
 	}
-	if loaded.Status != 2 || loaded.Name != dev.Name || loaded.Path != dev.Path || loaded.Permissions != dev.Permissions || loaded.Title != "设备资产" {
+	if loaded.Status != dev.Status || loaded.Name != dev.Name || loaded.Path != dev.Path || loaded.Permissions != dev.Permissions || loaded.Title != dev.Title {
 		t.Fatalf("built-in settings damaged: %+v", loaded)
 	}
 }

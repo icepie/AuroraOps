@@ -145,7 +145,7 @@ export function MenuAdminPage() {
           const { item, hasChildren } = row.original;
           return (
             <div className="admin-actions justify-end">
-              {editMenu && <Button onClick={() => { setNotice(''); setTarget({ value: item }); }}>编辑</Button>}
+              {editMenu && !item.builtin && !item.protected && <Button onClick={() => { setNotice(''); setTarget({ value: item }); }}>编辑</Button>}
               {editMenu && item.type === 1 && <Button onClick={() => { setNotice(''); setTarget({ value: null, pid: item.id, parent: item.title }); }}>新增子项</Button>}
               {editMenu && item.type === 2 && !item.frameSrc && (
                 <Button onClick={() => { setNotice(''); setTarget({ value: null, pid: item.id, parent: item.title, buttonOnly: true }); }}>
@@ -253,12 +253,13 @@ function MenuEditor({ target, token, cancel, done }: { target: Target; token: st
     save.mutate(result.value);
   }
   return <AdminDialog title={value ? `编辑菜单：${value.title}` : '新增菜单'} wide
-    caption={target.parent ? `上级：${target.parent}` : current ? '内置菜单路由不可修改，也不能删除。' : undefined}
+    caption={target.parent ? `上级：${target.parent}` : undefined}
     onClose={cancel} pending={save.isPending || uploading} dirty={areDraftsDifferent(original.current, draft)}>
-    <form className="admin-editor" onSubmit={submit}>
+    <form className="admin-editor ao-menu-editor" onSubmit={submit}>
       {validation && <p className="ao-admin-error" role="alert">{validation}</p>}
       {save.error && <Failed error={save.error} />}
-      <fieldset className="admin-fields" disabled={save.isPending || uploading}>
+      <fieldset className="admin-fields ao-menu-details" disabled={save.isPending || uploading}>
+        <legend>基本信息</legend>
         <label>菜单名称<input value={draft.title} required maxLength={64} onChange={(e) => assign('title', e.target.value)} /></label>
         <label>菜单类型<select value={draft.type} disabled={Boolean(value || target.buttonOnly)} onChange={(e) => assign('type', Number(e.target.value))}>
           <option value={1}>目录</option><option value={2}>{value && !value.frameSrc ? '内部页面' : '外部页面'}</option>
@@ -269,7 +270,7 @@ function MenuEditor({ target, token, cancel, done }: { target: Target; token: st
         <label>排序<input required type="number" min={0} max={999999} value={draft.sort} onChange={(e) => assign('sort', Number(e.target.value))} /></label>
         <StateField value={draft.status} onChange={(status) => assign('status', status)} disabled={protectedMenu} />
         {editLink && <>
-          <label>HTTPS 地址<input type="url" required maxLength={255} value={draft.frameSrc} onChange={(e) => assign('frameSrc', e.target.value)} placeholder="https://example.com" /></label>
+          <label className="ao-menu-full-row">HTTPS 地址<input type="url" required maxLength={255} value={draft.frameSrc} onChange={(e) => assign('frameSrc', e.target.value)} placeholder="https://example.com" /></label>
           <label>打开方式<select value={draft.isFrame} onChange={(e) => assign('isFrame', Number(e.target.value))}>
             <option value={0}>新窗口</option><option value={1}>沙盒嵌入</option>
           </select></label>
@@ -285,7 +286,9 @@ function MenuEditor({ target, token, cancel, done }: { target: Target; token: st
       {!current && draft.type === 3 && <label className="ao-dialog-textfield">接口权限（可选，每行一项）
         <textarea spellCheck={false} value={draft.permissions} maxLength={4096} disabled={save.isPending} onChange={(e) => assign('permissions', e.target.value)} placeholder="GET:/member/list" />
       </label>}
-      <label className="ao-dialog-textfield">备注<textarea value={draft.remark} maxLength={255} disabled={save.isPending} onChange={(e) => assign('remark', e.target.value)} /></label>
+      <details className="ao-menu-advanced"><summary>备注（可选）</summary>
+        <label className="ao-dialog-textfield">备注<textarea rows={2} value={draft.remark} maxLength={255} disabled={save.isPending} onChange={(e) => assign('remark', e.target.value)} /></label>
+      </details>
       <fieldset className="ao-menu-icon-picker" disabled={save.isPending || uploading}>
         <legend>菜单图标</legend>
         <div className="ao-menu-icon-grid">

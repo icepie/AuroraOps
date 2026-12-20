@@ -125,6 +125,9 @@ func (s *Service) saveMenu(ctx context.Context, fields map[string]json.RawMessag
 			return gorm.ErrRecordNotFound
 		}
 		if id > 0 {
+			if original.Builtin || original.Protected {
+				return adminRuleError("内置菜单不可编辑")
+			}
 			next = original
 		} else {
 			next = AdminMenu{Type: 2, Status: StatusEnabled, Sort: 10}
