@@ -1,5 +1,6 @@
 // Command aoupdate-verify reports metadata for a trusted archive. It does not
-// stage, extract, publish, install, or apply any artifact.
+// extract, publish, install, or apply any artifact. Optional Linux quarantine
+// retains only the verified archive in a private, single-slot directory.
 package main
 
 import (
@@ -25,6 +26,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	deploy := fs.String("deployment", "", "linux-standalone or linux-container")
 	arch := fs.String("arch", "", "current server architecture: amd64 or arm64")
 	current := fs.String("current-version", "", "current server version, MAJOR.MINOR.PATCH")
+	quarantine := fs.String("quarantine-dir", "", "optional absolute path to the private local quarantine directory (Linux)")
 	sequence := fs.Uint64("last-release-sequence", 0, "last trusted release sequence; 0 for first use")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -42,7 +44,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "all six flags are required; see -help")
 		return 2
 	}
-	report, err := verify(*bundle, *trust, offlineupdate.Options{
+	report, err := verifyInMode(*bundle, *trust, *quarantine, offlineupdate.Options{
 		Deployment: *deploy, Architecture: *arch, CurrentVersion: *current, LastReleaseSequence: *sequence,
 	})
 	if err != nil {
@@ -58,7 +60,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func verify(bundle, trust string, options offlineupdate.Options) (offlineupdate.Report, error) {
+func verifyInMode(bundle, trust, quarantine string, options offlineupdate.Options) (any, error) {
 	keyFile, _, err := openRegular(trust, 4096)
 	if err != nil {
 		return offlineupdate.Report{}, fmt.Errorf("open trusted public key: %w", err)
@@ -77,6 +79,9 @@ func verify(bundle, trust string, options offlineupdate.Options) (offlineupdate.
 		return offlineupdate.Report{}, fmt.Errorf("open bundle: %w", err)
 	}
 	defer file.Close()
+	if quarantine != "" {
+		return offlineupdate.Quarantine(quarantine, file, key, options)
+	}
 	return offlineupdate.Verify(file, size, key, options)
 }
 
