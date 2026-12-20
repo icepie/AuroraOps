@@ -3,11 +3,13 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
 	"runtime"
 	"strings"
+	"sync"
 
 	"auroraops-client/internal/enrollclient"
 	"auroraops-client/internal/inventory"
@@ -17,13 +19,14 @@ import (
 )
 
 type Config struct {
-	StateDir     string
-	IPCAddr      string
-	CACertPath   string
-	Version      string
-	CoreName     string
-	GUIName      string
-	AccessPolicy ipc.AccessPolicy
+	StateDir              string
+	IPCAddr               string
+	CACertPath            string
+	Version               string
+	CoreName              string
+	GUIName               string
+	AccessPolicy          ipc.AccessPolicy
+	ApprovedMachineOrigin string // nonempty only for an explicitly configured privileged service
 }
 
 type NearbyServer struct {
@@ -41,9 +44,10 @@ type NearbyServersResult struct {
 }
 
 type Daemon struct {
-	cfg   Config
-	store *state.Store
-	ipc   *ipc.Server
+	cfg        Config
+	store      *state.Store
+	ipc        *ipc.Server
+	enrollment sync.Mutex
 }
 
 func New(cfg Config) (*Daemon, error) {
@@ -58,6 +62,16 @@ func New(cfg Config) (*Daemon, error) {
 	}
 	if cfg.IPCAddr == "" {
 		cfg.IPCAddr = ipc.DefaultAddress()
+	}
+	if cfg.ApprovedMachineOrigin != "" {
+		origin, err := machineHTTPSOrigin(cfg.ApprovedMachineOrigin)
+		if err != nil {
+			return nil, err
+		}
+		if cfg.CACertPath != "" {
+			return nil, errors.New("machine service uses the operating system trust store")
+		}
+		cfg.ApprovedMachineOrigin = origin
 	}
 	store, err := state.Open(cfg.StateDir)
 	if err != nil {
@@ -76,6 +90,10 @@ func (d *Daemon) IPCAddr() string     { return d.cfg.IPCAddr }
 
 func (d *Daemon) Run(ctx context.Context) error {
 	return d.ipc.Serve(ctx)
+}
+
+func (d *Daemon) RunReady(ctx context.Context, ready func()) error {
+	return d.ipc.ServeReady(ctx, ready)
 }
 
 type ProbeParams struct {
@@ -133,6 +151,14 @@ type DiagnosticsSnapshot struct {
 func (d *Daemon) handleIPC(ctx context.Context, _ ipc.CallerIdentity, req ipc.Request) ipc.Response {
 	switch req.Method {
 	case ipc.MethodGetCapabilities:
+		writes := []string{
+			ipc.MethodProbeServer, ipc.MethodFetchSchema,
+			ipc.MethodEnroll, ipc.MethodFetchProfile, ipc.MethodUpdateProfile,
+			ipc.MethodChangeDevicePassword, ipc.MethodFlushDiagnostics, ipc.MethodReportInventory,
+		}
+		if d.cfg.ApprovedMachineOrigin == "" {
+			writes = append(writes, ipc.MethodStageImage)
+		}
 		return ipc.OKResult(ipc.Capabilities{
 			ProtocolVersion: ipc.ProtocolVersion,
 			Core:            d.cfg.CoreName,
@@ -140,12 +166,7 @@ func (d *Daemon) handleIPC(ctx context.Context, _ ipc.CallerIdentity, req ipc.Re
 			Version:         d.cfg.Version,
 			Transport:       ipc.TransportName,
 			ReadMethods:     []string{ipc.MethodGetCapabilities, ipc.MethodGetStatus, ipc.MethodGetDiagnostics, ipc.MethodListNearbyServers},
-			WriteMethods: []string{
-				ipc.MethodProbeServer, ipc.MethodFetchSchema, ipc.MethodStageImage,
-				ipc.MethodEnroll, ipc.MethodFetchProfile, ipc.MethodUpdateProfile,
-				ipc.MethodChangeDevicePassword, ipc.MethodFlushDiagnostics,
-				ipc.MethodReportInventory,
-			},
+			WriteMethods:    writes,
 		})
 
 	case ipc.MethodGetStatus:
@@ -168,7 +189,7 @@ func (d *Daemon) handleIPC(ctx context.Context, _ ipc.CallerIdentity, req ipc.Re
 		if err := json.Unmarshal(req.Params, &p); err != nil {
 			return ipc.ErrResponse("bad_params", err.Error())
 		}
-		cli, err := enrollclient.New(p.ServerURL, d.resolveCA(p.CACertPath))
+		cli, err := d.newEndpointClient(p.ServerURL, p.CACertPath)
 		if err != nil {
 			return ipc.ErrResponse("invalid_server", err.Error())
 		}
@@ -185,7 +206,7 @@ func (d *Daemon) handleIPC(ctx context.Context, _ ipc.CallerIdentity, req ipc.Re
 		if err := json.Unmarshal(req.Params, &p); err != nil {
 			return ipc.ErrResponse("bad_params", err.Error())
 		}
-		cli, err := enrollclient.New(p.ServerURL, d.resolveCA(p.CACertPath))
+		cli, err := d.newEndpointClient(p.ServerURL, p.CACertPath)
 		if err != nil {
 			return ipc.ErrResponse("invalid_server", err.Error())
 		}
@@ -197,6 +218,9 @@ func (d *Daemon) handleIPC(ctx context.Context, _ ipc.CallerIdentity, req ipc.Re
 		return ipc.OKResult(schema)
 
 	case ipc.MethodStageImage:
+		if d.cfg.ApprovedMachineOrigin != "" {
+			return ipc.ErrResponse("image_staging_unavailable", "machine service cannot open image paths supplied by the desktop client")
+		}
 		var p StageImageParams
 		if err := json.Unmarshal(req.Params, &p); err != nil {
 			return ipc.ErrResponse("bad_params", err.Error())
@@ -230,6 +254,13 @@ func (d *Daemon) handleIPC(ctx context.Context, _ ipc.CallerIdentity, req ipc.Re
 		return ipc.OKResult(res)
 
 	case ipc.MethodEnroll:
+		if d.cfg.ApprovedMachineOrigin != "" {
+			d.enrollment.Lock()
+			defer d.enrollment.Unlock()
+			if d.store.Snapshot().Enrolled {
+				return ipc.ErrResponse("already_enrolled", "machine service must be reprovisioned by its administrator")
+			}
+		}
 		var p EnrollParams
 		if err := json.Unmarshal(req.Params, &p); err != nil {
 			return ipc.ErrResponse("bad_params", err.Error())
@@ -238,7 +269,7 @@ func (d *Daemon) handleIPC(ctx context.Context, _ ipc.CallerIdentity, req ipc.Re
 			return ipc.ErrResponse("weak_password", "device password must be at least 6 characters")
 		}
 		caPath := d.resolveCA(p.CACertPath)
-		cli, err := enrollclient.New(p.ServerURL, caPath)
+		cli, err := d.newEndpointClient(p.ServerURL, p.CACertPath)
 		if err != nil {
 			return ipc.ErrResponse("invalid_server", err.Error())
 		}
@@ -290,7 +321,7 @@ func (d *Daemon) handleIPC(ctx context.Context, _ ipc.CallerIdentity, req ipc.Re
 		if !st.Enrolled {
 			return ipc.ErrResponse("not_enrolled", "device is not enrolled")
 		}
-		cli, err := enrollclient.New(st.ServerURL, d.resolveCA(st.CACertPath))
+		cli, err := d.newEndpointClient(st.ServerURL, st.CACertPath)
 		if err != nil {
 			return ipc.ErrResponse("invalid_server", err.Error())
 		}
@@ -315,7 +346,7 @@ func (d *Daemon) handleIPC(ctx context.Context, _ ipc.CallerIdentity, req ipc.Re
 			_, _ = d.store.EnqueueDiagnostic("warn", "auth", "local device password verification failed", nil)
 			return ipc.ErrResponse("device_password_invalid", err.Error())
 		}
-		cli, err := enrollclient.New(st.ServerURL, d.resolveCA(st.CACertPath))
+		cli, err := d.newEndpointClient(st.ServerURL, st.CACertPath)
 		if err != nil {
 			return ipc.ErrResponse("invalid_server", err.Error())
 		}
@@ -357,7 +388,7 @@ func (d *Daemon) handleIPC(ctx context.Context, _ ipc.CallerIdentity, req ipc.Re
 		if len(st.PendingDiagnostics) == 0 {
 			return ipc.OKResult(enrollclient.DiagnosticIngestResponse{AckedIDs: []string{}})
 		}
-		cli, err := enrollclient.New(st.ServerURL, d.resolveCA(st.CACertPath))
+		cli, err := d.newEndpointClient(st.ServerURL, st.CACertPath)
 		if err != nil {
 			return ipc.ErrResponse("invalid_server", err.Error())
 		}
@@ -382,7 +413,7 @@ func (d *Daemon) handleIPC(ctx context.Context, _ ipc.CallerIdentity, req ipc.Re
 		if !st.Enrolled {
 			return ipc.ErrResponse("not_enrolled", "device is not enrolled")
 		}
-		cli, err := enrollclient.New(st.ServerURL, d.resolveCA(st.CACertPath))
+		cli, err := d.newEndpointClient(st.ServerURL, st.CACertPath)
 		if err != nil {
 			return ipc.ErrResponse("invalid_server", err.Error())
 		}

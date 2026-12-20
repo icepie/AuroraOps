@@ -27,6 +27,10 @@ func main() {
 	switch mode {
 	case "service":
 		runService(os.Args[2:])
+	case "windows-service":
+		if err := runWindowsService(os.Args[2:]); err != nil {
+			log.Fatalf("Windows service failed: %v", err)
+		}
 	case "gui":
 		runGUI(os.Args[2:])
 	case "version", "--version", "-v":

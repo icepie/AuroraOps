@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -85,9 +86,10 @@ type Server struct {
 }
 
 type AccessPolicy struct {
-	AllowedReadUIDs  []int // empty => same UID as service or root
-	AllowedWriteUIDs []int // empty => same UID as service or root
-	RequireSameUID   bool
+	AllowedReadUIDs    []int // empty => same UID as service or root
+	AllowedWriteUIDs   []int // empty => same UID as service or root
+	RequireSameUID     bool
+	WindowsOperatorSID string // scoped named user for the SCM pipe; ignored on Unix
 }
 
 func NewServer(addr string, policy AccessPolicy, handler HandlerFunc) *Server {
@@ -99,30 +101,52 @@ func NewServer(addr string, policy AccessPolicy, handler HandlerFunc) *Server {
 }
 
 func (s *Server) Serve(ctx context.Context) error {
-	ln, err := listenLocal(s.addr)
+	return s.ServeReady(ctx, nil)
+}
+
+// ServeReady reports readiness only after the IPC endpoint is bound.
+func (s *Server) ServeReady(ctx context.Context, ready func()) error {
+	ln, err := listenLocal(s.addr, s.policy)
 	if err != nil {
 		return err
 	}
 	s.listener = ln
+	ctx, cancel := context.WithCancel(ctx)
+	var workers sync.WaitGroup
 	defer func() {
+		cancel()
 		_ = ln.Close()
+		workers.Wait()
 		cleanupLocalAddr(s.addr)
 	}()
 
-	go func() {
-		<-ctx.Done()
-		_ = ln.Close()
-	}()
+	stopListener := context.AfterFunc(ctx, func() { _ = ln.Close() })
+	defer stopListener()
+	if ready != nil {
+		ready()
+	}
 
+	slots := make(chan struct{}, 16)
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
-			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
+			if ctx.Err() != nil {
 				return nil
 			}
-			continue
+			return fmt.Errorf("accept local IPC: %w", err)
 		}
-		go s.handleConn(ctx, conn)
+		select {
+		case slots <- struct{}{}:
+		case <-ctx.Done():
+			_ = conn.Close()
+			return nil
+		}
+		workers.Go(func() {
+			defer func() { <-slots }()
+			stopConn := context.AfterFunc(ctx, func() { _ = conn.Close() })
+			defer stopConn()
+			s.handleConn(ctx, conn)
+		})
 	}
 }
 

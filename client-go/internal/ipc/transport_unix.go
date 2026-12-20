@@ -22,7 +22,7 @@ func DefaultAddress() string {
 	return "/run/auroraops/service.sock"
 }
 
-func listenLocal(addr string) (net.Listener, error) {
+func listenLocal(addr string, _ AccessPolicy) (net.Listener, error) {
 	if err := os.MkdirAll(filepath.Dir(addr), 0o750); err != nil {
 		return nil, fmt.Errorf("create ipc socket dir: %w", err)
 	}

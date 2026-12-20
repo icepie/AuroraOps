@@ -22,8 +22,9 @@ import (
 )
 
 type Client struct {
-	baseURL    string
-	httpClient *http.Client
+	baseURL      string
+	httpClient   *http.Client
+	strictStatus bool
 }
 
 // New constructs a strictly TLS-verified HTTPS client.
@@ -66,6 +67,20 @@ func New(serverURL, caCertPath string) (*Client, error) {
 			},
 		},
 	}, nil
+}
+
+// NewMachineServiceClient uses system trust and refuses redirects, so an
+// administrator-approved enrollment origin cannot forward a privileged request.
+func NewMachineServiceClient(serverURL string) (*Client, error) {
+	c, err := New(serverURL, "")
+	if err != nil {
+		return nil, err
+	}
+	c.strictStatus = true
+	c.httpClient.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	return c, nil
 }
 
 type apiEnvelope struct {
@@ -327,6 +342,9 @@ func (c *Client) execRequest(req *http.Request, out any) error {
 		return err
 	}
 	defer resp.Body.Close()
+	if c.strictStatus && (resp.StatusCode < 200 || resp.StatusCode >= 300) {
+		return fmt.Errorf("machine enrollment server returned HTTP %d", resp.StatusCode)
+	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
 	if err != nil {
 		return err
