@@ -1,40 +1,24 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
+import { avatarDataUri } from './monster-avatar/index';
 
-const palettes = [
-  ['#dbeafe', '#1e40af', '#60a5fa'],
-  ['#dcfce7', '#166534', '#4ade80'],
-  ['#f3e8ff', '#6b21a8', '#c084fc'],
-  ['#ffedd5', '#9a3412', '#fb923c'],
-  ['#fce7f3', '#9d174d', '#f472b6'],
-  ['#ccfbf1', '#115e59', '#2dd4bf'],
-] as const;
+export function accountAvatarSeed(memberID: number) {
+  const normalized = Number.isFinite(memberID) ? Math.trunc(memberID) : 0;
+  return `auroraops:member:${normalized}`;
+}
 
-// Exact WMS FNV-1a seed convention. It selects artwork, not an identity or credential.
-export function wmsAvatarSeed(memberID: number) {
-  const source = `yijiang-wms-avatar-v1:${memberID}`;
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < source.length; i++) {
-    hash = Math.imul(hash ^ source.charCodeAt(i), 0x01000193) >>> 0;
-  }
-  return (hash % 100000000) + 1;
+export function generatedAvatarDataUri(memberID: number) {
+  return avatarDataUri(accountAvatarSeed(memberID));
 }
 
 function FallbackAvatar({ memberID }: { memberID: number }) {
-  const seed = wmsAvatarSeed(memberID);
-  const [base, ink, accent] = palettes[seed % palettes.length];
-  const tilt = (Math.floor(seed / palettes.length) % 3 - 1) * 8;
-  const round = 8 + (Math.floor(seed / 1000) % 7);
-  const eyes = 4 + (Math.floor(seed / 100) % 4);
+  const src = useMemo(() => generatedAvatarDataUri(memberID), [memberID]);
   return (
-    <svg viewBox="0 0 40 40" focusable="false" data-generated-avatar="wms-v1">
-      <path fill={base} d="M0 0h40v40H0z" />
-      <g transform={`rotate(${tilt} 20 20)`}>
-        <rect x="7" y="8" width="26" height="25" rx={round} fill={accent} />
-        <circle cx={20 - eyes} cy="18" r="2" fill={ink} />
-        <circle cx={20 + eyes} cy="18" r="2" fill={ink} />
-        <path d="M15 24q5 6 10 0" fill="none" stroke={ink} strokeWidth="2" strokeLinecap="round" />
-      </g>
-    </svg>
+    <img
+      src={src}
+      alt=""
+      decoding="async"
+      data-generated-avatar="monster-avatar"
+    />
   );
 }
 

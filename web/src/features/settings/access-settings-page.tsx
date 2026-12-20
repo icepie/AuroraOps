@@ -29,7 +29,7 @@ export function usePublicEntry() {
     queryKey: ['public-entry'],
     queryFn: async ({ signal }) => {
       const value = await request<{ active: string }>('/site/access', { signal });
-      if (!isEntryPath(value?.active)) throw new Error('无法识别后台入口。');
+      if (!isEntryPath(value?.active)) throw new Error('后台入口配置异常，请联系管理员。');
       return value.active;
     },
   });
@@ -59,11 +59,11 @@ export function AccessSettingsPage() {
       if (variables.action !== 'stage') setDraft(undefined);
       setNotice(
         variables.action === 'confirm'
-          ? '新入口已生效，旧入口已停用。'
+          ? '新入口已生效，旧入口已停用。请更新浏览器书签。'
           : variables.action === 'cancel'
-            ? '已取消待启用入口。'
+            ? '已取消入口变更，继续使用当前入口。'
             : value.pending
-              ? '新入口已可试用，旧入口仍有效。'
+              ? '新入口已就绪，旧入口仍可使用。请前往新入口登录后确认切换。'
               : '当前入口未更改。',
       );
       if (variables.action === 'cancel' && current === variables.path) window.location.assign(value.active);
@@ -73,10 +73,10 @@ export function AccessSettingsPage() {
   if (status.isPending) {
     return (
       <PageShell>
-        <PageHeader title="访问入口" subtitle="客户端下载固定在首页；这里仅更改后台登录入口。" />
+        <PageHeader title="访问入口" subtitle="修改管理后台的访问路径；首页仍固定用于客户端下载。" />
         <PageContent size="narrow">
           <Card>
-            <PendingRows label="正在加载访问入口配置" />
+            <PendingRows label="正在加载访问入口" />
           </Card>
         </PageContent>
       </PageShell>
@@ -85,9 +85,11 @@ export function AccessSettingsPage() {
   if (!status.data) {
     return (
       <PageShell>
-        <PageHeader title="访问入口" subtitle="客户端下载固定在首页；这里仅更改后台登录入口。" />
+        <PageHeader title="访问入口" subtitle="修改管理后台的访问路径；首页仍固定用于客户端下载。" />
         <PageContent size="narrow">
-          <Feedback title="无法读取访问入口" retry={() => void status.refetch()} />
+          <Feedback title="无法加载访问入口" retry={() => void status.refetch()}>
+            请检查网络连接后点击重试。
+          </Feedback>
         </PageContent>
       </PageShell>
     );
@@ -98,20 +100,20 @@ export function AccessSettingsPage() {
 
   return (
     <PageShell>
-      <PageHeader title="访问入口" subtitle="客户端下载固定在首页；这里仅更改后台登录入口。" />
+      <PageHeader title="访问入口" subtitle="修改管理后台的访问路径；首页仍固定用于客户端下载。" />
       <PageContent size="narrow">
         {notice && (
           <AlertBanner tone="success" icon={<Icon name="check" size={14} />}>
             {notice}
           </AlertBanner>
         )}
-        {save.error && <Feedback title="操作未完成">{save.error.message}</Feedback>}
+        {save.error && <Feedback title="保存失败">{save.error.message}</Feedback>}
 
         <Card>
           <CardHeader className="border-b border-border-seam">
             <div>
               <CardTitle>后台入口路径</CardTitle>
-              <CardDescription>修改入口不影响账号登录与接口权限策略。</CardDescription>
+              <CardDescription>仅变更登录地址，不影响现有账号与权限。</CardDescription>
             </div>
             <Badge pill tone="info">
               当前：<code>{active}</code>
@@ -120,7 +122,7 @@ export function AccessSettingsPage() {
           <CardContent className="pt-4">
             {locked ? (
               <AlertBanner tone="warning" icon={<Icon name="alert" size={15} />}>
-                部署已启用恢复入口，恢复模式下不能在后台修改。
+                当前处于恢复入口模式，无法在后台修改。如需调整，请关闭恢复模式后再操作。
               </AlertBanner>
             ) : (
               <form
@@ -133,9 +135,9 @@ export function AccessSettingsPage() {
                 }}
               >
                 <FormField
-                  label="新入口"
+                  label="新入口路径"
                   htmlFor="admin-entry-path"
-                  hint="只使用一段小写路径，例如 /console。修改不影响登录和权限。"
+                  hint="以 / 开头，仅限小写字母、数字和连字符，例如 /console。"
                 >
                   <Input
                     id="admin-entry-path"
@@ -158,7 +160,7 @@ export function AccessSettingsPage() {
                   kind="primary"
                   disabled={Boolean(save.isPending || !isEntryPath(input.trim()) || input.trim() === (pending ?? active))}
                 >
-                  {save.isPending ? '正在提交…' : '准备新入口'}
+                  {save.isPending ? '正在准备…' : '准备新入口'}
                 </Button>
               </form>
             )}
@@ -174,8 +176,8 @@ export function AccessSettingsPage() {
                 </CardTitle>
                 <CardDescription>
                   {current === pending
-                    ? '当前已从新入口登录。确认后旧入口将停用。'
-                    : '请在新入口重新登录并打开「访问入口」确认切换。'}
+                    ? '已通过新入口登录。点击下方按钮完成切换，旧入口将随之停用。'
+                    : '请点击下方按钮打开新入口并重新登录，再返回本页确认切换。'}
                 </CardDescription>
               </div>
               <Badge pill tone="warning">
@@ -189,7 +191,7 @@ export function AccessSettingsPage() {
                   disabled={save.isPending}
                   onClick={() => save.mutate({ action: 'confirm', path: pending })}
                 >
-                  启用新入口并停用旧入口
+                  确认切换入口
                 </Button>
               ) : (
                 <a
@@ -199,7 +201,7 @@ export function AccessSettingsPage() {
                   rel="noopener noreferrer"
                 >
                   <Icon name="out" size={14} />
-                  测试新入口（新窗口）
+                  打开新入口确认
                 </a>
               )}
               <Button

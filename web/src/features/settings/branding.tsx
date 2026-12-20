@@ -34,7 +34,7 @@ export function validBrandName(value: string): boolean {
 
 export function parseBranding(value: unknown): Branding {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    throw new ApiError(0, '服务返回了无法识别的品牌配置。');
+    throw new ApiError(0, '品牌配置异常，请刷新重试。');
   }
   const source = value as Record<string, unknown>;
   const name = typeof source.name === 'string' ? source.name.trim() : '';
@@ -80,10 +80,10 @@ export function BrandingDocument() {
 
 export function clientFileError(file: Pick<File, 'size' | 'type'>, kind: AssetKind, size?: { width: number; height: number }) {
   if (!assetMimeTypes.includes(file.type)) return '请选择 PNG 或 JPEG 图片。';
-  if (file.size === 0 || file.size > maxAssetBytes) return '图片必须大于 0 字节且不超过 2 MB。';
+  if (file.size === 0 || file.size > maxAssetBytes) return '图片不能为空，且大小不能超过 2 MB。';
   const bound = maxAssetDimension[kind];
   if (size && (size.width < 1 || size.height < 1 || size.width > bound || size.height > bound)) {
-    return `图片宽度和高度均不能超过 ${bound} 像素。`;
+    return `图片尺寸不能超过 ${bound}×${bound} 像素。`;
   }
   return '';
 }
@@ -101,7 +101,7 @@ export async function checkImage(file: File, kind: AssetKind) {
     });
     return clientFileError(file, kind, dimensions);
   } catch {
-    return '无法读取这张图片，请重新选择。';
+    return '图片无法读取，请更换其他图片。';
   } finally {
     URL.revokeObjectURL(url);
   }
@@ -109,14 +109,14 @@ export async function checkImage(file: File, kind: AssetKind) {
 
 export function brandingFormData(draft: BrandingDraft): FormData {
   const name = draft.name.trim();
-  if (!validBrandName(name)) throw new ApiError(0, '请输入 1–80 个字符的软件名称，不含控制字符。');
+  if (!validBrandName(name)) throw new ApiError(0, '请输入 1–80 个字符的软件名称，不要包含不可见字符。');
   const body = new FormData();
   body.set('name', name);
   for (const [key, file, reset] of [
     ['logo', draft.logo, draft.resetLogo],
     ['icon', draft.icon, draft.resetIcon],
   ] as const) {
-    if (file && reset) throw new ApiError(0, '不能同时上传并恢复同一张图片。');
+    if (file && reset) throw new ApiError(0, '请先撤销恢复默认，再上传新图片。');
     if (file) {
       const error = clientFileError(file, key);
       if (error) throw new ApiError(0, error);
@@ -129,7 +129,7 @@ export function brandingFormData(draft: BrandingDraft): FormData {
 
 export async function saveBranding(token: string, draft: BrandingDraft): Promise<Branding> {
   const page = new URL(window.location.href);
-  if (!allowsCredentials(page)) throw new ApiError(0, '请在 HTTPS 或本机预览中保存品牌设置。');
+  if (!allowsCredentials(page)) throw new ApiError(0, '请通过 HTTPS 或本机地址访问后再保存。');
   const body = brandingFormData(draft);
   let response: Response;
   try {
@@ -142,18 +142,18 @@ export async function saveBranding(token: string, draft: BrandingDraft): Promise
       cache: 'no-store',
     });
   } catch {
-    throw new ApiError(0, '无法连接服务，品牌设置未保存。');
+    throw new ApiError(0, '网络连接失败，未保存更改，请重试。');
   }
-  if (response.status === 401) throw new ApiError(401, '会话已失效，请重新登录。');
-  if (response.status === 403) throw new ApiError(403, '只有超级管理员可以修改系统品牌。');
+  if (response.status === 401) throw new ApiError(401, '登录已过期，请重新登录。');
+  if (response.status === 403) throw new ApiError(403, '仅超级管理员可修改品牌设置。');
   let payload: { code?: number; message?: string; data?: unknown };
   try {
     payload = await response.json();
   } catch {
-    throw new ApiError(response.status, '服务返回了无法识别的响应。');
+    throw new ApiError(response.status, '保存结果无法确认，请刷新页面查看。');
   }
   if (!response.ok || payload?.code !== 0) {
-    throw new ApiError(payload?.code || response.status, typeof payload?.message === 'string' ? payload.message : '无法保存品牌设置。');
+    throw new ApiError(payload?.code || response.status, typeof payload?.message === 'string' ? payload.message : '保存失败，请稍后重试。');
   }
   return parseBranding(payload.data);
 }

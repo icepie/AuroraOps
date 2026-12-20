@@ -28,14 +28,14 @@ export type ReleaseAction = 'publish' | 'unpublish';
 const releaseID = /^[a-f0-9]{32}$/;
 const versionPattern = /^[A-Za-z0-9][A-Za-z0-9._+~-]{0,79}$/;
 const filenamePattern = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,159}$/;
-export const versionHint = '版本号须以英文字母或数字开头，可用 . _ + ~ -，最多 80 个字符。';
-export const filenameHint = '文件名须以英文字母或数字开头，可用 . _ + -，最多 160 个字符。';
+export const versionHint = '以字母或数字开头，可用 . _ + ~ -，不超过 80 个字符。';
+export const filenameHint = '文件名须以字母或数字开头，仅含 . _ + -，不超过 160 个字符。';
 export const notesLimit = 16000;
 function canMatch(value: unknown, allowed: object): value is string {
   return typeof value === 'string' && Object.prototype.hasOwnProperty.call(allowed, value);
 }
 function record(value: unknown): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new ApiError(0, '服务返回了无法识别的版本信息。');
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new ApiError(0, '版本数据异常，请刷新页面重试。');
   return value as Record<string, unknown>;
 }
 function releaseFrom(value: unknown): ClientRelease {
@@ -48,7 +48,7 @@ function releaseFrom(value: unknown): ClientRelease {
       typeof row.sha256 !== 'string' || !/^[0-9a-f]{64}$/i.test(row.sha256) ||
       typeof row.published !== 'boolean' ||
       (row.published && (typeof row.publishedAt !== 'string' || Number.isNaN(Date.parse(row.publishedAt))))) {
-    throw new ApiError(0, '服务返回了无法识别的版本信息。');
+    throw new ApiError(0, '版本数据异常，请刷新页面重试。');
   }
   const endpoint = '/admin/site/releases/' + row.id + '/download';
   return {
@@ -61,7 +61,7 @@ function releaseFrom(value: unknown): ClientRelease {
 
 export function readReleases(payload: unknown, onlyPublished: boolean) {
   const { list } = record(payload);
-  if (!Array.isArray(list)) throw new ApiError(0, '服务返回了无法识别的版本列表。');
+  if (!Array.isArray(list)) throw new ApiError(0, '版本列表数据异常，请刷新页面重试。');
   return list.map(releaseFrom).filter((row) => !onlyPublished || (row.published && row.downloadUrl.length > 0));
 }
 export function displayBytes(bytes: number) {
@@ -85,13 +85,13 @@ export async function getAdminReleases(token: string, signal?: AbortSignal) {
 export function validateMetadata(input: DraftMetadata): DraftMetadata {
   const version = input.version.trim();
   if (!versionPattern.test(version)) throw new ApiError(0, versionHint);
-  if (!canMatch(input.platform, platforms) || !canMatch(input.arch, architectures)) throw new ApiError(0, '请选择有效的系统与架构。');
+  if (!canMatch(input.platform, platforms) || !canMatch(input.arch, architectures)) throw new ApiError(0, '请选择操作系统和处理器架构。');
   const notes = input.notes.trim();
   if (new TextEncoder().encode(notes).length > notesLimit) throw new ApiError(0, '发布说明过长，请缩短后重试。');
   return { version, platform: input.platform, arch: input.arch, notes };
 }
 export function artifactError(file: Pick<File, 'name' | 'size'>) {
-  if (!file.size || file.size > maxReleaseSize) return '安装包必须大于 0 字节且不超过 256 MiB。';
+  if (!file.size || file.size > maxReleaseSize) return '安装包不能为空，且不超过 256 MiB。';
   if (!filenamePattern.test(file.name)) return filenameHint;
   return '';
 }
@@ -105,7 +105,7 @@ export function draftFormData(input: DraftInput) {
   return form;
 }
 export async function updateDraft(token: string, id: string, input: DraftMetadata) {
-  if (!releaseID.test(id)) throw new ApiError(0, '无效的版本标识。');
+  if (!releaseID.test(id)) throw new ApiError(0, '版本记录无效，请刷新列表后重试。');
   return releaseFrom(await api()(`/settings/releases/${id}/edit`, { method: 'POST', token, body: validateMetadata(input) }));
 }
 export async function createDraft(token: string, input: DraftInput) {
@@ -119,24 +119,24 @@ export async function createDraft(token: string, input: DraftInput) {
       body, credentials: 'same-origin', cache: 'no-store', redirect: 'error',
     });
   } catch {
-    throw new ApiError(0, '上传中断。请检查网络，并在重试前刷新列表，确认是否已生成草稿。');
+    throw new ApiError(0, '上传中断。请检查网络并先刷新列表，确认未重复生成草稿后再重试。');
   }
-  if (response.status === 401) throw new ApiError(401, '会话已失效，请重新登录。');
+  if (response.status === 401) throw new ApiError(401, '登录已过期，请重新登录。');
   if (response.status === 403) throw new ApiError(403, '仅超级管理员可上传安装包。');
-  if (response.status === 413) throw new ApiError(413, '安装包超过服务器允许的上传大小。');
+  if (response.status === 413) throw new ApiError(413, '安装包超过允许的上传大小限制，请确认文件不超过 256 MiB。');
   let payload: Record<string, unknown>;
   try {
     payload = record(await response.json());
   } catch {
-    throw new ApiError(response.status, '服务未能确认上传结果，请刷新列表后重试。');
+    throw new ApiError(response.status, '暂时无法确认上传结果，请先刷新列表查看草稿是否已生成。');
   }
   if (!response.ok || payload.code !== 0) {
     throw new ApiError(typeof payload.code === 'number' && payload.code !== 0 ? payload.code : response.status,
-      typeof payload.message === 'string' ? payload.message : '无法生成草稿。');
+      typeof payload.message === 'string' ? payload.message : '保存草稿失败，请稍后重试。');
   }
   return releaseFrom(payload.data);
 }
 export async function setReleasePublication(token: string, id: string, action: ReleaseAction) {
-  if (!releaseID.test(id)) throw new ApiError(0, '无效的版本标识。');
+  if (!releaseID.test(id)) throw new ApiError(0, '版本记录无效，请刷新列表后重试。');
   return releaseFrom(await api()(`/settings/releases/${id}/${action}`, { method: 'POST', token }));
 }

@@ -54,9 +54,9 @@ export function ReleaseAdminPage() {
   if (!isSuper || !session) {
     return (
       <PageShell>
-        <PageHeader title="客户端版本" subtitle="上传实际交付包，再发布到公开下载页。上传本身不会公开文件。" />
+        <PageHeader title="客户端版本" subtitle="上传安装包生成草稿，确认后再发布到公开下载页。" />
         <PageContent size="narrow">
-          <Feedback title="没有访问权限">只有超级管理员能管理安装包。</Feedback>
+          <Feedback title="没有访问权限">仅超级管理员可管理客户端版本。如需发布，请联系超级管理员。</Feedback>
         </PageContent>
       </PageShell>
     );
@@ -87,8 +87,8 @@ function ReleaseManager({ token }: { token: string }) {
       setConfirmation(undefined);
       appToast.success(
         item.published
-          ? `${item.filename} 已发布，可在下载页获取。`
-          : `${item.filename} 已下架，原下载地址已停止提供文件。`,
+          ? `${item.filename} 已发布，公开下载页已可获取。`
+          : `${item.filename} 已下架，公开下载页和原链接已停止提供下载。`,
         { id: `release-publication-${item.id}` },
       );
       await refresh();
@@ -110,7 +110,7 @@ function ReleaseManager({ token }: { token: string }) {
     <PageShell>
       <PageHeader
         title="客户端版本"
-        subtitle="上传实际交付包，再发布到公开下载页。上传本身不会公开文件。"
+        subtitle="上传安装包生成草稿，确认后再发布到公开下载页。"
         count={listing.data ? `${listing.data.length} 个版本` : undefined}
         actions={
           <>
@@ -146,7 +146,7 @@ function ReleaseManager({ token }: { token: string }) {
             cancel={closeForm}
             onSaved={async (item) => {
               closeForm();
-              appToast.success(`${item.filename} ${editor === 'new' ? '已保存为草稿，尚未公开' : '草稿已更新'}。`, { id: `release-draft-${item.id}` });
+              appToast.success(`${item.filename} ${editor === 'new' ? '已存为草稿。核对无误后点击「发布」即可公开下载' : '草稿已更新'}。`, { id: `release-draft-${item.id}` });
               await refresh();
             }}
           />
@@ -157,12 +157,12 @@ function ReleaseManager({ token }: { token: string }) {
             <PendingRows label="正在加载版本列表" />
           </Card>
         ) : listing.isError ? (
-          <Feedback title="无法读取版本列表" retry={() => void listing.refetch()}>
+          <Feedback title="无法加载版本列表" retry={() => void listing.refetch()}>
             {listing.error.message}
           </Feedback>
         ) : !listing.data.length ? (
           <Card>
-            <Empty title="尚无客户端版本" text="上传一个安装包开始制作草稿。" />
+            <Empty title="暂无客户端版本" text="点击右上角「上传新版本」添加安装包草稿，核对后再发布到下载页。" />
           </Card>
         ) : (
           <ul className="space-y-3" aria-label="安装包版本">
@@ -270,7 +270,7 @@ function PublishConfirmation({
   return (
     <AlertBanner
       tone={publish ? 'info' : 'warning'}
-      title={publish ? '确定发布安装包？' : '确定下架安装包？'}
+      title={publish ? '确认发布该版本？' : '确认下架该版本？'}
       aria-label={publish ? '确认发布' : '确认下架'}
       action={
         <>
@@ -285,8 +285,8 @@ function PublishConfirmation({
     >
       <p>
         {publish
-          ? '发布后，任何能访问下载页的人都可下载该文件和查看发布说明。'
-          : '下架后将从下载页移除该文件，旧链接也不能继续下载。你可以重新发布。'}
+          ? '发布后，访问下载页的用户均可下载该安装包并查看发布说明。'
+          : '下架后将从下载页移除，原下载链接随即失效；后续可随时重新发布。'}
       </p>
       {error && <p role="alert" className="mt-1 text-destructive-text">{error}</p>}
     </AlertBanner>
@@ -345,7 +345,7 @@ export function DraftEditor({
   return (
     <Card>
       <CardHeader className="border-b border-border-seam">
-        <CardTitle>{initial ? '编辑版本草稿' : '创建版本草稿'}</CardTitle>
+        <CardTitle>{initial ? '编辑版本草稿' : '上传新版本草稿'}</CardTitle>
       </CardHeader>
       <CardContent className="pt-4">
         <form className="space-y-4" onSubmit={submit}>
@@ -414,7 +414,7 @@ export function DraftEditor({
 
             {initial ? (
               <p className="text-xs text-muted-foreground sm:col-span-3">
-                安装包：<code className="font-mono text-foreground">{initial.filename}</code>（如需替换，请创建新草稿。）
+                当前文件：<code className="font-mono text-foreground">{initial.filename}</code>（如需更换文件，请取消后点击「上传新版本」新建草稿。）
               </p>
             ) : (
               <FormField
@@ -424,8 +424,8 @@ export function DraftEditor({
                 className="sm:col-span-3"
                 hint={
                   file
-                    ? `${displayBytes(file.size)}。上传后服务端将计算 SHA-256。`
-                    : '单个文件上限 256 MiB。'
+                    ? `文件大小 ${displayBytes(file.size)}，上传后自动生成校验值。`
+                    : '支持单个安装包，不超过 256 MiB。'
                 }
                 error={artifactValidationError || undefined}
               >
@@ -436,7 +436,7 @@ export function DraftEditor({
                   disabled={upload.isPending}
                   file={file ?? null}
                   invalid={Boolean(artifactValidationError)}
-                  placeholder="未选择安装包文件"
+                  placeholder="请选择要上传的安装包"
                   chooseLabel="选择安装包"
                   replaceLabel="更换安装包"
                   resetLabel="清除"
@@ -457,6 +457,7 @@ export function DraftEditor({
                 id="release-notes"
                 value={notes}
                 onChange={(event) => setNotes(event.target.value)}
+                placeholder="填写本次更新内容、适用环境或安装注意事项"
                 rows={3}
                 maxLength={4000}
               />
@@ -464,11 +465,11 @@ export function DraftEditor({
           </fieldset>
 
           {upload.error && !isExpiredMutation(upload.error) && (
-            <Feedback title={initial ? '草稿未更新' : '安装包未上传'}>{upload.error.message}</Feedback>
+            <Feedback title={initial ? '保存失败' : '上传失败'}>{upload.error.message}</Feedback>
           )}
           <div className="flex flex-wrap items-center gap-2">
             <Button type="submit" kind="primary" disabled={upload.isPending || !!fileIssue}>
-              {upload.isPending ? '正在保存…' : initial ? '保存草稿' : '上传并保存草稿'}
+              {upload.isPending ? (initial ? '正在保存…' : '正在上传…') : initial ? '保存草稿' : '上传并存为草稿'}
             </Button>
             <Button disabled={upload.isPending} onClick={cancel}>
               取消

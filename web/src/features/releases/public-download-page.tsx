@@ -10,7 +10,7 @@ export function PublicDownloadPage({ adminPath = '/admin' }: { adminPath?: strin
   const versions = useQuery({ queryKey: publicReleasesKey, queryFn: ({ signal }) => getPublicReleases(signal), staleTime: 20_000 });
   return (
     <div className="release-portal">
-      <a className="skip-link" href="#client-downloads">跳到客户端下载</a>
+      <a className="skip-link" href="#client-downloads">跳到下载列表</a>
       <header className="release-portal-header">
         <div className="release-portal-brand"><BrandMark size={32} src={brand.logoUrl} /><span>{brand.name}</span></div>
         <a className="button button--secondary button--standard inline-flex shrink-0 items-center gap-1.5 font-medium" href={consoleHref}><Icon name="shield" />管理后台</a>
@@ -19,12 +19,12 @@ export function PublicDownloadPage({ adminPath = '/admin' }: { adminPath?: strin
         <div className="release-hero">
           <p className="release-eyebrow">设备接入</p>
           <h1>客户端下载</h1>
-          <p>选择与你的设备系统和处理器架构相符的安装包。下载后可对照 SHA-256 校验值，再执行安装。</p>
+          <p>选择对应系统和架构的安装包。下载后请核对 SHA-256 校验值，再安装并输入登记码完成接入。</p>
         </div>
         <section aria-label="已发布安装包">
-          {versions.isPending ? <p role="status" className="release-status">正在查找已发布安装包…</p> : versions.isError ?
-            <Feedback title="暂时无法读取安装包" retry={() => void versions.refetch()}>请检查与服务器的连接，然后重试。</Feedback> :
-            !versions.data.length ? <div className="release-empty"><Empty title="尚无可下载的客户端" text="管理员发布安装包后，它会出现在这里。" /></div> :
+          {versions.isPending ? <p role="status" className="release-status">正在加载安装包…</p> : versions.isError ?
+            <Feedback title="无法加载安装包" retry={() => void versions.refetch()}>请检查网络连接后点击重试。</Feedback> :
+            !versions.data.length ? <div className="release-empty"><Empty title="暂无可下载的安装包" text="管理员在后台发布客户端版本后，页面将自动显示对应安装包。" /></div> :
               <div className="release-grid">
                 {versions.data.map((item) => <article className="release-package" key={item.id}>
                   <div className="release-package-heading">

@@ -51,9 +51,9 @@ export function BrandingSettingsPage() {
   if (!isSuper || !session) {
     return (
       <PageShell>
-        <PageHeader title="品牌设置" subtitle="设置当前安装的软件名称、标识和浏览器标签页图标。" />
+        <PageHeader title="品牌设置" subtitle="修改软件名称、标识和浏览器标签页图标。" />
         <PageContent size="narrow">
-          <Feedback title="没有访问权限">只有超级管理员可以设置系统品牌。</Feedback>
+          <Feedback title="没有访问权限">仅超级管理员可修改品牌设置。如需调整，请联系超级管理员。</Feedback>
         </PageContent>
       </PageShell>
     );
@@ -65,15 +65,15 @@ function BrandingSettings({ token }: { token: string }) {
   const state = useBrandingQuery();
   return (
     <PageShell>
-      <PageHeader title="品牌设置" subtitle="设置当前安装的软件名称、标识和浏览器标签页图标。" />
+      <PageHeader title="品牌设置" subtitle="修改软件名称、标识和浏览器标签页图标。" />
       <PageContent size="narrow">
         {state.isPending ? (
           <Card>
-            <PendingRows label="正在读取品牌设置" />
+            <PendingRows label="正在加载品牌设置" />
           </Card>
         ) : state.isError && !state.data ? (
-          <Feedback title="未能读取品牌设置" retry={() => void state.refetch()}>
-            请检查服务连接后重试。
+          <Feedback title="无法加载品牌设置" retry={() => void state.refetch()}>
+            请检查网络连接后点击重试。
           </Feedback>
         ) : (
           state.data && (
@@ -114,7 +114,7 @@ function BrandingEditor({
       setLogo(undefined);
       setIcon(undefined);
       queryClient.setQueryData(brandingKey, next);
-      appToast.success('品牌设置已保存。', { id: 'branding-saved' });
+      appToast.success('品牌设置已保存，新标识已生效。', { id: 'branding-saved' });
     },
     onError: (error) => {
       notifyExpiredMutation(error, invalidate);
@@ -168,23 +168,23 @@ function BrandingEditor({
         <Card>
           <CardHeader className="border-b border-border-seam">
             <div>
-              <CardTitle>品牌资料</CardTitle>
-              <CardDescription>应用于登录页、侧栏标题与浏览器标签页。</CardDescription>
+              <CardTitle>品牌信息</CardTitle>
+              <CardDescription>用于登录页、侧栏和浏览器标签页。</CardDescription>
             </div>
           </CardHeader>
           <CardContent className="pt-4">
             <fieldset disabled={busy} className="space-y-5 border-0 p-0">
-              <legend className="sr-only">编辑系统品牌</legend>
+              <legend className="sr-only">编辑品牌信息</legend>
               <FormField
                 label="软件名称"
                 htmlFor="brand-name"
                 required
                 hint={
                   nameValid
-                    ? `显示在登录页、后台导航和浏览器标题中。 ${nameLength}/80`
+                    ? `1–80 个字符，已输入 ${nameLength}/80。`
                     : undefined
                 }
-                error={!nameValid ? '名称须为 1–80 个字符，不含控制字符。' : undefined}
+                error={!nameValid ? '请输入 1–80 个字符，不要包含不可见字符。' : undefined}
               >
                 <Input
                   id="brand-name"
@@ -217,7 +217,7 @@ function BrandingEditor({
                     <FormField
                       label={kind === 'logo' ? '软件 Logo' : '标签页图标'}
                       htmlFor={`brand-${kind}`}
-                      hint={`PNG 或 JPEG，不超过 2 MB；宽高最多 ${maxAssetDimension[kind]} 像素。`}
+                      hint={`支持 PNG、JPEG，2 MB 以内，尺寸不超过 ${maxAssetDimension[kind]}×${maxAssetDimension[kind]} 像素。`}
                       error={error || undefined}
                     >
                       <FilePicker
@@ -233,7 +233,7 @@ function BrandingEditor({
                         statusText={statusText}
                         chooseLabel="选择图片"
                         replaceLabel="更换图片"
-                        resetLabel="撤销此项"
+                        resetLabel="撤销"
                         canReset={Boolean(asset || error)}
                         onChange={(nextFile) => {
                           void selectImage(kind, nextFile ?? undefined);
@@ -242,7 +242,7 @@ function BrandingEditor({
                         extraActions={
                           url !== defaultUrl && asset !== 'default' ? (
                             <Button disabled={busy} onClick={() => updateAsset(kind, 'default')}>
-                              恢复此项默认
+                              恢复默认
                             </Button>
                           ) : undefined
                         }
@@ -258,8 +258,8 @@ function BrandingEditor({
         <Card aria-label="品牌预览">
           <CardHeader className="border-b border-border-seam">
             <div>
-              <CardTitle>实时预览</CardTitle>
-              <CardDescription>保存前仅自己可见，保存后应用于当前安装。</CardDescription>
+              <CardTitle>效果预览</CardTitle>
+              <CardDescription>保存前仅自己可见，保存后立即生效。</CardDescription>
             </div>
           </CardHeader>
           <CardContent className="space-y-3 pt-4">
@@ -280,13 +280,13 @@ function BrandingEditor({
         </Card>
       </div>
 
-      {save.error && !isExpiredMutation(save.error) && <Feedback title="品牌设置未保存">{save.error.message}</Feedback>}
+      {save.error && !isExpiredMutation(save.error) && <Feedback title="保存失败">{save.error.message}</Feedback>}
       <div className="flex flex-wrap gap-2">
         <Button type="submit" kind="primary" disabled={!dirty || !nameValid || busy || !!fileError}>
-          {save.isPending ? '正在保存…' : '保存设置'}
+          {save.isPending ? '正在保存…' : '保存更改'}
         </Button>
         <Button disabled={busy} onClick={defaults}>
-          恢复全部默认
+          恢复默认
         </Button>
         <Button
           disabled={busy || (!dirty && !fileError)}
