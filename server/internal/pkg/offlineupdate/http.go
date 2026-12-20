@@ -29,6 +29,8 @@ type HTTPConfig struct {
 
 type HTTPHandler struct {
 	directory, origin string
+	originHost        string
+	directoryIdentity os.FileInfo
 	key               ed25519.PublicKey
 	options           Options
 	// Quarantine is a single slot. Avoid allocating extra verification workers.
@@ -76,7 +78,11 @@ func NewHTTPHandler(cfg HTTPConfig, separatedRoots ...string) (*HTTPHandler, err
 	if err := checkDirectory(dir); err != nil {
 		return nil, err
 	}
-	return &HTTPHandler{directory: dir, origin: cfg.BrowserOrigin, key: key,
+	identity, err := os.Lstat(dir)
+	if err != nil || identity.Mode() != os.ModeDir|0700 {
+		return nil, errors.New("offline update quarantine requires an existing private directory")
+	}
+	return &HTTPHandler{directory: dir, origin: cfg.BrowserOrigin, originHost: origin.Host, directoryIdentity: identity, key: key,
 		options: Options{Deployment: cfg.Deployment, Architecture: runtime.GOARCH, CurrentVersion: cfg.CurrentVersion, LastReleaseSequence: *cfg.LastReleaseSequence},
 		busy:    make(chan struct{}, 1)}, nil
 }
@@ -119,7 +125,15 @@ func (h *HTTPHandler) Guard(c *gin.Context) {
 	}
 	origins := c.Request.Header.Values("Origin")
 	site := c.GetHeader("Sec-Fetch-Site")
-	if len(origins) > 1 || (len(origins) == 1 && origins[0] != h.origin) || site == "cross-site" || site == "same-site" || (site == "same-origin" && len(origins) != 1) {
+	// Same-origin fetch GET commonly has no Origin header. Its current Host
+	// must be the configured HTTPS host nevertheless; do not use forwarded Host.
+	statusRead := c.Request.Method == http.MethodGet
+	if (statusRead && (len(c.Request.Header.Values("Sec-Fetch-Site")) > 1 ||
+		(site != "" && site != "same-origin" && site != "none"))) ||
+		len(origins) > 1 || (len(origins) == 1 && origins[0] != h.origin) ||
+		site == "cross-site" || site == "same-site" ||
+		(!statusRead && site == "same-origin" && len(origins) != 1) ||
+		(statusRead && !strings.EqualFold(c.Request.Host, h.originHost)) {
 		response.Abort(c, response.CodeForbidden, "不允许跨来源上传离线升级包")
 		return
 	}

@@ -175,7 +175,8 @@ func New(deps Dependencies) *gin.Engine {
 		protected := admin.Group("")
 		if deps.OfflineUpdateH != nil {
 			protected.Use(func(c *gin.Context) {
-				if c.Request.Method == http.MethodPost && c.FullPath() == pathpkg.Join(deps.Config.Server.AdminPrefix, "/settings/offline-update/quarantine") {
+				if (c.Request.Method == http.MethodPost && c.FullPath() == pathpkg.Join(deps.Config.Server.AdminPrefix, "/settings/offline-update/quarantine")) ||
+					(c.Request.Method == http.MethodGet && c.FullPath() == pathpkg.Join(deps.Config.Server.AdminPrefix, "/settings/offline-update/status")) {
 					deps.OfflineUpdateH.Guard(c)
 					return
 				}
@@ -206,6 +207,7 @@ func New(deps Dependencies) *gin.Engine {
 			}
 			if deps.OfflineUpdateH != nil && deps.JWT != nil && deps.Enforcer != nil {
 				superOnly.POST("/settings/offline-update/quarantine", deps.OfflineUpdateH.Upload)
+				superOnly.GET("/settings/offline-update/status", deps.OfflineUpdateH.Status)
 			}
 			if deps.ReleasesH != nil {
 				superOnly.GET("/settings/releases", deps.ReleasesH.AdminList)

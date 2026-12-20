@@ -220,7 +220,7 @@ func signedOfflineFixture(t *testing.T, private ed25519.PrivateKey) []byte {
 	digest := sha256.Sum256(artifact)
 	const name = "artifacts/fixture.deb"
 	m := offlineupdate.Manifest{FormatVersion: 1, Product: "auroraops", ReleaseID: "fixture", ReleaseSequence: 1,
-		ReleasedAt: now.Add(-time.Hour), ExpiresAt: now.Add(time.Hour), Deployment: "linux-container", MinimumSourceVersion: "1.0.0", TargetVersion: "1.0.0",
+		ReleasedAt: now.Add(-time.Hour), ExpiresAt: now.Add(time.Hour), Deployment: "linux-container", MinimumSourceVersion: "1.0.0", TargetVersion: "1.0.0", Notes: "controlled QA notes: /qa/private-note",
 		Artifacts: []offlineupdate.Artifact{{Kind: "client", Platform: "linux", Architecture: runtime.GOARCH, Format: "deb", Path: name, Version: "1.0.1", Size: uint64(len(artifact)), SHA256: hex.EncodeToString(digest[:])}}}
 	metadata, err := json.Marshal(m)
 	if err != nil {
