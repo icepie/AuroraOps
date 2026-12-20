@@ -1,10 +1,13 @@
-import { useEffect } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useEffect, useState, type FormEvent } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import { ApiError } from '../../api/client';
-import { getDevice } from '../../api/operations';
+import type { Device, LocationChoice } from '../../api/contracts';
+import { getDevice, getLocationOptions, saveDevice } from '../../api/operations';
 import {
+  AlertBanner,
   Badge,
+  Button,
   Card,
   CardHeader,
   CardTitle,
@@ -16,7 +19,11 @@ import {
   PendingRows,
 } from '../../components/ui';
 import { PageContent, PageHeader, PageShell } from '../../components/patterns';
+import { useAccess } from '../../state/access';
 import { useSession } from '../../state/session';
+import { AdminDialog, areDraftsDifferent, FormActions } from '../admin/AdminDialog';
+import { Failed } from '../admin';
+import { flattenLocationChoices } from '../locations/data';
 import { deviceId, missing, statusText, timeLabel } from './device-model';
 
 function DetailCard({ title, fields }: { title: string; fields: [string, string, boolean?][] }) {
@@ -41,11 +48,22 @@ export function DeviceDetails() {
   const state = location.state as { returnTo?: string } | null;
   const listPath = state?.returnTo?.startsWith('/devices?') ? state.returnTo : '/devices';
   const { session, invalidate } = useSession();
+  const { can } = useAccess();
+  const query = useQueryClient();
+  const canEditLocation = can('/opsDevice/edit', 'POST') && can('/opsLocation/option');
+  const [editingLocation, setEditingLocation] = useState(false);
+  const [savedNotice, setSavedNotice] = useState(false);
 
   const detail = useQuery({
     queryKey: ['device', session?.id, id],
     queryFn: ({ signal }) => getDevice(session!.token, id!, signal),
     enabled: Boolean(session && id),
+  });
+  const locations = useQuery({
+    queryKey: ['ops-location-options', session?.id],
+    queryFn: ({ signal }) => getLocationOptions(session!.token, signal),
+    enabled: Boolean(session && canEditLocation && editingLocation),
+    staleTime: 90_000,
   });
 
   useEffect(() => {
@@ -53,6 +71,8 @@ export function DeviceDetails() {
   }, [detail.error, invalidate]);
 
   const data = detail.data;
+  const displayLocation = data ? missing(data.locationPath || data.locationName || data.location) : '—';
+  const displayGroup = data ? (data.groupName || (data.groupId ? `#${data.groupId}` : '未分组')) : '—';
 
   return (
     <PageShell>
@@ -80,18 +100,54 @@ export function DeviceDetails() {
         }
         actions={
           data && (
-            <IconButton
-              icon="refresh"
-              label="刷新设备详情"
-              onClick={() => void detail.refetch()}
-              disabled={detail.isFetching}
-              spinning={detail.isFetching}
-            />
+            <>
+              {canEditLocation && (
+                <Button
+                  onClick={() => {
+                    setSavedNotice(false);
+                    setEditingLocation(true);
+                  }}
+                >
+                  调整位置
+                </Button>
+              )}
+              <IconButton
+                icon="refresh"
+                label="刷新设备详情"
+                onClick={() => void detail.refetch()}
+                disabled={detail.isFetching}
+                spinning={detail.isFetching}
+              />
+            </>
           )
         }
       />
 
       <PageContent size="narrow">
+        {savedNotice && (
+          <AlertBanner tone="success" icon={<Icon name="check" size={14} />}>
+            设备位置已更新。
+          </AlertBanner>
+        )}
+        {editingLocation && canEditLocation && data && session && (
+          <DeviceLocationDialog
+            device={data}
+            token={session.token}
+            options={locations.data?.list}
+            loading={locations.isPending}
+            error={locations.error}
+            retry={() => void locations.refetch()}
+            cancel={() => setEditingLocation(false)}
+            done={() => {
+              setEditingLocation(false);
+              setSavedNotice(true);
+              void detail.refetch();
+              void query.invalidateQueries({ queryKey: ['devices'] });
+              void query.invalidateQueries({ queryKey: ['ops-locations'] });
+              void query.invalidateQueries({ queryKey: ['admin-hardware'] });
+            }}
+          />
+        )}
         {!id ? (
           <Feedback title="设备编号无效">请从设备目录中选择设备。</Feedback>
         ) : detail.isPending ? (
@@ -114,8 +170,8 @@ export function DeviceDetails() {
                   ['登记编号', `#${data.id}`, true],
                   ['主机名', missing(data.hostname), true],
                   ['设备类型', missing(data.deviceType)],
-                  ['分组编号', data.groupId ? `#${data.groupId}` : '未分组'],
-                  ['位置', missing(data.location)],
+                  ['分组', displayGroup],
+                  ['位置', displayLocation],
                   ['备注', missing(data.remark)],
                 ]}
               />
@@ -148,5 +204,91 @@ export function DeviceDetails() {
         )}
       </PageContent>
     </PageShell>
+  );
+}
+
+function DeviceLocationDialog({
+  device,
+  token,
+  options,
+  loading,
+  error,
+  retry,
+  cancel,
+  done,
+}: {
+  device: Device;
+  token: string;
+  options?: LocationChoice[] | null;
+  loading: boolean;
+  error: unknown;
+  retry(): void;
+  cancel(): void;
+  done(): void;
+}) {
+  const initialLocationId = device.locationId ?? 0;
+  const [locationId, setLocationId] = useState(initialLocationId);
+  const choices = flattenLocationChoices(options);
+  const hasCurrent =
+    initialLocationId === 0 || choices.some(({ item }) => item.value === initialLocationId);
+
+  const mutation = useMutation({
+    mutationFn: () =>
+      saveDevice(token, {
+        ...device,
+        locationId,
+      }),
+    onSuccess: done,
+  });
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    if (mutation.isPending) return;
+    mutation.mutate();
+  }
+
+  return (
+    <AdminDialog
+      title={`调整设备位置：${device.name || `#${device.id}`}`}
+      caption="从位置管理目录中选择设备所属物理位置。"
+      onClose={cancel}
+      pending={mutation.isPending}
+      dirty={areDraftsDifferent({ locationId: initialLocationId }, { locationId })}
+    >
+      <form className="admin-editor" onSubmit={submit}>
+        {error ? (
+          <Failed error={error} retry={retry} />
+        ) : loading ? (
+          <PendingRows label="正在加载位置选项" />
+        ) : (
+          <>
+            {mutation.error && <Failed error={mutation.error} />}
+            <fieldset className="admin-fields" disabled={mutation.isPending}>
+              <label>
+                所属位置
+                <select
+                  value={locationId}
+                  onChange={(e) => setLocationId(Number(e.target.value))}
+                >
+                  <option value={0}>未指定</option>
+                  {!hasCurrent && initialLocationId > 0 && (
+                    <option value={initialLocationId}>
+                      {device.locationPath || device.locationName || `当前位置（#${initialLocationId}）`}
+                    </option>
+                  )}
+                  {choices.map(({ item, depth }) => (
+                    <option key={item.value} value={item.value}>
+                      {'　'.repeat(depth)}
+                      {item.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </fieldset>
+            <FormActions saving={mutation.isPending} cancel={cancel} text="保存位置" />
+          </>
+        )}
+      </form>
+    </AdminDialog>
   );
 }

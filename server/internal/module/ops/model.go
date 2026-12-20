@@ -11,10 +11,29 @@ const (
 	StatusDisabled = 2
 )
 
+// OpsLocation maps to <prefix>ops_location.
+type OpsLocation struct {
+	ID        uint64         `json:"id" gorm:"primaryKey;autoIncrement;column:id"`
+	Pid       uint64         `json:"pid" gorm:"column:pid;index;default:0"`
+	Name      string         `json:"name" gorm:"column:name;size:64;not null"`
+	Code      string         `json:"code" gorm:"column:code;size:64;index;default:''"`
+	Type      string         `json:"type" gorm:"column:type;size:32;default:''"`
+	Address   string         `json:"address" gorm:"column:address;size:255;default:''"`
+	Level     int            `json:"level" gorm:"column:level;default:1"`
+	Tree      string         `json:"tree" gorm:"column:tree;size:255;default:''"`
+	Sort      int            `json:"sort" gorm:"column:sort;default:10"`
+	Remark    string         `json:"remark" gorm:"column:remark;size:255;default:''"`
+	Status    int            `json:"status" gorm:"column:status;default:1"`
+	CreatedAt time.Time      `json:"createdAt" gorm:"column:created_at"`
+	UpdatedAt time.Time      `json:"updatedAt" gorm:"column:updated_at"`
+	DeletedAt gorm.DeletedAt `json:"-" gorm:"column:deleted_at;index"`
+}
+
 // OpsDevice maps to <prefix>ops_device.
 type OpsDevice struct {
 	ID                uint64         `json:"id" gorm:"primaryKey;autoIncrement;column:id"`
 	GroupID           uint64         `json:"groupId" gorm:"column:group_id;index;default:0"`
+	LocationID        uint64         `json:"locationId" gorm:"column:location_id;index;default:0"`
 	Name              string         `json:"name" gorm:"column:name;size:128;not null"`
 	Hostname          string         `json:"hostname" gorm:"column:hostname;size:128;default:''"`
 	IP                string         `json:"ip" gorm:"column:ip;size:64;default:''"`
@@ -52,6 +71,7 @@ type OpsDeviceGroup struct {
 type OpsAsset struct {
 	ID            uint64         `json:"id" gorm:"primaryKey;autoIncrement;column:id"`
 	DeviceID      uint64         `json:"deviceId" gorm:"column:device_id;index;default:0"`
+	LocationID    uint64         `json:"locationId" gorm:"column:location_id;index;default:0"`
 	AssetType     string         `json:"assetType" gorm:"column:asset_type;size:64;index;default:''"`
 	UniqueKey     string         `json:"uniqueKey" gorm:"column:unique_key;size:191;index;default:''"`
 	AssetName     string         `json:"assetName" gorm:"column:asset_name;size:191;default:''"`
@@ -71,5 +91,5 @@ type OpsAsset struct {
 }
 
 func AutoMigrate(db *gorm.DB) error {
-	return db.AutoMigrate(&OpsDeviceGroup{}, &OpsDevice{}, &OpsAsset{})
+	return db.AutoMigrate(&OpsLocation{}, &OpsDeviceGroup{}, &OpsDevice{}, &OpsAsset{})
 }

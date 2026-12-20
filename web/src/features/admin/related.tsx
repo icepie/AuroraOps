@@ -2,10 +2,12 @@ import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { AlertBanner, Button, Icon } from '../../components/ui';
-import { DataTable, FilterBar, SearchField, type DataTableColumn } from '../../components/patterns';
+import { DataTable, FilterBar, FilterDropdown, SearchField, type DataTableColumn } from '../../components/patterns';
+import { getLocationOptions } from '../../api/operations';
 import { useAccess } from '../../state/access';
 import { useSession } from '../../state/session';
 import { deviceId } from '../devices/device-model';
+import { flattenLocationChoices } from '../locations/data';
 import { AdminDialog, areDraftsDifferent, FormActions } from './AdminDialog';
 import * as api from './data';
 import { Failed, Panel, StateField, Status, Unavailable, useExpired } from './index';
@@ -314,16 +316,32 @@ export function HardwarePage() {
   const { can, canDeviceDetail } = useAccess();
   const [name, setName] = useState('');
   const [keyword, setKeyword] = useState('');
+  const [locationId, setLocationId] = useState('');
   const [page, setPage] = useState(1);
   const allowed = can('/opsHardware/overview');
+  const canFilterLocation = can('/opsLocation/option');
+  const effectiveLocationId = canFilterLocation && locationId ? Number(locationId) : 0;
   const records = useQuery({
-    queryKey: ['admin-hardware', session?.id, page, keyword],
+    queryKey: ['admin-hardware', session?.id, page, keyword, effectiveLocationId],
     enabled: Boolean(session && allowed),
-    queryFn: ({ signal }) => api.hardwareRecords({ token: session!.token, signal }, page, keyword),
+    queryFn: ({ signal }) => api.hardwareRecords({ token: session!.token, signal }, page, keyword, effectiveLocationId),
+  });
+  const locations = useQuery({
+    queryKey: ['ops-location-options', session?.id],
+    enabled: Boolean(session && allowed && canFilterLocation),
+    queryFn: ({ signal }) => getLocationOptions(session!.token, signal),
+    staleTime: 90_000,
   });
   useExpired(records.error);
   const rows = records.data?.list ?? [];
   const canDetail = canDeviceDetail();
+  const locationOptions = [
+    { label: '全部位置', value: '' },
+    ...flattenLocationChoices(locations.data?.list).map(({ item, depth }) => ({
+      label: `${'　'.repeat(depth)}${item.label}`,
+      value: String(item.value),
+    })),
+  ];
 
   const columns = useMemo<DataTableColumn<api.HardwareRecord>[]>(
     () => [
@@ -348,6 +366,14 @@ export function HardwarePage() {
         size: 130,
         meta: { label: 'IP 地址', mono: true },
         cell: ({ row }) => <code>{row.original.ip || '—'}</code>,
+      },
+      {
+        id: 'location',
+        accessorFn: (r) => r.locationPath || r.locationName || '',
+        header: '位置',
+        size: 170,
+        meta: { label: '位置' },
+        cell: ({ row }) => row.original.locationPath || row.original.locationName || '—',
       },
       {
         id: 'platform',
@@ -410,7 +436,7 @@ export function HardwarePage() {
           refreshing={records.isFetching}
           onRefresh={() => void records.refetch()}
           error={records.error ? <Failed error={records.error} retry={() => void records.refetch()} /> : undefined}
-          empty={{ title: '暂无匹配设备', filtered: Boolean(keyword) }}
+          empty={{ title: '暂无匹配设备', filtered: Boolean(keyword || effectiveLocationId) }}
           toolbar={
             <FilterBar onSubmit={(e) => { e.preventDefault(); setPage(1); setKeyword(name.trim()); }}>
               <SearchField
@@ -420,7 +446,20 @@ export function HardwarePage() {
                 placeholder="按设备名、主机名或 IP 查找…"
                 ariaLabel="按设备名、主机名或 IP 查找"
               />
+              {canFilterLocation && locationOptions.length > 1 && (
+                <FilterDropdown
+                  label="设备位置"
+                  value={locationId}
+                  options={locationOptions}
+                  onSelect={(value) => { setLocationId(value); setPage(1); }}
+                />
+              )}
               <Button type="submit">查询</Button>
+              {(keyword || effectiveLocationId > 0) && (
+                <Button kind="quiet" onClick={() => { setName(''); setKeyword(''); setLocationId(''); setPage(1); }}>
+                  清除筛选
+                </Button>
+              )}
             </FilterBar>
           }
           pagination={records.data ? { page, pageCount: records.data.pageCount, totalCount: records.data.totalCount, onPageChange: setPage } : undefined}

@@ -17,7 +17,7 @@ const maxMenuDepth = 8
 var menuStableKeys = map[string]bool{
 	"dashboard": true, "dashboard_console": true, "org": true, "user": true,
 	"org_dept": true, "org_post": true, "opsmanage": true, "opsdevice": true,
-	"opshardware": true, "permission": true, "permission_menu": true, "permission_role": true,
+	"opshardware": true, "opslocation": true, "permission": true, "permission_menu": true, "permission_role": true,
 	"monitor_system": true, "monitor_online": true, "monitor_serve_monitor": true,
 }
 

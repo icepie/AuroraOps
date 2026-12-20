@@ -4,7 +4,8 @@ import { useQuery } from '@tanstack/react-query';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { ApiError } from '../../api/client';
 import type { DeviceFilters, DeviceRow } from '../../api/contracts';
-import { getDeviceGroups, getDevices } from '../../api/operations';
+import { getDeviceGroups, getDevices, getLocationOptions } from '../../api/operations';
+import { flattenLocationChoices } from '../locations/data';
 import { Badge, Button, Feedback, Icon } from '../../components/ui';
 import {
   DataTable,
@@ -32,6 +33,7 @@ function readFilters(params: URLSearchParams): DeviceFilters {
     name: (params.get('name') ?? '').slice(0, 128),
     status: status === '1' || status === '2' ? status : '',
     groupId: deviceId(params.get('group') ?? undefined) ?? '',
+    locationId: deviceId(params.get('location') ?? undefined) ?? '',
     page: parsePage(params.get('page')),
     pageSize: [10, 20, 50].includes(size) ? size : 20,
   };
@@ -42,6 +44,7 @@ function writeFilters(filters: DeviceFilters): URLSearchParams {
   if (filters.name.trim()) params.set('name', filters.name.trim());
   if (filters.status) params.set('status', filters.status);
   if (filters.groupId) params.set('group', filters.groupId);
+  if (filters.locationId) params.set('location', filters.locationId);
   if (filters.page > 1) params.set('page', String(filters.page));
   if (filters.pageSize !== 20) params.set('size', String(filters.pageSize));
   return params;
@@ -62,8 +65,10 @@ export function DevicesPage() {
   const [params, setParams] = useSearchParams();
   const { can, canDeviceDetail } = useAccess();
   const canFilterGroup = can('/opsDeviceGroup/option');
+  const canFilterLocation = can('/opsLocation/option');
   const filters = readFilters(params);
   if (!canFilterGroup) filters.groupId = '';
+  if (!canFilterLocation) filters.locationId = '';
   const [search, setSearch] = useState(filters.name);
   const location = useLocation();
 
@@ -78,6 +83,12 @@ export function DevicesPage() {
     queryKey: ['device-groups', session?.id],
     queryFn: ({ signal }) => getDeviceGroups(token!, signal),
     enabled: Boolean(token) && canFilterGroup,
+    staleTime: 90_000,
+  });
+  const locations = useQuery({
+    queryKey: ['ops-location-options', session?.id],
+    queryFn: ({ signal }) => getLocationOptions(token!, signal),
+    enabled: Boolean(token) && canFilterLocation,
     staleTime: 90_000,
   });
 
@@ -96,17 +107,24 @@ export function DevicesPage() {
 
   function clearFilters() {
     setSearch('');
-    update({ name: '', status: '', groupId: '' });
+    update({ name: '', status: '', groupId: '', locationId: '' });
   }
 
   const page = devices.data;
   const rows = page?.list ?? [];
   const total = page?.totalCount;
   const pageCount = page?.pageCount ?? 0;
-  const applied = Boolean(filters.name || filters.status || filters.groupId);
+  const applied = Boolean(filters.name || filters.status || filters.groupId || filters.locationId);
   const groupOptions = [
     { label: '全部分组', value: '' },
     ...(groups.data ?? []).map((group) => ({ label: group.label, value: String(group.value) })),
+  ];
+  const locationOptions = [
+    { label: '全部位置', value: '' },
+    ...flattenLocationChoices(locations.data?.list).map(({ item, depth }) => ({
+      label: `${'　'.repeat(depth)}${item.label}`,
+      value: String(item.value),
+    })),
   ];
   const activeFilterSummary = [
     filters.name ? `关键词「${filters.name}」` : '',
@@ -115,6 +133,9 @@ export function DevicesPage() {
       : '',
     filters.groupId
       ? `分组「${groupOptions.find((item) => item.value === filters.groupId)?.label ?? filters.groupId}」`
+      : '',
+    filters.locationId
+      ? `位置「${locationOptions.find((item) => item.value === filters.locationId)?.label.trim() ?? filters.locationId}」`
       : '',
   ]
     .filter(Boolean)
@@ -231,6 +252,26 @@ export function DevicesPage() {
         },
       },
       {
+        id: 'location',
+        accessorFn: (row) => row.locationPath || row.locationName || row.location || '',
+        header: '位置',
+        size: 180,
+        meta: {
+          label: '位置',
+          exportValue: (row) => missing(row.locationPath || row.locationName || row.location),
+        },
+        cell: ({ row }) => {
+          const locText = missing(
+            row.original.locationPath || row.original.locationName || row.original.location,
+          );
+          return (
+            <span className="block truncate" title={locText}>
+              {locText}
+            </span>
+          );
+        },
+      },
+      {
         id: 'heartbeatAt',
         accessorFn: (row) => row.heartbeatAt || '',
         header: '最近心跳',
@@ -329,6 +370,22 @@ export function DevicesPage() {
                     value={filters.groupId}
                     options={groupOptions}
                     onSelect={(value) => update({ groupId: value })}
+                  />
+                )}
+                {canFilterLocation && locationOptions.length > 1 && (
+                  <FilterDropdown
+                    label="设备位置"
+                    value={filters.locationId ?? ''}
+                    options={locationOptions}
+                    onSelect={(value) => update({ locationId: value })}
+                  />
+                )}
+                {canFilterLocation && locationOptions.length > 1 && (
+                  <FilterDropdown
+                    label="设备位置"
+                    value={filters.locationId ?? ''}
+                    options={locationOptions}
+                    onSelect={(value) => update({ locationId: value })}
                   />
                 )}
                 {applied && (

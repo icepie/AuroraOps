@@ -1,9 +1,10 @@
 type Method = 'GET' | 'POST';
-type RouteId = 'dashboard' | 'devices' | 'users' | 'roles' | 'menus' | 'branding' | 'departments' | 'posts' | 'hardware' | 'online' | 'monitor' | 'accessSettings' | 'releases' | 'loginAppearance';
+type RouteId = 'dashboard' | 'devices' | 'users' | 'roles' | 'menus' | 'branding' | 'departments' | 'posts' | 'hardware' | 'locations' | 'online' | 'monitor' | 'accessSettings' | 'releases' | 'loginAppearance';
 const routes = {
   dashboard: { name: 'dashboard_console', serverPath: '/dashboard/console', path: '/dashboard', title: '运维总览', section: 'overview', api: null },
   devices: { name: 'opsDevice', serverPath: '/ops/device', path: '/devices', title: '设备管理', section: 'operations', api: '/opsDevice/list' },
   hardware: { name: 'opsHardware', serverPath: '/ops/hardware', path: '/ops/hardware', title: '硬件管理', section: 'operations', api: '/opsHardware/overview' },
+  locations: { name: 'opsLocation', serverPath: '/ops/location', path: '/ops/location', title: '位置管理', section: 'operations', api: '/opsLocation/list' },
   users: { name: 'user', serverPath: '/org/user', path: '/org/user', title: '后台用户', section: 'organization', api: '/member/list' },
   departments: { name: 'org_dept', serverPath: '/org/dept', path: '/org/dept', title: '部门管理', section: 'organization', api: '/dept/list' },
   posts: { name: 'org_post', serverPath: '/org/post', path: '/org/post', title: '岗位管理', section: 'organization', api: '/post/list' },

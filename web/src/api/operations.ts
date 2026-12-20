@@ -1,5 +1,15 @@
 import { ApiError, createApiClient } from './client';
-import type { Choice, Device, DeviceFilters, DeviceRow, LoginInput, Member, PageData, Session } from './contracts';
+import type {
+  Choice,
+  Device,
+  DeviceFilters,
+  DeviceRow,
+  LocationChoice,
+  LoginInput,
+  Member,
+  PageData,
+  Session,
+} from './contracts';
 
 const request = createApiClient(window.location.href);
 
@@ -24,11 +34,11 @@ export function getDynamicRoutes(token: string, signal?: AbortSignal) {
 }
 
 export function getDevices(token: string, filters: DeviceFilters, signal?: AbortSignal) {
-  const { name, status, groupId, page, pageSize } = filters;
+  const { name, status, groupId, locationId, page, pageSize } = filters;
   return request<PageData<DeviceRow>>('/opsDevice/list', {
     token,
     signal,
-    query: { name: name.trim(), status, groupId, page, pageSize },
+    query: { name: name.trim(), status, groupId, locationId: locationId ?? '', page, pageSize },
   });
 }
 
@@ -38,4 +48,12 @@ export function getDevice(token: string, id: string, signal?: AbortSignal) {
 
 export function getDeviceGroups(token: string, signal?: AbortSignal) {
   return request<Choice[]>('/opsDeviceGroup/option', { token, signal });
+}
+
+export function getLocationOptions(token: string, signal?: AbortSignal) {
+  return request<{ list: LocationChoice[] | null }>('/opsLocation/option', { token, signal });
+}
+
+export function saveDevice(token: string, device: Partial<Device> & { id: number; name: string }) {
+  return request<{ id: number }>('/opsDevice/edit', { token, method: 'POST', body: device });
 }

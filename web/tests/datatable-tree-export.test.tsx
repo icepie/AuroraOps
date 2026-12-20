@@ -387,7 +387,7 @@ describe('DataTable interactive tree expansion/collapse & Excel/CSV export', () 
       defaultOptions: { queries: { retry: false, staleTime: Number.POSITIVE_INFINITY } },
     });
     query.setQueryData(
-      ['devices', 1, { name: '', status: '', groupId: '', page: 1, pageSize: 20 }],
+      ['devices', 1, { name: '', status: '', groupId: '', locationId: '', page: 1, pageSize: 20 }],
       {
         list: [
           {
@@ -398,6 +398,7 @@ describe('DataTable interactive tree expansion/collapse & Excel/CSV export', () 
             osName: 'Kylin V10',
             architecture: 'arm64',
             groupName: '核心网络',
+            locationPath: '华东/一号楼',
             online: true,
             status: 1,
             heartbeatAt: '2026-12-20 12:00:00',
@@ -409,7 +410,7 @@ describe('DataTable interactive tree expansion/collapse & Excel/CSV export', () 
         pageCount: 1,
       },
     );
-    query.setQueryData(['admin-hardware', 1, 1, ''], {
+    query.setQueryData(['admin-hardware', 1, 1, '', 0], {
       list: [
         {
           deviceId: 101,
@@ -418,6 +419,7 @@ describe('DataTable interactive tree expansion/collapse & Excel/CSV export', () 
           ip: '10.0.0.10',
           osName: 'Kylin V10',
           architecture: 'arm64',
+          locationPath: '华东/一号楼',
           cpu: '飞腾 FT-2000+',
           gpu: '',
           memory: '64 GB',
@@ -453,11 +455,12 @@ describe('DataTable interactive tree expansion/collapse & Excel/CSV export', () 
     expect(downloads[0].filename).toBe('auroraops-devices.xlsx');
     const [devicesSheet] = await readXlsxFile(await downloads[0].blob.arrayBuffer());
     expect(devicesSheet.sheet).toBe('设备列表');
-    expect(devicesSheet.data[0]).toEqual(['设备', '连接状态', '平台', '分组', '最近心跳', '启用状态']);
+    expect(devicesSheet.data[0]).toEqual(['设备', '连接状态', '平台', '分组', '位置', '最近心跳', '启用状态']);
     expect(devicesSheet.data[1][0]).toBe('网关主机-01 10.0.0.10');
     expect(devicesSheet.data[1][1]).toBe('在线');
     expect(devicesSheet.data[1][2]).toBe('Kylin V10 · arm64');
     expect(devicesSheet.data[1][3]).toBe('核心网络');
+    expect(devicesSheet.data[1][4]).toBe('华东/一号楼');
 
     // 2. Verify HardwarePage (assets overview) exports auroraops-hardware.xlsx
     await act(async () => {
@@ -477,10 +480,11 @@ describe('DataTable interactive tree expansion/collapse & Excel/CSV export', () 
     expect(downloads[1].filename).toBe('auroraops-hardware.xlsx');
     const [hardwareSheet] = await readXlsxFile(await downloads[1].blob.arrayBuffer());
     expect(hardwareSheet.sheet).toBe('硬件资产表格');
-    expect(hardwareSheet.data[0]).toEqual(['设备', 'IP 地址', '平台', 'CPU', 'GPU', '内存', '磁盘']);
+    expect(hardwareSheet.data[0]).toEqual(['设备', 'IP 地址', '位置', '平台', 'CPU', 'GPU', '内存', '磁盘']);
     expect(hardwareSheet.data[1]).toEqual([
       '网关主机-01',
       '10.0.0.10',
+      '华东/一号楼',
       'Kylin V10 · arm64',
       '飞腾 FT-2000+',
       null,

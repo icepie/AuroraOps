@@ -34,9 +34,25 @@ export interface Choice {
   value: number;
 }
 
+export interface LocationChoice {
+  id: number;
+  pid: number;
+  name: string;
+  code?: string;
+  type?: string;
+  path: string;
+  label: string;
+  value: number;
+  children?: LocationChoice[] | null;
+}
+
 export interface Device {
   id: number;
   groupId: number;
+  groupName?: string;
+  locationId?: number;
+  locationName?: string;
+  locationPath?: string;
   name: string;
   hostname: string;
   ip: string;
@@ -47,6 +63,7 @@ export interface Device {
   kernelVersion: string;
   clientVersion: string;
   location: string;
+  sort?: number;
   heartbeatAt: string | null;
   monitorReportedAt: string | null;
   remark: string;
@@ -64,6 +81,7 @@ export interface DeviceFilters {
   name: string;
   status: '' | '1' | '2';
   groupId: string;
+  locationId?: string;
   page: number;
   pageSize: number;
 }

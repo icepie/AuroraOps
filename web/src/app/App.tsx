@@ -19,6 +19,7 @@ import { ReleaseAdminPage } from '../features/releases/release-admin-page';
 import { OnlineUsersPage, ServiceMonitorPage } from '../features/monitor';
 import { PersonalSettingsPage } from '../features/profile/personal-settings-page';
 import { MenuAdminPage, RoleAdminPage, UserAdminPage } from '../features/admin';
+import { LocationAdminPage } from '../features/locations/LocationAdminPage';
 
 const query = new QueryClient({
   defaultOptions: {
@@ -70,6 +71,9 @@ export function App() {
                 </Route>
                 <Route element={<RouteAccess route="hardware" />}>
                   <Route path="/ops/hardware" element={<HardwarePage />} />
+                </Route>
+                <Route element={<RouteAccess route="locations" />}>
+                  <Route path="/ops/location" element={<LocationAdminPage />} />
                 </Route>
                 <Route element={<RouteAccess route="roles" />}>
                   <Route path="/permission/role" element={<RoleAdminPage />} />

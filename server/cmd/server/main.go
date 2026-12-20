@@ -81,6 +81,10 @@ func main() {
 		slog.Error("monitor menu initialization failed", "error", err)
 		os.Exit(1)
 	}
+	if err := system.EnsureLocationMenus(context.Background(), gdb); err != nil {
+		slog.Error("location menu initialization failed", "error", err)
+		os.Exit(1)
+	}
 	if created {
 		slog.Info("initial administrator created", "credentialFile", cfg.Bootstrap.CredentialFile)
 	}

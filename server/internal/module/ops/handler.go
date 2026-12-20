@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"auroraops/internal/module/tunnel"
@@ -13,8 +14,9 @@ import (
 )
 
 type Handler struct {
-	db     *gorm.DB
-	tunnel *tunnel.Manager
+	db         *gorm.DB
+	tunnel     *tunnel.Manager
+	locationMu sync.Mutex
 }
 
 func NewHandler(db *gorm.DB, tm *tunnel.Manager) *Handler {
@@ -42,18 +44,41 @@ type optionItem struct {
 
 type deviceListItem struct {
 	OpsDevice
-	Online    bool   `json:"online"`
-	GroupName string `json:"groupName"`
+	Online       bool   `json:"online"`
+	GroupName    string `json:"groupName"`
+	LocationName string `json:"locationName"`
+	LocationPath string `json:"locationPath"`
+}
+
+type deviceDetail struct {
+	OpsDevice
+	GroupName    string `json:"groupName"`
+	LocationName string `json:"locationName"`
+	LocationPath string `json:"locationPath"`
 }
 
 func (h *Handler) DeviceList(c *gin.Context) {
 	page, pageSize := parsePage(c)
-	q := h.db.WithContext(c.Request.Context()).Model(&OpsDevice{})
+	ctx := c.Request.Context()
+	q := h.db.WithContext(ctx).Model(&OpsDevice{})
 	if name := strings.TrimSpace(c.Query("name")); name != "" {
 		q = q.Where("name LIKE ? OR hostname LIKE ? OR ip LIKE ?", "%"+name+"%", "%"+name+"%", "%"+name+"%")
 	}
 	if gid := strings.TrimSpace(c.Query("groupId")); gid != "" && gid != "0" {
 		q = q.Where("group_id = ?", gid)
+	}
+	if lid := strings.TrimSpace(c.Query("locationId")); lid != "" && lid != "0" {
+		locID, err := strconv.ParseUint(lid, 10, 64)
+		if err != nil || locID == 0 {
+			response.Fail(c, response.CodeBadRequest, "无效的位置ID")
+			return
+		}
+		ids, err := h.locationSubtreeIDs(ctx, locID)
+		if err != nil {
+			response.Fail(c, response.CodeInternal, err.Error())
+			return
+		}
+		q = q.Where("location_id IN ?", ids)
 	}
 	if status := strings.TrimSpace(c.Query("status")); status != "" {
 		q = q.Where("status = ?", status)
@@ -71,16 +96,20 @@ func (h *Handler) DeviceList(c *gin.Context) {
 	}
 
 	groupNames := h.loadGroupNames(c)
+	locMeta := h.loadLocationMeta(ctx)
 	items := make([]deviceListItem, 0, len(devices))
 	for _, d := range devices {
 		online := h.tunnel != nil && h.tunnel.IsDeviceOnline(d.ID)
 		if !online && d.HeartbeatAt != nil && time.Since(*d.HeartbeatAt) <= 90*time.Second {
 			online = true
 		}
+		lm := locMeta[d.LocationID]
 		items = append(items, deviceListItem{
-			OpsDevice: d,
-			Online:    online,
-			GroupName: groupNames[d.GroupID],
+			OpsDevice:    d,
+			Online:       online,
+			GroupName:    groupNames[d.GroupID],
+			LocationName: lm.Name,
+			LocationPath: lm.Path,
 		})
 	}
 	response.OK(c, response.NewPageData(items, page, pageSize, total))
@@ -92,12 +121,21 @@ func (h *Handler) DeviceView(c *gin.Context) {
 		response.Fail(c, response.CodeBadRequest, "无效的设备ID")
 		return
 	}
+	ctx := c.Request.Context()
 	var d OpsDevice
-	if err := h.db.WithContext(c.Request.Context()).First(&d, id).Error; err != nil {
+	if err := h.db.WithContext(ctx).First(&d, id).Error; err != nil {
 		response.Fail(c, response.CodeNotFound, "设备不存在")
 		return
 	}
-	response.OK(c, d)
+	groupNames := h.loadGroupNames(c)
+	locMeta := h.loadLocationMeta(ctx)
+	lm := locMeta[d.LocationID]
+	response.OK(c, deviceDetail{
+		OpsDevice:    d,
+		GroupName:    groupNames[d.GroupID],
+		LocationName: lm.Name,
+		LocationPath: lm.Path,
+	})
 }
 
 func (h *Handler) DeviceEdit(c *gin.Context) {
@@ -113,14 +151,29 @@ func (h *Handler) DeviceEdit(c *gin.Context) {
 	if req.Status == 0 {
 		req.Status = StatusEnabled
 	}
+	ctx := c.Request.Context()
+	if req.LocationID > 0 {
+		h.locationMu.Lock()
+		defer h.locationMu.Unlock()
+		ok, err := h.locationExists(ctx, req.LocationID)
+		if err != nil {
+			response.Fail(c, response.CodeInternal, err.Error())
+			return
+		}
+		if !ok {
+			response.Fail(c, response.CodeBadRequest, "所选位置不存在")
+			return
+		}
+	}
 	if req.ID == 0 {
-		if err := h.db.WithContext(c.Request.Context()).Create(&req).Error; err != nil {
+		if err := h.db.WithContext(ctx).Create(&req).Error; err != nil {
 			response.Fail(c, response.CodeInternal, err.Error())
 			return
 		}
 	} else {
-		if err := h.db.WithContext(c.Request.Context()).Model(&OpsDevice{}).Where("id = ?", req.ID).Updates(map[string]interface{}{
+		if err := h.db.WithContext(ctx).Model(&OpsDevice{}).Where("id = ?", req.ID).Updates(map[string]interface{}{
 			"group_id":       req.GroupID,
+			"location_id":    req.LocationID,
 			"name":           req.Name,
 			"hostname":       req.Hostname,
 			"ip":             req.IP,
@@ -349,9 +402,32 @@ func (h *Handler) GroupOption(c *gin.Context) {
 
 func (h *Handler) AssetList(c *gin.Context) {
 	page, pageSize := parsePage(c)
-	q := h.db.WithContext(c.Request.Context()).Model(&OpsAsset{})
+	ctx := c.Request.Context()
+	q := h.db.WithContext(ctx).Model(&OpsAsset{})
 	if did := strings.TrimSpace(c.Query("deviceId")); did != "" && did != "0" {
 		q = q.Where("device_id = ?", did)
+	}
+	if lid := strings.TrimSpace(c.Query("locationId")); lid != "" && lid != "0" {
+		locID, err := strconv.ParseUint(lid, 10, 64)
+		if err != nil || locID == 0 {
+			response.Fail(c, response.CodeBadRequest, "无效的位置ID")
+			return
+		}
+		ids, err := h.locationSubtreeIDs(ctx, locID)
+		if err != nil {
+			response.Fail(c, response.CodeInternal, err.Error())
+			return
+		}
+		var deviceIDs []uint64
+		if err := h.db.WithContext(ctx).Model(&OpsDevice{}).Where("location_id IN ?", ids).Pluck("id", &deviceIDs).Error; err != nil {
+			response.Fail(c, response.CodeInternal, err.Error())
+			return
+		}
+		if len(deviceIDs) > 0 {
+			q = q.Where("location_id IN ? OR device_id IN ?", ids, deviceIDs)
+		} else {
+			q = q.Where("location_id IN ?", ids)
+		}
 	}
 	if at := strings.TrimSpace(c.Query("assetType")); at != "" {
 		q = q.Where("asset_type = ?", at)
@@ -400,13 +476,27 @@ func (h *Handler) AssetEdit(c *gin.Context) {
 	if req.Status == 0 {
 		req.Status = StatusEnabled
 	}
+	ctx := c.Request.Context()
+	if req.LocationID > 0 {
+		h.locationMu.Lock()
+		defer h.locationMu.Unlock()
+		ok, err := h.locationExists(ctx, req.LocationID)
+		if err != nil {
+			response.Fail(c, response.CodeInternal, err.Error())
+			return
+		}
+		if !ok {
+			response.Fail(c, response.CodeBadRequest, "所选位置不存在")
+			return
+		}
+	}
 	if req.ID == 0 {
-		if err := h.db.WithContext(c.Request.Context()).Create(&req).Error; err != nil {
+		if err := h.db.WithContext(ctx).Create(&req).Error; err != nil {
 			response.Fail(c, response.CodeInternal, err.Error())
 			return
 		}
 	} else {
-		if err := h.db.WithContext(c.Request.Context()).Save(&req).Error; err != nil {
+		if err := h.db.WithContext(ctx).Save(&req).Error; err != nil {
 			response.Fail(c, response.CodeInternal, err.Error())
 			return
 		}
@@ -453,6 +543,9 @@ type hardwareOverviewRow struct {
 	DeviceName   string     `json:"deviceName"`
 	Hostname     string     `json:"hostname"`
 	IP           string     `json:"ip"`
+	LocationID   uint64     `json:"locationId"`
+	LocationName string     `json:"locationName"`
+	LocationPath string     `json:"locationPath"`
 	OsName       string     `json:"osName"`
 	Architecture string     `json:"architecture"`
 	CPU          string     `json:"cpu"`
@@ -464,9 +557,23 @@ type hardwareOverviewRow struct {
 
 func (h *Handler) HardwareOverview(c *gin.Context) {
 	page, pageSize := parsePage(c)
-	q := h.db.WithContext(c.Request.Context()).Model(&OpsDevice{})
+	ctx := c.Request.Context()
+	q := h.db.WithContext(ctx).Model(&OpsDevice{})
 	if kw := strings.TrimSpace(c.Query("name")); kw != "" {
 		q = q.Where("name LIKE ? OR hostname LIKE ? OR ip LIKE ?", "%"+kw+"%", "%"+kw+"%", "%"+kw+"%")
+	}
+	if lid := strings.TrimSpace(c.Query("locationId")); lid != "" && lid != "0" {
+		locID, err := strconv.ParseUint(lid, 10, 64)
+		if err != nil || locID == 0 {
+			response.Fail(c, response.CodeBadRequest, "无效的位置ID")
+			return
+		}
+		ids, err := h.locationSubtreeIDs(ctx, locID)
+		if err != nil {
+			response.Fail(c, response.CodeInternal, err.Error())
+			return
+		}
+		q = q.Where("location_id IN ?", ids)
 	}
 
 	var total int64
@@ -487,7 +594,7 @@ func (h *Handler) HardwareOverview(c *gin.Context) {
 	assetsByDevice := make(map[uint64][]OpsAsset)
 	if len(deviceIDs) > 0 {
 		var assets []OpsAsset
-		h.db.WithContext(c.Request.Context()).
+		h.db.WithContext(ctx).
 			Where("device_id IN ? AND status = ?", deviceIDs, StatusEnabled).
 			Order("sort ASC, id ASC").
 			Find(&assets)
@@ -496,13 +603,18 @@ func (h *Handler) HardwareOverview(c *gin.Context) {
 		}
 	}
 
+	locMeta := h.loadLocationMeta(ctx)
 	rows := make([]hardwareOverviewRow, 0, len(devices))
 	for _, d := range devices {
+		lm := locMeta[d.LocationID]
 		row := hardwareOverviewRow{
 			DeviceID:     d.ID,
 			DeviceName:   d.Name,
 			Hostname:     d.Hostname,
 			IP:           d.IP,
+			LocationID:   d.LocationID,
+			LocationName: lm.Name,
+			LocationPath: lm.Path,
 			OsName:       d.OsName,
 			Architecture: d.Architecture,
 			Assets:       assetsByDevice[d.ID],

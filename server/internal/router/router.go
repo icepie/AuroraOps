@@ -235,6 +235,13 @@ func New(deps Dependencies) *gin.Engine {
 				protected.POST("/opsAsset/status", deps.OpsH.AssetStatus)
 
 				protected.GET("/opsHardware/overview", deps.OpsH.HardwareOverview)
+
+				protected.GET("/opsLocation/list", deps.OpsH.LocationList)
+				protected.GET("/opsLocation/view", deps.OpsH.LocationView)
+				protected.GET("/opsLocation/option", deps.OpsH.LocationOption)
+				protected.POST("/opsLocation/edit", deps.OpsH.LocationEdit)
+				protected.POST("/opsLocation/delete", deps.OpsH.LocationDelete)
+				protected.POST("/opsLocation/status", deps.OpsH.LocationStatus)
 			}
 		}
 	}
