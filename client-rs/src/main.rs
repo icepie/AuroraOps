@@ -1,0 +1,162 @@
+mod enroll_client;
+mod gui;
+mod inventory;
+mod ipc;
+mod service;
+mod state;
+mod tray;
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use anyhow::Result;
+use clap::{Parser, Subcommand};
+
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+#[derive(Parser)]
+#[command(
+    name = "auroraops-client-rs",
+    about = "AuroraOps Rust client (single executable, isolated service/gui processes)"
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Commands,
+}
+
+#[derive(Subcommand)]
+enum Commands {
+    /// Run isolated background service daemon
+    Service {
+        #[arg(long)]
+        state_dir: Option<PathBuf>,
+        #[arg(long)]
+        ipc_addr: Option<String>,
+        #[arg(long, default_value = "")]
+        ca_cert: String,
+    },
+    /// Run native CPUI desktop GUI in user session
+    Gui {
+        #[arg(long)]
+        ipc_addr: Option<String>,
+        #[arg(long, default_value = "home")]
+        page: String,
+        #[arg(long, default_value = "nearby")]
+        mode: String,
+    },
+    /// Print build variant & IPC metadata
+    Version,
+}
+
+fn default_state_dir() -> PathBuf {
+    if let Ok(home) = std::env::var("HOME") {
+        return PathBuf::from(home)
+            .join(".config")
+            .join("auroraops")
+            .join("service-state");
+    }
+    PathBuf::from("/var/lib/auroraops/state")
+}
+
+fn main() -> Result<()> {
+    let cli = Cli::parse();
+    match cli.command {
+        Commands::Version => {
+            println!(
+                "auroraops-client-rs version={} core=rust gui=cpui gui_built={} ipc={}",
+                VERSION,
+                gui::supported(),
+                ipc::TRANSPORT_NAME
+            );
+            Ok(())
+        }
+        Commands::Service {
+            state_dir,
+            ipc_addr,
+            ca_cert,
+        } => {
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .build()?;
+            rt.block_on(async move {
+                let addr = ipc_addr.unwrap_or_else(ipc::default_address);
+                let daemon = Arc::new(service::Daemon::new(service::ServiceConfig {
+                    state_dir: state_dir.unwrap_or_else(default_state_dir),
+                    ipc_addr: addr.clone(),
+                    ca_cert_path: ca_cert,
+                    version: VERSION.to_string(),
+                    core_name: "rust".to_string(),
+                    gui_name: "cpui".to_string(),
+                    access_policy: ipc::AccessPolicy::default(),
+                })?);
+                eprintln!(
+                    "auroraops-client-rs service listening on {} ({}) uuid={}",
+                    addr,
+                    ipc::TRANSPORT_NAME,
+                    daemon.device_uuid()
+                );
+                daemon.serve().await
+            })
+        }
+        Commands::Gui {
+            ipc_addr,
+            page,
+            mode,
+        } => {
+            let addr = ipc_addr.unwrap_or_else(ipc::default_address);
+            gui::run(addr, VERSION.to_string(), page, mode)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn production_cli_rejects_demo_fixture_and_auto_connect_flags() {
+        assert!(Cli::try_parse_from([
+            "auroraops-client-rs",
+            "service",
+            "--nearby-fixture",
+            "/tmp/fake.json"
+        ])
+        .is_err());
+        assert!(Cli::try_parse_from([
+            "auroraops-client-rs",
+            "gui",
+            "--auto-connect-url",
+            "https://127.0.0.1:8443"
+        ])
+        .is_err());
+        assert!(Cli::try_parse_from([
+            "auroraops-client-rs",
+            "gui",
+            "--auto-token",
+            "etok_demo"
+        ])
+        .is_err());
+
+        // Normal production flags remain accepted.
+        assert!(Cli::try_parse_from([
+            "auroraops-client-rs",
+            "service",
+            "--state-dir",
+            "/tmp/state",
+            "--ipc-addr",
+            "/tmp/rs.sock"
+        ])
+        .is_ok());
+        assert!(Cli::try_parse_from([
+            "auroraops-client-rs",
+            "gui",
+            "--ipc-addr",
+            "/tmp/rs.sock",
+            "--page",
+            "home",
+            "--mode",
+            "manual"
+        ])
+        .is_ok());
+    }
+}

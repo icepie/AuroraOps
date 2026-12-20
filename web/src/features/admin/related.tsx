@@ -8,6 +8,7 @@ import { useAccess } from '../../state/access';
 import { useSession } from '../../state/session';
 import { deviceId } from '../devices/device-model';
 import { flattenLocationChoices } from '../locations/data';
+import { HardwareObservedChangesSection } from '../inventory/ObservedInventoryPanel';
 import { AdminDialog, areDraftsDifferent, FormActions } from './AdminDialog';
 import * as api from './data';
 import { Failed, Panel, StateField, Status, Unavailable, useExpired } from './index';
@@ -423,47 +424,50 @@ export function HardwarePage() {
       {!allowed ? (
         <Unavailable />
       ) : (
-        <DataTable
-          data={rows}
-          columns={columns}
-          getRowId={(r) => String(r.deviceId)}
-          ariaLabel="硬件资产表格"
-          storageKey="admin-hardware-table"
-          enableColumnResizing
-          exportFileName="auroraops-hardware"
-          minWidthClassName="min-w-[820px]"
-          loading={records.isPending}
-          refreshing={records.isFetching}
-          onRefresh={() => void records.refetch()}
-          error={records.error ? <Failed error={records.error} retry={() => void records.refetch()} /> : undefined}
-          empty={{ title: '暂无匹配设备', filtered: Boolean(keyword || effectiveLocationId) }}
-          toolbar={
-            <FilterBar onSubmit={(e) => { e.preventDefault(); setPage(1); setKeyword(name.trim()); }}>
-              <SearchField
-                value={name}
-                onChange={setName}
-                onClear={() => { setName(''); setKeyword(''); setPage(1); }}
-                placeholder="按设备名、主机名或 IP 查找…"
-                ariaLabel="按设备名、主机名或 IP 查找"
-              />
-              {canFilterLocation && locationOptions.length > 1 && (
-                <FilterDropdown
-                  label="设备位置"
-                  value={locationId}
-                  options={locationOptions}
-                  onSelect={(value) => { setLocationId(value); setPage(1); }}
+        <div className="space-y-4">
+          <DataTable
+            data={rows}
+            columns={columns}
+            getRowId={(r) => String(r.deviceId)}
+            ariaLabel="硬件资产表格"
+            storageKey="admin-hardware-table"
+            enableColumnResizing
+            exportFileName="auroraops-hardware"
+            minWidthClassName="min-w-[820px]"
+            loading={records.isPending}
+            refreshing={records.isFetching}
+            onRefresh={() => void records.refetch()}
+            error={records.error ? <Failed error={records.error} retry={() => void records.refetch()} /> : undefined}
+            empty={{ title: '暂无匹配设备', filtered: Boolean(keyword || effectiveLocationId) }}
+            toolbar={
+              <FilterBar onSubmit={(e) => { e.preventDefault(); setPage(1); setKeyword(name.trim()); }}>
+                <SearchField
+                  value={name}
+                  onChange={setName}
+                  onClear={() => { setName(''); setKeyword(''); setPage(1); }}
+                  placeholder="按设备名、主机名或 IP 查找…"
+                  ariaLabel="按设备名、主机名或 IP 查找"
                 />
-              )}
-              <Button type="submit">查询</Button>
-              {(keyword || effectiveLocationId > 0) && (
-                <Button kind="quiet" onClick={() => { setName(''); setKeyword(''); setLocationId(''); setPage(1); }}>
-                  清除筛选
-                </Button>
-              )}
-            </FilterBar>
-          }
-          pagination={records.data ? { page, pageCount: records.data.pageCount, totalCount: records.data.totalCount, onPageChange: setPage } : undefined}
-        />
+                {canFilterLocation && locationOptions.length > 1 && (
+                  <FilterDropdown
+                    label="设备位置"
+                    value={locationId}
+                    options={locationOptions}
+                    onSelect={(value) => { setLocationId(value); setPage(1); }}
+                  />
+                )}
+                <Button type="submit">查询</Button>
+                {(keyword || effectiveLocationId > 0) && (
+                  <Button kind="quiet" onClick={() => { setName(''); setKeyword(''); setLocationId(''); setPage(1); }}>
+                    清除筛选
+                  </Button>
+                )}
+              </FilterBar>
+            }
+            pagination={records.data ? { page, pageCount: records.data.pageCount, totalCount: records.data.totalCount, onPageChange: setPage } : undefined}
+          />
+          <HardwareObservedChangesSection />
+        </div>
       )}
     </Panel>
   );

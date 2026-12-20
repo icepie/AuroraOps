@@ -1,8 +1,34 @@
 type Method = 'GET' | 'POST';
-type RouteId = 'dashboard' | 'devices' | 'users' | 'roles' | 'menus' | 'branding' | 'departments' | 'posts' | 'hardware' | 'locations' | 'online' | 'monitor' | 'accessSettings' | 'releases' | 'loginAppearance';
+type RouteId =
+  | 'dashboard'
+  | 'devices'
+  | 'deviceScan'
+  | 'deviceDesktop'
+  | 'deviceTerminal'
+  | 'deviceFiles'
+  | 'deviceTelemetry'
+  | 'users'
+  | 'roles'
+  | 'menus'
+  | 'branding'
+  | 'departments'
+  | 'posts'
+  | 'hardware'
+  | 'locations'
+  | 'online'
+  | 'monitor'
+  | 'accessSettings'
+  | 'releases'
+  | 'loginAppearance'
+  | 'deviceEnrollment';
 const routes = {
   dashboard: { name: 'dashboard_console', serverPath: '/dashboard/console', path: '/dashboard', title: '运维总览', section: 'overview', api: null },
   devices: { name: 'opsDevice', serverPath: '/ops/device', path: '/devices', title: '设备管理', section: 'operations', api: '/opsDevice/list' },
+  deviceScan: { name: 'opsDeviceScan', serverPath: '/ops/scan', path: '/ops/scan', title: '设备扫描', section: 'operations', api: '/opsDevice/list' },
+  deviceDesktop: { name: 'opsDeviceDesktop', serverPath: '/ops/desktop', path: '/ops/desktop', title: '桌面控制', section: 'operations', api: '/opsDevice/view' },
+  deviceTerminal: { name: 'opsDeviceTerminal', serverPath: '/ops/terminal', path: '/ops/terminal', title: '终端控制', section: 'operations', api: '/opsDevice/view' },
+  deviceFiles: { name: 'opsDeviceFiles', serverPath: '/ops/files', path: '/ops/files', title: '文件管理', section: 'operations', api: '/opsDevice/view' },
+  deviceTelemetry: { name: 'opsDeviceTelemetry', serverPath: '/ops/telemetry', path: '/ops/telemetry', title: '性能监控', section: 'operations', api: '/opsDevice/view' },
   hardware: { name: 'opsHardware', serverPath: '/ops/hardware', path: '/ops/hardware', title: '硬件管理', section: 'operations', api: '/opsHardware/overview' },
   locations: { name: 'opsLocation', serverPath: '/ops/location', path: '/ops/location', title: '位置管理', section: 'operations', api: '/opsLocation/list' },
   users: { name: 'user', serverPath: '/org/user', path: '/org/user', title: '后台用户', section: 'organization', api: '/member/list' },
@@ -12,6 +38,7 @@ const routes = {
   menus: { name: 'permission_menu', serverPath: '/permission/menu', path: '/permission/menu', title: '菜单权限', section: 'permission', api: '/menu/list' },
   online: { name: 'monitor_online', serverPath: '/monitor/online', path: '/monitor/online', title: '在线用户', section: 'monitor', api: '/monitor/online' },
   monitor: { name: 'monitor_serve_monitor', serverPath: '/monitor/serve_monitor', path: '/monitor/service', title: '服务监控', section: 'monitor', api: '/monitor/service' },
+  deviceEnrollment: { name: 'settings_enrollment', serverPath: '/settings/enrollment', path: '/settings/enrollment', title: '设备注册信息', section: 'settings', api: '/enrollment/tokens' },
   accessSettings: { name: null, serverPath: null, path: '/settings/access', title: '访问入口', section: 'settings', api: null },
   releases: { name: null, serverPath: null, path: '/settings/releases', title: '客户端发布', section: 'settings', api: null },
   loginAppearance: { name: null, serverPath: null, path: '/settings/login-appearance', title: '登录页外观', section: 'settings', api: null },

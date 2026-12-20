@@ -4,6 +4,8 @@ import { Link, NavLink, Navigate, Outlet, useLocation, useNavigate, useParams } 
 import { getDynamicRoutes, getMember } from '../api/operations';
 import { ApiError } from '../api/client';
 import { AccountAvatar } from '../components/AccountAvatar';
+import { AppTabs } from '../components/AppTabs';
+import { buildTabKey, useWorkspaceTabs } from '../state/tabs';
 import {
   BrandMark,
   Button,
@@ -78,6 +80,11 @@ const namedMenuIcons: Record<string, MenuIconName> = {
 const pageIcons: Record<string, MenuIconName> = {
   '/dashboard': 'overview',
   '/devices': 'device',
+  '/ops/scan': 'signal',
+  '/ops/desktop': 'device',
+  '/ops/terminal': 'server',
+  '/ops/files': 'folder',
+  '/ops/telemetry': 'activity',
   '/ops/hardware': 'cpu',
   '/ops/location': 'pin',
   '/org/user': 'users',
@@ -87,6 +94,7 @@ const pageIcons: Record<string, MenuIconName> = {
   '/permission/menu': 'menu',
   '/monitor/online': 'users',
   '/monitor/service': 'activity',
+  '/settings/enrollment': 'shield',
   '/settings/branding': 'globe',
   '/settings/access': 'settings',
   '/settings/releases': 'download',
@@ -155,6 +163,24 @@ export function WorkspaceShell() {
   useEffect(() => {
     if (auth.error instanceof ApiError && auth.error.code === 401) invalidate();
   }, [invalidate, auth.error]);
+
+  const openTab = useWorkspaceTabs((state) => state.openTab);
+  useEffect(() => {
+    const active = auth.data?.access.navigation.find(
+      (route) => location.pathname === route.path || location.pathname.startsWith(route.path + '/'),
+    );
+    if (!active) return;
+    const key = buildTabKey(location.pathname, location.search);
+    const params = new URLSearchParams(location.search);
+    const devId = params.get('deviceId');
+    const title = devId && /^[1-9][0-9]*$/.test(devId) ? `${active.title} #${devId}` : active.title;
+    openTab({
+      key,
+      path: `${location.pathname}${location.search}`,
+      title,
+      pinned: active.path === '/dashboard',
+    });
+  }, [auth.data?.access.navigation, location.pathname, location.search, openTab]);
 
   useEffect(() => {
     setOpen(false);
@@ -539,6 +565,8 @@ export function WorkspaceShell() {
             </MenuRoot>
           </div>
         </header>
+
+        {access && <AppTabs />}
 
         <main className="workspace-main" id="workspace-main" tabIndex={-1}>
           {auth.isPending ? (

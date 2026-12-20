@@ -1,0 +1,249 @@
+use std::path::PathBuf;
+
+use anyhow::{anyhow, bail, Context, Result};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+pub const PROTOCOL_VERSION: u32 = 1;
+
+pub const METHOD_GET_CAPABILITIES: &str = "get_capabilities";
+pub const METHOD_GET_STATUS: &str = "get_status";
+pub const METHOD_GET_DIAGNOSTICS: &str = "get_diagnostics";
+pub const METHOD_LIST_NEARBY_SERVERS: &str = "list_nearby_servers";
+pub const METHOD_PROBE_SERVER: &str = "probe_server";
+pub const METHOD_FETCH_SCHEMA: &str = "fetch_schema";
+pub const METHOD_STAGE_IMAGE: &str = "stage_image";
+pub const METHOD_ENROLL: &str = "enroll";
+pub const METHOD_FETCH_PROFILE: &str = "fetch_profile";
+pub const METHOD_UPDATE_PROFILE: &str = "update_profile";
+pub const METHOD_CHANGE_DEVICE_PASSWORD: &str = "change_device_password";
+pub const METHOD_FLUSH_DIAGNOSTICS: &str = "flush_diagnostics";
+pub const METHOD_REPORT_INVENTORY: &str = "report_inventory";
+
+#[cfg(unix)]
+pub const TRANSPORT_NAME: &str = "unix-domain-socket";
+#[cfg(windows)]
+pub const TRANSPORT_NAME: &str = "windows-named-pipe";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Request {
+    pub version: u32,
+    pub id: String,
+    pub method: String,
+    #[serde(default)]
+    pub params: Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Response {
+    pub version: u32,
+    pub id: String,
+    pub ok: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub error: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub code: String,
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    pub result: Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Capabilities {
+    pub protocol_version: u32,
+    pub core: String,
+    pub gui: String,
+    pub version: String,
+    pub transport: String,
+    pub read_methods: Vec<String>,
+    pub write_methods: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct CallerIdentity {
+    pub uid: u32,
+    pub gid: u32,
+    pub pid: i32,
+    pub is_writer: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct AccessPolicy {
+    pub allowed_read_uids: Vec<u32>,
+    pub allowed_write_uids: Vec<u32>,
+    pub require_same_uid: bool,
+}
+
+pub fn is_write_method(method: &str) -> bool {
+    !matches!(
+        method,
+        METHOD_GET_CAPABILITIES
+            | METHOD_GET_STATUS
+            | METHOD_GET_DIAGNOSTICS
+            | METHOD_LIST_NEARBY_SERVERS
+    )
+}
+
+pub fn default_address() -> String {
+    #[cfg(unix)]
+    {
+        if let Ok(run) = std::env::var("XDG_RUNTIME_DIR") {
+            if !run.trim().is_empty() {
+                return PathBuf::from(run)
+                    .join("auroraops")
+                    .join("service.sock")
+                    .to_string_lossy()
+                    .to_string();
+            }
+        }
+        "/run/auroraops/service.sock".to_string()
+    }
+    #[cfg(windows)]
+    {
+        r"\\.\pipe\AuroraOpsServiceV1".to_string()
+    }
+}
+
+pub fn ok_response(id: String, value: impl Serialize) -> Response {
+    Response {
+        version: PROTOCOL_VERSION,
+        id,
+        ok: true,
+        error: String::new(),
+        code: String::new(),
+        result: serde_json::to_value(value).unwrap_or(Value::Null),
+    }
+}
+
+pub fn err_response(id: String, code: &str, msg: impl Into<String>) -> Response {
+    Response {
+        version: PROTOCOL_VERSION,
+        id,
+        ok: false,
+        error: msg.into(),
+        code: code.to_string(),
+        result: Value::Null,
+    }
+}
+
+#[cfg(unix)]
+pub fn call_sync<P: Serialize, R: DeserializeOwned>(
+    addr: &str,
+    method: &str,
+    params: Option<&P>,
+) -> Result<R> {
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::net::UnixStream;
+    use std::time::Duration;
+
+    let mut stream = UnixStream::connect(addr)
+        .with_context(|| format!("connect to service IPC socket {addr}"))?;
+    stream.set_read_timeout(Some(Duration::from_secs(20)))?;
+    stream.set_write_timeout(Some(Duration::from_secs(10)))?;
+
+    let req = Request {
+        version: PROTOCOL_VERSION,
+        id: format!("req-{}", uuid::Uuid::new_v4()),
+        method: method.to_string(),
+        params: match params {
+            Some(p) => serde_json::to_value(p)?,
+            None => Value::Null,
+        },
+    };
+    let mut line = serde_json::to_vec(&req)?;
+    line.push(b'\n');
+    stream.write_all(&line)?;
+
+    let mut reader = BufReader::new(stream);
+    let mut resp_line = String::new();
+    reader.read_line(&mut resp_line)?;
+    let resp: Response =
+        serde_json::from_str(resp_line.trim()).context("decode IPC response JSON")?;
+    if resp.version != PROTOCOL_VERSION {
+        bail!(
+            "IPC version mismatch: got {} want {}",
+            resp.version,
+            PROTOCOL_VERSION
+        );
+    }
+    if !resp.ok {
+        if !resp.code.is_empty() {
+            bail!("{}: {}", resp.code, resp.error);
+        }
+        bail!("{}", resp.error);
+    }
+    serde_json::from_value(resp.result).map_err(|e| anyhow!("decode IPC result: {e}"))
+}
+
+#[cfg(windows)]
+pub fn call_sync<P: Serialize, R: DeserializeOwned>(
+    addr: &str,
+    method: &str,
+    params: Option<&P>,
+) -> Result<R> {
+    use std::fs::OpenOptions;
+    use std::io::{BufRead, BufReader, Write};
+
+    let mut pipe = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(addr)
+        .with_context(|| format!("open Windows Named Pipe {addr}"))?;
+    let req = Request {
+        version: PROTOCOL_VERSION,
+        id: format!("req-{}", uuid::Uuid::new_v4()),
+        method: method.to_string(),
+        params: match params {
+            Some(p) => serde_json::to_value(p)?,
+            None => Value::Null,
+        },
+    };
+    let mut line = serde_json::to_vec(&req)?;
+    line.push(b'\n');
+    pipe.write_all(&line)?;
+    pipe.flush()?;
+
+    let mut reader = BufReader::new(pipe);
+    let mut resp_line = String::new();
+    reader.read_line(&mut resp_line)?;
+    let resp: Response = serde_json::from_str(resp_line.trim())?;
+    if !resp.ok {
+        bail!("{}: {}", resp.code, resp.error);
+    }
+    serde_json::from_value(resp.result).map_err(|e| anyhow!("decode IPC result: {e}"))
+}
+
+#[cfg(unix)]
+pub fn inspect_unix_peer(
+    stream: &tokio::net::UnixStream,
+    policy: &AccessPolicy,
+) -> Result<CallerIdentity> {
+    let cred = stream.peer_cred().context("read SO_PEERCRED")?;
+    let peer_uid = cred.uid();
+    let self_uid = unsafe { libc::geteuid() };
+
+    let mut read_allowed =
+        peer_uid == 0 || peer_uid == self_uid || policy.allowed_read_uids.contains(&peer_uid);
+    if !read_allowed && policy.allowed_read_uids.is_empty() && !policy.require_same_uid {
+        read_allowed = true;
+    }
+    if !read_allowed {
+        bail!("peer uid {peer_uid} denied IPC access");
+    }
+
+    let mut write_allowed =
+        peer_uid == 0 || peer_uid == self_uid || policy.allowed_write_uids.contains(&peer_uid);
+    if !policy.allowed_write_uids.is_empty() && !policy.allowed_write_uids.contains(&peer_uid) {
+        write_allowed = false;
+    }
+
+    Ok(CallerIdentity {
+        uid: peer_uid,
+        gid: cred.gid(),
+        pid: cred.pid().unwrap_or(0),
+        is_writer: write_allowed,
+    })
+}

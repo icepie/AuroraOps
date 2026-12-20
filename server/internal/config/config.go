@@ -20,14 +20,15 @@ type Config struct {
 }
 
 type ServerConfig struct {
-	ReleaseDir      string `yaml:"releaseDir"`
-	Address         string `yaml:"address"`
-	TCPAddress      string `yaml:"tcpAddress"`
-	Mode            string `yaml:"mode"`
-	AdminPrefix     string `yaml:"adminPrefix"`
-	StaticAdminDir  string `yaml:"staticAdminDir"`
-	ReadTimeoutSec  int    `yaml:"readTimeoutSec"`
-	WriteTimeoutSec int    `yaml:"writeTimeoutSec"`
+	ReleaseDir         string `yaml:"releaseDir"`
+	EnrollmentImageDir string `yaml:"enrollmentImageDir"`
+	Address            string `yaml:"address"`
+	TCPAddress         string `yaml:"tcpAddress"`
+	Mode               string `yaml:"mode"`
+	AdminPrefix        string `yaml:"adminPrefix"`
+	StaticAdminDir     string `yaml:"staticAdminDir"`
+	ReadTimeoutSec     int    `yaml:"readTimeoutSec"`
+	WriteTimeoutSec    int    `yaml:"writeTimeoutSec"`
 }
 
 type DatabaseConfig struct {
@@ -71,14 +72,15 @@ type LogConfig struct {
 func Default() *Config {
 	return &Config{
 		Server: ServerConfig{
-			Address:         ":8000",
-			TCPAddress:      ":8099",
-			Mode:            "release",
-			AdminPrefix:     "/admin",
-			ReleaseDir:      "storage/releases",
-			StaticAdminDir:  "resource/public/admin",
-			ReadTimeoutSec:  30,
-			WriteTimeoutSec: 60,
+			Address:            ":8000",
+			TCPAddress:         ":8099",
+			Mode:               "release",
+			AdminPrefix:        "/admin",
+			ReleaseDir:         "storage/releases",
+			EnrollmentImageDir: "storage/enrollment-images",
+			StaticAdminDir:     "resource/public/admin",
+			ReadTimeoutSec:     30,
+			WriteTimeoutSec:    60,
 		},
 		Database: DatabaseConfig{
 			Driver:       "sqlite",
@@ -138,6 +140,9 @@ func Load(path string) (*Config, error) {
 func applyEnvOverrides(cfg *Config) {
 	if v := os.Getenv("AURORA_RELEASE_DIR"); v != "" {
 		cfg.Server.ReleaseDir = v
+	}
+	if v := os.Getenv("AURORA_ENROLLMENT_IMAGE_DIR"); v != "" {
+		cfg.Server.EnrollmentImageDir = v
 	}
 	if v := os.Getenv("AURORA_SERVER_ADDR"); v != "" {
 		cfg.Server.Address = v

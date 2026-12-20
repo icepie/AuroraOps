@@ -12,7 +12,9 @@ import (
 	"auroraops/internal/module/appearance"
 	"auroraops/internal/module/auth"
 	"auroraops/internal/module/branding"
+	"auroraops/internal/module/enrollment"
 	"auroraops/internal/module/entry"
+	"auroraops/internal/module/inventory"
 	"auroraops/internal/module/monitor"
 	"auroraops/internal/module/ops"
 	"auroraops/internal/module/releases"
@@ -35,6 +37,8 @@ type Dependencies struct {
 	MonitorH    *monitor.Handler
 	SysH        *system.Handler
 	OpsH        *ops.Handler
+	EnrollH     *enrollment.Handler
+	InventoryH  *inventory.Handler
 	Tunnel      *tunnel.Manager
 }
 
@@ -48,6 +52,22 @@ func New(deps Dependencies) *gin.Engine {
 	r.GET("/healthz", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"status": "ok", "service": "auroraops"})
 	})
+
+	// Client-facing enrollment, profile sync & diagnostics endpoints.
+	// Strictly gated by one-time enrollment tokens or bound device credentials.
+	if deps.EnrollH != nil {
+		clientAPI := r.Group("/api/v1/client")
+		clientAPI.GET("/server-info", deps.EnrollH.ClientServerInfo)
+		clientAPI.POST("/enrollment/schema", deps.EnrollH.ClientEnrollmentSchema)
+		clientAPI.POST("/enrollment/images", deps.EnrollH.ClientStageImage)
+		clientAPI.POST("/enrollment/register", deps.EnrollH.ClientRegister)
+		clientAPI.GET("/profile", deps.EnrollH.ClientGetProfile)
+		clientAPI.PUT("/profile", deps.EnrollH.ClientUpdateProfile)
+		clientAPI.POST("/diagnostics/logs", deps.EnrollH.ClientIngestDiagnostics)
+		if deps.InventoryH != nil {
+			clientAPI.POST("/inventory/snapshots", deps.InventoryH.ClientIngestSnapshot)
+		}
+	}
 
 	// Serve the built admin SPA when staticAdminDir exists (e.g. Docker image)
 	if dir := deps.Config.Server.StaticAdminDir; dir != "" {
@@ -234,6 +254,11 @@ func New(deps Dependencies) *gin.Engine {
 				protected.GET("/opsAsset/maxSort", deps.OpsH.AssetMaxSort)
 				protected.POST("/opsAsset/status", deps.OpsH.AssetStatus)
 
+				if deps.InventoryH != nil {
+					protected.GET("/opsAsset/deviceInventory", deps.InventoryH.AdminDeviceInventory)
+					protected.GET("/opsAsset/changes", deps.InventoryH.AdminDeviceChanges)
+				}
+
 				protected.GET("/opsHardware/overview", deps.OpsH.HardwareOverview)
 
 				protected.GET("/opsLocation/list", deps.OpsH.LocationList)
@@ -242,6 +267,22 @@ func New(deps Dependencies) *gin.Engine {
 				protected.POST("/opsLocation/edit", deps.OpsH.LocationEdit)
 				protected.POST("/opsLocation/delete", deps.OpsH.LocationDelete)
 				protected.POST("/opsLocation/status", deps.OpsH.LocationStatus)
+			}
+
+			// Device enrollment, registration schema, conflict/revocation & diagnostics (RBAC)
+			if deps.EnrollH != nil {
+				protected.GET("/enrollment/tokens", deps.EnrollH.AdminListTokens)
+				protected.POST("/enrollment/tokens", deps.EnrollH.AdminIssueToken)
+				protected.POST("/enrollment/tokens/revoke", deps.EnrollH.AdminRevokeToken)
+				protected.GET("/enrollment/fields", deps.EnrollH.AdminListFields)
+				protected.POST("/enrollment/fields/save", deps.EnrollH.AdminSaveField)
+				protected.GET("/enrollment/devices", deps.EnrollH.AdminListDevices)
+				protected.POST("/enrollment/devices/profile", deps.EnrollH.AdminUpdateDeviceProfile)
+				protected.POST("/enrollment/devices/revoke", deps.EnrollH.AdminRevokeDevice)
+				protected.POST("/enrollment/devices/rebind", deps.EnrollH.AdminRebindDevice)
+				protected.GET("/enrollment/audits", deps.EnrollH.AdminListAudits)
+				protected.GET("/enrollment/diagnostics", deps.EnrollH.AdminListDiagnostics)
+				protected.GET("/enrollment/images/:fileId", deps.EnrollH.AdminReadImage)
 			}
 		}
 	}

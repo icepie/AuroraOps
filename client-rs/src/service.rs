@@ -1,0 +1,1067 @@
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use sysinfo::System;
+
+use crate::enroll_client::{EnrollClient, RegisterRequest, UpdateProfileRequest};
+use crate::ipc::{self, AccessPolicy, Capabilities, Request, Response};
+use crate::state::{DiagnosticEvent, StateStore};
+
+#[derive(Debug, Clone)]
+pub struct ServiceConfig {
+    pub state_dir: PathBuf,
+    pub ipc_addr: String,
+    pub ca_cert_path: String,
+    pub version: String,
+    pub core_name: String,
+    pub gui_name: String,
+    pub access_policy: AccessPolicy,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NearbyServer {
+    pub id: String,
+    pub name: String,
+    pub server_url: String,
+    #[serde(default)]
+    pub org_name: String,
+    pub verified: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NearbyServersResult {
+    pub status: String,
+    #[serde(default)]
+    pub reason: String,
+    #[serde(default)]
+    pub candidates: Vec<NearbyServer>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProbeParams {
+    pub server_url: String,
+    #[serde(default)]
+    pub ca_cert_path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FetchSchemaParams {
+    pub server_url: String,
+    #[serde(default)]
+    pub ca_cert_path: String,
+    pub enrollment_token: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StageImageParams {
+    #[serde(default)]
+    pub server_url: String,
+    #[serde(default)]
+    pub ca_cert_path: String,
+    #[serde(default)]
+    pub enrollment_token: String,
+    #[serde(default)]
+    pub device_password: String,
+    pub field_key: String,
+    pub file_path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EnrollParams {
+    pub server_url: String,
+    #[serde(default)]
+    pub ca_cert_path: String,
+    pub enrollment_token: String,
+    pub device_name: String,
+    #[serde(default)]
+    pub location: String,
+    pub device_password: String,
+    #[serde(default)]
+    pub profile_values: Map<String, Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateProfileParams {
+    pub device_password: String,
+    pub device_name: String,
+    #[serde(default)]
+    pub location: String,
+    pub expected_version: i32,
+    #[serde(default)]
+    pub profile_values: Map<String, Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangeDevicePasswordParams {
+    pub old_password: String,
+    pub new_password: String,
+    pub confirm_password: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiagnosticsSnapshot {
+    pub last_error: String,
+    pub last_diag_upload_at: String,
+    pub pending_count: usize,
+    pub pending_events: Vec<DiagnosticEvent>,
+}
+
+pub struct Daemon {
+    cfg: ServiceConfig,
+    store: Arc<StateStore>,
+}
+
+impl Daemon {
+    pub fn new(cfg: ServiceConfig) -> Result<Self> {
+        let store = Arc::new(StateStore::open(&cfg.state_dir)?);
+        Ok(Self { cfg, store })
+    }
+
+    pub fn device_uuid(&self) -> String {
+        self.store.snapshot().device_uuid
+    }
+
+    fn resolve_ca(&self, override_path: &str) -> Option<String> {
+        let trimmed = override_path.trim();
+        if !trimmed.is_empty() {
+            return Some(trimmed.to_string());
+        }
+        let cfg_ca = self.cfg.ca_cert_path.trim();
+        if !cfg_ca.is_empty() {
+            return Some(cfg_ca.to_string());
+        }
+        None
+    }
+
+    fn handle_list_nearby_servers(&self, id: String) -> Response {
+        // Never forge discovery results, load demo fixtures, or send unconfigured network probes.
+        ipc::ok_response(
+            id,
+            NearbyServersResult {
+                status: "unavailable".into(),
+                reason: "当前未启用同组织加密局域网发现，可直接手动输入服务端地址。".into(),
+                candidates: vec![],
+            },
+        )
+    }
+
+    pub async fn handle_request(&self, req: Request) -> Response {
+        let id = req.id.clone();
+        match req.method.as_str() {
+            ipc::METHOD_GET_CAPABILITIES => ipc::ok_response(
+                id,
+                Capabilities {
+                    protocol_version: ipc::PROTOCOL_VERSION,
+                    core: self.cfg.core_name.clone(),
+                    gui: self.cfg.gui_name.clone(),
+                    version: self.cfg.version.clone(),
+                    transport: ipc::TRANSPORT_NAME.to_string(),
+                    read_methods: vec![
+                        ipc::METHOD_GET_CAPABILITIES.into(),
+                        ipc::METHOD_GET_STATUS.into(),
+                        ipc::METHOD_GET_DIAGNOSTICS.into(),
+                        ipc::METHOD_LIST_NEARBY_SERVERS.into(),
+                    ],
+                    write_methods: vec![
+                        ipc::METHOD_PROBE_SERVER.into(),
+                        ipc::METHOD_FETCH_SCHEMA.into(),
+                        ipc::METHOD_STAGE_IMAGE.into(),
+                        ipc::METHOD_ENROLL.into(),
+                        ipc::METHOD_FETCH_PROFILE.into(),
+                        ipc::METHOD_UPDATE_PROFILE.into(),
+                        ipc::METHOD_CHANGE_DEVICE_PASSWORD.into(),
+                        ipc::METHOD_FLUSH_DIAGNOSTICS.into(),
+                        ipc::METHOD_REPORT_INVENTORY.into(),
+                    ],
+                },
+            ),
+
+            ipc::METHOD_GET_STATUS => ipc::ok_response(
+                id,
+                self.store
+                    .public_status(&self.cfg.core_name, &self.cfg.gui_name),
+            ),
+
+            ipc::METHOD_GET_DIAGNOSTICS => {
+                let st = self.store.snapshot();
+                ipc::ok_response(
+                    id,
+                    DiagnosticsSnapshot {
+                        last_error: st.last_error,
+                        last_diag_upload_at: st.last_diag_upload_at,
+                        pending_count: st.pending_diagnostics.len(),
+                        pending_events: st.pending_diagnostics,
+                    },
+                )
+            }
+
+            ipc::METHOD_LIST_NEARBY_SERVERS => self.handle_list_nearby_servers(id),
+
+            ipc::METHOD_PROBE_SERVER => {
+                let p: ProbeParams = match serde_json::from_value(req.params) {
+                    Ok(v) => v,
+                    Err(e) => return ipc::err_response(id, "bad_params", e.to_string()),
+                };
+                let ca = self.resolve_ca(&p.ca_cert_path);
+                let client = match EnrollClient::new(&p.server_url, ca.as_deref()) {
+                    Ok(c) => c,
+                    Err(e) => return ipc::err_response(id, "invalid_server", e.to_string()),
+                };
+                match client.probe_server().await {
+                    Ok(info) => ipc::ok_response(id, info),
+                    Err(e) => {
+                        let msg = format!("{e:#}");
+                        let _ = self.store.record_error(&msg);
+                        let _ = self.store.enqueue_diagnostic(
+                            "warn",
+                            "connect",
+                            &format!("server probe failed: {msg}"),
+                            None,
+                        );
+                        ipc::err_response(id, classify_connect_error(&msg), msg)
+                    }
+                }
+            }
+
+            ipc::METHOD_FETCH_SCHEMA => {
+                let p: FetchSchemaParams = match serde_json::from_value(req.params) {
+                    Ok(v) => v,
+                    Err(e) => return ipc::err_response(id, "bad_params", e.to_string()),
+                };
+                let ca = self.resolve_ca(&p.ca_cert_path);
+                let client = match EnrollClient::new(&p.server_url, ca.as_deref()) {
+                    Ok(c) => c,
+                    Err(e) => return ipc::err_response(id, "invalid_server", e.to_string()),
+                };
+                match client.fetch_schema(&p.enrollment_token).await {
+                    Ok(schema) => ipc::ok_response(id, schema),
+                    Err(e) => {
+                        let msg = format!("{e:#}");
+                        let _ = self.store.record_error(&msg);
+                        ipc::err_response(id, classify_schema_error(&msg), msg)
+                    }
+                }
+            }
+
+            ipc::METHOD_STAGE_IMAGE => {
+                let p: StageImageParams = match serde_json::from_value(req.params) {
+                    Ok(v) => v,
+                    Err(e) => return ipc::err_response(id, "bad_params", e.to_string()),
+                };
+                let st = self.store.snapshot();
+                let server_url = if p.server_url.trim().is_empty() {
+                    st.server_url.clone()
+                } else {
+                    p.server_url.clone()
+                };
+                let ca = self
+                    .resolve_ca(&p.ca_cert_path)
+                    .or_else(|| (!st.ca_cert_path.is_empty()).then(|| st.ca_cert_path.clone()));
+                let client = match EnrollClient::new(&server_url, ca.as_deref()) {
+                    Ok(c) => c,
+                    Err(e) => return ipc::err_response(id, "invalid_server", e.to_string()),
+                };
+                let token_opt = (!p.enrollment_token.trim().is_empty())
+                    .then(|| p.enrollment_token.trim().to_string());
+                if token_opt.is_none() {
+                    if !st.enrolled {
+                        return ipc::err_response(id, "not_enrolled", "device is not enrolled");
+                    }
+                    if let Err(e) = self.store.verify_device_password(&p.device_password) {
+                        return ipc::err_response(id, "device_password_invalid", e.to_string());
+                    }
+                }
+                match client
+                    .stage_image(
+                        token_opt.as_deref(),
+                        &st.device_uuid,
+                        &st.device_credential,
+                        &p.field_key,
+                        std::path::Path::new(&p.file_path),
+                    )
+                    .await
+                {
+                    Ok(res) => ipc::ok_response(id, res),
+                    Err(e) => ipc::err_response(id, "image_stage_failed", e.to_string()),
+                }
+            }
+
+            ipc::METHOD_ENROLL => {
+                let p: EnrollParams = match serde_json::from_value(req.params) {
+                    Ok(v) => v,
+                    Err(e) => return ipc::err_response(id, "bad_params", e.to_string()),
+                };
+                if p.device_password.trim().len() < 6 {
+                    return ipc::err_response(
+                        id,
+                        "weak_password",
+                        "device password must be at least 6 characters",
+                    );
+                }
+                let ca = self.resolve_ca(&p.ca_cert_path);
+                let client = match EnrollClient::new(&p.server_url, ca.as_deref()) {
+                    Ok(c) => c,
+                    Err(e) => return ipc::err_response(id, "invalid_server", e.to_string()),
+                };
+                let st = self.store.snapshot();
+                let reg_req = RegisterRequest {
+                    enrollment_token: p.enrollment_token.clone(),
+                    device_uuid: st.device_uuid.clone(),
+                    device_name: p.device_name.trim().to_string(),
+                    location: p.location.trim().to_string(),
+                    hostname: System::host_name().unwrap_or_default(),
+                    ip: String::new(),
+                    mac_address: String::new(),
+                    os_name: System::long_os_version().unwrap_or_else(|| std::env::consts::OS.into()),
+                    architecture: std::env::consts::ARCH.to_string(),
+                    kernel_version: System::kernel_version().unwrap_or_default(),
+                    client_version: self.cfg.version.clone(),
+                    client_core: self.cfg.core_name.clone(),
+                    client_gui: self.cfg.gui_name.clone(),
+                    profile_values: p.profile_values,
+                };
+                let reg_res = match client.register(&reg_req).await {
+                    Ok(r) => r,
+                    Err(e) => {
+                        let _ = self.store.record_error(&e.to_string());
+                        let _ = self.store.enqueue_diagnostic(
+                            "error",
+                            "enroll",
+                            &format!("enrollment failed: {e}"),
+                            None,
+                        );
+                        return ipc::err_response(id, "enroll_failed", e.to_string());
+                    }
+                };
+                if let Err(e) = self.store.save_enrollment(
+                    &p.server_url,
+                    ca.as_deref().unwrap_or(""),
+                    reg_res.device_id,
+                    &p.device_name,
+                    &p.location,
+                    &reg_res.binding_state,
+                    reg_res.profile_version,
+                    reg_res.profile_values,
+                    &reg_res.device_credential,
+                    &p.device_password,
+                ) {
+                    return ipc::err_response(id, "state_save_failed", e.to_string());
+                }
+                let _ = self.store.enqueue_diagnostic(
+                    "info",
+                    "enroll",
+                    &format!("device enrolled as #{}", reg_res.device_id),
+                    None,
+                );
+                ipc::ok_response(
+                    id,
+                    self.store
+                        .public_status(&self.cfg.core_name, &self.cfg.gui_name),
+                )
+            }
+
+            ipc::METHOD_FETCH_PROFILE => {
+                let st = self.store.snapshot();
+                if !st.enrolled {
+                    return ipc::err_response(id, "not_enrolled", "device is not enrolled");
+                }
+                let ca = self.resolve_ca(&st.ca_cert_path);
+                let client = match EnrollClient::new(&st.server_url, ca.as_deref()) {
+                    Ok(c) => c,
+                    Err(e) => return ipc::err_response(id, "invalid_server", e.to_string()),
+                };
+                match client
+                    .get_profile(&st.device_uuid, &st.device_credential)
+                    .await
+                {
+                    Ok(prof) => {
+                        let _ = self.store.update_profile(
+                            &prof.device_name,
+                            &prof.location,
+                            &prof.binding_state,
+                            prof.profile_version,
+                            prof.profile_values.clone(),
+                        );
+                        ipc::ok_response(id, prof)
+                    }
+                    Err(e) => ipc::err_response(id, "profile_fetch_failed", e.to_string()),
+                }
+            }
+
+            ipc::METHOD_UPDATE_PROFILE => {
+                let p: UpdateProfileParams = match serde_json::from_value(req.params) {
+                    Ok(v) => v,
+                    Err(e) => return ipc::err_response(id, "bad_params", e.to_string()),
+                };
+                let st = self.store.snapshot();
+                if !st.enrolled {
+                    return ipc::err_response(id, "not_enrolled", "device is not enrolled");
+                }
+                if let Err(e) = self.store.verify_device_password(&p.device_password) {
+                    return ipc::err_response(id, "device_password_invalid", e.to_string());
+                }
+                let ca = self.resolve_ca(&st.ca_cert_path);
+                let client = match EnrollClient::new(&st.server_url, ca.as_deref()) {
+                    Ok(c) => c,
+                    Err(e) => return ipc::err_response(id, "invalid_server", e.to_string()),
+                };
+                match client
+                    .update_profile(
+                        &st.device_uuid,
+                        &st.device_credential,
+                        &UpdateProfileRequest {
+                            device_name: p.device_name.trim().to_string(),
+                            location: p.location.trim().to_string(),
+                            expected_version: p.expected_version,
+                            profile_values: p.profile_values,
+                        },
+                    )
+                    .await
+                {
+                    Ok(prof) => {
+                        let _ = self.store.update_profile(
+                            &prof.device_name,
+                            &prof.location,
+                            &prof.binding_state,
+                            prof.profile_version,
+                            prof.profile_values.clone(),
+                        );
+                        ipc::ok_response(id, prof)
+                    }
+                    Err(e) => ipc::err_response(id, "profile_update_failed", e.to_string()),
+                }
+            }
+
+            ipc::METHOD_CHANGE_DEVICE_PASSWORD => {
+                let p: ChangeDevicePasswordParams = match serde_json::from_value(req.params) {
+                    Ok(v) => v,
+                    Err(e) => return ipc::err_response(id, "bad_params", e.to_string()),
+                };
+                let st = self.store.snapshot();
+                if !st.enrolled {
+                    return ipc::err_response(id, "not_enrolled", "device is not enrolled");
+                }
+                if let Err(e) = self.store.change_device_password(
+                    &p.old_password,
+                    &p.new_password,
+                    &p.confirm_password,
+                ) {
+                    let _ = self.store.enqueue_diagnostic(
+                        "warn",
+                        "auth",
+                        "local device password change rejected",
+                        None,
+                    );
+                    return ipc::err_response(id, "password_change_failed", e.to_string());
+                }
+                let _ = self.store.enqueue_diagnostic(
+                    "info",
+                    "auth",
+                    "local device password changed",
+                    None,
+                );
+                ipc::ok_response(id, serde_json::json!({ "changed": true }))
+            }
+
+            ipc::METHOD_FLUSH_DIAGNOSTICS => {
+                let st = self.store.snapshot();
+                if !st.enrolled {
+                    return ipc::err_response(id, "not_enrolled", "device is not enrolled");
+                }
+                if st.pending_diagnostics.is_empty() {
+                    return ipc::ok_response(
+                        id,
+                        serde_json::json!({ "ackedIds": [], "accepted": 0, "deduplicated": 0, "rejected": 0 }),
+                    );
+                }
+                let ca = self.resolve_ca(&st.ca_cert_path);
+                let client = match EnrollClient::new(&st.server_url, ca.as_deref()) {
+                    Ok(c) => c,
+                    Err(e) => return ipc::err_response(id, "invalid_server", e.to_string()),
+                };
+                match client
+                    .upload_diagnostics(
+                        &st.device_uuid,
+                        &st.device_credential,
+                        &st.pending_diagnostics,
+                    )
+                    .await
+                {
+                    Ok(res) => {
+                        let _ = self.store.ack_diagnostics(&res.acked_ids);
+                        ipc::ok_response(id, res)
+                    }
+                    Err(e) => ipc::err_response(id, "diagnostics_upload_failed", e.to_string()),
+                }
+            }
+
+            ipc::METHOD_REPORT_INVENTORY => {
+                #[derive(Deserialize, Default)]
+                #[serde(rename_all = "camelCase")]
+                struct ReportInvParams {
+                    #[serde(default)]
+                    trigger: String,
+                    #[serde(default)]
+                    snapshot_id: String,
+                    #[serde(default)]
+                    include_serials: bool,
+                }
+                let p: ReportInvParams =
+                    serde_json::from_value(req.params).unwrap_or_default();
+                let st = self.store.snapshot();
+                if !st.enrolled {
+                    return ipc::err_response(id, "not_enrolled", "device is not enrolled");
+                }
+                let ca = self.resolve_ca(&st.ca_cert_path);
+                let client = match EnrollClient::new(&st.server_url, ca.as_deref()) {
+                    Ok(c) => c,
+                    Err(e) => return ipc::err_response(id, "invalid_server", e.to_string()),
+                };
+                let snap = crate::inventory::collect(crate::inventory::CollectOptions {
+                    snapshot_id: p.snapshot_id,
+                    trigger: p.trigger,
+                    client_core: self.cfg.core_name.clone(),
+                    client_gui: self.cfg.gui_name.clone(),
+                    client_version: self.cfg.version.clone(),
+                    include_serials: p.include_serials,
+                });
+                match client
+                    .upload_inventory(&st.device_uuid, &st.device_credential, &snap)
+                    .await
+                {
+                    Ok(res) => {
+                        let _ = self.store.enqueue_diagnostic(
+                            "info",
+                            "inventory",
+                            &format!(
+                                "inventory snapshot {} reported (completeness={})",
+                                snap.snapshot_id, snap.completeness
+                            ),
+                            None,
+                        );
+                        ipc::ok_response(id, res)
+                    }
+                    Err(e) => {
+                        let _ = self.store.record_error(&e.to_string());
+                        let _ = self.store.enqueue_diagnostic(
+                            "warn",
+                            "inventory",
+                            &format!("inventory report failed: {e}"),
+                            None,
+                        );
+                        ipc::err_response(id, "inventory_upload_failed", e.to_string())
+                    }
+                }
+            }
+
+            other => ipc::err_response(id, "unknown_method", format!("unknown method {other}")),
+        }
+    }
+
+    #[cfg(unix)]
+    pub async fn serve(self: Arc<Self>) -> Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        use tokio::net::UnixListener;
+
+        let addr = PathBuf::from(&self.cfg.ipc_addr);
+        if let Some(parent) = addr.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let _ = std::fs::remove_file(&addr);
+        let listener = UnixListener::bind(&addr)
+            .with_context(|| format!("bind unix IPC socket {}", addr.display()))?;
+        std::fs::set_permissions(&addr, std::fs::Permissions::from_mode(0o660))?;
+
+        loop {
+            let (stream, _) = listener.accept().await?;
+            let daemon = Arc::clone(&self);
+            tokio::spawn(async move {
+                let caller = match ipc::inspect_unix_peer(&stream, &daemon.cfg.access_policy) {
+                    Ok(c) => c,
+                    Err(e) => {
+                        let mut s = stream;
+                        let resp = ipc::err_response(String::new(), "unauthorized_peer", e.to_string());
+                        if let Ok(mut b) = serde_json::to_vec(&resp) {
+                            b.push(b'\n');
+                            let _ = s.write_all(&b).await;
+                        }
+                        return;
+                    }
+                };
+                let (read_half, mut write_half) = stream.into_split();
+                let mut reader = BufReader::new(read_half);
+                let mut line = String::new();
+                if reader.read_line(&mut line).await.is_err() || line.trim().is_empty() {
+                    return;
+                }
+                let resp = match serde_json::from_str::<Request>(line.trim()) {
+                    Ok(req) => {
+                        if req.version != ipc::PROTOCOL_VERSION {
+                            ipc::err_response(
+                                req.id,
+                                "unsupported_version",
+                                format!("unsupported IPC version {}", req.version),
+                            )
+                        } else if ipc::is_write_method(&req.method) && !caller.is_writer {
+                            ipc::err_response(
+                                req.id,
+                                "forbidden_caller",
+                                "caller identity is not authorized for write operations",
+                            )
+                        } else {
+                            daemon.handle_request(req).await
+                        }
+                    }
+                    Err(_) => ipc::err_response(
+                        String::new(),
+                        "invalid_request",
+                        "malformed IPC request JSON",
+                    ),
+                };
+                if let Ok(mut b) = serde_json::to_vec(&resp) {
+                    b.push(b'\n');
+                    let _ = write_half.write_all(&b).await;
+                }
+            });
+        }
+    }
+
+    #[cfg(windows)]
+    pub async fn serve(self: Arc<Self>) -> Result<()> {
+        anyhow::bail!(
+            "Windows Named Pipe server binding requires Windows SCM verification (see docs/客户端开发指南.md)"
+        )
+    }
+}
+
+fn classify_connect_error(msg: &str) -> &'static str {
+    let lower = msg.to_ascii_lowercase();
+    if lower.contains("certificate")
+        || lower.contains("unknown issuer")
+        || lower.contains("unknown certificate authority")
+        || lower.contains("x509")
+        || lower.contains("invalidpeer")
+        || lower.contains("tls")
+    {
+        return "cert_untrusted";
+    }
+    "connect_failed"
+}
+
+fn classify_schema_error(msg: &str) -> &'static str {
+    let lower = msg.to_ascii_lowercase();
+    if lower.contains("certificate") || lower.contains("unknown issuer") || lower.contains("tls") {
+        return "cert_untrusted";
+    }
+    if lower.contains("token") || lower.contains("http=401") || lower.contains("http=409") {
+        return "token_invalid";
+    }
+    "connect_failed"
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use crate::state::PublicStatus;
+
+    #[tokio::test]
+    async fn unix_ipc_roundtrip_and_write_isolation() {
+        let tmp = tempfile::tempdir().unwrap();
+        let sock = tmp.path().join("rs.sock");
+        let daemon = Arc::new(
+            Daemon::new(ServiceConfig {
+                state_dir: tmp.path().join("state"),
+                ipc_addr: sock.to_string_lossy().to_string(),
+                ca_cert_path: String::new(),
+                version: "0.1.0-test".into(),
+                core_name: "rust".into(),
+                gui_name: "cpui".into(),
+                access_policy: AccessPolicy {
+                    allowed_read_uids: vec![],
+                    allowed_write_uids: vec![999_999], // block write from current UID
+                    require_same_uid: false,
+                },
+            })
+            .unwrap(),
+        );
+        let srv = Arc::clone(&daemon);
+        let handle = tokio::spawn(async move {
+            let _ = srv.serve().await;
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+
+        let addr = sock.to_string_lossy().to_string();
+        let st: PublicStatus = tokio::task::spawn_blocking({
+            let addr = addr.clone();
+            move || ipc::call_sync::<(), PublicStatus>(&addr, ipc::METHOD_GET_STATUS, None)
+        })
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(st.core, "rust");
+        assert_eq!(st.gui, "cpui");
+        assert!(!st.online);
+        assert!(!st.enrolled);
+
+        let nearby: NearbyServersResult = tokio::task::spawn_blocking({
+            let addr = addr.clone();
+            move || ipc::call_sync::<(), NearbyServersResult>(&addr, ipc::METHOD_LIST_NEARBY_SERVERS, None)
+        })
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(nearby.status, "unavailable");
+        assert!(nearby.candidates.is_empty());
+        assert_eq!(
+            classify_connect_error("invalid peer certificate: UnknownIssuer"),
+            "cert_untrusted"
+        );
+        assert_eq!(
+            classify_schema_error("HTTP=401 invalid enrollment token"),
+            "token_invalid"
+        );
+
+        let write_err = tokio::task::spawn_blocking({
+            let addr = addr.clone();
+            move || {
+                ipc::call_sync::<ProbeParams, Value>(
+                    &addr,
+                    ipc::METHOD_PROBE_SERVER,
+                    Some(&ProbeParams {
+                        server_url: "https://127.0.0.1:1".into(),
+                        ca_cert_path: String::new(),
+                    }),
+                )
+            }
+        })
+        .await
+        .unwrap();
+        assert!(write_err
+            .unwrap_err()
+            .to_string()
+            .contains("forbidden_caller"));
+
+        let inv_write_err = tokio::task::spawn_blocking({
+            let addr = addr.clone();
+            move || {
+                ipc::call_sync::<Value, Value>(
+                    &addr,
+                    ipc::METHOD_REPORT_INVENTORY,
+                    Some(&serde_json::json!({ "snapshotId": "blocked" })),
+                )
+            }
+        })
+        .await
+        .unwrap();
+        assert!(inv_write_err
+            .unwrap_err()
+            .to_string()
+            .contains("forbidden_caller"));
+
+        handle.abort();
+    }
+
+    #[tokio::test]
+    async fn report_inventory_ipc_and_loopback_tls_flow() {
+        use std::collections::HashMap;
+        use std::sync::Mutex;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let _ = rustls::crypto::ring::default_provider().install_default();
+
+        // Generate synthetic enterprise CA + leaf cert for 127.0.0.1 using rcgen 0.14.
+        let mut ca_params = rcgen::CertificateParams::default();
+        ca_params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+        let ca_key = rcgen::KeyPair::generate().unwrap();
+        let ca_cert = ca_params.self_signed(&ca_key).unwrap();
+
+        let leaf_params = rcgen::CertificateParams::new(vec!["127.0.0.1".into()]).unwrap();
+        let leaf_key = rcgen::KeyPair::generate().unwrap();
+        let ca_issuer = rcgen::Issuer::new(ca_params, &ca_key);
+        let leaf_cert = leaf_params.signed_by(&leaf_key, &ca_issuer).unwrap();
+
+        let certs = vec![
+            leaf_cert.der().clone(),
+            ca_cert.der().clone(),
+        ];
+        let priv_key = rustls::pki_types::PrivateKeyDer::try_from(leaf_key.serialize_der()).unwrap();
+        let tls_cfg = rustls::ServerConfig::builder()
+            .with_no_client_auth()
+            .with_single_cert(certs, priv_key)
+            .unwrap();
+        let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(tls_cfg));
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server_url = format!("https://127.0.0.1:{port}");
+
+        let seen_snaps: Arc<Mutex<HashMap<String, Value>>> = Arc::new(Mutex::new(HashMap::new()));
+        let received_snaps: Arc<Mutex<Vec<crate::inventory::Snapshot>>> = Arc::new(Mutex::new(Vec::new()));
+        let seen_clone = Arc::clone(&seen_snaps);
+        let recv_clone = Arc::clone(&received_snaps);
+
+        let srv_task = tokio::spawn(async move {
+            while let Ok((tcp, _)) = listener.accept().await {
+                let acc = acceptor.clone();
+                let seen = Arc::clone(&seen_clone);
+                let recv = Arc::clone(&recv_clone);
+                tokio::spawn(async move {
+                    let Ok(mut tls) = acc.accept(tcp).await else {
+                        return;
+                    };
+                    let mut buf = Vec::new();
+                    let mut tmp = [0u8; 4096];
+                    let header_end = loop {
+                        let Ok(n) = tls.read(&mut tmp).await else {
+                            return;
+                        };
+                        if n == 0 {
+                            return;
+                        }
+                        buf.extend_from_slice(&tmp[..n]);
+                        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                            break pos + 4;
+                        }
+                    };
+                    let head_str = String::from_utf8_lossy(&buf[..header_end]).to_string();
+                    let mut lines = head_str.lines();
+                    let req_line = lines.next().unwrap_or("");
+                    let path = req_line.split_whitespace().nth(1).unwrap_or("");
+                    let mut headers = HashMap::new();
+                    for line in lines {
+                        if let Some((k, v)) = line.split_once(':') {
+                            headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
+                        }
+                    }
+                    let content_len: usize = headers
+                        .get("content-length")
+                        .and_then(|v| v.parse().ok())
+                        .unwrap_or(0);
+                    while buf.len() < header_end + content_len {
+                        let Ok(n) = tls.read(&mut tmp).await else {
+                            return;
+                        };
+                        if n == 0 {
+                            break;
+                        }
+                        buf.extend_from_slice(&tmp[..n]);
+                    }
+                    let body = &buf[header_end..buf.len().min(header_end + content_len)];
+
+                    let (status, resp_json) = match path {
+                        "/api/v1/client/enrollment/register" => {
+                            let req_val: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
+                            (
+                                "200 OK",
+                                serde_json::json!({
+                                    "code": 0,
+                                    "data": {
+                                        "deviceId": 88,
+                                        "deviceUuid": req_val["deviceUuid"].as_str().unwrap_or(""),
+                                        "bindingState": "enrolled",
+                                        "online": false,
+                                        "profileVersion": 1,
+                                        "profileValues": {},
+                                        "deviceCredential": "rs_inv_cred_001",
+                                        "enrolledAt": "2026-12-20T00:00:00Z"
+                                    }
+                                }),
+                            )
+                        }
+                        "/api/v1/client/inventory/snapshots" => {
+                            let cred_ok = headers
+                                .get("x-device-credential")
+                                .is_some_and(|v| v == "rs_inv_cred_001");
+                            let uuid_ok = headers
+                                .get("x-device-uuid")
+                                .is_some_and(|v| !v.is_empty());
+                            if !cred_ok || !uuid_ok {
+                                (
+                                    "401 Unauthorized",
+                                    serde_json::json!({ "code": 401, "message": "auth failed" }),
+                                )
+                            } else if let Ok(snap) =
+                                serde_json::from_slice::<crate::inventory::Snapshot>(body)
+                            {
+                                let idem_ok = headers
+                                    .get("idempotency-key")
+                                    .is_some_and(|v| v == &snap.snapshot_id);
+                                if !idem_ok {
+                                    (
+                                        "400 Bad Request",
+                                        serde_json::json!({ "code": 400, "message": "bad idempotency key" }),
+                                    )
+                                } else {
+                                    let mut map = seen.lock().unwrap();
+                                    if let Some(prev) = map.get(&snap.snapshot_id).cloned() {
+                                        let mut dup = prev;
+                                        dup["deduplicated"] = Value::Bool(true);
+                                        ("200 OK", serde_json::json!({ "code": 0, "data": dup }))
+                                    } else {
+                                        let is_baseline = map.is_empty();
+                                        let res = serde_json::json!({
+                                            "snapshotId": snap.snapshot_id,
+                                            "deduplicated": false,
+                                            "isBaseline": is_baseline,
+                                            "hasChanges": false,
+                                            "changeSummary": if is_baseline { "首次采集建立资产基线" } else { "" },
+                                            "addedCount": 0,
+                                            "removedCount": 0,
+                                            "modifiedCount": 0
+                                        });
+                                        map.insert(snap.snapshot_id.clone(), res.clone());
+                                        recv.lock().unwrap().push(snap);
+                                        ("200 OK", serde_json::json!({ "code": 0, "data": res }))
+                                    }
+                                }
+                            } else {
+                                (
+                                    "400 Bad Request",
+                                    serde_json::json!({ "code": 400, "message": "invalid snapshot json" }),
+                                )
+                            }
+                        }
+                        _ => (
+                            "404 Not Found",
+                            serde_json::json!({ "code": 404, "message": "not found" }),
+                        ),
+                    };
+
+                    let payload = serde_json::to_vec(&resp_json).unwrap();
+                    let raw_resp = format!(
+                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        payload.len()
+                    );
+                    let _ = tls.write_all(raw_resp.as_bytes()).await;
+                    let _ = tls.write_all(&payload).await;
+                    let _ = tls.shutdown().await;
+                });
+            }
+        });
+
+        let tmp = tempfile::tempdir().unwrap();
+        let ca_path = tmp.path().join("ca.pem");
+        std::fs::write(&ca_path, ca_cert.pem()).unwrap();
+        let sock = tmp.path().join("rs-inv.sock");
+
+        let daemon = Arc::new(
+            Daemon::new(ServiceConfig {
+                state_dir: tmp.path().join("state"),
+                ipc_addr: sock.to_string_lossy().to_string(),
+                ca_cert_path: String::new(),
+                version: "0.1.0-qa".into(),
+                core_name: "rust".into(),
+                gui_name: "cpui".into(),
+                access_policy: AccessPolicy::default(),
+            })
+            .unwrap(),
+        );
+        let srv = Arc::clone(&daemon);
+        let ipc_task = tokio::spawn(async move {
+            let _ = srv.serve().await;
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+
+        let addr = sock.to_string_lossy().to_string();
+
+        // 1. Pre-enrollment report_inventory MUST fail with not_enrolled.
+        let pre_err = tokio::task::spawn_blocking({
+            let addr = addr.clone();
+            move || {
+                ipc::call_sync::<Value, crate::enroll_client::InventoryIngestResponse>(
+                    &addr,
+                    ipc::METHOD_REPORT_INVENTORY,
+                    Some(&serde_json::json!({ "snapshotId": "rs-pre" })),
+                )
+            }
+        })
+        .await
+        .unwrap();
+        assert!(pre_err.unwrap_err().to_string().contains("not_enrolled"));
+
+        // 2. Enroll via IPC over verified TLS.
+        let enroll_status: PublicStatus = tokio::task::spawn_blocking({
+            let addr = addr.clone();
+            let server_url = server_url.clone();
+            let ca_str = ca_path.to_string_lossy().to_string();
+            move || {
+                ipc::call_sync::<Value, PublicStatus>(
+                    &addr,
+                    ipc::METHOD_ENROLL,
+                    Some(&serde_json::json!({
+                        "serverUrl": server_url,
+                        "caCertPath": ca_str,
+                        "enrollmentToken": "tok-rs-inv",
+                        "deviceName": "rs-inv-node",
+                        "devicePassword": "RsQaPass#2026"
+                    })),
+                )
+            }
+        })
+        .await
+        .unwrap()
+        .unwrap();
+        assert!(enroll_status.enrolled);
+        assert_eq!(enroll_status.device_id, 88);
+
+        // 3. Report inventory baseline via IPC.
+        let res1: crate::enroll_client::InventoryIngestResponse = tokio::task::spawn_blocking({
+            let addr = addr.clone();
+            move || {
+                ipc::call_sync::<Value, crate::enroll_client::InventoryIngestResponse>(
+                    &addr,
+                    ipc::METHOD_REPORT_INVENTORY,
+                    Some(&serde_json::json!({ "snapshotId": "rs-ipc-snap-01", "trigger": "manual" })),
+                )
+            }
+        })
+        .await
+        .unwrap()
+        .unwrap();
+        assert!(res1.is_baseline);
+        assert!(!res1.deduplicated);
+        assert_eq!(res1.snapshot_id, "rs-ipc-snap-01");
+
+        // 4. Retry same snapshotId -> deduplicated=true.
+        let res_dup: crate::enroll_client::InventoryIngestResponse = tokio::task::spawn_blocking({
+            let addr = addr.clone();
+            move || {
+                ipc::call_sync::<Value, crate::enroll_client::InventoryIngestResponse>(
+                    &addr,
+                    ipc::METHOD_REPORT_INVENTORY,
+                    Some(&serde_json::json!({ "snapshotId": "rs-ipc-snap-01", "trigger": "manual" })),
+                )
+            }
+        })
+        .await
+        .unwrap()
+        .unwrap();
+        assert!(res_dup.deduplicated);
+        assert!(res_dup.is_baseline);
+
+        // 5. Verify uploaded snapshot payload metadata & schema.
+        let snaps = received_snaps.lock().unwrap();
+        assert_eq!(snaps.len(), 1);
+        assert_eq!(snaps[0].schema_version, crate::inventory::SCHEMA_VERSION);
+        assert_eq!(snaps[0].client_core, "rust");
+        assert_eq!(snaps[0].client_gui, "cpui");
+        assert_eq!(snaps[0].client_version, "0.1.0-qa");
+
+        ipc_task.abort();
+        srv_task.abort();
+    }
+}

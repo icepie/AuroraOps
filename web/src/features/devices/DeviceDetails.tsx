@@ -24,6 +24,7 @@ import { useSession } from '../../state/session';
 import { AdminDialog, areDraftsDifferent, FormActions } from '../admin/AdminDialog';
 import { Failed } from '../admin';
 import { flattenLocationChoices } from '../locations/data';
+import { DeviceObservedInventorySection } from '../inventory/ObservedInventoryPanel';
 import { deviceId, missing, statusText, timeLabel } from './device-model';
 
 function DetailCard({ title, fields }: { title: string; fields: [string, string, boolean?][] }) {
@@ -198,6 +199,9 @@ export function DeviceDetails() {
                     <DescriptionItem label="更新时间" value={timeLabel(data.updatedAt)} />
                   </DescriptionGrid>
                 </Card>
+              </div>
+              <div className="lg:col-span-2">
+                <DeviceObservedInventorySection deviceId={id} />
               </div>
             </div>
           )

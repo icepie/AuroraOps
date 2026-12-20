@@ -15,7 +15,9 @@ import (
 	"auroraops/internal/module/appearance"
 	"auroraops/internal/module/auth"
 	"auroraops/internal/module/branding"
+	"auroraops/internal/module/enrollment"
 	"auroraops/internal/module/entry"
+	"auroraops/internal/module/inventory"
 	"auroraops/internal/module/monitor"
 	"auroraops/internal/module/ops"
 	"auroraops/internal/module/releases"
@@ -60,7 +62,7 @@ func main() {
 			slog.Error("branding auto migrate failed", "error", err)
 			os.Exit(1)
 		}
-		for _, migrate := range []func(*gorm.DB) error{entry.AutoMigrate, releases.AutoMigrate, auth.AutoMigrateSessions, appearance.AutoMigrate} {
+		for _, migrate := range []func(*gorm.DB) error{entry.AutoMigrate, releases.AutoMigrate, auth.AutoMigrateSessions, appearance.AutoMigrate, enrollment.AutoMigrate, inventory.AutoMigrate} {
 			if err := migrate(gdb); err != nil {
 				slog.Error("delivery module auto migrate failed", "error", err)
 				os.Exit(1)
@@ -83,6 +85,14 @@ func main() {
 	}
 	if err := system.EnsureLocationMenus(context.Background(), gdb); err != nil {
 		slog.Error("location menu initialization failed", "error", err)
+		os.Exit(1)
+	}
+	if err := system.EnsureDeviceAndEnrollmentMenus(context.Background(), gdb); err != nil {
+		slog.Error("device and enrollment menu initialization failed", "error", err)
+		os.Exit(1)
+	}
+	if err := system.EnsureInventoryMenus(context.Background(), gdb); err != nil {
+		slog.Error("inventory menu permission initialization failed", "error", err)
 		os.Exit(1)
 	}
 	if created {
@@ -124,6 +134,15 @@ func main() {
 	defer cancelRun()
 	monitorHandler := monitor.NewHandler(cfg.Server.ReleaseDir)
 	monitorHandler.Start(runCtx)
+	enrollImgDir, err := enrollment.ValidateStorageDir(cfg.Server.EnrollmentImageDir, cfg.Server.StaticAdminDir)
+	if err != nil {
+		slog.Error("invalid enrollment image directory", "error", err)
+		os.Exit(1)
+	}
+	enrollSvc := enrollment.NewService(gdb, tunnelMgr, enrollImgDir, "AuroraOps")
+	enrollHandler := enrollment.NewHandler(enrollSvc)
+	invSvc := inventory.NewService(gdb, enrollSvc)
+	invHandler := inventory.NewHandler(invSvc)
 	engine := router.New(router.Dependencies{
 		Config:      cfg,
 		JWT:         jwtMgr,
@@ -136,6 +155,8 @@ func main() {
 		MonitorH:    monitorHandler,
 		SysH:        system.NewHandler(sysSvc),
 		OpsH:        ops.NewHandler(gdb, tunnelMgr),
+		EnrollH:     enrollHandler,
+		InventoryH:  invHandler,
 		Tunnel:      tunnelMgr,
 	})
 

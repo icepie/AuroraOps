@@ -1,0 +1,489 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net"
+	"os"
+	"runtime"
+	"strings"
+
+	"auroraops-client/internal/enrollclient"
+	"auroraops-client/internal/inventory"
+	"auroraops-client/internal/ipc"
+	"auroraops-client/internal/state"
+	"github.com/shirou/gopsutil/v4/host"
+)
+
+type Config struct {
+	StateDir     string
+	IPCAddr      string
+	CACertPath   string
+	Version      string
+	CoreName     string
+	GUIName      string
+	AccessPolicy ipc.AccessPolicy
+}
+
+type NearbyServer struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	ServerURL string `json:"serverUrl"`
+	OrgName   string `json:"orgName,omitempty"`
+	Verified  bool   `json:"verified"`
+}
+
+type NearbyServersResult struct {
+	Status     string         `json:"status"` // "ready" | "unavailable" | "error"
+	Reason     string         `json:"reason,omitempty"`
+	Candidates []NearbyServer `json:"candidates"`
+}
+
+type Daemon struct {
+	cfg   Config
+	store *state.Store
+	ipc   *ipc.Server
+}
+
+func New(cfg Config) (*Daemon, error) {
+	if cfg.CoreName == "" {
+		cfg.CoreName = "go"
+	}
+	if cfg.GUIName == "" {
+		cfg.GUIName = "mygo"
+	}
+	if cfg.Version == "" {
+		cfg.Version = "0.1.0-dev"
+	}
+	if cfg.IPCAddr == "" {
+		cfg.IPCAddr = ipc.DefaultAddress()
+	}
+	store, err := state.Open(cfg.StateDir)
+	if err != nil {
+		return nil, err
+	}
+	d := &Daemon{
+		cfg:   cfg,
+		store: store,
+	}
+	d.ipc = ipc.NewServer(cfg.IPCAddr, cfg.AccessPolicy, d.handleIPC)
+	return d, nil
+}
+
+func (d *Daemon) Store() *state.Store { return d.store }
+func (d *Daemon) IPCAddr() string     { return d.cfg.IPCAddr }
+
+func (d *Daemon) Run(ctx context.Context) error {
+	return d.ipc.Serve(ctx)
+}
+
+type ProbeParams struct {
+	ServerURL  string `json:"serverUrl"`
+	CACertPath string `json:"caCertPath,omitempty"`
+}
+
+type FetchSchemaParams struct {
+	ServerURL       string `json:"serverUrl"`
+	CACertPath      string `json:"caCertPath,omitempty"`
+	EnrollmentToken string `json:"enrollmentToken"`
+}
+
+type StageImageParams struct {
+	ServerURL       string `json:"serverUrl,omitempty"`
+	CACertPath      string `json:"caCertPath,omitempty"`
+	EnrollmentToken string `json:"enrollmentToken,omitempty"`
+	DevicePassword  string `json:"devicePassword,omitempty"`
+	FieldKey        string `json:"fieldKey"`
+	FilePath        string `json:"filePath"`
+}
+
+type EnrollParams struct {
+	ServerURL       string         `json:"serverUrl"`
+	CACertPath      string         `json:"caCertPath,omitempty"`
+	EnrollmentToken string         `json:"enrollmentToken"`
+	DeviceName      string         `json:"deviceName"`
+	Location        string         `json:"location"`
+	DevicePassword  string         `json:"devicePassword"`
+	ProfileValues   map[string]any `json:"profileValues"`
+}
+
+type UpdateProfileParams struct {
+	DevicePassword  string         `json:"devicePassword"`
+	DeviceName      string         `json:"deviceName"`
+	Location        string         `json:"location"`
+	ExpectedVersion int            `json:"expectedVersion"`
+	ProfileValues   map[string]any `json:"profileValues"`
+}
+
+type ChangeDevicePasswordParams struct {
+	OldPassword     string `json:"oldPassword"`
+	NewPassword     string `json:"newPassword"`
+	ConfirmPassword string `json:"confirmPassword"`
+}
+
+type DiagnosticsSnapshot struct {
+	LastError        string                  `json:"lastError"`
+	LastDiagUploadAt string                  `json:"lastDiagUploadAt"`
+	PendingCount     int                     `json:"pendingCount"`
+	PendingEvents    []state.DiagnosticEvent `json:"pendingEvents"`
+}
+
+func (d *Daemon) handleIPC(ctx context.Context, _ ipc.CallerIdentity, req ipc.Request) ipc.Response {
+	switch req.Method {
+	case ipc.MethodGetCapabilities:
+		return ipc.OKResult(ipc.Capabilities{
+			ProtocolVersion: ipc.ProtocolVersion,
+			Core:            d.cfg.CoreName,
+			GUI:             d.cfg.GUIName,
+			Version:         d.cfg.Version,
+			Transport:       ipc.TransportName,
+			ReadMethods:     []string{ipc.MethodGetCapabilities, ipc.MethodGetStatus, ipc.MethodGetDiagnostics, ipc.MethodListNearbyServers},
+			WriteMethods: []string{
+				ipc.MethodProbeServer, ipc.MethodFetchSchema, ipc.MethodStageImage,
+				ipc.MethodEnroll, ipc.MethodFetchProfile, ipc.MethodUpdateProfile,
+				ipc.MethodChangeDevicePassword, ipc.MethodFlushDiagnostics,
+				ipc.MethodReportInventory,
+			},
+		})
+
+	case ipc.MethodGetStatus:
+		return ipc.OKResult(d.store.PublicStatus(d.cfg.CoreName, d.cfg.GUIName))
+
+	case ipc.MethodGetDiagnostics:
+		st := d.store.Snapshot()
+		return ipc.OKResult(DiagnosticsSnapshot{
+			LastError:        st.LastError,
+			LastDiagUploadAt: st.LastDiagUploadAt,
+			PendingCount:     len(st.PendingDiagnostics),
+			PendingEvents:    st.PendingDiagnostics,
+		})
+
+	case ipc.MethodListNearbyServers:
+		return d.handleListNearbyServers()
+
+	case ipc.MethodProbeServer:
+		var p ProbeParams
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			return ipc.ErrResponse("bad_params", err.Error())
+		}
+		cli, err := enrollclient.New(p.ServerURL, d.resolveCA(p.CACertPath))
+		if err != nil {
+			return ipc.ErrResponse("invalid_server", err.Error())
+		}
+		info, err := cli.ProbeServer(ctx)
+		if err != nil {
+			_ = d.store.RecordError(err.Error())
+			_, _ = d.store.EnqueueDiagnostic("warn", "connect", "server probe failed: "+err.Error(), map[string]any{"serverUrl": p.ServerURL})
+			return ipc.ErrResponse(classifyConnectError(err), err.Error())
+		}
+		return ipc.OKResult(info)
+
+	case ipc.MethodFetchSchema:
+		var p FetchSchemaParams
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			return ipc.ErrResponse("bad_params", err.Error())
+		}
+		cli, err := enrollclient.New(p.ServerURL, d.resolveCA(p.CACertPath))
+		if err != nil {
+			return ipc.ErrResponse("invalid_server", err.Error())
+		}
+		schema, err := cli.FetchSchema(ctx, p.EnrollmentToken)
+		if err != nil {
+			_ = d.store.RecordError(err.Error())
+			return ipc.ErrResponse(classifySchemaError(err), err.Error())
+		}
+		return ipc.OKResult(schema)
+
+	case ipc.MethodStageImage:
+		var p StageImageParams
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			return ipc.ErrResponse("bad_params", err.Error())
+		}
+		st := d.store.Snapshot()
+		serverURL := strings.TrimSpace(p.ServerURL)
+		if serverURL == "" {
+			serverURL = st.ServerURL
+		}
+		caPath := d.resolveCA(p.CACertPath)
+		if caPath == "" {
+			caPath = st.CACertPath
+		}
+		cli, err := enrollclient.New(serverURL, caPath)
+		if err != nil {
+			return ipc.ErrResponse("invalid_server", err.Error())
+		}
+		if strings.TrimSpace(p.EnrollmentToken) == "" {
+			if !st.Enrolled {
+				return ipc.ErrResponse("not_enrolled", "device is not enrolled")
+			}
+			if err := d.store.VerifyDevicePassword(p.DevicePassword); err != nil {
+				return ipc.ErrResponse("device_password_invalid", err.Error())
+			}
+		}
+		res, err := cli.StageImage(ctx, p.EnrollmentToken, st.DeviceUUID, st.DeviceCredential, p.FieldKey, p.FilePath)
+		if err != nil {
+			_ = d.store.RecordError(err.Error())
+			return ipc.ErrResponse("image_stage_failed", err.Error())
+		}
+		return ipc.OKResult(res)
+
+	case ipc.MethodEnroll:
+		var p EnrollParams
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			return ipc.ErrResponse("bad_params", err.Error())
+		}
+		if len(strings.TrimSpace(p.DevicePassword)) < 6 {
+			return ipc.ErrResponse("weak_password", "device password must be at least 6 characters")
+		}
+		caPath := d.resolveCA(p.CACertPath)
+		cli, err := enrollclient.New(p.ServerURL, caPath)
+		if err != nil {
+			return ipc.ErrResponse("invalid_server", err.Error())
+		}
+		st := d.store.Snapshot()
+		sysInfo := collectHostSummary()
+		regRes, err := cli.Register(ctx, enrollclient.RegisterRequest{
+			EnrollmentToken: p.EnrollmentToken,
+			DeviceUUID:      st.DeviceUUID,
+			DeviceName:      strings.TrimSpace(p.DeviceName),
+			Location:        strings.TrimSpace(p.Location),
+			Hostname:        sysInfo.Hostname,
+			IP:              sysInfo.IP,
+			MacAddress:      sysInfo.MAC,
+			OsName:          sysInfo.OSName,
+			Architecture:    runtime.GOARCH,
+			KernelVersion:   sysInfo.Kernel,
+			ClientVersion:   d.cfg.Version,
+			ClientCore:      d.cfg.CoreName,
+			ClientGUI:       d.cfg.GUIName,
+			ProfileValues:   p.ProfileValues,
+		})
+		if err != nil {
+			_ = d.store.RecordError(err.Error())
+			_, _ = d.store.EnqueueDiagnostic("error", "enroll", "device enrollment failed: "+err.Error(), map[string]any{"core": d.cfg.CoreName})
+			return ipc.ErrResponse("enroll_failed", err.Error())
+		}
+		if err := d.store.SaveEnrollment(
+			p.ServerURL, caPath,
+			regRes.DeviceID, strings.TrimSpace(p.DeviceName), strings.TrimSpace(p.Location),
+			regRes.BindingState, regRes.ProfileVersion, regRes.ProfileValues,
+			regRes.DeviceCredential, p.DevicePassword,
+		); err != nil {
+			return ipc.ErrResponse("state_save_failed", err.Error())
+		}
+		_, _ = d.store.EnqueueDiagnostic("info", "enroll", fmt.Sprintf("device enrolled as #%d (%s)", regRes.DeviceID, strings.TrimSpace(p.DeviceName)), map[string]any{
+			"core": d.cfg.CoreName,
+			"gui":  d.cfg.GUIName,
+		})
+		// Never return raw DeviceCredential over IPC!
+		return ipc.OKResult(d.store.PublicStatus(d.cfg.CoreName, d.cfg.GUIName))
+
+	case ipc.MethodFetchProfile:
+		st := d.store.Snapshot()
+		if !st.Enrolled {
+			return ipc.ErrResponse("not_enrolled", "device is not enrolled")
+		}
+		cli, err := enrollclient.New(st.ServerURL, d.resolveCA(st.CACertPath))
+		if err != nil {
+			return ipc.ErrResponse("invalid_server", err.Error())
+		}
+		prof, err := cli.GetProfile(ctx, st.DeviceUUID, st.DeviceCredential)
+		if err != nil {
+			_ = d.store.RecordError(err.Error())
+			return ipc.ErrResponse("profile_fetch_failed", err.Error())
+		}
+		_ = d.store.UpdateProfile(prof.DeviceName, prof.Location, prof.BindingState, prof.ProfileVersion, prof.ProfileValues)
+		return ipc.OKResult(prof)
+
+	case ipc.MethodUpdateProfile:
+		var p UpdateProfileParams
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			return ipc.ErrResponse("bad_params", err.Error())
+		}
+		st := d.store.Snapshot()
+		if !st.Enrolled {
+			return ipc.ErrResponse("not_enrolled", "device is not enrolled")
+		}
+		if err := d.store.VerifyDevicePassword(p.DevicePassword); err != nil {
+			_, _ = d.store.EnqueueDiagnostic("warn", "auth", "local device password verification failed", nil)
+			return ipc.ErrResponse("device_password_invalid", err.Error())
+		}
+		cli, err := enrollclient.New(st.ServerURL, d.resolveCA(st.CACertPath))
+		if err != nil {
+			return ipc.ErrResponse("invalid_server", err.Error())
+		}
+		prof, err := cli.UpdateProfile(ctx, st.DeviceUUID, st.DeviceCredential, enrollclient.UpdateProfileRequest{
+			DeviceName:      strings.TrimSpace(p.DeviceName),
+			Location:        strings.TrimSpace(p.Location),
+			ExpectedVersion: p.ExpectedVersion,
+			ProfileValues:   p.ProfileValues,
+		})
+		if err != nil {
+			_ = d.store.RecordError(err.Error())
+			return ipc.ErrResponse("profile_update_failed", err.Error())
+		}
+		_ = d.store.UpdateProfile(prof.DeviceName, prof.Location, prof.BindingState, prof.ProfileVersion, prof.ProfileValues)
+		_, _ = d.store.EnqueueDiagnostic("info", "profile", fmt.Sprintf("profile updated to v%d", prof.ProfileVersion), nil)
+		return ipc.OKResult(prof)
+
+	case ipc.MethodChangeDevicePassword:
+		var p ChangeDevicePasswordParams
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			return ipc.ErrResponse("bad_params", err.Error())
+		}
+		st := d.store.Snapshot()
+		if !st.Enrolled {
+			return ipc.ErrResponse("not_enrolled", "device is not enrolled")
+		}
+		if err := d.store.ChangeDevicePassword(p.OldPassword, p.NewPassword, p.ConfirmPassword); err != nil {
+			_, _ = d.store.EnqueueDiagnostic("warn", "auth", "local device password change rejected", nil)
+			return ipc.ErrResponse("password_change_failed", err.Error())
+		}
+		_, _ = d.store.EnqueueDiagnostic("info", "auth", "local device password changed", nil)
+		return ipc.OKResult(map[string]any{"changed": true})
+
+	case ipc.MethodFlushDiagnostics:
+		st := d.store.Snapshot()
+		if !st.Enrolled {
+			return ipc.ErrResponse("not_enrolled", "device is not enrolled")
+		}
+		if len(st.PendingDiagnostics) == 0 {
+			return ipc.OKResult(enrollclient.DiagnosticIngestResponse{AckedIDs: []string{}})
+		}
+		cli, err := enrollclient.New(st.ServerURL, d.resolveCA(st.CACertPath))
+		if err != nil {
+			return ipc.ErrResponse("invalid_server", err.Error())
+		}
+		res, err := cli.UploadDiagnostics(ctx, st.DeviceUUID, st.DeviceCredential, st.PendingDiagnostics)
+		if err != nil {
+			_ = d.store.RecordError(err.Error())
+			return ipc.ErrResponse("diagnostics_upload_failed", err.Error())
+		}
+		_ = d.store.AckDiagnostics(res.AckedIDs)
+		return ipc.OKResult(res)
+
+	case ipc.MethodReportInventory:
+		var p struct {
+			Trigger        string `json:"trigger,omitempty"`
+			SnapshotID     string `json:"snapshotId,omitempty"`
+			IncludeSerials bool   `json:"includeSerials,omitempty"`
+		}
+		if len(req.Params) > 0 {
+			_ = json.Unmarshal(req.Params, &p)
+		}
+		st := d.store.Snapshot()
+		if !st.Enrolled {
+			return ipc.ErrResponse("not_enrolled", "device is not enrolled")
+		}
+		cli, err := enrollclient.New(st.ServerURL, d.resolveCA(st.CACertPath))
+		if err != nil {
+			return ipc.ErrResponse("invalid_server", err.Error())
+		}
+		snap := inventory.Collect(inventory.CollectOptions{
+			SnapshotID:     p.SnapshotID,
+			Trigger:        p.Trigger,
+			ClientCore:     d.cfg.CoreName,
+			ClientGUI:      d.cfg.GUIName,
+			ClientVersion:  d.cfg.Version,
+			IncludeSerials: p.IncludeSerials,
+		})
+		res, err := cli.UploadInventory(ctx, st.DeviceUUID, st.DeviceCredential, snap)
+		if err != nil {
+			_ = d.store.RecordError(err.Error())
+			_, _ = d.store.EnqueueDiagnostic("warn", "inventory", "inventory report failed: "+err.Error(), nil)
+			return ipc.ErrResponse("inventory_upload_failed", err.Error())
+		}
+		_, _ = d.store.EnqueueDiagnostic("info", "inventory", fmt.Sprintf("inventory snapshot %s reported (completeness=%s)", snap.SnapshotID, snap.Completeness), nil)
+		return ipc.OKResult(res)
+
+	default:
+		return ipc.ErrResponse("unknown_method", fmt.Sprintf("unknown IPC method %q", req.Method))
+	}
+}
+
+func (d *Daemon) resolveCA(override string) string {
+	if strings.TrimSpace(override) != "" {
+		return strings.TrimSpace(override)
+	}
+	return strings.TrimSpace(d.cfg.CACertPath)
+}
+
+func (d *Daemon) handleListNearbyServers() ipc.Response {
+	// Never forge discovery results, load demo fixtures, or send unconfigured network probes.
+	return ipc.OKResult(NearbyServersResult{
+		Status:     "unavailable",
+		Reason:     "当前未启用同组织加密局域网发现，可直接手动输入服务端地址。",
+		Candidates: []NearbyServer{},
+	})
+}
+
+func classifyConnectError(err error) string {
+	if err == nil {
+		return "connect_failed"
+	}
+	lower := strings.ToLower(err.Error())
+	if strings.Contains(lower, "x509:") ||
+		strings.Contains(lower, "certificate") ||
+		strings.Contains(lower, "unknown authority") ||
+		strings.Contains(lower, "tls:") {
+		return "cert_untrusted"
+	}
+	return "connect_failed"
+}
+
+func classifySchemaError(err error) string {
+	if err == nil {
+		return "token_invalid"
+	}
+	lower := strings.ToLower(err.Error())
+	if strings.Contains(lower, "x509:") ||
+		strings.Contains(lower, "certificate") ||
+		strings.Contains(lower, "unknown authority") ||
+		strings.Contains(lower, "tls:") {
+		return "cert_untrusted"
+	}
+	if strings.Contains(lower, "token") || strings.Contains(lower, "http=401") || strings.Contains(lower, "http=409") {
+		return "token_invalid"
+	}
+	return "connect_failed"
+}
+
+type hostSummary struct {
+	Hostname string
+	OSName   string
+	Kernel   string
+	IP       string
+	MAC      string
+}
+
+func collectHostSummary() hostSummary {
+	out := hostSummary{
+		OSName: runtime.GOOS,
+	}
+	if h, err := os.Hostname(); err == nil {
+		out.Hostname = h
+	}
+	if info, err := host.Info(); err == nil && info != nil {
+		if info.Platform != "" {
+			out.OSName = strings.TrimSpace(info.Platform + " " + info.PlatformVersion)
+		}
+		out.Kernel = info.KernelVersion
+	}
+	if ifaces, err := net.Interfaces(); err == nil {
+		for _, iface := range ifaces {
+			if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+				continue
+			}
+			addrs, _ := iface.Addrs()
+			for _, a := range addrs {
+				if ipNet, ok := a.(*net.IPNet); ok && ipNet.IP.To4() != nil {
+					out.IP = ipNet.IP.String()
+					out.MAC = iface.HardwareAddr.String()
+					return out
+				}
+			}
+		}
+	}
+	return out
+}

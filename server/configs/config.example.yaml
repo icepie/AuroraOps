@@ -4,6 +4,7 @@ server:
   mode: "release" # debug | release | test
   adminPrefix: "/admin"
   releaseDir: "storage/releases" # private; mount persistent storage, never a web root
+  enrollmentImageDir: "storage/enrollment-images" # private; outside web root, never served statically
   staticAdminDir: "resource/public/admin"
   readTimeoutSec: 30
   writeTimeoutSec: 60

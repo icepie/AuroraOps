@@ -3,6 +3,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { HashRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { DevicesPage } from '../features/devices/DevicesPage';
 import { DeviceDetails } from '../features/devices/DeviceDetails';
+import { DeviceContextWorkspacePage, DeviceScanPage } from '../features/devices/DeviceContextPages';
+import { EnrollmentSettingsPage } from '../features/enrollment/EnrollmentSettingsPage';
 import { LoginPage } from '../features/login/LoginPage';
 import { SessionProvider } from '../state/session';
 import { TooltipProvider } from '../components/ui';
@@ -60,6 +62,21 @@ export function App() {
                 <Route element={<RouteAccess route="devices" detail />}>
                   <Route path="/devices/:id" element={<DeviceDetails />} />
                 </Route>
+                <Route element={<RouteAccess route="deviceScan" />}>
+                  <Route path="/ops/scan" element={<DeviceScanPage />} />
+                </Route>
+                <Route element={<RouteAccess route="deviceDesktop" />}>
+                  <Route path="/ops/desktop" element={<DeviceContextWorkspacePage kind="desktop" />} />
+                </Route>
+                <Route element={<RouteAccess route="deviceTerminal" />}>
+                  <Route path="/ops/terminal" element={<DeviceContextWorkspacePage kind="terminal" />} />
+                </Route>
+                <Route element={<RouteAccess route="deviceFiles" />}>
+                  <Route path="/ops/files" element={<DeviceContextWorkspacePage kind="files" />} />
+                </Route>
+                <Route element={<RouteAccess route="deviceTelemetry" />}>
+                  <Route path="/ops/telemetry" element={<DeviceContextWorkspacePage kind="telemetry" />} />
+                </Route>
                 <Route element={<RouteAccess route="users" />}>
                   <Route path="/org/user" element={<UserAdminPage />} />
                 </Route>
@@ -83,6 +100,9 @@ export function App() {
                 </Route>
                 <Route element={<RouteAccess route="branding" />}>
                   <Route path="/settings/branding" element={<BrandingSettingsPage />} />
+                </Route>
+                <Route element={<RouteAccess route="deviceEnrollment" />}>
+                  <Route path="/settings/enrollment" element={<EnrollmentSettingsPage />} />
                 </Route>
                 <Route element={<RouteAccess route="loginAppearance" />}>
                   <Route path="/settings/login-appearance" element={<LoginAppearanceSettingsPage />} />

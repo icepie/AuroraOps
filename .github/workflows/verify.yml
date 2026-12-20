@@ -38,3 +38,21 @@ jobs:
           go-version-file: server/go.mod
           cache-dependency-path: server/go.sum
       - run: SERVER_STATIC_ADMIN_DIR="$PWD/dist" ../scripts/smoke-local-server.sh
+
+  inventory-go:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: client-go/go.mod
+          cache-dependency-path: client-go/go.sum
+      - run: go test -count=1 ./internal/inventory
+        working-directory: client-go
+
+  inventory-rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo test --locked --no-default-features inventory
+        working-directory: client-rs

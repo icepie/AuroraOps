@@ -1,0 +1,360 @@
+use std::fs;
+use std::path::Path;
+use std::time::Duration;
+
+use anyhow::{anyhow, bail, Context, Result};
+use reqwest::Certificate;
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use url::Url;
+
+use crate::inventory::Snapshot as InventorySnapshot;
+use crate::state::DiagnosticEvent;
+
+#[derive(Debug, Clone)]
+pub struct EnrollClient {
+    base_url: String,
+    http: reqwest::Client,
+}
+
+#[derive(Debug, Deserialize)]
+struct ApiEnvelope {
+    code: i32,
+    #[serde(default)]
+    message: String,
+    #[serde(default)]
+    data: Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerInfo {
+    pub protocol_version: String,
+    pub server_name: String,
+    pub enrollment_required: bool,
+    pub udp_discovery_supported: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FieldDefinition {
+    pub id: u64,
+    pub field_key: String,
+    pub label: String,
+    #[serde(default)]
+    pub description: String,
+    pub field_type: String,
+    pub required: bool,
+    pub enabled: bool,
+    #[serde(default)]
+    pub sort: i32,
+    #[serde(default)]
+    pub template_version: i32,
+    #[serde(default)]
+    pub config_json: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SchemaResponse {
+    pub protocol_version: String,
+    pub server_name: String,
+    pub template_version: i32,
+    #[serde(default)]
+    pub location_hint: String,
+    #[serde(default)]
+    pub fields: Vec<FieldDefinition>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RegisterRequest {
+    pub enrollment_token: String,
+    pub device_uuid: String,
+    pub device_name: String,
+    pub location: String,
+    pub hostname: String,
+    pub ip: String,
+    pub mac_address: String,
+    pub os_name: String,
+    pub architecture: String,
+    pub kernel_version: String,
+    pub client_version: String,
+    pub client_core: String,
+    pub client_gui: String,
+    pub profile_values: Map<String, Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RegisterResponse {
+    pub device_id: u64,
+    pub device_uuid: String,
+    pub binding_state: String,
+    pub online: bool,
+    pub profile_version: i32,
+    #[serde(default)]
+    pub profile_values: Map<String, Value>,
+    pub device_credential: String,
+    #[serde(default)]
+    pub enrolled_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileResponse {
+    pub device_id: u64,
+    pub device_uuid: String,
+    pub device_name: String,
+    #[serde(default)]
+    pub location: String,
+    pub binding_state: String,
+    pub online: bool,
+    pub profile_version: i32,
+    #[serde(default)]
+    pub profile_values: Map<String, Value>,
+    #[serde(default)]
+    pub fields: Vec<FieldDefinition>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateProfileRequest {
+    pub device_name: String,
+    pub location: String,
+    pub expected_version: i32,
+    pub profile_values: Map<String, Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StageImageResponse {
+    pub file_id: String,
+    pub content_type: String,
+    pub width: i32,
+    pub height: i32,
+    pub size_bytes: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiagnosticIngestResponse {
+    #[serde(default)]
+    pub acked_ids: Vec<String>,
+    pub accepted: i32,
+    pub deduplicated: i32,
+    pub rejected: i32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InventoryIngestResponse {
+    pub snapshot_id: String,
+    pub deduplicated: bool,
+    pub is_baseline: bool,
+    pub has_changes: bool,
+    #[serde(default)]
+    pub change_summary: String,
+    pub added_count: i32,
+    pub removed_count: i32,
+    pub modified_count: i32,
+}
+
+impl EnrollClient {
+    /// Builds a strictly TLS-verified HTTPS client.
+    /// Plaintext HTTP and invalid certificate bypasses are strictly forbidden.
+    pub fn new(server_url: &str, ca_cert_path: Option<&str>) -> Result<Self> {
+        let trimmed = server_url.trim().trim_end_matches('/').to_string();
+        let parsed = Url::parse(&trimmed).with_context(|| format!("invalid URL {trimmed}"))?;
+        if parsed.scheme() != "https" || parsed.host_str().is_none() {
+            bail!("server URL must use https:// with a valid host");
+        }
+
+        let mut builder = reqwest::Client::builder()
+            .timeout(Duration::from_secs(15))
+            .min_tls_version(reqwest::tls::Version::TLS_1_2)
+            .danger_accept_invalid_certs(false);
+
+        if matches!(
+            parsed.host_str(),
+            Some("127.0.0.1" | "localhost" | "[::1]" | "::1")
+        ) {
+            builder = builder.no_proxy();
+        }
+
+        if let Some(path) = ca_cert_path.map(str::trim).filter(|p| !p.is_empty()) {
+            let pem = fs::read(path).with_context(|| format!("read CA bundle {path}"))?;
+            let cert = Certificate::from_pem(&pem)
+                .with_context(|| format!("parse PEM certificate {path}"))?;
+            builder = builder.add_root_certificate(cert);
+        }
+
+        let http = builder.build().context("build HTTPS client")?;
+        Ok(Self {
+            base_url: trimmed,
+            http,
+        })
+    }
+
+    pub async fn probe_server(&self) -> Result<ServerInfo> {
+        let resp = self
+            .http
+            .get(format!("{}/api/v1/client/server-info", self.base_url))
+            .send()
+            .await?;
+        decode_envelope(resp).await
+    }
+
+    pub async fn fetch_schema(&self, enrollment_token: &str) -> Result<SchemaResponse> {
+        let resp = self
+            .http
+            .post(format!("{}/api/v1/client/enrollment/schema", self.base_url))
+            .json(&serde_json::json!({ "enrollmentToken": enrollment_token.trim() }))
+            .send()
+            .await?;
+        decode_envelope(resp).await
+    }
+
+    pub async fn stage_image(
+        &self,
+        enrollment_token: Option<&str>,
+        device_uuid: &str,
+        device_credential: &str,
+        field_key: &str,
+        file_path: &Path,
+    ) -> Result<StageImageResponse> {
+        let file_bytes = fs::read(file_path)
+            .with_context(|| format!("read image {}", file_path.display()))?;
+        let filename = file_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("upload.png");
+        let boundary = format!("----AuroraOpsBoundary{}", uuid::Uuid::new_v4().simple());
+        let mut body = Vec::with_capacity(file_bytes.len() + 512);
+        body.extend_from_slice(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"fieldKey\"\r\n\r\n{field_key}\r\n"
+            )
+            .as_bytes(),
+        );
+        body.extend_from_slice(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{filename}\"\r\nContent-Type: application/octet-stream\r\n\r\n"
+            )
+            .as_bytes(),
+        );
+        body.extend_from_slice(&file_bytes);
+        body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+
+        let mut req = self
+            .http
+            .post(format!("{}/api/v1/client/enrollment/images", self.base_url))
+            .header(
+                reqwest::header::CONTENT_TYPE,
+                format!("multipart/form-data; boundary={boundary}"),
+            )
+            .body(body);
+        if let Some(tok) = enrollment_token.map(str::trim).filter(|s| !s.is_empty()) {
+            req = req.header("X-Enrollment-Token", tok);
+        } else {
+            req = req
+                .header("X-Device-UUID", device_uuid)
+                .header("X-Device-Credential", device_credential);
+        }
+        decode_envelope(req.send().await?).await
+    }
+
+    pub async fn register(&self, payload: &RegisterRequest) -> Result<RegisterResponse> {
+        let resp = self
+            .http
+            .post(format!("{}/api/v1/client/enrollment/register", self.base_url))
+            .json(payload)
+            .send()
+            .await?;
+        decode_envelope(resp).await
+    }
+
+    pub async fn get_profile(
+        &self,
+        device_uuid: &str,
+        device_credential: &str,
+    ) -> Result<ProfileResponse> {
+        let resp = self
+            .http
+            .get(format!("{}/api/v1/client/profile", self.base_url))
+            .header("X-Device-UUID", device_uuid)
+            .header("X-Device-Credential", device_credential)
+            .send()
+            .await?;
+        decode_envelope(resp).await
+    }
+
+    pub async fn update_profile(
+        &self,
+        device_uuid: &str,
+        device_credential: &str,
+        payload: &UpdateProfileRequest,
+    ) -> Result<ProfileResponse> {
+        let resp = self
+            .http
+            .put(format!("{}/api/v1/client/profile", self.base_url))
+            .header("X-Device-UUID", device_uuid)
+            .header("X-Device-Credential", device_credential)
+            .json(payload)
+            .send()
+            .await?;
+        decode_envelope(resp).await
+    }
+
+    pub async fn upload_inventory(
+        &self,
+        device_uuid: &str,
+        device_credential: &str,
+        snapshot: &InventorySnapshot,
+    ) -> Result<InventoryIngestResponse> {
+        let resp = self
+            .http
+            .post(format!("{}/api/v1/client/inventory/snapshots", self.base_url))
+            .header("X-Device-UUID", device_uuid)
+            .header("X-Device-Credential", device_credential)
+            .header("Idempotency-Key", &snapshot.snapshot_id)
+            .json(snapshot)
+            .send()
+            .await?;
+        decode_envelope(resp).await
+    }
+
+    pub async fn upload_diagnostics(
+        &self,
+        device_uuid: &str,
+        device_credential: &str,
+        events: &[DiagnosticEvent],
+    ) -> Result<DiagnosticIngestResponse> {
+        let resp = self
+            .http
+            .post(format!("{}/api/v1/client/diagnostics/logs", self.base_url))
+            .header("X-Device-UUID", device_uuid)
+            .header("X-Device-Credential", device_credential)
+            .json(&serde_json::json!({ "events": events }))
+            .send()
+            .await?;
+        decode_envelope(resp).await
+    }
+}
+
+async fn decode_envelope<T: DeserializeOwned>(resp: reqwest::Response) -> Result<T> {
+    let status = resp.status();
+    let text = resp.text().await?;
+    let env: ApiEnvelope = serde_json::from_str(&text)
+        .map_err(|e| anyhow!("http {}: invalid server JSON: {e}", status.as_u16()))?;
+    if !status.is_success() || env.code != 0 {
+        bail!(
+            "server rejected request (http={} code={}): {}",
+            status.as_u16(),
+            env.code,
+            env.message
+        );
+    }
+    serde_json::from_value(env.data).context("decode server data payload")
+}
