@@ -22,6 +22,13 @@ type Metric = Exclude<keyof ResourceSample, 'sampleTime'>;
 type Point = { time: number; value: number };
 
 const maxGap = 12_500;
+// Reserve room for the highest centered tick. A nonbreaking separator keeps
+// byte amounts and their units on one SVG text row, even at narrow widths.
+const yTickTopInset = 14;
+export function formatResourceAxisBytes(value: number, kind: 'bytes' | 'rate') {
+  return (kind === 'rate' ? formatByteRate(value) : formatBytes(value)).replace(/ (?=[A-Z])/u, '\u202f');
+}
+
 const timeLabel = new Intl.DateTimeFormat('zh-CN', {
   hour: '2-digit',
   minute: '2-digit',
@@ -239,7 +246,7 @@ export function NetworkTrafficCard({ metrics }: { metrics: ServiceMetrics }) {
           </div>
         ) : (
           <ChartContainer config={networkChartConfig} className="h-60 w-full">
-            <AreaChart data={rows} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
+            <AreaChart data={rows} margin={{ top: yTickTopInset, right: 12, left: 0, bottom: 0 }}>
               <defs>
                 <linearGradient id={`netTx-${gradId}`} x1="0" y1="0" x2="0" y2="1">
                   <stop offset="0%" stopColor="var(--chart-1)" stopOpacity={0.28} />
@@ -261,8 +268,8 @@ export function NetworkTrafficCard({ metrics }: { metrics: ServiceMetrics }) {
               <YAxis
                 tickLine={false}
                 axisLine={false}
-                width={68}
-                tickFormatter={(v) => formatByteRate(typeof v === 'number' ? v : 0)}
+                width={80}
+                tickFormatter={(v) => formatResourceAxisBytes(typeof v === 'number' ? v : 0, 'rate')}
               />
               <ChartTooltip
                 content={
@@ -349,7 +356,7 @@ export function ResourceTrends({ samples }: { samples: ResourceSample[] }) {
           {hasCompute ? (
             <>
               <ChartContainer config={computeChartConfig} className="h-52 w-full">
-                <AreaChart data={rows} margin={{ top: 6, right: 10, left: 0, bottom: 0 }}>
+                <AreaChart data={rows} margin={{ top: yTickTopInset, right: 10, left: 0, bottom: 0 }}>
                   <defs>
                     <linearGradient id={`cpuGrad-${gradId}`} x1="0" y1="0" x2="0" y2="1">
                       <stop offset="0%" stopColor="var(--chart-1)" stopOpacity={0.25} />
@@ -447,7 +454,7 @@ export function ResourceTrends({ samples }: { samples: ResourceSample[] }) {
           {hasFootprint ? (
             <>
               <ChartContainer config={footprintChartConfig} className="h-52 w-full">
-                <AreaChart data={rows} margin={{ top: 6, right: 10, left: 0, bottom: 0 }}>
+                <AreaChart data={rows} margin={{ top: yTickTopInset, right: 10, left: 0, bottom: 0 }}>
                   <defs>
                     <linearGradient id={`fpGrad-${gradId}`} x1="0" y1="0" x2="0" y2="1">
                       <stop
@@ -467,8 +474,8 @@ export function ResourceTrends({ samples }: { samples: ResourceSample[] }) {
                   <YAxis
                     tickLine={false}
                     axisLine={false}
-                    width={64}
-                    tickFormatter={(v) => formatBytes(typeof v === 'number' ? v : 0)}
+                    width={76}
+                    tickFormatter={(v) => formatResourceAxisBytes(typeof v === 'number' ? v : 0, 'bytes')}
                   />
                   <ChartTooltip
                     content={

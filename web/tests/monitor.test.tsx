@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, it, vi } from 'vitest';
 import { OnlineUsersPage, ServiceMetricsView, ServiceMonitorPage, SessionRevokeConfirmation } from '../src/features/monitor';
 import * as api from '../src/features/monitor/data';
-import { ResourceTrends, sampleSegments } from '../src/features/monitor/ResourceTrends';
+import { ResourceTrends, formatResourceAxisBytes, sampleSegments } from '../src/features/monitor/ResourceTrends';
 import { AccessProvider } from '../src/state/access';
 import { buildAccess } from '../src/state/access-model';
 
@@ -141,4 +141,11 @@ it('plots bounded real samples with Recharts containers, separates gaps and rese
   const single = renderToStaticMarkup(<ResourceTrends samples={history.slice(0, 1)} />);
   expect(single).toContain('需要至少两次真实采样');
   expect(single).not.toContain('data-chart=');
+});
+
+it('keeps byte values and suffixes together in SVG tick labels without changing ordinary tooltips', () => {
+  expect(formatResourceAxisBytes(0, 'rate')).toBe('0\u202fB/s');
+  expect(formatResourceAxisBytes(8000, 'rate')).toBe('7.81\u202fKiB/s');
+  expect(formatResourceAxisBytes(200 * 1024 ** 2, 'bytes')).toBe('200\u202fMiB');
+  expect(api.formatByteRate(8000)).toBe('7.81 KiB/s');
 });
