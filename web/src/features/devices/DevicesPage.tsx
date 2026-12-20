@@ -94,6 +94,11 @@ export function DevicesPage() {
     update({ name: search });
   }
 
+  function clearFilters() {
+    setSearch('');
+    update({ name: '', status: '', groupId: '' });
+  }
+
   const page = devices.data;
   const rows = page?.list ?? [];
   const total = page?.totalCount;
@@ -103,6 +108,17 @@ export function DevicesPage() {
     { label: '全部分组', value: '' },
     ...(groups.data ?? []).map((group) => ({ label: group.label, value: String(group.value) })),
   ];
+  const activeFilterSummary = [
+    filters.name ? `关键词「${filters.name}」` : '',
+    filters.status
+      ? `状态「${statusFilters.find((item) => item.value === filters.status)?.label ?? filters.status}」`
+      : '',
+    filters.groupId
+      ? `分组「${groupOptions.find((item) => item.value === filters.groupId)?.label ?? filters.groupId}」`
+      : '',
+  ]
+    .filter(Boolean)
+    .join('、');
 
   const canDetail = canDeviceDetail();
 
@@ -122,34 +138,46 @@ export function DevicesPage() {
         cell: ({ row }) => {
           const device = row.original;
           const id = deviceId(String(device.id));
-          const identifier = [
-            device.hostname && device.hostname !== device.name ? device.hostname : '',
-            device.ip,
-          ]
-            .filter(Boolean)
-            .join(' · ');
+          const displayName = device.name || '未命名设备';
+          const hostname =
+            device.hostname && device.hostname !== displayName ? device.hostname : '';
+          const ip = device.ip || '';
+          const identityTitle = [displayName, ip, hostname].filter(Boolean).join(' · ');
           return (
-            <div className="flex min-w-[140px] max-w-[300px] items-center gap-2.5">
-              <span className="hidden size-7 shrink-0 items-center justify-center rounded-md border border-border-seam bg-surface-raised-solid text-muted-foreground sm:flex">
+            <div className="flex min-w-[160px] max-w-[320px] items-center gap-2.5 py-0.5 sm:min-w-[200px]">
+              <span
+                aria-hidden="true"
+                className="hidden size-8 shrink-0 items-center justify-center rounded-md border border-border-seam bg-surface-raised-solid text-muted-foreground sm:flex"
+              >
                 <Icon name="device" size={14} />
               </span>
-              <div className="min-w-0">
-                <div className="truncate font-medium text-foreground">
+              <div className="min-w-0 flex-1 space-y-0.5" title={identityTitle}>
+                <div className="truncate text-sm font-medium leading-5 text-foreground">
                   {id && canDetail ? (
                     <Link
                       to={`/devices/${id}`}
                       state={{ returnTo: '/devices' + location.search }}
-                      className="hover:underline"
+                      className="block truncate rounded-sm underline-offset-2 hover:underline focus-visible:underline"
                     >
-                      {device.name || '未命名设备'}
+                      {displayName}
                     </Link>
                   ) : (
-                    device.name || '未命名设备'
+                    <span className="block truncate">{displayName}</span>
                   )}
                 </div>
-                {identifier && (
-                  <div className="truncate font-mono text-[11px] text-subtle-foreground">
-                    {identifier}
+                {(ip || hostname) && (
+                  <div className="flex min-w-0 items-center gap-1.5 font-mono text-xs leading-4">
+                    {ip && (
+                      <span className="min-w-0 shrink-0 max-w-full truncate tabular-nums text-muted-foreground">{ip}</span>
+                    )}
+                    {ip && hostname && (
+                      <span aria-hidden="true" className="shrink-0 text-subtle-foreground">
+                        ·
+                      </span>
+                    )}
+                    {hostname && (
+                      <span className="min-w-0 truncate text-subtle-foreground">{hostname}</span>
+                    )}
                   </div>
                 )}
               </div>
@@ -178,7 +206,14 @@ export function DevicesPage() {
         header: '平台',
         size: 170,
         meta: { label: '平台' },
-        cell: ({ row }) => <span className="truncate">{formatPlatform(row.original)}</span>,
+        cell: ({ row }) => {
+          const platform = formatPlatform(row.original);
+          return (
+            <span className="block truncate text-muted-foreground" title={platform}>
+              {platform}
+            </span>
+          );
+        },
       },
       {
         id: 'groupName',
@@ -186,7 +221,14 @@ export function DevicesPage() {
         header: '分组',
         size: 140,
         meta: { label: '分组', exportValue: (row) => missing(row.groupName) },
-        cell: ({ row }) => <span className="truncate">{missing(row.original.groupName)}</span>,
+        cell: ({ row }) => {
+          const group = missing(row.original.groupName);
+          return (
+            <span className="block truncate" title={group}>
+              {group}
+            </span>
+          );
+        },
       },
       {
         id: 'heartbeatAt',
@@ -194,7 +236,11 @@ export function DevicesPage() {
         header: '最近心跳',
         size: 170,
         meta: { label: '最近心跳', tabular: true, exportValue: (row) => timeLabel(row.heartbeatAt) },
-        cell: ({ row }) => timeLabel(row.original.heartbeatAt),
+        cell: ({ row }) => (
+          <span className="whitespace-nowrap tabular-nums">
+            {timeLabel(row.original.heartbeatAt)}
+          </span>
+        ),
       },
       {
         id: 'status',
@@ -249,51 +295,92 @@ export function DevicesPage() {
           }
           toolbar={
             <FilterBar aria-label="筛选设备" onSubmit={submit}>
-              <SearchField
-                value={search}
-                onChange={setSearch}
-                onClear={() => {
-                  setSearch('');
-                  update({ name: '' });
-                }}
-                placeholder="按名称、主机名或 IP 搜索…"
-                ariaLabel="按设备名称、主机名或 IP 搜索"
-                disabled={devices.isPending}
-              />
-              <Button type="submit" disabled={devices.isPending}>
-                搜索
-              </Button>
-              <FilterDropdown
-                label="设备启用状态"
-                value={filters.status}
-                options={statusFilters}
-                onSelect={(value) => {
-                  if (value === '' || value === '1' || value === '2') update({ status: value });
-                }}
-              />
-              {canFilterGroup && groupOptions.length > 1 && (
-                <FilterDropdown
-                  label="设备分组"
-                  value={filters.groupId}
-                  options={groupOptions}
-                  onSelect={(value) => update({ groupId: value })}
-                />
-              )}
-              {applied && (
-                <Button kind="quiet" onClick={() => update({ name: '', status: '', groupId: '' })}>
-                  清除筛选
+              <div className="flex w-full min-w-0 flex-1 flex-wrap items-center gap-2 sm:flex-nowrap md:w-auto md:min-w-[260px] md:max-w-md">
+                <div className="min-w-0 flex-1">
+                  <SearchField
+                    value={search}
+                    onChange={setSearch}
+                    onClear={() => {
+                      setSearch('');
+                      update({ name: '' });
+                    }}
+                    placeholder="按名称、主机名或 IP 搜索…"
+                    ariaLabel="按设备名称、主机名或 IP 搜索"
+                    className="w-full min-w-0 sm:max-w-none"
+                    disabled={devices.isPending}
+                  />
+                </div>
+                <Button type="submit" disabled={devices.isPending}>
+                  搜索
                 </Button>
-              )}
+              </div>
+              <div className="flex w-full flex-wrap items-center gap-2 md:w-auto">
+                <FilterDropdown
+                  label="设备启用状态"
+                  value={filters.status}
+                  options={statusFilters}
+                  onSelect={(value) => {
+                    if (value === '' || value === '1' || value === '2') update({ status: value });
+                  }}
+                />
+                {canFilterGroup && groupOptions.length > 1 && (
+                  <FilterDropdown
+                    label="设备分组"
+                    value={filters.groupId}
+                    options={groupOptions}
+                    onSelect={(value) => update({ groupId: value })}
+                  />
+                )}
+                {applied && (
+                  <Button type="button" kind="quiet" onClick={clearFilters}>
+                    清除筛选
+                  </Button>
+                )}
+              </div>
             </FilterBar>
           }
           empty={{
-            title: applied ? '没有匹配的设备' : filters.page > 1 ? '这一页没有设备' : '暂无设备',
+            title:
+              filters.page > 1
+                ? '这一页没有设备'
+                : applied
+                  ? '没有匹配的设备'
+                  : '暂无设备',
             filtered: applied,
-            description: !applied && filters.page === 1 ? '服务端尚未登记设备。' : undefined,
+            description:
+              filters.page > 1
+                ? applied
+                  ? `第 ${filters.page} 页没有符合${activeFilterSummary}的设备，可返回第一页或清除筛选。`
+                  : `第 ${filters.page} 页暂无设备记录，可能总页数已变化，请返回第一页查看。`
+                : applied
+                  ? `未找到符合${activeFilterSummary}的设备，请调整关键词或重置筛选条件后重试。`
+                  : '服务端尚未登记运维设备；设备接入并上报心跳后会自动显示在此目录中。',
             action:
               filters.page > 1 ? (
-                <Button onClick={() => update({ page: 1 }, true)}>返回第一页</Button>
-              ) : undefined,
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <Button type="button" onClick={() => update({ page: 1 }, true)}>
+                    返回第一页
+                  </Button>
+                  {applied && (
+                    <Button type="button" kind="quiet" onClick={clearFilters}>
+                      清除筛选
+                    </Button>
+                  )}
+                </div>
+              ) : applied ? (
+                <Button type="button" kind="quiet" onClick={clearFilters}>
+                  清除筛选
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  kind="quiet"
+                  onClick={() => void devices.refetch()}
+                  disabled={devices.isFetching}
+                >
+                  刷新列表
+                </Button>
+              ),
           }}
           pagination={{
             page: page?.page ?? filters.page,
