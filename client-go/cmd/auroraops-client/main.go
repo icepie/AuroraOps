@@ -11,6 +11,7 @@ import (
 	"syscall"
 
 	"auroraops-client/internal/gui"
+	"auroraops-client/internal/inventory"
 	"auroraops-client/internal/ipc"
 	"auroraops-client/internal/service"
 )
@@ -27,6 +28,14 @@ func main() {
 	switch mode {
 	case "service":
 		runService(os.Args[2:])
+	case "system-memory-inventory":
+		if len(os.Args) != 2 {
+			fmt.Fprintln(os.Stderr, "system-memory-inventory accepts no arguments")
+			os.Exit(2)
+		}
+		if err := inventory.CollectPrivilegedMemory(); err != nil {
+			log.Fatal(err)
+		}
 	case "gui":
 		runGUI(os.Args[2:])
 	case "version", "--version", "-v":

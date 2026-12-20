@@ -22,7 +22,13 @@ import (
 // Linux host using kernel sysfs, procfs, udev database files, and DMI/SMBIOS
 // without spawning shell commands or elevating privileges.
 func Collect(opts CollectOptions) Snapshot {
-	return CollectLinuxFromRoot("/", opts)
+	snap := CollectLinuxFromRoot("/", opts)
+	if snap.Sections.Memory.Value != nil && snap.Sections.Memory.Value.PhysicalQuality != QualityObserved {
+		if cache, err := readPhysicalCache(privilegedDir, time.Now()); err == nil {
+			applyPhysicalCache(&snap, cache)
+		}
+	}
+	return snap
 }
 
 // CollectLinuxFromRoot allows deterministic fixture testing against synthetic

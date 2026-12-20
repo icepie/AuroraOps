@@ -74,6 +74,7 @@ class PackagingTest(unittest.TestCase):
                         self.assertIn(b"adduser --quiet --system", script)
                         self.assertIn(b'id -u auroraops)" -eq 0', script)
                         self.assertNotIn(b"://", script)
+                        self.assertNotIn(b"auroraops-inventory.", script)
             with tarfile.open(fileobj=io.BytesIO(members["data.tar.gz"])) as data:
                 binary = "usr/libexec/auroraops/client"
                 self.assertEqual(data.getmember(binary).mode, 0o755)
@@ -92,6 +93,18 @@ class PackagingTest(unittest.TestCase):
                 self.assertIn(b"ExecStart=/usr/libexec/auroraops/service", unit)
                 self.assertIn(b"--ipc-addr /run/auroraops/service.sock", desktop)
                 self.assertNotIn(b"service --", desktop)
+                privileged = "usr/lib/systemd/system/auroraops-inventory.service"
+                timer = "usr/lib/systemd/system/auroraops-inventory.timer"
+                root_unit = data.extractfile(privileged).read()
+                self.assertIn(b"User=root\nGroup=auroraops", root_unit)
+                self.assertIn(b"StateDirectoryMode=0750", root_unit)
+                self.assertIn(b"ExecStart=/usr/libexec/auroraops/client system-memory-inventory\n", root_unit)
+                self.assertIn(b"ProtectSystem=strict", root_unit)
+                self.assertIn(b"PrivateNetwork=yes", root_unit)
+                self.assertIn(b"SystemCallFilter=~socket socketpair connect bind listen accept accept4", root_unit)
+                self.assertNotIn(b"EnvironmentFile", root_unit)
+                self.assertEqual(data.getmember(privileged).mode, 0o644)
+                self.assertIn(b"Unit=auroraops-inventory.service", data.extractfile(timer).read())
             wrong = "arm64" if ARCH == "amd64" else "amd64"
             result = subprocess.run(args + ["--arch", wrong], capture_output=True)
             self.assertNotEqual(result.returncode, 0)

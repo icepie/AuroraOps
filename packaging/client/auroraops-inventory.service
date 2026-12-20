@@ -1,0 +1,26 @@
+[Unit]
+Description=AuroraOps local physical memory collector (administrator opt-in)
+ConditionPathExists=/sys/firmware/dmi/tables/DMI
+
+[Service]
+Type=oneshot
+User=root
+Group=auroraops
+StateDirectory=auroraops-inventory
+StateDirectoryMode=0750
+ExecStart=/usr/libexec/auroraops/client system-memory-inventory
+UMask=0077
+TimeoutStartSec=20s
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectHome=yes
+ProtectSystem=strict
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+SystemCallFilter=~socket socketpair connect bind listen accept accept4
