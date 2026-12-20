@@ -24,6 +24,7 @@ import (
 	cryCode "github.com/ELY-Open-Source/CrychicUI/code"
 	cryDisplay "github.com/ELY-Open-Source/CrychicUI/display"
 	cryIcon "github.com/ELY-Open-Source/CrychicUI/icon"
+	cryOverlay "github.com/ELY-Open-Source/CrychicUI/overlay"
 	crySound "github.com/ELY-Open-Source/CrychicUI/sound"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -107,13 +108,13 @@ type auroraApp struct {
 	showOnboardingDiag bool
 
 	// Post-enrollment pages: "home" | "profile" | "diagnostics" | "about"
-	page           string
-	themeMode      string // "system" | "light" | "dark"
-	themeMenuOpen  bool
-	trayStyle      TrayIconStyle
-	busy           bool
-	toastText      string
-	toastUntil     time.Time
+	page          string
+	themeMode     string // "system" | "light" | "dark"
+	themeMenuOpen bool
+	trayStyle     TrayIconStyle
+	busy          bool
+	toastText     string
+	toastUntil    time.Time
 
 	// Form inputs (preserved safely across retries/failures)
 	serverInput      string
@@ -121,6 +122,8 @@ type auroraApp struct {
 	tokenInput       string
 	deviceNameInput  string
 	locationInput    string
+	locationChoice   uint64
+	locationMenuOpen bool
 	passwordInput    string
 	passwordConfirm  string
 	editPassword     string
@@ -536,6 +539,8 @@ func (a *auroraApp) probeAndFetchSchema() {
 		a.mu.Lock()
 		a.serverInfo = &info
 		a.schema = &schema
+		a.locationChoice = 0
+		a.locationMenuOpen = false
 		a.profileFields = schema.Fields
 		if a.locationInput == "" && schema.LocationHint != "" {
 			a.locationInput = schema.LocationHint
@@ -607,6 +612,7 @@ func (a *auroraApp) submitEnrollment() {
 		EnrollmentToken: strings.TrimSpace(a.tokenInput),
 		DeviceName:      strings.TrimSpace(a.deviceNameInput),
 		Location:        strings.TrimSpace(a.locationInput),
+		LocationID:      a.locationChoice,
 		DevicePassword:  a.passwordInput,
 		ProfileValues:   values,
 	}
@@ -626,12 +632,19 @@ func (a *auroraApp) submitEnrollment() {
 		var st state.PublicStatus
 		if err := a.ipcClient.Call(ctx, ipc.MethodEnroll, params, &st); err != nil {
 			a.logs.Append("ERROR", "设备登记失败: "+err.Error())
-			a.toast("登记失败: " + err.Error())
+			if params.LocationID != 0 && strings.Contains(err.Error(), "selected enrollment location is unavailable") {
+				a.toast("所选位置已不可用。可选“不绑定位置”，或返回上一步重新读取位置。")
+			} else {
+				a.toast("登记失败: " + err.Error())
+			}
 			return
 		}
 		a.mu.Lock()
 		a.status = st
 		a.profileVersion = st.ProfileVersion
+		a.locationInput = st.Location
+		a.locationChoice = 0
+		a.locationMenuOpen = false
 		a.tokenInput = ""
 		a.passwordInput = ""
 		a.passwordConfirm = ""
@@ -989,13 +1002,17 @@ func (a *auroraApp) view(c *ui.Context) {
 		failCopy = &cp
 	}
 	fields := append([]enrollclient.FieldDefinition(nil), a.profileFields...)
+	var locations []enrollclient.EnrollmentLocation
+	if a.schema != nil {
+		locations = append(locations, a.schema.Locations...)
+	}
 	a.mu.Unlock()
 
 	if !st.Enrolled {
 		a.renderUnregisteredShell(
 			c, t, svcOnline, svcErr, st, diag,
 			step, mode, showAdv, showOnbDiag, busy,
-			nearbyLoading, nearbyReason, candidates, selectedID, failCopy, fields,
+			nearbyLoading, nearbyReason, candidates, selectedID, failCopy, fields, locations,
 		)
 		return
 	}
@@ -1120,6 +1137,7 @@ func (a *auroraApp) renderUnregisteredShell(
 	selectedID string,
 	failure *onboardingFailure,
 	fields []enrollclient.FieldDefinition,
+	locations []enrollclient.EnrollmentLocation,
 ) {
 	ui.Column(c).Fill().Background(t.Background).AlignItems(ui.Stretch).Justify(ui.Start).Children(func() {
 		// Top bar: ONLY ONE official AuroraOps mark + concise title + right-aligned icon theme picker.
@@ -1174,7 +1192,7 @@ func (a *auroraApp) renderUnregisteredShell(
 							ui.Text(c, "完成本机标识与设备密码设置后提交登记。").FontSize(12).TextColor(t.TextMuted)
 						})
 						a.inputField(c, t, "设备名称（必填）", "例如：研发楼-终端-01", &a.deviceNameInput, false)
-						a.inputField(c, t, "设备位置（可选）", "可留空", &a.locationInput, false)
+						a.renderEnrollmentLocation(c, t, locations, busy)
 						a.renderDynamicFields(c, t, fields)
 						a.inputField(c, t, "设置设备密码（至少 6 位，仅用于本机编辑资料）", "请输入设备密码", &a.passwordInput, true)
 						a.inputField(c, t, "确认设备密码", "请再次输入设备密码", &a.passwordConfirm, true)
@@ -1183,6 +1201,7 @@ func (a *auroraApp) renderUnregisteredShell(
 							if cryButton.Outline(c.Key("btn-step2-back"), "上一步").Height(38).Padding(0, 16).Clicked() {
 								a.mu.Lock()
 								a.wizardStep = 1
+								a.locationMenuOpen = false
 								a.mu.Unlock()
 							}
 							submitLabel := "提交登记"
@@ -1796,6 +1815,43 @@ func (a *auroraApp) renderAboutPage(c *ui.Context, t *ui.Theme) {
 		ui.Text(c, "客户端采用后台服务与桌面界面进程隔离设计，关闭界面不会影响已纳管设备的后台运行。").
 			FontSize(12).TextColor(t.TextMuted)
 	})
+}
+
+func (a *auroraApp) renderEnrollmentLocation(c *ui.Context, t *ui.Theme, locations []enrollclient.EnrollmentLocation, busy bool) {
+	options, index := enrollmentLocationChoices(locations)
+	if len(options) == 1 {
+		a.inputField(c, t, "设备位置备注（可选）", "可留空", &a.locationInput, false)
+		return
+	}
+
+	a.mu.Lock()
+	currentID, open := a.locationChoice, a.locationMenuOpen
+	a.mu.Unlock()
+	chosen := 0
+	for i, id := range index {
+		if id == currentID {
+			chosen = i
+			break
+		}
+	}
+	ui.Column(c).FillWidth().Gap(5).Children(func() {
+		ui.Text(c, "设备位置（可选）").FontSize(12).Bold().TextColor(t.Text)
+		if busy {
+			ui.Text(c, options[chosen]).FontSize(12).TextColor(t.TextMuted)
+			return
+		}
+		cryOverlay.SelectMenu(c.Key("enrollment-location"), "设备位置", options, &chosen, &open, cryOverlay.SelectMenuOptions{
+			Search: "搜索可用位置", Empty: "没有匹配的位置",
+		})
+	})
+	a.mu.Lock()
+	a.locationChoice, a.locationMenuOpen = index[chosen], open
+	a.mu.Unlock()
+	if index[chosen] == 0 {
+		a.inputField(c, t, "设备位置备注（可选）", "可留空", &a.locationInput, false)
+	} else {
+		ui.Text(c, "登记成功后会绑定组织位置；此处不修改位置备注。").FontSize(11).TextColor(t.TextMuted)
+	}
 }
 
 func (a *auroraApp) renderDynamicFields(c *ui.Context, t *ui.Theme, fields []enrollclient.FieldDefinition) {

@@ -13,10 +13,14 @@ import {
   saveProfileField,
   type ProfileFieldItem,
 } from '../../api/enrollment';
+import { getLocationOptions } from '../../api/operations';
+import { flattenLocationChoices } from '../locations/data';
 import { PageContent, PageHeader, PageShell, SingleSelect } from '../../components/patterns';
 import { Button, Feedback, Input } from '../../components/ui';
 import { useAccess } from '../../state/access';
 import { useSession } from '../../state/session';
+
+const MAX_ALLOWED_LOCATIONS = 16;
 
 const FIELD_TYPES: Array<{ value: ProfileFieldItem['fieldType']; label: string }> = [
   { value: 'short_text', label: '短文本' },
@@ -52,10 +56,14 @@ export function EnrollmentSettingsPage() {
   const access = useAccess();
   const token = session?.token ?? '';
   const queryClient = useQueryClient();
+  const canWriteTokens = access.can('/enrollment/tokens', 'POST');
+  const canScopeLocations = canWriteTokens && access.can('/opsLocation/option') && access.can('/opsDevice/edit', 'POST');
 
   const [tab, setTab] = useState<'tokens' | 'fields' | 'devices' | 'audits'>('tokens');
   const [label, setLabel] = useState('');
   const [locationHint, setLocationHint] = useState('');
+  const [allowedLocations, setAllowedLocations] = useState<{ id: number; label: string }[]>([]);
+  const [locationSearch, setLocationSearch] = useState('');
   const [ttlMinutes, setTtlMinutes] = useState('30');
   const [issuedPlaintext, setIssuedPlaintext] = useState<string | null>(null);
 
@@ -122,20 +130,49 @@ export function EnrollmentSettingsPage() {
     enabled: Boolean(token),
   });
 
+  const choicesQ = useQuery({
+    queryKey: ['enrollment-location-options', session?.id],
+    queryFn: ({ signal }) => getLocationOptions(token, signal),
+    enabled: Boolean(token && tab === 'tokens' && canScopeLocations),
+  });
+  const choices = canScopeLocations
+    ? flattenLocationChoices(choicesQ.data?.list).map(({ item }) => ({ id: item.id, label: item.path || item.name }))
+    : [];
+  const chosenID = new Set(allowedLocations.map(({ id }) => id));
+  const currentChoices = new Set(choices.map(({ id }) => id));
+  const staleChoice = allowedLocations.length > 0 &&
+    (!canScopeLocations || choicesQ.isError || allowedLocations.some(({ id }) => !currentChoices.has(id)));
+  const queryText = locationSearch.trim().toLocaleLowerCase();
+  const visibleChoices = choices.filter(({ id, label }) =>
+    !chosenID.has(id) && (!queryText || label.toLocaleLowerCase().includes(queryText)));
+  function chooseLocation(id: number) {
+    const choice = choices.find((item) => item.id === id);
+    if (canScopeLocations && choice) {
+      setAllowedLocations((selected) => selected.length < MAX_ALLOWED_LOCATIONS &&
+        !selected.some((item) => item.id === id) ? [...selected, choice] : selected);
+    }
+  }
+
   const issueMut = useMutation({
     mutationFn: () =>
       issueEnrollmentToken(token, {
         label: label.trim() || '设备接入令牌',
         locationHint: locationHint.trim(),
         ttlMinutes: Math.max(5, Number(ttlMinutes) || 30),
+        ...(allowedLocations.length > 0 ? { allowedLocationIds: allowedLocations.map(({ id }) => id) } : {}),
       }),
     onSuccess: (res) => {
       setIssuedPlaintext(res.enrollmentToken);
       setLabel('');
       setLocationHint('');
+      setAllowedLocations([]);
+      setLocationSearch('');
       setNotice(`已签发一次性登记令牌 ${res.token.tokenId}，请妥善复制（仅展示一次）。`);
       void queryClient.invalidateQueries({ queryKey: ['enrollment-tokens'] });
       void queryClient.invalidateQueries({ queryKey: ['enrollment-audits'] });
+    },
+    onError: () => {
+      if (canScopeLocations && allowedLocations.length > 0) void choicesQ.refetch();
     },
   });
 
@@ -177,7 +214,6 @@ export function EnrollmentSettingsPage() {
     },
   });
 
-  const canWriteTokens = access.can('/enrollment/tokens', 'POST');
   const canWriteFields = access.can('/enrollment/fields/save', 'POST');
   const canViewImages = access.can('/enrollment/images/view');
 
@@ -234,17 +270,73 @@ export function EnrollmentSettingsPage() {
                 <Input
                   value={locationHint}
                   onChange={(e) => setLocationHint(e.target.value)}
-                  placeholder="默认位置提示（可选）"
+                  placeholder="位置文字提示（可选）"
+                  aria-label="位置文字提示（可选）"
                 />
                 <Input
                   value={ttlMinutes}
                   onChange={(e) => setTtlMinutes(e.target.value)}
                   placeholder="有效期（分钟）"
                 />
+                {(canScopeLocations || allowedLocations.length > 0) && (
+                  <fieldset className="grid min-w-0 gap-2 border-0 md:col-span-4" disabled={issueMut.isPending}>
+                    <legend className="mb-1 text-xs font-semibold">允许选择的位置（选填）</legend>
+                    <p className="text-xs text-muted-foreground">
+                      仅开放明确选中的节点，不含子节点。未添加则只能填写位置文字备注，不绑定位置树。
+                    </p>
+                    {canScopeLocations && (
+                      <div className="grid items-end gap-2 sm:grid-cols-2">
+                        <Input value={locationSearch} onChange={(event) => setLocationSearch(event.target.value)}
+                          aria-label="搜索位置路径" placeholder="搜索位置路径" />
+                        <SingleSelect
+                          id="enrollment-allowed-location"
+                          label="添加允许的位置"
+                          placeholder={visibleChoices.length ? '选择位置节点' : choicesQ.isPending ? '正在读取位置…' : '无可选位置'}
+                          value={null}
+                          options={visibleChoices.map(({ id, label }) => ({ value: id, label }))}
+                          onValueChange={chooseLocation}
+                          disabled={issueMut.isPending || choicesQ.isError || visibleChoices.length === 0 || allowedLocations.length >= MAX_ALLOWED_LOCATIONS}
+                        />
+                      </div>
+                    )}
+                    {choicesQ.isError && canScopeLocations && (
+                      <Feedback title="未能读取可授权的位置" retry={() => void choicesQ.refetch()}>
+                        请重试。未选择位置时仍可签发不绑定位置的登记码。
+                      </Feedback>
+                    )}
+                    {!!allowedLocations.length && (
+                      <ul aria-label="已选登记位置" className="flex flex-wrap gap-2">
+                        {allowedLocations.map(({ id, label }) => (
+                          <li key={id}>
+                            <Button kind="secondary" aria-label={`移除允许的位置：${label}`}
+                              onClick={() => setAllowedLocations((selected) => selected.filter((item) => item.id !== id))}>
+                              {label} ×
+                            </Button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    {allowedLocations.length === MAX_ALLOWED_LOCATIONS && <p className="text-xs">已达到 16 个位置上限。</p>}
+                    {staleChoice && (
+                      <Feedback title="所选位置不再可授权">请重新读取位置或明确移除不可用选项后再提交；不会自动签发不同范围。</Feedback>
+                    )}
+                  </fieldset>
+                )}
+                {issueMut.error && (
+                  <div className="md:col-span-4">
+                    <Feedback title="登记码签发失败">{issueMut.error.message}</Feedback>
+                  </div>
+                )}
                 <Button
                   kind="primary"
-                  disabled={issueMut.isPending}
-                  onClick={() => issueMut.mutate()}
+                  className="md:col-span-4 md:justify-self-end"
+                  disabled={issueMut.isPending || staleChoice || (allowedLocations.length > 0 && choicesQ.isFetching)}
+                  onClick={() => {
+                    if (!staleChoice) {
+                      setIssuedPlaintext(null);
+                      issueMut.mutate();
+                    }
+                  }}
                 >
                   签发一次性令牌
                 </Button>

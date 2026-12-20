@@ -94,7 +94,14 @@ type FieldDefinition struct {
 	ConfigJSON      string `json:"configJson"`
 }
 
+type EnrollmentLocation struct {
+	ID    uint64 `json:"id"`
+	Label string `json:"label"`
+}
+
 type SchemaResponse struct {
+	Locations []EnrollmentLocation `json:"locations"`
+
 	ProtocolVersion string            `json:"protocolVersion"`
 	ServerName      string            `json:"serverName"`
 	TemplateVersion int               `json:"templateVersion"`
@@ -103,6 +110,7 @@ type SchemaResponse struct {
 }
 
 type RegisterRequest struct {
+	LocationID      uint64         `json:"locationId,omitempty"`
 	EnrollmentToken string         `json:"enrollmentToken"`
 	DeviceUUID      string         `json:"deviceUuid"`
 	DeviceName      string         `json:"deviceName"`
@@ -120,6 +128,8 @@ type RegisterRequest struct {
 }
 
 type RegisterResponse struct {
+	LocationID       uint64         `json:"locationId,omitempty"`
+	Location         *string        `json:"location,omitempty"`
 	DeviceID         uint64         `json:"deviceId"`
 	DeviceUUID       string         `json:"deviceUuid"`
 	BindingState     string         `json:"bindingState"`

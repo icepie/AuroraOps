@@ -62,6 +62,7 @@ export interface EnrollmentTokenItem {
   tokenId: string;
   label: string;
   locationHint: string;
+  allowedLocationIds?: number[];
   createdByUsername: string;
   expiresAt: string;
   usedAt?: string | null;
@@ -130,7 +131,7 @@ export function listEnrollmentTokens(token: string, signal?: AbortSignal) {
 
 export function issueEnrollmentToken(
   token: string,
-  input: { label: string; locationHint: string; ttlMinutes: number },
+  input: { label: string; locationHint: string; ttlMinutes: number; allowedLocationIds?: number[] },
 ) {
   return request<{ token: EnrollmentTokenItem; enrollmentToken: string }>('/enrollment/tokens', {
     token,

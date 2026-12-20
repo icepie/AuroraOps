@@ -243,8 +243,18 @@ func TestCrossBinaryLoopbackTLSEnrollment(t *testing.T) {
 	_ = png.Encode(&pngBuf, img)
 	_ = os.WriteFile(pngPath, pngBuf.Bytes(), 0o600)
 
-	issueToken := func(label string) string {
-		req, _ := http.NewRequest(http.MethodPost, tlsSrv.URL+"/admin/enrollment/tokens", strings.NewReader(`{"label":"`+label+`","ttlMinutes":15}`))
+	location := ops.OpsLocation{Name: "TLS Test Lab", Status: ops.StatusEnabled}
+	if err := gdb.Create(&location).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	issueToken := func(label string, locationID uint64) string {
+		body := map[string]any{"label": label, "ttlMinutes": 15}
+		if locationID != 0 {
+			body["allowedLocationIds"] = []uint64{locationID}
+		}
+		raw, _ := json.Marshal(body)
+		req, _ := http.NewRequest(http.MethodPost, tlsSrv.URL+"/admin/enrollment/tokens", bytes.NewReader(raw))
 		req.Header.Set("Authorization", "Bearer "+adminJWT)
 		req.Header.Set("Content-Type", "application/json")
 		resp, err := adminHTTP.Do(req)
@@ -306,10 +316,30 @@ func TestCrossBinaryLoopbackTLSEnrollment(t *testing.T) {
 		}
 
 		// 3. Trusted TLS probe + schema fetch + real PNG staging + enrollment!
-		tok := issueToken(name)
+		var selectedLocation uint64
+		if expectedCore == "go" {
+			selectedLocation = location.ID
+		}
+		tok := issueToken(name, selectedLocation)
 		okProbe := callUnixIPC(t, sockPath, "probe_server", map[string]any{"serverUrl": tlsSrv.URL, "caCertPath": caPath})
 		if !okProbe.OK {
 			t.Fatalf("%s trusted TLS probe failed: %+v (stderr=%s)", name, okProbe, stderr.String())
+		}
+
+		if selectedLocation != 0 {
+			schema := callUnixIPC(t, sockPath, "fetch_schema", map[string]any{
+				"serverUrl": tlsSrv.URL, "caCertPath": caPath, "enrollmentToken": tok,
+			})
+			var choices struct {
+				Locations []struct {
+					ID    uint64 `json:"id"`
+					Label string `json:"label"`
+				} `json:"locations"`
+			}
+			if !schema.OK || json.Unmarshal(schema.Result, &choices) != nil || len(choices.Locations) != 1 ||
+				choices.Locations[0].ID != selectedLocation || choices.Locations[0].Label != location.Name {
+				t.Fatalf("%s expected the scoped TLS schema location over IPC", name)
+			}
 		}
 
 		stageResp := callUnixIPC(t, sockPath, "stage_image", map[string]any{
@@ -336,6 +366,7 @@ func TestCrossBinaryLoopbackTLSEnrollment(t *testing.T) {
 			"enrollmentToken": tok,
 			"deviceName":      "real-" + name + "-node",
 			"location":        "",
+			"locationId":      selectedLocation,
 			"devicePassword":  "LocalPass#2026",
 			"profileValues": map[string]any{
 				"asset_tag": "ASSET-" + strings.ToUpper(name),
@@ -352,10 +383,19 @@ func TestCrossBinaryLoopbackTLSEnrollment(t *testing.T) {
 			Online       bool   `json:"online"`
 			BindingState string `json:"bindingState"`
 			DeviceID     uint64 `json:"deviceId"`
+			Location     string `json:"location"`
 		}
 		_ = json.Unmarshal(enrollResp.Result, &pubStatus)
 		if !pubStatus.Enrolled || pubStatus.Online || pubStatus.BindingState != "enrolled" || pubStatus.DeviceID == 0 {
 			t.Fatalf("%s invalid post-enrollment status: %+v", name, pubStatus)
+		}
+
+		var bound ops.OpsDevice
+		if err := gdb.First(&bound, pubStatus.DeviceID).Error; err != nil || bound.LocationID != selectedLocation {
+			t.Fatalf("%s persisted enrollment location did not match requested scope: %d, %v", name, bound.LocationID, err)
+		}
+		if selectedLocation != 0 && pubStatus.Location != location.Name {
+			t.Fatalf("%s local display did not use the authorized server location name: %q", name, pubStatus.Location)
 		}
 
 		// 4. Device password gate: wrong password rejected, right password succeeds.

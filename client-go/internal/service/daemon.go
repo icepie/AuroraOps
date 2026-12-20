@@ -99,6 +99,7 @@ type StageImageParams struct {
 }
 
 type EnrollParams struct {
+	LocationID      uint64         `json:"locationId,omitempty"`
 	ServerURL       string         `json:"serverUrl"`
 	CACertPath      string         `json:"caCertPath,omitempty"`
 	EnrollmentToken string         `json:"enrollmentToken"`
@@ -248,6 +249,7 @@ func (d *Daemon) handleIPC(ctx context.Context, _ ipc.CallerIdentity, req ipc.Re
 			DeviceUUID:      st.DeviceUUID,
 			DeviceName:      strings.TrimSpace(p.DeviceName),
 			Location:        strings.TrimSpace(p.Location),
+			LocationID:      p.LocationID,
 			Hostname:        sysInfo.Hostname,
 			IP:              sysInfo.IP,
 			MacAddress:      sysInfo.MAC,
@@ -264,9 +266,13 @@ func (d *Daemon) handleIPC(ctx context.Context, _ ipc.CallerIdentity, req ipc.Re
 			_, _ = d.store.EnqueueDiagnostic("error", "enroll", "device enrollment failed: "+err.Error(), map[string]any{"core": d.cfg.CoreName})
 			return ipc.ErrResponse("enroll_failed", err.Error())
 		}
+		location := strings.TrimSpace(p.Location)
+		if regRes.Location != nil {
+			location = *regRes.Location
+		}
 		if err := d.store.SaveEnrollment(
 			p.ServerURL, caPath,
-			regRes.DeviceID, strings.TrimSpace(p.DeviceName), strings.TrimSpace(p.Location),
+			regRes.DeviceID, strings.TrimSpace(p.DeviceName), location,
 			regRes.BindingState, regRes.ProfileVersion, regRes.ProfileValues,
 			regRes.DeviceCredential, p.DevicePassword,
 		); err != nil {
