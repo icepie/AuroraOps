@@ -1271,21 +1271,6 @@ func (s *Service) ListAudits(ctx context.Context) ([]EnrollmentAuditLog, error) 
 	return list, nil
 }
 
-func (s *Service) ListDiagnostics(ctx context.Context, deviceID uint64, level string) ([]DiagnosticLogRecord, error) {
-	q := s.db.WithContext(ctx).Model(&DiagnosticLogRecord{})
-	if deviceID > 0 {
-		q = q.Where("device_id = ?", deviceID)
-	}
-	if lvl := strings.TrimSpace(strings.ToLower(level)); lvl != "" {
-		q = q.Where("level = ?", lvl)
-	}
-	var list []DiagnosticLogRecord
-	if err := q.Order("id DESC").Limit(200).Find(&list).Error; err != nil {
-		return nil, err
-	}
-	return list, nil
-}
-
 func (s *Service) isDeviceOnline(d ops.OpsDevice) bool {
 	if s.tunnel != nil && s.tunnel.IsDeviceOnline(d.ID) {
 		return true

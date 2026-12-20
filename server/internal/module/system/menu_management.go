@@ -22,7 +22,7 @@ var menuStableKeys = map[string]bool{
 	"opshardware": true, "opsinventorysnapshot": true, "opsinventorychanges": true,
 	"opslocation": true, "permission": true, "permission_menu": true, "permission_role": true,
 	"monitor_system": true, "monitor_online": true, "monitor_serve_monitor": true,
-	"settings_root": true, "settings_enrollment": true, "settings_enrollment_images": true,
+	"settings_root": true, "settings_enrollment": true, "settings_enrollment_images": true, "settings_enrollment_diagnostics": true,
 }
 
 var (

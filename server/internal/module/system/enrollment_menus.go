@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"gorm.io/gorm"
 )
@@ -34,15 +35,44 @@ func EnsureDeviceAndEnrollmentMenus(ctx context.Context, db *gorm.DB) error {
 				Title:       "设备注册信息",
 				Name:        "settings_enrollment",
 				Path:        "enrollment",
-				Permissions: "GET:/enrollment/tokens,POST:/enrollment/tokens,POST:/enrollment/tokens/revoke,GET:/enrollment/fields,POST:/enrollment/fields/save,GET:/enrollment/devices,POST:/enrollment/devices/profile,POST:/enrollment/devices/revoke,POST:/enrollment/devices/rebind,GET:/enrollment/audits,GET:/enrollment/diagnostics",
+				Permissions: "GET:/enrollment/tokens,POST:/enrollment/tokens,POST:/enrollment/tokens/revoke,GET:/enrollment/fields,POST:/enrollment/fields/save,GET:/enrollment/devices,POST:/enrollment/devices/profile,POST:/enrollment/devices/revoke,POST:/enrollment/devices/rebind,GET:/enrollment/audits",
 				Sort:        10,
 			},
 		}); err != nil {
 			return err
 		}
 
-		// Dedicated least-privilege read-only permission for scoped enrollment image viewing (default deny).
+		// Remove the historical bundled read from existing installations without
+		// copying any role grants onto the additional permission.
+		var registration AdminMenu
+		if err := tx.Where("name = ?", "settings_enrollment").First(&registration).Error; err != nil {
+			return err
+		}
+		const readDiagnostics = "GET:/enrollment/diagnostics"
+		perms := strings.FieldsFunc(registration.Permissions, func(r rune) bool { return r == ',' || r == ';' || r == '\n' })
+		remaining := make([]string, 0, len(perms))
+		removed := false
+		for _, permission := range perms {
+			if strings.TrimSpace(permission) == readDiagnostics {
+				removed = true
+				continue
+			}
+			remaining = append(remaining, permission)
+		}
+		if removed {
+			if err := tx.Model(&registration).Update("permissions", strings.Join(remaining, ",")).Error; err != nil {
+				return err
+			}
+		}
+
+		// Dedicated read-only permissions are not auto-assigned to existing roles.
 		return ensureMenuButtonPermissions(tx, "settings_enrollment", []AdminMenu{
+			{
+				Title:       "查看设备诊断",
+				Name:        "settings_enrollment_diagnostics",
+				Permissions: readDiagnostics,
+				Sort:        20,
+			},
 			{
 				Title:       "查看登记图片",
 				Name:        "settings_enrollment_images",

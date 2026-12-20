@@ -325,19 +325,6 @@ func (h *Handler) AdminListAudits(c *gin.Context) {
 	response.OK(c, gin.H{"list": list})
 }
 
-func (h *Handler) AdminListDiagnostics(c *gin.Context) {
-	var deviceID uint64
-	if raw := strings.TrimSpace(c.Query("deviceId")); raw != "" {
-		deviceID, _ = strconv.ParseUint(raw, 10, 64)
-	}
-	list, err := h.svc.ListDiagnostics(c.Request.Context(), deviceID, c.Query("level"))
-	if err != nil {
-		response.Fail(c, response.CodeInternal, err.Error())
-		return
-	}
-	response.OK(c, gin.H{"list": list})
-}
-
 func (h *Handler) AdminReadImage(c *gin.Context) {
 	deviceID, err := strconv.ParseUint(strings.TrimSpace(c.Query("deviceId")), 10, 64)
 	if err != nil || deviceID == 0 {

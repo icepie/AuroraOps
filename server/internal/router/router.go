@@ -315,7 +315,12 @@ func New(deps Dependencies) *gin.Engine {
 				protected.POST("/enrollment/devices/revoke", deps.EnrollH.AdminRevokeDevice)
 				protected.POST("/enrollment/devices/rebind", deps.EnrollH.AdminRebindDevice)
 				protected.GET("/enrollment/audits", deps.EnrollH.AdminListAudits)
-				protected.GET("/enrollment/diagnostics", deps.EnrollH.AdminListDiagnostics)
+				protected.GET("/enrollment/diagnostics", deps.EnrollH.AdminListDiagnostics(superRoleKey, func(roleKey string) (bool, error) {
+					if deps.Enforcer == nil {
+						return false, nil
+					}
+					return deps.Enforcer.Enforce(roleKey, "/opsDevice/list", http.MethodGet)
+				}))
 				protected.GET("/enrollment/images/:fileId", deps.EnrollH.AdminReadImage)
 			}
 		}
