@@ -32,14 +32,14 @@ var (
 	eventAttrPattern  = regexp.MustCompile(`(?i)\bon[a-z]+\s*=`)
 	jsProtoPattern    = regexp.MustCompile(`(?i)javascript:|data:|vbscript:`)
 	forbiddenMetaKeys = map[string]struct{}{
-		"password":      {},
+		"password":       {},
 		"devicepassword": {},
-		"token":         {},
-		"credential":    {},
-		"secret":        {},
-		"authorization": {},
-		"apikey":        {},
-		"privatekey":    {},
+		"token":          {},
+		"credential":     {},
+		"secret":         {},
+		"authorization":  {},
+		"apikey":         {},
+		"privatekey":     {},
 	}
 	allowedRichTags = map[string]bool{
 		"p": true, "br": true, "strong": true, "b": true, "em": true, "i": true,
@@ -403,29 +403,6 @@ func ValidateUploadedImage(data []byte, maxBytes int64) (contentType string, wid
 		return "", 0, 0, fmt.Errorf("image dimensions %dx%d out of bounds (max %d)", cfg.Width, cfg.Height, MaxImageDimensionPx)
 	}
 	return detected, cfg.Width, cfg.Height, nil
-}
-
-// SanitizeDiagnosticMetadata drops sensitive keys and enforces bounded JSON output.
-func SanitizeDiagnosticMetadata(meta map[string]any) (string, error) {
-	if len(meta) == 0 {
-		return "{}", nil
-	}
-	clean := make(map[string]any, len(meta))
-	for k, v := range meta {
-		norm := strings.ToLower(strings.ReplaceAll(strings.ReplaceAll(strings.TrimSpace(k), "_", ""), "-", ""))
-		if _, forbidden := forbiddenMetaKeys[norm]; forbidden {
-			return "", fmt.Errorf("diagnostic metadata key %q is forbidden", k)
-		}
-		clean[k] = v
-	}
-	b, err := json.Marshal(clean)
-	if err != nil {
-		return "", err
-	}
-	if len(b) > 4096 {
-		return "", errors.New("diagnostic metadata exceeds 4096 bytes")
-	}
-	return string(b), nil
 }
 
 func isEmptyValue(v any) bool {

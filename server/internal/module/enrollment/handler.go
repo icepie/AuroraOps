@@ -1,6 +1,7 @@
 package enrollment
 
 import (
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -141,14 +142,40 @@ func (h *Handler) ClientUpdateProfile(c *gin.Context) {
 func (h *Handler) ClientIngestDiagnostics(c *gin.Context) {
 	deviceUUID := c.GetHeader("X-Device-UUID")
 	deviceCred := c.GetHeader("X-Device-Credential")
-	var req struct {
-		Events []DiagnosticEventInput `json:"events"`
-	}
-	if err := c.ShouldBindJSON(&req); err != nil {
+	abortDecode := func(err error) {
+		var oversized *http.MaxBytesError
+		if errors.As(err, &oversized) {
+			c.JSON(http.StatusRequestEntityTooLarge, response.Envelope{
+				Code: http.StatusRequestEntityTooLarge, Message: "diagnostic request exceeds 512 KiB",
+			})
+			return
+		}
 		response.Fail(c, response.CodeBadRequest, "invalid diagnostic batch payload")
+	}
+	if c.Request.ContentLength > maxDiagnosticRequestBytes {
+		abortDecode(&http.MaxBytesError{Limit: maxDiagnosticRequestBytes})
 		return
 	}
-	res, err := h.svc.IngestDiagnosticLogs(c.Request.Context(), deviceUUID, deviceCred, req.Events)
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxDiagnosticRequestBytes)
+	decoder := json.NewDecoder(c.Request.Body)
+	decoder.DisallowUnknownFields()
+	var req struct {
+		Events *[]DiagnosticEventInput `json:"events"`
+	}
+	if err := decoder.Decode(&req); err != nil {
+		abortDecode(err)
+		return
+	}
+	// Parse all input, including a chunked body, before allowing any writes.
+	if err := decoder.Decode(new(any)); !errors.Is(err, io.EOF) {
+		abortDecode(err)
+		return
+	}
+	if req.Events == nil {
+		abortDecode(nil)
+		return
+	}
+	res, err := h.svc.IngestDiagnosticLogs(c.Request.Context(), deviceUUID, deviceCred, *req.Events)
 	if err != nil {
 		h.writeError(c, err)
 		return

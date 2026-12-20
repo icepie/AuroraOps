@@ -176,7 +176,7 @@ func TestEnrollmentFullLifecycleAndNegativeCases(t *testing.T) {
 	diagRes, err := svc.IngestDiagnosticLogs(ctx, devUUID, regRes.DeviceCredential, []enrollment.DiagnosticEventInput{
 		{EventID: "evt-1", Level: "info", Category: "enroll", Message: "enrollment completed", Metadata: map[string]any{"core": "go"}, OccurredAt: time.Now().UTC().Format(time.RFC3339)},
 		{EventID: "evt-1", Level: "info", Category: "enroll", Message: "duplicate event", Metadata: map[string]any{"core": "go"}},
-		{EventID: "evt-secret", Level: "warn", Category: "auth", Message: "bad event", Metadata: map[string]any{"password": "leak"}},
+		{EventID: "evt-2", Level: "warn", Category: "auth", Message: "bad event", Metadata: map[string]any{"password": "leak"}},
 	})
 	if err != nil {
 		t.Fatalf("ingest diagnostics: %v", err)

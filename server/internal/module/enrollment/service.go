@@ -1145,7 +1145,7 @@ func (s *Service) IngestDiagnosticLogs(ctx context.Context, deviceUUID, credenti
 	if err != nil {
 		return nil, err
 	}
-	if len(events) > 200 {
+	if len(events) > maxDiagnosticBatch {
 		return nil, fmt.Errorf("%w: diagnostic batch cannot exceed 200 events", ErrValidation)
 	}
 	now := s.now().UTC()
@@ -1154,19 +1154,11 @@ func (s *Service) IngestDiagnosticLogs(ctx context.Context, deviceUUID, credenti
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		for _, ev := range events {
 			eventID := strings.TrimSpace(ev.EventID)
-			msg := strings.TrimSpace(ev.Message)
-			if eventID == "" || len(eventID) > 96 || msg == "" {
+			category, level, classified := diagnosticClassification(ev.Category, ev.Level)
+			if !validDiagnosticEventID(eventID) || !classified || len(ev.Message) > maxDiagnosticMessageBytes ||
+				strings.TrimSpace(ev.Message) == "" {
 				out.Rejected++
 				continue
-			}
-			if len([]rune(msg)) > 1000 {
-				msg = string([]rune(msg)[:1000])
-			}
-			level := strings.ToLower(strings.TrimSpace(ev.Level))
-			switch level {
-			case "info", "warn", "error":
-			default:
-				level = "info"
 			}
 			metaJSON, err := SanitizeDiagnosticMetadata(ev.Metadata)
 			if err != nil {
@@ -1183,8 +1175,8 @@ func (s *Service) IngestDiagnosticLogs(ctx context.Context, deviceUUID, credenti
 				DeviceUUID:   binding.DeviceUUID,
 				EventID:      eventID,
 				Level:        level,
-				Category:     strings.TrimSpace(ev.Category),
-				Message:      msg,
+				Category:     category,
+				Message:      category + "." + level,
 				MetadataJSON: metaJSON,
 				OccurredAt:   occurredAt,
 				ReceivedAt:   now,
@@ -1202,6 +1194,9 @@ func (s *Service) IngestDiagnosticLogs(ctx context.Context, deviceUUID, credenti
 				out.Deduplicated++
 			}
 			out.AckedIDs = append(out.AckedIDs, eventID)
+		}
+		if len(out.AckedIDs) == 0 {
+			return nil
 		}
 		return tx.Model(&DeviceEnrollment{}).Where("id = ?", binding.ID).Update("last_diagnostic_at", &now).Error
 	})
