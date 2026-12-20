@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, NavLink, Navigate, Outlet, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { getDynamicRoutes, getMember } from '../api/operations';
@@ -32,11 +32,13 @@ import './sidebar-collapse.css';
 
 const desktopSidebar = '(min-width: 851px)';
 function subscribeDesktop(onChange: () => void) {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return () => {};
   const media = window.matchMedia(desktopSidebar);
   media.addEventListener('change', onChange);
   return () => media.removeEventListener('change', onChange);
 }
 function isDesktop() {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
   return window.matchMedia(desktopSidebar).matches;
 }
 function isServerDesktop() {
@@ -116,11 +118,26 @@ export function WorkspaceShell() {
   const theme = useWorkspace((state) => state.theme);
   const setTheme = useWorkspace((state) => state.setTheme);
   const [open, setOpen] = useState(false);
+  const [drawerAnimated, setDrawerAnimated] = useState(false);
   const desktop = useSyncExternalStore(subscribeDesktop, isDesktop, isServerDesktop);
   const compactSidebar = useWorkspace((state) => state.compactSidebar);
   const toggleSidebar = useWorkspace((state) => state.toggleSidebar);
   const compact = desktop && compactSidebar;
+  const drawerOpen = !desktop && open;
   const [folded, setFolded] = useState<Set<string>>(() => new Set());
+
+  const openDrawer = useCallback(() => {
+    if (desktop) return;
+    setDrawerAnimated(true);
+    setOpen(true);
+  }, [desktop]);
+
+  const closeDrawer = useCallback((returnFocus: 'toggle' | 'main' | 'none') => {
+    setOpen(false);
+    if (returnFocus === 'none') return;
+    const targetId = returnFocus === 'toggle' ? 'navigation-toggle' : 'workspace-main';
+    window.requestAnimationFrame(() => document.getElementById(targetId)?.focus({ preventScroll: true }));
+  }, []);
 
   const auth = useQuery({
     queryKey: ['workspace-access', session?.id],
@@ -138,46 +155,71 @@ export function WorkspaceShell() {
     if (auth.error instanceof ApiError && auth.error.code === 401) invalidate();
   }, [invalidate, auth.error]);
 
-  useEffect(() => setOpen(false), [location.pathname]);
+  useEffect(() => {
+    setOpen(false);
+  }, [location.pathname]);
 
   useEffect(() => {
-    if (!open) return;
-    const media = window.matchMedia('(max-width: 850px)');
+    if (!desktop) return;
+    setOpen(false);
+    setDrawerAnimated(false);
+  }, [desktop]);
+
+  useEffect(() => {
+    if (!drawerOpen) return;
     const drawer = document.getElementById('admin-sidebar');
-    const close = (returnFocus: boolean) => {
-      setOpen(false);
-      if (returnFocus) window.requestAnimationFrame(() => document.getElementById('navigation-toggle')?.focus());
-    };
-    document.getElementById('navigation-close')?.focus();
+    const focusClose = () => document.getElementById('navigation-close')?.focus({ preventScroll: true });
+    focusClose();
+    const frame = window.requestAnimationFrame(() => {
+      if (drawer && !drawer.contains(document.activeElement)) focusClose();
+    });
     const priorOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
+    const getFocusable = () =>
+      drawer
+        ? Array.from(
+            drawer.querySelectorAll<HTMLElement>(
+              'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])',
+            ),
+          ).filter(
+            (item) =>
+              !item.closest('[hidden],[inert],[aria-hidden="true"]') &&
+              item.offsetParent !== null &&
+              window.getComputedStyle(item).visibility !== 'hidden',
+          )
+        : [];
     const handleKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') close(true);
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closeDrawer('toggle');
+        return;
+      }
       if (event.key !== 'Tab' || !drawer) return;
-      const items = Array.from(drawer.querySelectorAll<HTMLElement>('a[href],button:not([disabled])')).filter(
-        (item) => item.offsetParent !== null,
-      );
+      const items = getFocusable();
+      if (items.length === 0) {
+        event.preventDefault();
+        return;
+      }
       const first = items[0];
       const last = items[items.length - 1];
-      if (event.shiftKey && document.activeElement === first) {
+      if (!drawer.contains(document.activeElement)) {
         event.preventDefault();
-        last?.focus();
+        (event.shiftKey ? last : first).focus();
+      } else if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
       } else if (!event.shiftKey && document.activeElement === last) {
         event.preventDefault();
-        first?.focus();
+        first.focus();
       }
     };
-    const resize = () => {
-      if (!media.matches) close(false);
-    };
     window.addEventListener('keydown', handleKey);
-    media.addEventListener('change', resize);
     return () => {
+      window.cancelAnimationFrame(frame);
       window.removeEventListener('keydown', handleKey);
-      media.removeEventListener('change', resize);
       document.body.style.overflow = priorOverflow;
     };
-  }, [open]);
+  }, [closeDrawer, drawerOpen]);
 
   if (!session) return <Navigate to="/login" state={{ returnTo: location.pathname + location.search }} replace />;
 
@@ -207,15 +249,25 @@ export function WorkspaceShell() {
         跳转到主要内容
       </a>
       <aside
-        className={cn('admin-sidebar', open && 'admin-sidebar--open')}
+        className={cn('admin-sidebar', drawerOpen && 'admin-sidebar--open')}
         id="admin-sidebar"
-        role={open ? 'dialog' : undefined}
-        aria-modal={open || undefined}
-        aria-label={open ? '管理系统导航' : undefined}
+        data-state={desktop ? undefined : drawerOpen ? 'open' : 'closed'}
+        data-animated={!desktop && drawerAnimated ? 'true' : undefined}
+        role={drawerOpen ? 'dialog' : undefined}
+        aria-modal={drawerOpen || undefined}
+        aria-label={drawerOpen ? '管理系统导航' : undefined}
+        aria-hidden={!desktop && !drawerOpen ? true : undefined}
+        inert={!desktop && !drawerOpen ? true : undefined}
       >
         <div className="admin-brand">
           {home ? (
-            <Link to={home} aria-label={`${brand.name} 首页`}>
+            <Link
+              to={home}
+              aria-label={`${brand.name} 首页`}
+              onClick={() => {
+                if (drawerOpen) closeDrawer('main');
+              }}
+            >
               <BrandMark size={24} src={brand.logoUrl} />
               <span>{brand.name}</span>
             </Link>
@@ -231,10 +283,7 @@ export function WorkspaceShell() {
             size="icon"
             kind="quiet"
             aria-label="关闭导航"
-            onClick={() => {
-              setOpen(false);
-              window.requestAnimationFrame(() => document.getElementById('navigation-toggle')?.focus());
-            }}
+            onClick={() => closeDrawer('toggle')}
           >
             <Icon name="close" size={16} />
           </Button>
@@ -265,29 +314,36 @@ export function WorkspaceShell() {
                   <span className="admin-nav-heading-label">
                     <span>{section.title}</span>
                   </span>
-                  <Icon name={expanded ? 'down' : 'next'} size={12} />
+                  <Icon name="down" size={12} className="admin-nav-chevron" />
                 </button>
-                <ul className="admin-nav-items" id={`admin-section-${section.id}`} hidden={!expanded}>
-                  {items.map((route) => (
-                    <li key={route.path}>
-                      <NavLink
-                        to={route.path}
-                        title={compact ? route.title : undefined}
-                        aria-label={compact ? route.title : undefined}
-                        onClick={() => {
-                          if (open) {
-                            setOpen(false);
-                            window.requestAnimationFrame(() => document.getElementById('workspace-main')?.focus());
-                          }
-                        }}
-                        className={({ isActive }) => cn('admin-nav-link', isActive && 'admin-nav-active')}
-                      >
-                        <NavigationIcon icon={route.icon} iconData={route.iconData} fallback={pageIcons[route.path]} />
-                        <span className="admin-nav-label">{route.title}</span>
-                      </NavLink>
-                    </li>
-                  ))}
-                </ul>
+                <div
+                  className="admin-nav-collapse"
+                  id={`admin-section-${section.id}`}
+                  data-state={expanded ? 'open' : 'closed'}
+                  aria-hidden={!expanded || undefined}
+                  inert={!expanded || undefined}
+                >
+                  <ul className="admin-nav-items">
+                    {items.map((route) => (
+                      <li key={route.path}>
+                        <NavLink
+                          to={route.path}
+                          title={compact ? route.title : undefined}
+                          aria-label={compact ? route.title : undefined}
+                          onClick={() => {
+                            if (drawerOpen) closeDrawer('main');
+                          }}
+                          className={({ isActive }) => cn('admin-nav-link', isActive && 'admin-nav-active')}
+                        >
+                          <NavigationIcon icon={route.icon} iconData={route.iconData} fallback={pageIcons[route.path]} />
+                          <span className="admin-nav-label" aria-hidden={compact || undefined}>
+                            {route.title}
+                          </span>
+                        </NavLink>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
               </div>
             );
           })}
@@ -307,10 +363,15 @@ export function WorkspaceShell() {
                         to={'/links/' + item.id}
                         title={compact ? item.title : undefined}
                         aria-label={compact ? item.title : undefined}
+                        onClick={() => {
+                          if (drawerOpen) closeDrawer('main');
+                        }}
                         className={({ isActive }) => cn('admin-nav-link', isActive && 'admin-nav-active')}
                       >
                         <NavigationIcon icon={item.icon} iconData={item.iconData} fallback="out" />
-                        <span className="admin-nav-label">{item.title}</span>
+                        <span className="admin-nav-label" aria-hidden={compact || undefined}>
+                          {item.title}
+                        </span>
                       </NavLink>
                     ) : (
                       <a
@@ -320,9 +381,14 @@ export function WorkspaceShell() {
                         aria-label={compact ? item.title : undefined}
                         target="_blank"
                         rel="noopener noreferrer"
+                        onClick={() => {
+                          if (drawerOpen) closeDrawer('main');
+                        }}
                       >
                         <NavigationIcon icon={item.icon} iconData={item.iconData} fallback="out" />
-                        <span className="admin-nav-label">{item.title}</span>
+                        <span className="admin-nav-label" aria-hidden={compact || undefined}>
+                          {item.title}
+                        </span>
                         <Icon name="out" size={12} className="admin-nav-external" />
                       </a>
                     )}
@@ -334,7 +400,7 @@ export function WorkspaceShell() {
         </nav>
 
         <div className="admin-sidebar-foot">
-          <span>运维管理平台</span>
+          <span aria-hidden={compact || undefined}>运维管理平台</span>
           <Tooltip label={compact ? '展开侧栏' : '折叠侧栏'}>
             <Button
               className="admin-collapse-toggle"
@@ -345,26 +411,28 @@ export function WorkspaceShell() {
               aria-controls="admin-sidebar"
               onClick={toggleSidebar}
             >
-              <Icon name={compact ? 'right' : 'left'} size={15} />
+              <Icon name="left" size={15} className="admin-collapse-chevron" />
             </Button>
           </Tooltip>
         </div>
       </aside>
 
-      {open && (
+      {!desktop && (
         <button
           type="button"
           tabIndex={-1}
           className="admin-nav-scrim"
+          data-state={drawerOpen ? 'open' : 'closed'}
+          data-animated={drawerAnimated ? 'true' : undefined}
           aria-label="关闭导航"
-          onClick={() => {
-            setOpen(false);
-            window.requestAnimationFrame(() => document.getElementById('navigation-toggle')?.focus());
-          }}
+          aria-hidden={!drawerOpen || undefined}
+          disabled={!drawerOpen}
+          inert={!drawerOpen || undefined}
+          onClick={() => closeDrawer('toggle')}
         />
       )}
 
-      <div className="workspace-body" inert={open || undefined}>
+      <div className="workspace-body" inert={drawerOpen || undefined}>
         <header className="topbar">
           <div className="admin-top-left">
             <Button
@@ -372,10 +440,10 @@ export function WorkspaceShell() {
               className="admin-nav-toggle"
               size="icon"
               kind="quiet"
-              aria-label={open ? '关闭导航' : '打开导航'}
+              aria-label={drawerOpen ? '关闭导航' : '打开导航'}
               aria-controls="admin-sidebar"
-              aria-expanded={open}
-              onClick={() => setOpen((value) => !value)}
+              aria-expanded={drawerOpen}
+              onClick={() => (drawerOpen ? closeDrawer('toggle') : openDrawer())}
             >
               <Icon name="menu" size={18} />
             </Button>
