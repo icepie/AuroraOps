@@ -260,12 +260,38 @@ func (s *Service) GetDeviceInventory(ctx context.Context, deviceID uint64) (*Dev
 }
 
 func (s *Service) ListChangeBatches(ctx context.Context, deviceID uint64, limit int) ([]ChangeBatchDTO, error) {
+	return s.ListScopedChangeBatches(ctx, ChangeBatchScope{DeviceID: deviceID}, limit)
+}
+
+type ChangeBatchScope struct {
+	DeviceID   uint64
+	LocationID uint64
+	Keyword    string
+}
+
+func (s *Service) ListScopedChangeBatches(ctx context.Context, scope ChangeBatchScope, limit int) ([]ChangeBatchDTO, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
 	q := s.db.WithContext(ctx).Model(&InventorySnapshot{}).Where("has_changes = ?", true)
-	if deviceID > 0 {
-		q = q.Where("device_id = ?", deviceID)
+	if scope.DeviceID > 0 {
+		q = q.Where("device_id = ?", scope.DeviceID)
+	}
+	keyword := strings.TrimSpace(scope.Keyword)
+	if scope.LocationID > 0 || keyword != "" {
+		devices := s.db.WithContext(ctx).Model(&ops.OpsDevice{}).Select("id")
+		if scope.LocationID > 0 {
+			locationIDs, err := ops.LocationSubtreeIDs(ctx, s.db, scope.LocationID)
+			if err != nil {
+				return nil, err
+			}
+			devices = devices.Where("location_id IN ?", locationIDs)
+		}
+		if keyword != "" {
+			like := "%" + keyword + "%"
+			devices = devices.Where("(name LIKE ? OR hostname LIKE ? OR ip LIKE ?)", like, like, like)
+		}
+		q = q.Where("device_id IN (?)", devices)
 	}
 	var snaps []InventorySnapshot
 	if err := q.Order("id DESC").Limit(limit).Find(&snaps).Error; err != nil {
@@ -275,26 +301,33 @@ func (s *Service) ListChangeBatches(ctx context.Context, deviceID uint64, limit 
 		return []ChangeBatchDTO{}, nil
 	}
 
+	type snapshotKey struct {
+		deviceID   uint64
+		snapshotID string
+	}
 	snapIDs := make([]string, 0, len(snaps))
+	deviceIDs := make([]uint64, 0, len(snaps))
+	bySnap := make(map[snapshotKey][]InventoryChangeEvent, len(snaps))
 	for _, sn := range snaps {
 		snapIDs = append(snapIDs, sn.SnapshotID)
+		deviceIDs = append(deviceIDs, sn.DeviceID)
+		bySnap[snapshotKey{sn.DeviceID, sn.SnapshotID}] = nil
 	}
 	var events []InventoryChangeEvent
-	eq := s.db.WithContext(ctx).Where("snapshot_id IN ?", snapIDs)
-	if deviceID > 0 {
-		eq = eq.Where("device_id = ?", deviceID)
-	}
-	if err := eq.Order("id ASC").Find(&events).Error; err != nil {
+	if err := s.db.WithContext(ctx).Where("device_id IN ? AND snapshot_id IN ?", deviceIDs, snapIDs).
+		Order("id ASC").Find(&events).Error; err != nil {
 		return nil, err
 	}
-	bySnap := make(map[string][]InventoryChangeEvent, len(snaps))
 	for _, ev := range events {
-		bySnap[ev.SnapshotID] = append(bySnap[ev.SnapshotID], ev)
+		key := snapshotKey{ev.DeviceID, ev.SnapshotID}
+		if _, selected := bySnap[key]; selected {
+			bySnap[key] = append(bySnap[key], ev)
+		}
 	}
 
 	out := make([]ChangeBatchDTO, 0, len(snaps))
 	for _, sn := range snaps {
-		evs := bySnap[sn.SnapshotID]
+		evs := bySnap[snapshotKey{sn.DeviceID, sn.SnapshotID}]
 		if evs == nil {
 			evs = []InventoryChangeEvent{}
 		}

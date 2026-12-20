@@ -466,7 +466,7 @@ export function HardwarePage() {
             }
             pagination={records.data ? { page, pageCount: records.data.pageCount, totalCount: records.data.totalCount, onPageChange: setPage } : undefined}
           />
-          <HardwareObservedChangesSection />
+          <HardwareObservedChangesSection locationId={effectiveLocationId} keyword={keyword} />
         </div>
       )}
     </Panel>

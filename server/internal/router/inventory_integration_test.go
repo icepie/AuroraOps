@@ -440,11 +440,12 @@ func TestInventoryHTTPFullLifecycleRBACAndPersistence(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("devB baseline failed: http=%d", code)
 	}
-	snapB2 := makeSyntheticSnapshot("devB-snap-002", "5.10.0-uos.x86_64", 16<<30, (15<<30)+(500<<20), []inventory.DiskInfo{diskNVMe, diskSATA})
+	// Snapshot identifiers are unique per device, not globally.
+	snapB2 := makeSyntheticSnapshot("devA-snap-003-upgrade", "5.10.0-uos.x86_64", 16<<30, (15<<30)+(500<<20), []inventory.DiskInfo{diskNVMe, diskSATA})
 	code, _ = doClientJSON(t, engine, http.MethodPost, "/api/v1/client/inventory/snapshots", map[string]string{
 		"X-Device-UUID":       devBUUID,
 		"X-Device-Credential": devBCred,
-		"Idempotency-Key":     "devB-snap-002",
+		"Idempotency-Key":     snapB2.SnapshotID,
 	}, snapB2)
 	if code != http.StatusOK {
 		t.Fatalf("devB diff snapshot failed: http=%d", code)
@@ -575,6 +576,44 @@ func TestInventoryHTTPFullLifecycleRBACAndPersistence(t *testing.T) {
 	allList := allChangesEnv.Data.(map[string]any)["list"].([]any)
 	if len(allList) != 3 {
 		t.Fatalf("expected 3 total change batches across Device A (2) and Device B (1), got %d", len(allList))
+	}
+
+	for _, batch := range allList {
+		row := batch.(map[string]any)
+		events := row["events"].([]any)
+		for _, event := range events {
+			if event.(map[string]any)["deviceId"] != row["deviceId"] {
+				t.Fatalf("global feed mixed events with a different device using the same snapshot ID: %+v", row)
+			}
+		}
+	}
+
+	scopePath := fmt.Sprintf("/admin/opsAsset/changes?locationId=%d", location.ID)
+	scoped := doJSON(t, engine, http.MethodGet, scopePath, opsToken, nil)
+	if scoped.Code != response.CodeOK {
+		t.Fatalf("location-scoped changes request failed: %+v", scoped)
+	}
+	scopedList := scoped.Data.(map[string]any)["list"].([]any)
+	if len(scopedList) != 2 {
+		t.Fatalf("location scope expected two changes from the matching device: %+v", scopedList)
+	}
+	for _, batch := range scopedList {
+		row := batch.(map[string]any)
+		if row["deviceId"] != float64(devAID) {
+			t.Fatalf("location scope included an unrelated device: %+v", row)
+		}
+		for _, event := range row["events"].([]any) {
+			if event.(map[string]any)["deviceId"] != float64(devAID) {
+				t.Fatalf("location scope included an unrelated event sharing the same snapshot ID: %+v", event)
+			}
+		}
+	}
+	scopedOut := doJSON(t, engine, http.MethodGet, scopePath+"&name=not-matching-QA", opsToken, nil)
+	if scopedOut.Code != response.CodeOK || len(scopedOut.Data.(map[string]any)["list"].([]any)) != 0 {
+		t.Fatalf("keyword and location did not intersect: %+v", scopedOut)
+	}
+	if invalid := doJSON(t, engine, http.MethodGet, "/admin/opsAsset/changes?locationId=bad", opsToken, nil); invalid.Code != response.CodeBadRequest {
+		t.Fatalf("invalid location scope should never fall back to global: %+v", invalid)
 	}
 
 	// 9. Persistence durability check: reopen temporary SQLite DB and verify state intact.

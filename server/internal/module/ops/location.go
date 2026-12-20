@@ -615,10 +615,15 @@ func (h *Handler) locationExists(ctx context.Context, id uint64) (bool, error) {
 	return count > 0, nil
 }
 
-// locationSubtreeIDs returns rootID plus all of its descendant location IDs.
 func (h *Handler) locationSubtreeIDs(ctx context.Context, rootID uint64) ([]uint64, error) {
+	return LocationSubtreeIDs(ctx, h.db, rootID)
+}
+
+// LocationSubtreeIDs resolves the same location scope for hardware rows and
+// inventory changes, including descendants of the selected node.
+func LocationSubtreeIDs(ctx context.Context, db *gorm.DB, rootID uint64) ([]uint64, error) {
 	var rows []OpsLocation
-	if err := h.db.WithContext(ctx).Select("id", "pid").Find(&rows).Error; err != nil {
+	if err := db.WithContext(ctx).Select("id", "pid").Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	byParent := make(map[uint64][]uint64, len(rows))

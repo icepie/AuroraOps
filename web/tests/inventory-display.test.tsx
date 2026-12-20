@@ -492,7 +492,7 @@ it('renders HardwarePage recent observed changes states (forbidden, empty, popul
       pageSize: 20,
       pageCount: 1,
     });
-    q.setQueryData(['hardware-observed-changes', 12], { list: [] });
+    q.setQueryData(['hardware-observed-changes', 12, 0, ''], { list: [] });
   });
   expect(emptyChangesHtml).toContain('暂无硬件观测变更记录');
 
@@ -535,7 +535,7 @@ it('renders HardwarePage recent observed changes states (forbidden, empty, popul
       pageSize: 20,
       pageCount: 1,
     });
-    q.setQueryData(['hardware-observed-changes', 12], { list: [batch] });
+    q.setQueryData(['hardware-observed-changes', 12, 0, ''], { list: [batch] });
   });
   expect(popHtml).toContain('snap-hw-diff-01');
   expect(popHtml).toContain('部分观测');

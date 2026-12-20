@@ -58,19 +58,27 @@ func (h *Handler) AdminDeviceInventory(c *gin.Context) {
 	response.OK(c, view)
 }
 
-// AdminDeviceChanges returns inventory change batches (all or scoped to deviceId).
+// AdminDeviceChanges returns inventory change batches filtered by the selected device, location, or keyword.
 func (h *Handler) AdminDeviceChanges(c *gin.Context) {
-	var deviceID uint64
+	scope := ChangeBatchScope{Keyword: strings.TrimSpace(c.Query("name"))}
 	if raw := strings.TrimSpace(c.Query("deviceId")); raw != "" {
 		parsed, err := strconv.ParseUint(raw, 10, 64)
 		if err != nil {
 			response.Fail(c, response.CodeBadRequest, "无效的设备ID")
 			return
 		}
-		deviceID = parsed
+		scope.DeviceID = parsed
+	}
+	if raw := strings.TrimSpace(c.Query("locationId")); raw != "" {
+		parsed, err := strconv.ParseUint(raw, 10, 64)
+		if err != nil {
+			response.Fail(c, response.CodeBadRequest, "无效的位置ID")
+			return
+		}
+		scope.LocationID = parsed
 	}
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "50"))
-	batches, err := h.svc.ListChangeBatches(c.Request.Context(), deviceID, limit)
+	batches, err := h.svc.ListScopedChangeBatches(c.Request.Context(), scope, limit)
 	if err != nil {
 		response.Fail(c, response.CodeInternal, err.Error())
 		return

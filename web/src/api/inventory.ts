@@ -100,7 +100,7 @@ export function getDeviceInventory(token: string, deviceId: string | number, sig
 
 export function listInventoryChanges(
   token: string,
-  opts: { deviceId?: string | number; limit?: number } = {},
+  opts: { deviceId?: string | number; locationId?: number; keyword?: string; limit?: number } = {},
   signal?: AbortSignal,
 ) {
   return client()<{ list: InventoryChangeBatch[] }>('/opsAsset/changes', {
@@ -108,6 +108,8 @@ export function listInventoryChanges(
     signal,
     query: {
       deviceId: opts.deviceId !== undefined && opts.deviceId !== '' ? String(opts.deviceId) : undefined,
+      locationId: opts.locationId || undefined,
+      name: opts.keyword?.trim() || undefined,
       limit: opts.limit,
     },
   });
