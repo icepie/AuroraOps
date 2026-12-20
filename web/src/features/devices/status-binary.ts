@@ -8,11 +8,15 @@ const magic = 0x41445331; // ASCII ADS1
 const maxDate = 8_640_000_000_000_000;
 const lowBase = 2 ** 32;
 
+export function isBoundedBinaryStatusFrame(raw: unknown): raw is ArrayBuffer {
+  return raw instanceof ArrayBuffer && raw.byteLength >= header &&
+    raw.byteLength <= header + maxDeviceStatusRows * width;
+}
+
 // No BigInt prerequisite: use two words and reject values beyond the precisely
 // supported JavaScript number/date range before exposing a snapshot.
 export function decodeBinaryDeviceStatusFrame(raw: unknown, subscribed: ReadonlySet<number>): DeviceStatuses | null {
-  if (!(raw instanceof ArrayBuffer) || raw.byteLength < header ||
-      raw.byteLength > header + maxDeviceStatusRows * width) return null;
+  if (!isBoundedBinaryStatusFrame(raw)) return null;
   const bytes = new DataView(raw);
   if (bytes.getUint32(0) !== magic) return null;
   const count = bytes.getUint16(4);

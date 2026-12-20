@@ -185,7 +185,7 @@ describe('binary device status v1', () => {
     vi.useFakeTimers();
     FakeSocket.opened = [];
     const changed = vi.fn();
-    const close = startDeviceStatusStream({ href: target, token: 'binary-token', ids: [...ids],
+    const close = startDeviceStatusStream({ href: target, token: 'binary-token', ids: [...ids], workerFactory: false,
       connect: (url, protocol) => new FakeSocket(url, protocol), update: changed });
     const first = FakeSocket.opened[0];
     expect(first.protocol).toBe(binaryDeviceStatusProtocol);

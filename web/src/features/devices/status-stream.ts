@@ -1,5 +1,6 @@
 import { allowsCredentials } from '../../api/client';
-import { binaryDeviceStatusProtocol, decodeBinaryDeviceStatusFrame, maxDeviceStatusRows } from './status-binary';
+import { binaryDeviceStatusProtocol, maxDeviceStatusRows } from './status-binary';
+import { createBinaryStatusDecoder, type StatusWorkerFactory } from './status-decoder';
 
 const maxIDs = maxDeviceStatusRows;
 const maxFrameChars = 16 * 1024;
@@ -24,6 +25,7 @@ interface StreamOptions {
   update(snapshot: DeviceStatuses | null): void;
   connect?: (url: string, protocol?: string) => StreamSocket;
   preferBinary?: boolean;
+  workerFactory?: StatusWorkerFactory | false;
 }
 
 export function deviceStatusSocketURL(href: string): string | null {
@@ -94,13 +96,14 @@ function browserSocket(url: string, protocol?: string): StreamSocket {
   };
 }
 
-export function startDeviceStatusStream({ href, token, ids, update, connect, preferBinary = true }: StreamOptions) {
+export function startDeviceStatusStream({ href, token, ids, update, connect, preferBinary = true, workerFactory }: StreamOptions) {
   const address = deviceStatusSocketURL(href);
   const visible = visibleDeviceIDs(ids);
   const makeSocket = connect ?? (typeof WebSocket === 'undefined' ? undefined : browserSocket);
   if (!address || !token || !visible.length || !makeSocket) return () => {};
   const subscribed = new Set(visible);
   let current: StreamSocket | undefined;
+  let decoder: ReturnType<typeof createBinaryStatusDecoder> | undefined;
   let alive = true;
   let watchdog: Timer | undefined;
   let retry: Timer | undefined;
@@ -108,6 +111,8 @@ export function startDeviceStatusStream({ href, token, ids, update, connect, pre
   let offerBinary = preferBinary && typeof DataView === 'function' && typeof ArrayBuffer === 'function';
 
   function disconnect() {
+    decoder?.stop();
+    decoder = undefined;
     clearTimeout(watchdog);
     watchdog = undefined;
     const socket = current;
@@ -149,6 +154,14 @@ export function startDeviceStatusStream({ href, token, ids, update, connect, pre
     try { socket = makeSocket(address, offered); } catch { if (!legacy()) failed(); return; }
     current = socket;
     reset(10_000);
+    const receive = (snapshot: DeviceStatuses | null) => {
+      if (!alive || current !== socket) return;
+      // Do not reinterpret a failed binary decoder or change transports after auth.
+      if (snapshot === null) { if (binary) failed(1008); return; }
+      if (++validFrames === 3) attempts = 0;
+      update(snapshot);
+      reset(8_000);
+    };
     socket.onopen = () => {
       if (!alive || current !== socket) return;
       opened = true;
@@ -160,14 +173,12 @@ export function startDeviceStatusStream({ href, token, ids, update, connect, pre
     };
     socket.onmessage = ({ data }) => {
       if (!alive || current !== socket) return;
-      const snapshot = binary ? decodeBinaryDeviceStatusFrame(data, subscribed) : decodeDeviceStatusFrame(data, subscribed);
-      // A malformed frame on a negotiated binary stream is a protocol failure,
-      // not a reason to reinterpret data or downgrade after authentication.
-      if (snapshot === null) { if (binary) failed(1008); return; }
-      // Do not reset the retry budget after a single frame on a flapping socket.
-      if (++validFrames === 3) attempts = 0;
-      update(snapshot);
-      reset(8_000);
+      if (binary) {
+        decoder ??= createBinaryStatusDecoder(subscribed, receive, workerFactory);
+        decoder.submit(data);
+      } else {
+        receive(decodeDeviceStatusFrame(data, subscribed));
+      }
     };
     socket.onclose = ({ code }) => {
       if (!alive || current !== socket) return;
