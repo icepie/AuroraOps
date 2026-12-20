@@ -202,18 +202,64 @@ func TestInventoryHTTPFullLifecycleRBACAndPersistence(t *testing.T) {
 	superToken := login(t, engine, "admin", "super-inv-qa")
 	opsToken := login(t, engine, "opsinv", "ops-inv-qa")
 
-	// Helper to issue enrollment token and register a device over HTTP.
-	enrollDevice := func(label, devUUID, name string) (uint64, string) {
-		tokEnv := doJSON(t, engine, http.MethodPost, "/admin/enrollment/tokens", superToken, map[string]any{
-			"label":      label,
-			"ttlMinutes": 30,
+	// Location grants are additional to token issuance. A role allowed to
+	// issue legacy codes cannot turn that into a physical-device assignment.
+	location := ops.OpsLocation{Name: "内测机房", Status: ops.StatusEnabled}
+	if err := gdb.Create(&location).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := enforcer.ReplaceRolePolicies(opsRole.Key, []string{
+		"POST:/enrollment/tokens", "GET:/opsLocation/option",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	limitedIssue := func(roleToken string, ids []uint64) response.Envelope {
+		return doJSON(t, engine, http.MethodPost, "/admin/enrollment/tokens", roleToken, map[string]any{
+			"label": "scoped QA", "allowedLocationIds": ids,
 		})
+	}
+	if got := limitedIssue(opsToken, []uint64{location.ID}); got.Code != response.CodeForbidden {
+		t.Fatalf("token issuer without device-edit permission scoped a location: %+v", got)
+	}
+	if got := limitedIssue(opsToken, nil); got.Code != response.CodeOK {
+		t.Fatalf("old unscoped issue should be unaffected: %+v", got)
+	}
+	if err := enforcer.ReplaceRolePolicies(opsRole.Key, []string{
+		"POST:/enrollment/tokens", "POST:/opsDevice/edit",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := limitedIssue(opsToken, []uint64{location.ID}); got.Code != response.CodeForbidden {
+		t.Fatalf("token issuer without location options permission scoped a location: %+v", got)
+	}
+	if err := enforcer.ReplaceRolePolicies(opsRole.Key, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	// Use normal HTTP registration, followed by the hardware inventory API.
+	enrollDevice := func(label, devUUID, name string, locationID uint64) (uint64, string) {
+		request := map[string]any{"label": label, "ttlMinutes": 30}
+		if locationID != 0 {
+			request["allowedLocationIds"] = []uint64{locationID}
+		}
+		tokEnv := doJSON(t, engine, http.MethodPost, "/admin/enrollment/tokens", superToken, request)
 		if tokEnv.Code != response.CodeOK {
 			t.Fatalf("issue token %s: %+v", label, tokEnv)
 		}
 		plaintext := tokEnv.Data.(map[string]any)["enrollmentToken"].(string)
-
-		code, regEnv := doClientJSON(t, engine, http.MethodPost, "/api/v1/client/enrollment/register", nil, map[string]any{
+		if locationID != 0 {
+			status, schema := doClientJSON(t, engine, http.MethodPost, "/api/v1/client/enrollment/schema", nil, map[string]any{
+				"enrollmentToken": plaintext,
+			})
+			if status != http.StatusOK || schema.Code != response.CodeOK {
+				t.Fatalf("scoped schema: %d %+v", status, schema)
+			}
+			options := schema.Data.(map[string]any)["locations"].([]any)
+			if len(options) != 1 || options[0].(map[string]any)["id"] != float64(locationID) {
+				t.Fatalf("scoped schema leaked unrelated locations or omitted the grant: %+v", options)
+			}
+		}
+		payload := map[string]any{
 			"enrollmentToken": plaintext,
 			"deviceUuid":      devUUID,
 			"deviceName":      name,
@@ -221,18 +267,25 @@ func TestInventoryHTTPFullLifecycleRBACAndPersistence(t *testing.T) {
 			"clientCore":      "go",
 			"clientGui":       "mygo",
 			"clientVersion":   "0.1.0-qa",
-		})
+		}
+		if locationID != 0 {
+			payload["locationId"] = locationID
+		}
+		code, regEnv := doClientJSON(t, engine, http.MethodPost, "/api/v1/client/enrollment/register", nil, payload)
 		if code != http.StatusOK || regEnv.Code != response.CodeOK {
 			t.Fatalf("register %s failed: http=%d env=%+v", name, code, regEnv)
 		}
 		regData := regEnv.Data.(map[string]any)
+		if locationID != 0 && regData["locationId"] != float64(locationID) {
+			t.Fatalf("register response omitted bound location: %+v", regData)
+		}
 		return uint64(regData["deviceId"].(float64)), regData["deviceCredential"].(string)
 	}
 
 	devAUUID := "11111111-1111-4111-8111-111111111111"
 	devBUUID := "22222222-2222-4222-8222-222222222222"
-	devAID, devACred := enrollDevice("qa-dev-a", devAUUID, "研发终端-A")
-	devBID, devBCred := enrollDevice("qa-dev-b", devBUUID, "研发终端-B")
+	devAID, devACred := enrollDevice("qa-dev-a", devAUUID, "研发终端-A", location.ID)
+	devBID, devBCred := enrollDevice("qa-dev-b", devBUUID, "研发终端-B", 0)
 
 	// Seed manual OpsAsset ledger records on Device A.
 	for _, a := range []map[string]any{
@@ -279,6 +332,15 @@ func TestInventoryHTTPFullLifecycleRBACAndPersistence(t *testing.T) {
 	resA1 := env.Data.(map[string]any)
 	if resA1["snapshotId"] != "devA-snap-001" || resA1["isBaseline"] != true || resA1["hasChanges"] != false || resA1["deduplicated"] != false {
 		t.Fatalf("unexpected baseline result: %+v", resA1)
+	}
+
+	hardware := doJSON(t, engine, http.MethodGet, fmt.Sprintf("/admin/opsHardware/overview?locationId=%d", location.ID), superToken, nil)
+	if hardware.Code != response.CodeOK {
+		t.Fatalf("hardware filter rejected enrolled location: %+v", hardware)
+	}
+	rows := hardware.Data.(map[string]any)["list"].([]any)
+	if len(rows) != 1 || rows[0].(map[string]any)["deviceId"] != float64(devAID) {
+		t.Fatalf("hardware filter did not return only the scoped, enrolled device: %+v", rows)
 	}
 
 	// 2. Idempotent retry returns deduplicated=true.

@@ -23,16 +23,16 @@ import (
 )
 
 var (
-	ErrTokenInvalid      = errors.New("enrollment token is invalid")
-	ErrTokenExpired      = errors.New("enrollment token has expired")
-	ErrTokenRevoked      = errors.New("enrollment token has been revoked")
-	ErrTokenUsed         = errors.New("enrollment token has already been used")
-	ErrDeviceAuthFailed  = errors.New("device authentication failed")
-	ErrDeviceRevoked     = errors.New("device binding has been revoked")
-	ErrDeviceConflict    = errors.New("device UUID conflict detected")
-	ErrVersionConflict   = errors.New("profile version conflict; reload before saving")
-	ErrNotFound          = errors.New("record not found")
-	ErrValidation        = errors.New("validation failed")
+	ErrTokenInvalid     = errors.New("enrollment token is invalid")
+	ErrTokenExpired     = errors.New("enrollment token has expired")
+	ErrTokenRevoked     = errors.New("enrollment token has been revoked")
+	ErrTokenUsed        = errors.New("enrollment token has already been used")
+	ErrDeviceAuthFailed = errors.New("device authentication failed")
+	ErrDeviceRevoked    = errors.New("device binding has been revoked")
+	ErrDeviceConflict   = errors.New("device UUID conflict detected")
+	ErrVersionConflict  = errors.New("profile version conflict; reload before saving")
+	ErrNotFound         = errors.New("record not found")
+	ErrValidation       = errors.New("validation failed")
 )
 
 type Service struct {
@@ -132,11 +132,12 @@ func generateRandomToken(prefix string, byteLen int) (string, error) {
 }
 
 type IssueTokenInput struct {
-	Label         string
-	LocationHint  string
-	TTLMinutes    int
-	ActorUserID   uint64
-	ActorUsername string
+	AllowedLocationIDs []uint64
+	Label              string
+	LocationHint       string
+	TTLMinutes         int
+	ActorUserID        uint64
+	ActorUsername      string
 }
 
 type IssuedTokenResult struct {
@@ -145,6 +146,9 @@ type IssuedTokenResult struct {
 }
 
 func (s *Service) IssueToken(ctx context.Context, in IssueTokenInput) (*IssuedTokenResult, error) {
+	if err := validateLocationScope(in.AllowedLocationIDs); err != nil {
+		return nil, err
+	}
 	if in.TTLMinutes <= 0 {
 		in.TTLMinutes = 30
 	}
@@ -161,16 +165,26 @@ func (s *Service) IssueToken(ctx context.Context, in IssueTokenInput) (*IssuedTo
 	}
 	now := s.now().UTC()
 	rec := EnrollmentToken{
-		TokenID:           tokenID,
-		TokenHash:         hashSecret(plaintext),
-		Label:             strings.TrimSpace(in.Label),
-		LocationHint:      strings.TrimSpace(in.LocationHint),
-		CreatedByUserID:   in.ActorUserID,
-		CreatedByUsername: strings.TrimSpace(in.ActorUsername),
-		ExpiresAt:         now.Add(time.Duration(in.TTLMinutes) * time.Minute),
-		CreatedAt:         now,
+		TokenID:            tokenID,
+		TokenHash:          hashSecret(plaintext),
+		Label:              strings.TrimSpace(in.Label),
+		LocationHint:       strings.TrimSpace(in.LocationHint),
+		AllowedLocationIDs: append([]uint64(nil), in.AllowedLocationIDs...),
+		CreatedByUserID:    in.ActorUserID,
+		CreatedByUsername:  strings.TrimSpace(in.ActorUsername),
+		ExpiresAt:          now.Add(time.Duration(in.TTLMinutes) * time.Minute),
+		CreatedAt:          now,
 	}
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		for _, id := range rec.AllowedLocationIDs {
+			option, err := resolveLocation(tx, id, true)
+			if err != nil {
+				return err
+			}
+			if option == nil {
+				return fmt.Errorf("%w: an allowed enrollment location is unavailable", ErrValidation)
+			}
+		}
 		if err := tx.Create(&rec).Error; err != nil {
 			return err
 		}
@@ -181,8 +195,9 @@ func (s *Service) IssueToken(ctx context.Context, in IssueTokenInput) (*IssuedTo
 			TokenID:   rec.TokenID,
 			Summary:   fmt.Sprintf("Issued one-time enrollment token %s (%s)", rec.TokenID, rec.Label),
 			DetailJSON: mustJSON(map[string]any{
-				"expiresAt":    rec.ExpiresAt,
-				"locationHint": rec.LocationHint,
+				"expiresAt":          rec.ExpiresAt,
+				"locationHint":       rec.LocationHint,
+				"allowedLocationIds": rec.AllowedLocationIDs,
 			}),
 			CreatedAt: now,
 		})
@@ -342,23 +357,36 @@ func (s *Service) ListFieldDefinitions(ctx context.Context, enabledOnly bool) ([
 }
 
 type SchemaResponse struct {
-	ProtocolVersion string                   `json:"protocolVersion"`
-	ServerName      string                   `json:"serverName"`
-	TemplateVersion int                      `json:"templateVersion"`
-	LocationHint    string                   `json:"locationHint"`
-	Fields          []ProfileFieldDefinition `json:"fields"`
+	Locations       []EnrollmentLocationOption `json:"locations"`
+	ProtocolVersion string                     `json:"protocolVersion"`
+	ServerName      string                     `json:"serverName"`
+	TemplateVersion int                        `json:"templateVersion"`
+	LocationHint    string                     `json:"locationHint"`
+	Fields          []ProfileFieldDefinition   `json:"fields"`
 }
 
 func (s *Service) GetEnrollmentSchema(ctx context.Context, enrollmentToken string) (*SchemaResponse, error) {
-	tok, err := s.verifyUsableToken(s.db.WithContext(ctx), enrollmentToken)
+	tx := s.db.WithContext(ctx)
+	tok, err := s.verifyUsableToken(tx, enrollmentToken)
 	if err != nil {
 		return nil, err
+	}
+	locations := make([]EnrollmentLocationOption, 0, len(tok.AllowedLocationIDs))
+	for _, id := range tok.AllowedLocationIDs {
+		option, err := resolveLocation(tx, id, false)
+		if err != nil {
+			return nil, err
+		}
+		if option != nil {
+			locations = append(locations, *option)
+		}
 	}
 	fields, ver, err := s.ListFieldDefinitions(ctx, true)
 	if err != nil {
 		return nil, err
 	}
 	return &SchemaResponse{
+		Locations:       locations,
 		ProtocolVersion: "1",
 		ServerName:      s.serverName,
 		TemplateVersion: ver,
@@ -538,6 +566,7 @@ func (s *Service) ReadCommittedDeviceImage(ctx context.Context, deviceID uint64,
 }
 
 type RegisterDeviceInput struct {
+	LocationID      uint64         `json:"locationId"`
 	EnrollmentToken string         `json:"enrollmentToken"`
 	DeviceUUID      string         `json:"deviceUuid"`
 	DeviceName      string         `json:"deviceName"`
@@ -555,6 +584,8 @@ type RegisterDeviceInput struct {
 }
 
 type RegisterDeviceResult struct {
+	LocationID       uint64         `json:"locationId,omitempty"`
+	Location         string         `json:"location"`
 	DeviceID         uint64         `json:"deviceId"`
 	DeviceUUID       string         `json:"deviceUuid"`
 	BindingState     string         `json:"bindingState"`
@@ -589,6 +620,14 @@ func (s *Service) RegisterDevice(ctx context.Context, in RegisterDeviceInput) (*
 		tok, err := s.verifyUsableToken(tx, in.EnrollmentToken)
 		if err != nil {
 			return err
+		}
+
+		selected, err := selectedEnrollmentLocation(tx, tok, in.LocationID)
+		if err != nil {
+			return err
+		}
+		if selected != nil {
+			location = selected.Label
 		}
 
 		// Check whether this UUID already exists; duplicate UUID with a new enrollment
@@ -664,6 +703,7 @@ func (s *Service) RegisterDevice(ctx context.Context, in RegisterDeviceInput) (*
 
 		// Create OpsDevice with HeartbeatAt = nil (never forge online status!).
 		dev := ops.OpsDevice{
+			LocationID:    in.LocationID,
 			Name:          deviceName,
 			Hostname:      strings.TrimSpace(in.Hostname),
 			IP:            strings.TrimSpace(in.IP),
@@ -731,6 +771,7 @@ func (s *Service) RegisterDevice(ctx context.Context, in RegisterDeviceInput) (*
 				"clientCore": binding.ClientCore,
 				"clientGui":  binding.ClientGUI,
 				"location":   dev.Location,
+				"locationId": dev.LocationID,
 			}),
 			CreatedAt: now,
 		}); err != nil {
@@ -738,6 +779,8 @@ func (s *Service) RegisterDevice(ctx context.Context, in RegisterDeviceInput) (*
 		}
 
 		result = &RegisterDeviceResult{
+			LocationID:       dev.LocationID,
+			Location:         dev.Location,
 			DeviceID:         dev.ID,
 			DeviceUUID:       cleanUUID,
 			BindingState:     BindingEnrolled,
@@ -790,6 +833,7 @@ func (s *Service) authenticateDevice(ctx context.Context, deviceUUID, credential
 }
 
 type DeviceProfilePayload struct {
+	LocationID     uint64                   `json:"locationId,omitempty"`
 	DeviceID       uint64                   `json:"deviceId"`
 	DeviceUUID     string                   `json:"deviceUuid"`
 	DeviceName     string                   `json:"deviceName"`
@@ -818,6 +862,7 @@ func (s *Service) GetClientProfile(ctx context.Context, deviceUUID, credential s
 		DeviceID:       dev.ID,
 		DeviceUUID:     binding.DeviceUUID,
 		DeviceName:     dev.Name,
+		LocationID:     dev.LocationID,
 		Location:       dev.Location,
 		BindingState:   binding.BindingState,
 		Online:         s.isDeviceOnline(dev),
@@ -955,6 +1000,7 @@ func (s *Service) updateDeviceProfileInternal(ctx context.Context, deviceID uint
 			DeviceID:       dev.ID,
 			DeviceUUID:     binding.DeviceUUID,
 			DeviceName:     dev.Name,
+			LocationID:     dev.LocationID,
 			Location:       dev.Location,
 			BindingState:   binding.BindingState,
 			Online:         s.isDeviceOnline(dev),

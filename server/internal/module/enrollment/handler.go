@@ -167,29 +167,49 @@ func (h *Handler) AdminListTokens(c *gin.Context) {
 	response.OK(c, gin.H{"list": list})
 }
 
-func (h *Handler) AdminIssueToken(c *gin.Context) {
-	var req struct {
-		Label        string `json:"label"`
-		LocationHint string `json:"locationHint"`
-		TTLMinutes   int    `json:"ttlMinutes"`
+func (h *Handler) AdminIssueToken(canScopeLocations func(roleKey string) (bool, error)) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var req struct {
+			Label              string   `json:"label"`
+			LocationHint       string   `json:"locationHint"`
+			TTLMinutes         int      `json:"ttlMinutes"`
+			AllowedLocationIDs []uint64 `json:"allowedLocationIds"`
+		}
+		if err := c.ShouldBindJSON(&req); err != nil {
+			response.Fail(c, response.CodeBadRequest, "invalid token request")
+			return
+		}
+		if len(req.AllowedLocationIDs) > 0 {
+			claims, ok := middleware.CurrentClaims(c)
+			if !ok || canScopeLocations == nil {
+				response.Fail(c, response.CodeForbidden, "没有分配登记位置的权限")
+				return
+			}
+			allowed, err := canScopeLocations(claims.RoleKey)
+			if err != nil {
+				response.Fail(c, response.CodeInternal, "权限校验失败")
+				return
+			}
+			if !allowed {
+				response.Fail(c, response.CodeForbidden, "没有分配登记位置的权限")
+				return
+			}
+		}
+		uid, username := currentActor(c)
+		res, err := h.svc.IssueToken(c.Request.Context(), IssueTokenInput{
+			Label:              req.Label,
+			LocationHint:       req.LocationHint,
+			TTLMinutes:         req.TTLMinutes,
+			AllowedLocationIDs: req.AllowedLocationIDs,
+			ActorUserID:        uid,
+			ActorUsername:      username,
+		})
+		if err != nil {
+			h.writeError(c, err)
+			return
+		}
+		response.OK(c, res)
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		response.Fail(c, response.CodeBadRequest, "invalid token request")
-		return
-	}
-	uid, username := currentActor(c)
-	res, err := h.svc.IssueToken(c.Request.Context(), IssueTokenInput{
-		Label:         req.Label,
-		LocationHint:  req.LocationHint,
-		TTLMinutes:    req.TTLMinutes,
-		ActorUserID:   uid,
-		ActorUsername: username,
-	})
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-	response.OK(c, res)
 }
 
 func (h *Handler) AdminRevokeToken(c *gin.Context) {
