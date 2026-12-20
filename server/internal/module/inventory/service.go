@@ -634,9 +634,16 @@ func formatCPUSpec(c CPUInfo) string {
 	parts := []string{}
 	if strings.TrimSpace(c.ModelName) != "" {
 		parts = append(parts, strings.TrimSpace(c.ModelName))
+	} else if arch := strings.TrimSpace(c.Architecture); arch != "" {
+		parts = append(parts, arch)
 	}
-	if c.PhysicalCores > 0 || c.LogicalCores > 0 {
+	switch {
+	case c.PhysicalCores > 0 && c.LogicalCores > 0:
 		parts = append(parts, fmt.Sprintf("%d 核 %d 线程", c.PhysicalCores, c.LogicalCores))
+	case c.PhysicalCores > 0:
+		parts = append(parts, fmt.Sprintf("%d 核", c.PhysicalCores))
+	case c.LogicalCores > 0:
+		parts = append(parts, fmt.Sprintf("%d 线程", c.LogicalCores))
 	}
 	if c.MaxFreqMHz > 0 {
 		parts = append(parts, fmt.Sprintf("%.2f GHz", float64(c.MaxFreqMHz)/1000.0))

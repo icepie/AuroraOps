@@ -41,6 +41,8 @@ pub struct Snapshot {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Sections {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub windows_fixed_volumes: Option<Section<Vec<FixedVolume>>>,
     pub os: Section<OsInfo>,
     pub cpu: Section<CpuInfo>,
     pub memory: Section<MemoryInfo>,
@@ -129,6 +131,13 @@ pub struct MemoryModule {
     pub serial_no: String,
     pub source: String,
     pub quality: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FixedVolume {
+    pub mount_point: String,
+    pub caller_visible_total_bytes: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -442,13 +451,17 @@ pub fn collect(opts: CollectOptions) -> Snapshot {
     {
         collect_linux_from_root(Path::new("/"), opts)
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(windows)]
+    {
+        windows::collect(opts)
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
     {
         collect_fallback(opts)
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(any(not(target_os = "linux"), test))]
 fn collect_fallback(opts: CollectOptions) -> Snapshot {
     let now = Utc::now().to_rfc3339();
     let snapshot_id = if opts.snapshot_id.trim().is_empty() {
@@ -462,6 +475,7 @@ fn collect_fallback(opts: CollectOptions) -> Snapshot {
         opts.trigger.trim().to_string()
     };
     let sections = Sections {
+        windows_fixed_volumes: None,
         os: Section {
             quality: QUALITY_OBSERVED.into(),
             source: "runtime:std_env".into(),
@@ -530,6 +544,7 @@ pub fn collect_linux_from_root(root: &Path, opts: CollectOptions) -> Snapshot {
     };
 
     let sections = Sections {
+        windows_fixed_volumes: None,
         os: collect_linux_os(root, &now),
         cpu: collect_linux_cpu(root, &now),
         memory: collect_linux_memory(root, &now, opts.include_serials),
@@ -1461,3 +1476,6 @@ mod tests {
         assert!(mem.os_visible_bytes.unwrap_or(0) > 0);
     }
 }
+
+#[cfg(any(windows, test))]
+mod windows;
