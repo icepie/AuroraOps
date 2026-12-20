@@ -1,6 +1,7 @@
 package router
 
 import (
+	"context"
 	"net/http"
 	"os"
 	pathpkg "path"
@@ -141,6 +142,15 @@ func New(deps Dependencies) *gin.Engine {
 			admin.GET("/monitor/service/ws", deps.MonitorH.WebSocket(deps.JWT.Parse,
 				deps.AuthH.CheckPrincipal, func(roleKey string) (bool, error) {
 					return deps.Enforcer.Enforce(roleKey, "/monitor/service", http.MethodGet)
+				}))
+		}
+
+		if deps.OpsH != nil && deps.JWT != nil && deps.AuthH != nil && deps.Enforcer != nil {
+			admin.GET("/opsDevice/status/ws", monitor.DeviceStatusSocket(deps.JWT.Parse,
+				deps.AuthH.CheckPrincipal, func(roleKey string) (bool, error) {
+					return deps.Enforcer.Enforce(roleKey, "/opsDevice/list", http.MethodGet)
+				}, func(ctx context.Context, claims *jwtpkg.Claims, ids []uint64) (any, error) {
+					return deps.OpsH.DeviceStatusSnapshot(ctx, claims, ids, deps.Enforcer.SuperRoleKey())
 				}))
 		}
 

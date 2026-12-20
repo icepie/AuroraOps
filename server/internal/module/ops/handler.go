@@ -5,7 +5,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 
 	"auroraops/internal/module/system"
 	"auroraops/internal/module/tunnel"
@@ -105,10 +104,7 @@ func (h *Handler) DeviceList(c *gin.Context) {
 	locMeta := h.loadLocationMeta(ctx)
 	items := make([]deviceListItem, 0, len(devices))
 	for _, d := range devices {
-		online := h.tunnel != nil && h.tunnel.IsDeviceOnline(d.ID)
-		if !online && d.HeartbeatAt != nil && time.Since(*d.HeartbeatAt) <= 90*time.Second {
-			online = true
-		}
+		online := h.onlineStatus(d.ID, d.HeartbeatAt)
 		lm := locMeta[d.LocationID]
 		items = append(items, deviceListItem{
 			OpsDevice:    d,
