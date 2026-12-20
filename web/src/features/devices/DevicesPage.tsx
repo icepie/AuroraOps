@@ -19,6 +19,7 @@ import {
 } from '../../components/patterns';
 import { useAccess } from '../../state/access';
 import { useSession } from '../../state/session';
+import { DeviceDepartmentFilter } from './DeviceDepartment';
 import { deviceId, missing, statusText, timeLabel } from './device-model';
 
 function parsePage(value: string | null): number {
@@ -34,6 +35,7 @@ function readFilters(params: URLSearchParams): DeviceFilters {
     status: status === '1' || status === '2' ? status : '',
     groupId: deviceId(params.get('group') ?? undefined) ?? '',
     locationId: deviceId(params.get('location') ?? undefined) ?? '',
+    departmentId: params.get('department') ?? '',
     page: parsePage(params.get('page')),
     pageSize: [10, 20, 50].includes(size) ? size : 20,
   };
@@ -45,6 +47,7 @@ function writeFilters(filters: DeviceFilters): URLSearchParams {
   if (filters.status) params.set('status', filters.status);
   if (filters.groupId) params.set('group', filters.groupId);
   if (filters.locationId) params.set('location', filters.locationId);
+  if (filters.departmentId) params.set('department', filters.departmentId);
   if (filters.page > 1) params.set('page', String(filters.page));
   if (filters.pageSize !== 20) params.set('size', String(filters.pageSize));
   return params;
@@ -69,6 +72,7 @@ export function DevicesPage() {
   const filters = readFilters(params);
   if (!canFilterGroup) filters.groupId = '';
   if (!canFilterLocation) filters.locationId = '';
+  if (!can('/dept/option')) filters.departmentId = '';
   const [search, setSearch] = useState(filters.name);
   const location = useLocation();
 
@@ -107,14 +111,14 @@ export function DevicesPage() {
 
   function clearFilters() {
     setSearch('');
-    update({ name: '', status: '', groupId: '', locationId: '' });
+    update({ name: '', status: '', groupId: '', locationId: '', departmentId: '' });
   }
 
   const page = devices.data;
   const rows = page?.list ?? [];
   const total = page?.totalCount;
   const pageCount = page?.pageCount ?? 0;
-  const applied = Boolean(filters.name || filters.status || filters.groupId || filters.locationId);
+  const applied = Boolean(filters.name || filters.status || filters.groupId || filters.locationId || filters.departmentId);
   const groupOptions = [
     { label: '全部分组', value: '' },
     ...(groups.data ?? []).map((group) => ({ label: group.label, value: String(group.value) })),
@@ -137,6 +141,7 @@ export function DevicesPage() {
     filters.locationId
       ? `位置「${locationOptions.find((item) => item.value === filters.locationId)?.label.trim() ?? filters.locationId}」`
       : '',
+    filters.departmentId ? '部门筛选' : '',
   ]
     .filter(Boolean)
     .join('、');
@@ -380,14 +385,7 @@ export function DevicesPage() {
                     onSelect={(value) => update({ locationId: value })}
                   />
                 )}
-                {canFilterLocation && locationOptions.length > 1 && (
-                  <FilterDropdown
-                    label="设备位置"
-                    value={filters.locationId ?? ''}
-                    options={locationOptions}
-                    onSelect={(value) => update({ locationId: value })}
-                  />
-                )}
+                <DeviceDepartmentFilter value={filters.departmentId ?? ''} onSelect={(departmentId) => update({ departmentId })} />
                 {applied && (
                   <Button type="button" kind="quiet" onClick={clearFilters}>
                     清除筛选

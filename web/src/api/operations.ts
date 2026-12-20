@@ -34,11 +34,11 @@ export function getDynamicRoutes(token: string, signal?: AbortSignal) {
 }
 
 export function getDevices(token: string, filters: DeviceFilters, signal?: AbortSignal) {
-  const { name, status, groupId, locationId, page, pageSize } = filters;
+  const { name, status, groupId, locationId, departmentId, page, pageSize } = filters;
   return request<PageData<DeviceRow>>('/opsDevice/list', {
     token,
     signal,
-    query: { name: name.trim(), status, groupId, locationId: locationId ?? '', page, pageSize },
+    query: { name: name.trim(), status, groupId, locationId: locationId ?? '', departmentId: departmentId ?? '', page, pageSize },
   });
 }
 
@@ -56,4 +56,8 @@ export function getLocationOptions(token: string, signal?: AbortSignal) {
 
 export function saveDevice(token: string, device: Partial<Device> & { id: number; name: string }) {
   return request<{ id: number }>('/opsDevice/edit', { token, method: 'POST', body: device });
+}
+
+export function saveDeviceDepartment(token: string, id: number, departmentId: number) {
+  return request<unknown>('/opsDevice/edit', { token, method: 'POST', body: { id, departmentId, departmentOnly: true } });
 }

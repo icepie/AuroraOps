@@ -144,16 +144,17 @@ func (h *Handler) DeviceView(c *gin.Context) {
 	})
 }
 
-func (h *Handler) DeviceEdit(c *gin.Context) {
+func (h *Handler) DeviceEdit(c *gin.Context, authorizeDepartment func(*gin.Context, int64) (bool, error)) {
 	var req struct {
 		OpsDevice
-		DepartmentID *int64 `json:"departmentId"`
+		DepartmentID   *int64 `json:"departmentId"`
+		DepartmentOnly bool   `json:"departmentOnly"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.Fail(c, response.CodeBadRequest, err.Error())
 		return
 	}
-	if strings.TrimSpace(req.Name) == "" {
+	if !req.DepartmentOnly && strings.TrimSpace(req.Name) == "" {
 		response.Fail(c, response.CodeBadRequest, "设备名称不能为空")
 		return
 	}
@@ -161,7 +162,7 @@ func (h *Handler) DeviceEdit(c *gin.Context) {
 		req.Status = StatusEnabled
 	}
 	ctx := c.Request.Context()
-	if req.LocationID > 0 {
+	if !req.DepartmentOnly && req.LocationID > 0 {
 		h.locationMu.Lock()
 		defer h.locationMu.Unlock()
 		ok, err := h.locationExists(ctx, req.LocationID)
@@ -173,6 +174,10 @@ func (h *Handler) DeviceEdit(c *gin.Context) {
 			response.Fail(c, response.CodeBadRequest, "所选位置不存在")
 			return
 		}
+	}
+	if req.DepartmentOnly && (req.ID == 0 || req.DepartmentID == nil) {
+		response.Fail(c, response.CodeBadRequest, "必须指定设备与部门")
+		return
 	}
 	if req.DepartmentID != nil {
 		system.DeviceDepartmentMu.Lock()
@@ -188,7 +193,36 @@ func (h *Handler) DeviceEdit(c *gin.Context) {
 				return
 			}
 		}
+		allowed, err := authorizeDepartment(c, *req.DepartmentID)
+		if err != nil {
+			response.Fail(c, response.CodeInternal, "无法验证部门权限")
+			return
+		}
+		if !allowed {
+			response.Fail(c, response.CodeForbidden, "无权分配到所选部门")
+			return
+		}
 		req.OpsDevice.DepartmentID = *req.DepartmentID
+	}
+	if req.DepartmentOnly {
+		result := h.db.WithContext(ctx).Model(&OpsDevice{}).Where("id = ?", req.ID).Update("department_id", *req.DepartmentID)
+		if result.Error != nil {
+			response.Fail(c, response.CodeInternal, "保存设备部门失败")
+			return
+		}
+		if result.RowsAffected == 0 {
+			var count int64
+			if err := h.db.WithContext(ctx).Model(&OpsDevice{}).Where("id = ?", req.ID).Count(&count).Error; err != nil {
+				response.Fail(c, response.CodeInternal, "读取设备失败")
+				return
+			}
+			if count == 0 {
+				response.Fail(c, response.CodeNotFound, "设备不存在")
+				return
+			}
+		}
+		response.OK(c, gin.H{"id": req.ID})
+		return
 	}
 	if req.ID == 0 {
 		if err := h.db.WithContext(ctx).Create(&req.OpsDevice).Error; err != nil {

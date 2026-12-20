@@ -230,7 +230,7 @@ func New(deps Dependencies) *gin.Engine {
 			if deps.OpsH != nil {
 				protected.GET("/opsDevice/list", deps.OpsH.DeviceList)
 				protected.GET("/opsDevice/view", deps.OpsH.DeviceView)
-				protected.POST("/opsDevice/edit", deps.OpsH.DeviceEdit)
+				protected.POST("/opsDevice/edit", func(c *gin.Context) { deps.OpsH.DeviceEdit(c, deps.SysH.CanSetDeviceDepartment) })
 				protected.POST("/opsDevice/delete", deps.OpsH.DeviceDelete)
 				protected.GET("/opsDevice/maxSort", deps.OpsH.DeviceMaxSort)
 				protected.POST("/opsDevice/status", deps.OpsH.DeviceStatus)

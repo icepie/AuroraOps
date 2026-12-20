@@ -51,6 +51,7 @@ export interface Device {
   groupId: number;
   groupName?: string;
   locationId?: number;
+  departmentId?: number;
   locationName?: string;
   locationPath?: string;
   name: string;
@@ -82,6 +83,7 @@ export interface DeviceFilters {
   status: '' | '1' | '2';
   groupId: string;
   locationId?: string;
+  departmentId?: string;
   page: number;
   pageSize: number;
 }

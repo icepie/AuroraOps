@@ -332,7 +332,7 @@ describe('standalone Location Management tree model, API contracts, and UI', () 
       access,
       (q) => {
         q.setQueryData(
-          ['devices', 9, { name: '', status: '', groupId: '', locationId: '', page: 1, pageSize: 20 }],
+          ['devices', 9, { name: '', status: '', groupId: '', locationId: '', departmentId: '', page: 1, pageSize: 20 }],
           {
             list: [
               {
@@ -378,7 +378,7 @@ describe('standalone Location Management tree model, API contracts, and UI', () 
       <HardwarePage />,
       access,
       (q) => {
-        q.setQueryData(['admin-hardware', 9, 1, '', 0], {
+        q.setQueryData(['admin-hardware', 9, 1, '', 0, 0], {
           list: [
             {
               deviceId: 11,

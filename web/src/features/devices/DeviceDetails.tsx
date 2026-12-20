@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import { ApiError } from '../../api/client';
 import type { Device, LocationChoice } from '../../api/contracts';
-import { getDevice, getLocationOptions, saveDevice } from '../../api/operations';
+import { getDevice, getLocationOptions, saveDevice, saveDeviceDepartment } from '../../api/operations';
 import {
   AlertBanner,
   Badge,
@@ -18,13 +18,14 @@ import {
   IconButton,
   PendingRows,
 } from '../../components/ui';
-import { PageContent, PageHeader, PageShell } from '../../components/patterns';
+import { PageContent, PageHeader, PageShell, SingleSelect } from '../../components/patterns';
 import { useAccess } from '../../state/access';
 import { useSession } from '../../state/session';
 import { AdminDialog, areDraftsDifferent, FormActions } from '../admin/AdminDialog';
 import { Failed } from '../admin';
 import { flattenLocationChoices } from '../locations/data';
 import { DeviceObservedInventorySection } from '../inventory/ObservedInventoryPanel';
+import { departmentChoices, useDeviceDepartments } from './DeviceDepartment';
 import { deviceId, missing, statusText, timeLabel } from './device-model';
 
 function DetailCard({ title, fields }: { title: string; fields: [string, string, boolean?][] }) {
@@ -52,6 +53,9 @@ export function DeviceDetails() {
   const { can } = useAccess();
   const query = useQueryClient();
   const canEditLocation = can('/opsDevice/edit', 'POST') && can('/opsLocation/option');
+  const canEditDepartment = can('/opsDevice/edit', 'POST') && can('/dept/option');
+  const [editingDepartment, setEditingDepartment] = useState(false);
+  const [savedDepartment, setSavedDepartment] = useState(false);
   const [editingLocation, setEditingLocation] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
 
@@ -112,6 +116,7 @@ export function DeviceDetails() {
                   调整位置
                 </Button>
               )}
+              {canEditDepartment && <Button onClick={() => { setSavedDepartment(false); setEditingDepartment(true); }}>调整部门</Button>}
               <IconButton
                 icon="refresh"
                 label="刷新设备详情"
@@ -125,6 +130,17 @@ export function DeviceDetails() {
       />
 
       <PageContent size="narrow">
+        {savedDepartment && <AlertBanner tone="success">设备部门已更新。</AlertBanner>}
+        {editingDepartment && canEditDepartment && data && session && <DeviceDepartmentDialog
+          device={data} token={session.token}
+          cancel={() => setEditingDepartment(false)}
+          done={() => {
+            setEditingDepartment(false); setSavedDepartment(true); void detail.refetch();
+            for (const key of ['devices', 'admin-hardware', 'hardware-observed-changes']) {
+              void query.invalidateQueries({ queryKey: [key] });
+            }
+          }}
+        />}
         {savedNotice && (
           <AlertBanner tone="success" icon={<Icon name="check" size={14} />}>
             设备位置已更新。
@@ -173,6 +189,7 @@ export function DeviceDetails() {
                   ['设备类型', missing(data.deviceType)],
                   ['分组', displayGroup],
                   ['位置', displayLocation],
+                  ['部门', data.departmentId ? `#${data.departmentId}` : '未指定'],
                   ['备注', missing(data.remark)],
                 ]}
               />
@@ -240,6 +257,7 @@ function DeviceLocationDialog({
     mutationFn: () =>
       saveDevice(token, {
         ...device,
+        departmentId: undefined,
         locationId,
       }),
     onSuccess: done,
@@ -295,4 +313,33 @@ function DeviceLocationDialog({
       </form>
     </AdminDialog>
   );
+}
+
+function DeviceDepartmentDialog({ device, token, cancel, done }: { device: Device; token: string; cancel(): void; done(): void }) {
+  const initial = String(device.departmentId ?? 0);
+  const [value, setValue] = useState(initial);
+  const { query } = useDeviceDepartments();
+  const choices = departmentChoices(query.data?.list);
+  const hasChoice = choices.some((choice) => choice.value === value);
+  const valid = value === '0' || hasChoice;
+  const mutation = useMutation({ mutationFn: () => saveDeviceDepartment(token, device.id, Number(value)), onSuccess: done });
+  return <AdminDialog title="调整设备部门" caption={device.name} onClose={cancel}
+      pending={mutation.isPending} dirty={value !== initial}>
+    <form className="admin-editor" onSubmit={(event) => {
+      event.preventDefault();
+      if (valid && value !== initial && !mutation.isPending && query.isSuccess) mutation.mutate();
+    }}>
+      {query.isError ? <Failed error={query.error} retry={() => void query.refetch()} /> : query.isPending ?
+      <PendingRows label="正在加载部门选项" /> :
+      <fieldset className="admin-fields" disabled={mutation.isPending}>
+        {mutation.error && <Failed error={mutation.error} retry={() => void query.refetch()} />}
+        <SingleSelect label="所属部门" value={value} options={[
+          { value: '0', label: '未指定' },
+          ...(!valid ? [{value, label: `当前部门 #${value}（不在可选范围）`, disabled: true}] : []),
+          ...choices,
+        ]} onValueChange={setValue} />
+      </fieldset>}
+      <FormActions saving={mutation.isPending} cancel={cancel} text="保存部门" disabled={!query.isSuccess || !valid || value === initial} />
+    </form>
+  </AdminDialog>;
 }

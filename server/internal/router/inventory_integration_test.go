@@ -641,6 +641,38 @@ func TestInventoryHTTPFullLifecycleRBACAndPersistence(t *testing.T) {
 			t.Fatalf("department assignment id %v expected %v, got %+v", row.id, row.code, got)
 		}
 	}
+	if err := enforcer.ReplaceRolePolicies(opsRole.Key, []string{"POST:/opsDevice/edit"}); err != nil {
+		t.Fatal(err)
+	}
+	setOnly := func(token string, id int64) response.Envelope {
+		return doJSON(t, engine, http.MethodPost, "/admin/opsDevice/edit", token, map[string]any{"id": devAID, "departmentId": id, "departmentOnly": true})
+	}
+	if got := setOnly(opsToken, child.ID); got.Code != response.CodeForbidden {
+		t.Fatalf("role without picker grants assigned a department: %+v", got)
+	}
+	if err := enforcer.ReplaceRolePolicies(opsRole.Key, []string{"POST:/opsDevice/edit", "GET:/dept/option"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := gdb.Model(&system.AdminMember{}).Where("username = ?", "opsinv").Update("dept_id", dept.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	outside := system.AdminDept{Name: "Outside fixture", Status: system.StatusEnabled}
+	if err := gdb.Create(&outside).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got := setOnly(opsToken, outside.ID); got.Code != response.CodeForbidden {
+		t.Fatalf("scoped role assigned a hidden department: %+v", got)
+	}
+	if got := setOnly(opsToken, child.ID); got.Code != response.CodeOK {
+		t.Fatalf("scoped role could not set a visible descendant: %+v", got)
+	}
+	if got := setOnly(superToken, child.ID); got.Code != response.CodeOK {
+		t.Fatalf("department-only save failed: %+v", got)
+	}
+	found := doJSON(t, engine, http.MethodGet, fmt.Sprintf("/admin/opsDevice/view?id=%d", devAID), superToken, nil)
+	if found.Code != response.CodeOK || found.Data.(map[string]any)["locationId"] != float64(location.ID) || found.Data.(map[string]any)["name"] != "Fixture device A" {
+		t.Fatalf("department-only edit changed unrelated data: %+v", found)
+	}
 	omitted := doJSON(t, engine, http.MethodPost, "/admin/opsDevice/edit", superToken, map[string]any{"id": devAID, "name": "Fixture device A", "locationId": location.ID})
 	if omitted.Code != response.CodeOK {
 		t.Fatalf("legacy edit: %+v", omitted)

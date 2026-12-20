@@ -86,3 +86,40 @@ func buildDeptOptions(parent int64, byParent map[int64][]AdminDept, seen map[int
 	}
 	return list
 }
+
+// CanSetDeviceDepartment applies the same scope as the authorized department picker.
+// Clearing a binding still requires access to the picker and the device edit route.
+func (h *Handler) CanSetDeviceDepartment(c *gin.Context, target int64) (bool, error) {
+	claims, ok := middleware.CurrentClaims(c)
+	if !ok || h.svc.enforcer == nil {
+		return false, nil
+	}
+	allowed, err := h.svc.enforcer.Enforce(claims.RoleKey, "/dept/option", "GET")
+	if err != nil || !allowed {
+		return false, err
+	}
+	if claims.RoleKey == h.svc.enforcer.SuperRoleKey() || target == 0 {
+		return true, nil
+	}
+	ctx := c.Request.Context()
+	member, err := h.svc.FindMemberByID(ctx, claims.UserID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if member.Status != StatusEnabled || member.DeptID <= 0 || member.DeptID == target {
+		return false, nil
+	}
+	ids, err := DeviceDepartmentIDs(ctx, h.svc.db, member.DeptID)
+	if err != nil {
+		return false, err
+	}
+	for _, id := range ids {
+		if id == target {
+			return true, nil
+		}
+	}
+	return false, nil
+}

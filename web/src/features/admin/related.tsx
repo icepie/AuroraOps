@@ -1,3 +1,4 @@
+import { DeviceDepartmentFilter } from '../devices/DeviceDepartment';
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
@@ -318,14 +319,16 @@ export function HardwarePage() {
   const [name, setName] = useState('');
   const [keyword, setKeyword] = useState('');
   const [locationId, setLocationId] = useState('');
+  const [departmentId, setDepartmentId] = useState('');
+  const effectiveDepartmentId = can('/dept/option') ? Number(departmentId) : 0;
   const [page, setPage] = useState(1);
   const allowed = can('/opsHardware/overview');
   const canFilterLocation = can('/opsLocation/option');
   const effectiveLocationId = canFilterLocation && locationId ? Number(locationId) : 0;
   const records = useQuery({
-    queryKey: ['admin-hardware', session?.id, page, keyword, effectiveLocationId],
+    queryKey: ['admin-hardware', session?.id, page, keyword, effectiveLocationId, effectiveDepartmentId],
     enabled: Boolean(session && allowed),
-    queryFn: ({ signal }) => api.hardwareRecords({ token: session!.token, signal }, page, keyword, effectiveLocationId),
+    queryFn: ({ signal }) => api.hardwareRecords({ token: session!.token, signal }, page, keyword, effectiveLocationId, effectiveDepartmentId),
   });
   const locations = useQuery({
     queryKey: ['ops-location-options', session?.id],
@@ -438,7 +441,7 @@ export function HardwarePage() {
             refreshing={records.isFetching}
             onRefresh={() => void records.refetch()}
             error={records.error ? <Failed error={records.error} retry={() => void records.refetch()} /> : undefined}
-            empty={{ title: '暂无匹配设备', filtered: Boolean(keyword || effectiveLocationId) }}
+            empty={{ title: '暂无匹配设备', filtered: Boolean(keyword || effectiveLocationId || effectiveDepartmentId) }}
             toolbar={
               <FilterBar onSubmit={(e) => { e.preventDefault(); setPage(1); setKeyword(name.trim()); }}>
                 <SearchField
@@ -456,9 +459,10 @@ export function HardwarePage() {
                     onSelect={(value) => { setLocationId(value); setPage(1); }}
                   />
                 )}
+                <DeviceDepartmentFilter value={departmentId} onSelect={(value) => { setDepartmentId(value); setPage(1); }} />
                 <Button type="submit">查询</Button>
-                {(keyword || effectiveLocationId > 0) && (
-                  <Button kind="quiet" onClick={() => { setName(''); setKeyword(''); setLocationId(''); setPage(1); }}>
+                {(keyword || effectiveLocationId > 0 || effectiveDepartmentId > 0) && (
+                  <Button kind="quiet" onClick={() => { setName(''); setKeyword(''); setLocationId(''); setDepartmentId(''); setPage(1); }}>
                     清除筛选
                   </Button>
                 )}
@@ -466,7 +470,7 @@ export function HardwarePage() {
             }
             pagination={records.data ? { page, pageCount: records.data.pageCount, totalCount: records.data.totalCount, onPageChange: setPage } : undefined}
           />
-          <HardwareObservedChangesSection locationId={effectiveLocationId} keyword={keyword} />
+          <HardwareObservedChangesSection locationId={effectiveLocationId} departmentId={effectiveDepartmentId} keyword={keyword} />
         </div>
       )}
     </Panel>

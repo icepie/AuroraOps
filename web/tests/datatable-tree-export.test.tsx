@@ -387,7 +387,7 @@ describe('DataTable interactive tree expansion/collapse & Excel/CSV export', () 
       defaultOptions: { queries: { retry: false, staleTime: Number.POSITIVE_INFINITY } },
     });
     query.setQueryData(
-      ['devices', 1, { name: '', status: '', groupId: '', locationId: '', page: 1, pageSize: 20 }],
+      ['devices', 1, { name: '', status: '', groupId: '', locationId: '', departmentId: '', page: 1, pageSize: 20 }],
       {
         list: [
           {
@@ -410,7 +410,7 @@ describe('DataTable interactive tree expansion/collapse & Excel/CSV export', () 
         pageCount: 1,
       },
     );
-    query.setQueryData(['admin-hardware', 1, 1, '', 0], {
+    query.setQueryData(['admin-hardware', 1, 1, '', 0, 0], {
       list: [
         {
           deviceId: 101,

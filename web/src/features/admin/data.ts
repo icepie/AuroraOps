@@ -51,12 +51,13 @@ export const accounts = (o: Options, page: number, filters: AccountFilters, page
   });
 export const deptRecords = (o: Options) => read<{ list: DeptRecord[] | null }>('/dept/list', o);
 export const postRecords = (o: Options, page: number) => read<PageData<PostRecord>>('/post/list', o, { page, pageSize: 20 });
-export const hardwareRecords = (o: Options, page: number, name: string, locationId = 0) =>
+export const hardwareRecords = (o: Options, page: number, name: string, locationId = 0, departmentId = 0) =>
   read<PageData<HardwareRecord>>('/opsHardware/overview', o, {
     page,
     pageSize: 20,
     name: name.trim(),
     ...(locationId > 0 ? { locationId } : {}),
+    ...(departmentId > 0 ? { departmentId } : {}),
   });
 export const saveDept = (token: string, draft: DeptRecord) => write('/dept/edit', token, draft);
 export const savePost = (token: string, draft: PostRecord) => write('/post/edit', token, draft);
