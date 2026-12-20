@@ -47,7 +47,6 @@ exit 0
 
 %preun
 if [ "$1" -eq 0 ] && [ -d /run/systemd/system ]; then
-    @INVENTORY_REMOVE@
     systemctl disable --now auroraops-client.service || exit $?
 fi
 exit 0
@@ -66,6 +65,5 @@ exit 0
 /usr/libexec/auroraops/client
 /usr/libexec/auroraops/service
 /usr/lib/systemd/system/auroraops-client.service
-@INVENTORY_FILES@
 /usr/share/applications/auroraops-client.desktop
 /usr/share/icons/hicolor/scalable/apps/auroraops-client.svg

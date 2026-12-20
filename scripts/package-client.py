@@ -105,10 +105,6 @@ def main():
         ("usr/share/applications/auroraops-client.desktop", (BASE / "auroraops-client.desktop").read_bytes(), 0o644),
         ("usr/share/icons/hicolor/scalable/apps/auroraops-client.svg", (BASE.parent.parent / "web/public/assets/auroraops-mark.svg").read_bytes(), 0o644),
     ]
-    inventory_units = ("auroraops-inventory.service", "auroraops-inventory.timer")
-    if args.edition == "stable":
-        files.extend((f"usr/lib/systemd/system/{unit}", (BASE / unit).read_bytes(), 0o644)
-                     for unit in inventory_units)
     if args.format == "deb":
         control = (
             f"Package: {package}\nVersion: {args.version}\nArchitecture: {args.arch}\n"
@@ -136,11 +132,7 @@ def main():
                 path.write_bytes(content)
                 path.chmod(mode)
             spec = base / "client.spec"
-            spec.write_bytes(render("client.spec", name=package, other=other, version=args.version,
-                                    inventory_files="\n".join(f"/usr/lib/systemd/system/{unit}" for unit in inventory_units)
-                                    if args.edition == "stable" else "",
-                                    inventory_remove="systemctl disable --now auroraops-inventory.timer || exit $?\n    systemctl stop auroraops-inventory.service || exit $?"
-                                    if args.edition == "stable" else ":"))
+            spec.write_bytes(render("client.spec", name=package, other=other, version=args.version))
             subprocess.run(["rpmbuild", "-bb", "--target", arch, "--define", f"_topdir {base}", str(spec)], check=True)
             paths = list((base / "RPMS" / arch).glob(f"{package}-{args.version}-1.*.rpm"))
             if len(paths) != 1:
