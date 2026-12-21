@@ -11,7 +11,7 @@ mod native {
     use std::time::{Duration, Instant};
 
     use anyhow::Result;
-    use cpui::{Align, App, Appearance, Bitmap, Color, IconName, Options, Style, Ui};
+    use cpui::{Align, App, Appearance, Bitmap, Color, IconName, Options, Style, Theme, Ui};
     use serde_json::{Map, Value};
 
     use crate::enroll_client::{
@@ -28,12 +28,33 @@ mod native {
     const PRODUCT_EDITION_LABEL: &str = "性能版";
     const WORKSPACE_TITLE_BAR_HEIGHT: f32 = 48.0;
 
+    fn high_contrast_themes() -> (Theme, Theme) {
+        let mut light = Theme::light();
+        light.foreground = Color::hex(0x0f1014);
+        light.secondary_foreground = Color::hex(0x0f1014);
+        light.muted_foreground = Color::hex(0x434550);
+        light.border = Color::hex(0xd2d4dc);
+        light.border_strong = Color::hex(0xb4b8c4);
+
+        let mut dark = Theme::dark();
+        dark.background = Color::hex(0x111216);
+        dark.foreground = Color::hex(0xf6f6f9);
+        dark.secondary_foreground = Color::hex(0xf6f6f9);
+        dark.muted_foreground = Color::hex(0xc4c7d2);
+        dark.border = Color::hex(0x2f323d);
+        dark.border_strong = Color::hex(0x494e5e);
+
+        (light, dark)
+    }
+
     fn main_window_options() -> Options {
+        let (light, dark) = high_contrast_themes();
         Options::new("AuroraOps")
             .size(920, 640)
             .min_size(540, 480)
             .centered()
             .integrated_title_bar(true)
+            .themes(light, dark)
     }
 
     fn window_header_metrics(insets: cpui::TitleBarInsets) -> (f32, f32, f32) {

@@ -24,27 +24,27 @@ func applyModernTheme(c *ui.Context, mode string) {
 	t.Focus = t.Accent
 	t.Radius = 9
 	if t.Dark {
-		t.Background = ui.Hex("#131316")
-		t.Surface = ui.Hex("#1c1c21")
-		t.SurfaceHover = ui.Hex("#26262c")
-		t.SurfacePressed = ui.Hex("#2f2f37")
-		t.Border = ui.Hex("#2e2e36")
-		t.Text = ui.Hex("#f8fafc")
-		t.TextMuted = ui.Hex("#9ca3af")
+		t.Background = ui.Hex("#111216")
+		t.Surface = ui.Hex("#1a1b20")
+		t.SurfaceHover = ui.Hex("#25262e")
+		t.SurfacePressed = ui.Hex("#2f313b")
+		t.Border = ui.Hex("#343642")
+		t.Text = ui.Hex("#f9fafb")
+		t.TextMuted = ui.Hex("#c6cad4")
 		t.Accent = ui.Hex("#6366f1")
 		t.InactiveAccent = t.Accent
 		t.Inverse = ui.Hex("#0f0f12")
-		t.InverseText = ui.Hex("#e4e4e7")
+		t.InverseText = ui.Hex("#f4f4f5")
 	} else {
 		t.Background = ui.Hex("#f5f6fa")
 		t.Surface = ui.Hex("#ffffff")
 		t.SurfaceHover = ui.Hex("#eef0f6")
 		t.SurfacePressed = ui.Hex("#e4e7f0")
-		t.Border = ui.Hex("#e2e5ee")
-		t.Text = ui.Hex("#111827")
-		t.TextMuted = ui.Hex("#6b7280")
-		t.Inverse = ui.Hex("#18181b")
-		t.InverseText = ui.Hex("#f4f4f5")
+		t.Border = ui.Hex("#d5dae6")
+		t.Text = ui.Hex("#0f172a")
+		t.TextMuted = ui.Hex("#475569")
+		t.Inverse = ui.Hex("#111827")
+		t.InverseText = ui.Hex("#ffffff")
 	}
 	c.SetTheme(&t)
 }
