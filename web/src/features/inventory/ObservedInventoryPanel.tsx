@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { ApiError } from '../../api/client';
@@ -20,6 +20,7 @@ import {
   Icon,
   IconButton,
   PendingRows,
+  cn,
 } from '../../components/ui';
 import { useAccess } from '../../state/access';
 import { useSession } from '../../state/session';
@@ -28,6 +29,7 @@ import { timeLabel } from '../devices/device-model';
 const CATEGORY_LABELS: Record<string, string> = {
   os: '操作系统',
   cpu: '处理器',
+  gpu: '显卡',
   memory_os: 'OS 可见内存',
   memory_physical: '物理安装内存',
   disk: '物理磁盘',
@@ -90,17 +92,51 @@ function ChangeEventList({ events }: { events: InventoryChangeEvent[] }) {
     <ul className="mt-2 space-y-1.5">
       {events.map((ev) => {
         const meta = changeTypeMeta(ev.changeType);
+        const beforeText = formatStateValue(ev.beforeState, ev.beforeValue);
+        const afterText = formatStateValue(ev.afterState, ev.afterValue);
+        const rowTone =
+          ev.changeType === 'added'
+            ? 'border-positive/30 bg-positive/5'
+            : ev.changeType === 'removed'
+              ? 'border-destructive/30 bg-destructive/5'
+              : 'border-warning/30 bg-warning/5';
         return (
           <li
             key={ev.id || `${ev.snapshotId}-${ev.category}-${ev.itemKey}-${ev.changeType}`}
-            className="flex flex-wrap items-center gap-2 rounded-md border border-border-seam bg-surface-recessed/50 px-2.5 py-1.5 text-xs"
+            className={cn('flex flex-wrap items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs', rowTone)}
           >
             <Badge pill tone={meta.tone}>
               {meta.label}
             </Badge>
+            <span className="text-2xs text-muted-foreground">
+              {CATEGORY_LABELS[ev.category] ?? ev.category}
+            </span>
             <span className="font-medium text-foreground">{ev.fieldLabel || ev.itemKey}</span>
-            <span className="font-mono text-muted-foreground">
-              {formatStateValue(ev.beforeState, ev.beforeValue)} → {formatStateValue(ev.afterState, ev.afterValue)}
+            <span
+              aria-label={`${beforeText} → ${afterText}`}
+              className="inline-flex flex-wrap items-center gap-1.5 font-mono text-[11px]"
+            >
+              <span
+                className={cn(
+                  'rounded px-1.5 py-0.5',
+                  ev.changeType === 'added'
+                    ? 'text-muted-foreground'
+                    : 'bg-destructive/10 text-destructive-text line-through decoration-destructive-text/60',
+                )}
+              >
+                {beforeText}
+              </span>
+              <span className="text-muted-foreground" aria-hidden="true">→</span>
+              <span
+                className={cn(
+                  'rounded px-1.5 py-0.5 font-medium',
+                  ev.changeType === 'removed'
+                    ? 'text-muted-foreground'
+                    : 'bg-positive/10 text-positive-text',
+                )}
+              >
+                {afterText}
+              </span>
             </span>
             {ev.source && <span className="ml-auto font-mono text-[11px] text-muted-foreground">{ev.source}</span>}
           </li>
@@ -331,9 +367,12 @@ export function HardwareObservedChangesSection({ locationId = 0, departmentId = 
   const allowed = can('/opsAsset/changes');
   const canDetail = canDeviceDetail();
 
+  const [changeCategoryFilter, setChangeCategoryFilter] = useState<string>('all');
+  const [changeTypeFilter, setChangeTypeFilter] = useState<string>('all');
+
   const query = useQuery({
     queryKey: ['hardware-observed-changes', session?.id, locationId, departmentId, deviceId, keyword],
-    queryFn: ({ signal }) => listInventoryChanges(session!.token, { limit: 20, locationId, departmentId, deviceId, keyword }, signal),
+    queryFn: ({ signal }) => listInventoryChanges(session!.token, { limit: 50, locationId, departmentId, deviceId, keyword }, signal),
     enabled: Boolean(session && allowed),
     retry: false,
   });
@@ -343,7 +382,20 @@ export function HardwareObservedChangesSection({ locationId = 0, departmentId = 
   }, [query.error, invalidate]);
 
   const forbidden = !allowed || (query.error instanceof ApiError && query.error.code === 403);
-  const batches = query.data?.list ?? [];
+  const rawBatches = query.data?.list ?? [];
+  const batches = useMemo(() => {
+    if (changeCategoryFilter === 'all' && changeTypeFilter === 'all') return rawBatches;
+    return rawBatches
+      .map((b) => ({
+        ...b,
+        events: (b.events ?? []).filter(
+          (ev) =>
+            (changeCategoryFilter === 'all' || ev.category === changeCategoryFilter) &&
+            (changeTypeFilter === 'all' || ev.changeType === changeTypeFilter),
+        ),
+      }))
+      .filter((b) => b.events.length > 0);
+  }, [rawBatches, changeCategoryFilter, changeTypeFilter]);
 
   return (
     <Card className="overflow-hidden" aria-label="硬件观测变更历史">
@@ -354,6 +406,34 @@ export function HardwareObservedChangesSection({ locationId = 0, departmentId = 
             <Badge pill tone="neutral">
               {batches.length} 批次
             </Badge>
+          )}
+          {allowed && rawBatches.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <select
+                aria-label="按硬件分类筛选变更"
+                value={changeCategoryFilter}
+                onChange={(e) => setChangeCategoryFilter(e.target.value)}
+                className="h-6 rounded border border-border-seam bg-background px-1.5 text-[11px] text-foreground"
+              >
+                <option value="all">全部分类</option>
+                {Object.entries(CATEGORY_LABELS).map(([k, v]) => (
+                  <option key={k} value={k}>
+                    {v}
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label="按变更类型筛选"
+                value={changeTypeFilter}
+                onChange={(e) => setChangeTypeFilter(e.target.value)}
+                className="h-6 rounded border border-border-seam bg-background px-1.5 text-[11px] text-foreground"
+              >
+                <option value="all">全部变更</option>
+                <option value="added">新增</option>
+                <option value="modified">变更</option>
+                <option value="removed">移除</option>
+              </select>
+            </div>
           )}
         </div>
         {allowed && (

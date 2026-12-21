@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"auroraops-client/internal/agentproto"
@@ -173,7 +174,34 @@ func HandleFileRPC(_ context.Context, req agentproto.Frame) agentproto.Frame {
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 			return fail(err)
 		}
-		if err := os.WriteFile(target, data, 0o644); err != nil {
+		mode := os.FileMode(0o644)
+		if info, statErr := os.Stat(target); statErr == nil && !info.IsDir() {
+			mode = info.Mode().Perm()
+		}
+		tmp, err := os.CreateTemp(filepath.Dir(target), ".auroraops-write-*")
+		if err != nil {
+			return fail(err)
+		}
+		tmpName := tmp.Name()
+		writeErr := func() error {
+			if _, err := tmp.Write(data); err != nil {
+				return err
+			}
+			if err := tmp.Sync(); err != nil {
+				return err
+			}
+			if err := tmp.Chmod(mode); err != nil {
+				return err
+			}
+			return tmp.Close()
+		}()
+		if writeErr != nil {
+			_ = tmp.Close()
+			_ = os.Remove(tmpName)
+			return fail(writeErr)
+		}
+		if err := os.Rename(tmpName, target); err != nil {
+			_ = os.Remove(tmpName)
 			return fail(err)
 		}
 		return okJSON(map[string]interface{}{
@@ -234,13 +262,31 @@ func isLikelyText(data []byte) bool {
 }
 
 func listWindowsDrives() []string {
-	var drives []string
-	for letter := 'A'; letter <= 'Z'; letter++ {
+	type res struct {
+		root string
+		ok   bool
+	}
+	ch := make(chan res, 26)
+	for letter := 'C'; letter <= 'Z'; letter++ {
 		root := string(letter) + `:\`
-		if _, err := os.Stat(root); err == nil {
-			drives = append(drives, root)
+		go func(r string) {
+			_, err := os.Stat(r)
+			ch <- res{root: r, ok: err == nil}
+		}(root)
+	}
+	deadline := time.After(500 * time.Millisecond)
+	var drives []string
+	for i := 0; i < 24; i++ {
+		select {
+		case r := <-ch:
+			if r.ok {
+				drives = append(drives, r.root)
+			}
+		case <-deadline:
+			i = 24
 		}
 	}
+	sort.Strings(drives)
 	if len(drives) == 0 {
 		return []string{`C:\`}
 	}

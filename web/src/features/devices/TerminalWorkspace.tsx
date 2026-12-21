@@ -9,6 +9,7 @@ import { createApiClient } from '../../api/client';
 import { buildAdminWSUrl } from '../../api/telemetry';
 import { Card, Icon, Tooltip, cn } from '../../components/ui';
 import { useSession } from '../../state/session';
+import { DEVICE_DRAG_MIME } from './DeviceRail';
 import { readTerminalFontFamily, readXtermTheme } from './xterm-theme';
 import {
   MAX_TERMINAL_PANES,
@@ -26,6 +27,7 @@ import {
 } from './split-layout';
 
 const request = () => createApiClient(window.location.href);
+const utf8Encoder = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
 
 type TabStatus = 'connecting' | 'connected' | 'closed' | 'error';
 
@@ -40,6 +42,7 @@ interface TermTab {
   error: string;
   paneEl: HTMLDivElement;
   opened: boolean;
+  connectPending: boolean;
   disposed: boolean;
 }
 
@@ -113,9 +116,11 @@ function LeafHost({
 export function TerminalWorkspace({
   device,
   online,
+  devices,
 }: {
   device: Device;
   online: boolean;
+  devices?: Device[];
 }) {
   const { session } = useSession();
   const token = session?.token ?? '';
@@ -123,6 +128,10 @@ export function TerminalWorkspace({
   const [metas, setMetas] = useState<TabMeta[]>([]);
   const [splitLayout, setSplitLayout] = useState<SplitLayout>(() => singlePaneLayout());
   const [paneTabs, setPaneTabs] = useState<Map<string, PaneTabs>>(() => new Map());
+  const [fontSize, setFontSize] = useState(13);
+  const [dragPaneId, setDragPaneId] = useState<string | null>(null);
+  const fontSizeRef = useRef(fontSize);
+  fontSizeRef.current = fontSize;
 
   const tabsRef = useRef<Map<number, TermTab>>(new Map());
   const counterRef = useRef(0);
@@ -271,7 +280,7 @@ export function TerminalWorkspace({
 
       const term = new XTerm({
         cursorBlink: true,
-        fontSize: 13,
+        fontSize: fontSizeRef.current,
         lineHeight: 1.25,
         fontFamily: readTerminalFontFamily(),
         theme: readXtermTheme(),
@@ -293,12 +302,17 @@ export function TerminalWorkspace({
         error: '',
         paneEl,
         opened: false,
+        connectPending: true,
         disposed: false,
       };
 
       term.onData((data) => {
         if (tab.ws && tab.ws.readyState === WebSocket.OPEN) {
-          tab.ws.send(JSON.stringify({ type: 'input', data: encodeBase64Utf8(data) }));
+          if (utf8Encoder) {
+            tab.ws.send(utf8Encoder.encode(data));
+          } else {
+            tab.ws.send(JSON.stringify({ type: 'input', data: encodeBase64Utf8(data) }));
+          }
         }
       });
 
@@ -322,10 +336,9 @@ export function TerminalWorkspace({
       });
       setSplitLayout((l) => setFocus(l, paneId));
 
-      void connectTab(tab);
       return id;
     },
-    [connectTab, patchMeta],
+    [patchMeta],
   );
 
   const disposeTab = useCallback((id: number) => {
@@ -351,17 +364,27 @@ export function TerminalWorkspace({
     (id: number) => {
       disposeTab(id);
       setMetas((prev) => prev.filter((m) => m.id !== id));
+      let emptyPaneToCollapse: string | null = null;
       setPaneTabs((prev) => {
         const next = new Map(prev);
         for (const [paneId, pt] of next.entries()) {
           if (!pt.tabs.includes(id)) continue;
           const remaining = pt.tabs.filter((t) => t !== id);
-          const nextActive =
-            pt.active === id ? (remaining[remaining.length - 1] ?? null) : pt.active;
-          next.set(paneId, { tabs: remaining, active: nextActive });
+          if (remaining.length === 0 && next.size > 1) {
+            next.delete(paneId);
+            emptyPaneToCollapse = paneId;
+          } else {
+            const nextActive =
+              pt.active === id ? (remaining[remaining.length - 1] ?? null) : pt.active;
+            next.set(paneId, { tabs: remaining, active: nextActive });
+          }
         }
         return next;
       });
+      if (emptyPaneToCollapse) {
+        const target = emptyPaneToCollapse;
+        setSplitLayout((l) => (countPanes(l.root) > 1 ? removePane(l, target) : l));
+      }
     },
     [disposeTab],
   );
@@ -432,6 +455,10 @@ export function TerminalWorkspace({
       }
       requestAnimationFrame(() => {
         fitTab(tab);
+        if (tab.connectPending && !tab.disposed) {
+          tab.connectPending = false;
+          void connectTab(tab);
+        }
         if (pane.paneId === focusedPaneRef.current) {
           tab.term.focus();
         }
@@ -445,27 +472,48 @@ export function TerminalWorkspace({
         }
       }
     }
-  }, [paneTabs, splitLayout, fitTab]);
+  }, [paneTabs, splitLayout, fitTab, connectTab]);
 
-  /* Reset and open an initial session whenever the target device changes */
+  /* Open or focus a terminal tab for the selected device without destroying existing split sessions */
   useEffect(() => {
-    for (const id of Array.from(tabsRef.current.keys())) {
-      disposeTab(id);
+    if (!token || !device.id) return;
+    // Check if a tab for this device is already open in any pane.
+    for (const [paneId, pt] of paneTabsRef.current.entries()) {
+      for (const tid of pt.tabs) {
+        const tab = tabsRef.current.get(tid);
+        if (tab && !tab.disposed && tab.deviceId === device.id) {
+          activateTab(paneId, tid);
+          return;
+        }
+      }
     }
-    setMetas([]);
-    const initial = singlePaneLayout();
-    setSplitLayout(initial);
-    setPaneTabs(new Map());
-    if (token && device.id) {
-      createTab(device, initial.focusedPaneId);
-    }
+    createTab(device, focusedPaneRef.current);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [device.id, token]);
+
+  /* Dispose all terminal tabs only when unmounting the workspace */
+  useEffect(() => {
     return () => {
       for (const id of Array.from(tabsRef.current.keys())) {
         disposeTab(id);
       }
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [device.id, token]);
+  }, [disposeTab]);
+
+  const adjustFontSize = useCallback(
+    (delta: number) => {
+      setFontSize((prev) => {
+        const next = Math.min(20, Math.max(11, prev + delta));
+        for (const tab of tabsRef.current.values()) {
+          if (tab.disposed) continue;
+          tab.term.options.fontSize = next;
+          fitTab(tab);
+        }
+        return next;
+      });
+    },
+    [fitTab],
+  );
 
   /* Sync xterm theme automatically whenever light/dark theme switches */
   useEffect(() => {
@@ -501,7 +549,11 @@ export function TerminalWorkspace({
     if (activeId == null) return;
     const tab = tabsRef.current.get(activeId);
     if (!tab || !tab.ws || tab.ws.readyState !== WebSocket.OPEN) return;
-    tab.ws.send(JSON.stringify({ type: 'input', data: encodeBase64Utf8(data) }));
+    if (utf8Encoder) {
+      tab.ws.send(utf8Encoder.encode(data));
+    } else {
+      tab.ws.send(JSON.stringify({ type: 'input', data: encodeBase64Utf8(data) }));
+    }
     tab.term.focus();
   };
 
@@ -525,7 +577,40 @@ export function TerminalWorkspace({
             return (
               <div
                 key={paneId}
-                className="flex h-full min-h-0 flex-col bg-sidebar"
+                className={cn(
+                  'flex h-full min-h-0 flex-col bg-sidebar transition-shadow',
+                  dragPaneId === paneId && 'ring-2 ring-primary ring-inset',
+                )}
+                onDragOver={(e) => {
+                  if (e.dataTransfer.types.includes(DEVICE_DRAG_MIME)) {
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = 'copy';
+                    if (dragPaneId !== paneId) setDragPaneId(paneId);
+                  }
+                }}
+                onDragLeave={(e) => {
+                  if (e.currentTarget === e.target && dragPaneId === paneId) setDragPaneId(null);
+                }}
+                onDrop={(e) => {
+                  setDragPaneId(null);
+                  const rawId = e.dataTransfer.getData(DEVICE_DRAG_MIME);
+                  if (!rawId) return;
+                  e.preventDefault();
+                  const numId = Number(rawId);
+                  const target =
+                    (devices ?? []).find((d) => d.id === numId) ||
+                    (device.id === numId ? device : null);
+                  if (!target) return;
+                  if (e.shiftKey) {
+                    const res = splitPane(splitLayout, paneId, 'right');
+                    if (res.newPaneId) {
+                      setSplitLayout(res.layout);
+                      createTab(target, res.newPaneId);
+                      return;
+                    }
+                  }
+                  createTab(target, paneId);
+                }}
                 onPointerDown={() => {
                   if (focusedPaneRef.current !== paneId) {
                     setSplitLayout((l) => setFocus(l, paneId));
@@ -607,6 +692,26 @@ export function TerminalWorkspace({
                     )}
                     {activeMeta && (
                       <>
+                        <Tooltip label="缩小字号">
+                          <button
+                            type="button"
+                            aria-label="缩小字号"
+                            onClick={() => adjustFontSize(-1)}
+                            className="inline-flex h-7 cursor-pointer items-center rounded-md px-1.5 font-mono text-2xs text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground"
+                          >
+                            A-
+                          </button>
+                        </Tooltip>
+                        <Tooltip label="放大字号">
+                          <button
+                            type="button"
+                            aria-label="放大字号"
+                            onClick={() => adjustFontSize(1)}
+                            className="inline-flex h-7 cursor-pointer items-center rounded-md px-1.5 font-mono text-2xs text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground"
+                          >
+                            A+
+                          </button>
+                        </Tooltip>
                         <Tooltip label="清屏">
                           <button
                             type="button"

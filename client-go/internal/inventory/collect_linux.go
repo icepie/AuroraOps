@@ -44,6 +44,9 @@ func CollectLinuxFromRoot(root string, opts CollectOptions) Snapshot {
 		Memory: collectLinuxMemory(root, now, opts.IncludeSerials),
 		Disks:  collectLinuxDisks(root, now, opts.IncludeSerials),
 	}
+	if root == "/" {
+		sections.GPUs = collectHostGPUs(now)
+	}
 
 	return Snapshot{
 		SchemaVersion: SchemaVersion,

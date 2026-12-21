@@ -512,6 +512,44 @@ func buildNormalizedItems(
 		}
 	}
 
+	// 5. GPUs (optional section; omitted by older clients)
+	if payload.Sections.GPUs.Quality == QualityObserved && payload.Sections.GPUs.Value != nil {
+		observedCats["gpu"] = true
+		for i, g := range *payload.Sections.GPUs.Value {
+			name := strings.TrimSpace(g.Name)
+			if name == "" {
+				continue
+			}
+			gpuKey := strings.TrimSpace(g.GPUKey)
+			if gpuKey == "" {
+				gpuKey = fmt.Sprintf("gpu:%d", i)
+			}
+			attrs, _ := json.Marshal(g)
+			parts := []string{name}
+			if g.MemoryBytes > 0 {
+				parts = append(parts, formatCapacityBytes(g.MemoryBytes))
+			}
+			if g.Cores > 0 {
+				parts = append(parts, fmt.Sprintf("%d 核", g.Cores))
+			}
+			key := "gpu::" + gpuKey
+			items[key] = InventoryObservedItem{
+				DeviceID:       deviceID,
+				Category:       "gpu",
+				ItemKey:        gpuKey,
+				DisplayName:    "显卡 " + name,
+				SpecSummary:    strings.Join(parts, " · "),
+				AttributesJSON: string(attrs),
+				Source:         fallbackString(g.Source, payload.Sections.GPUs.Source),
+				Quality:        QualityObserved,
+				State:          ItemStateActive,
+				LastSnapshotID: snapID,
+				ObservedAt:     collectedAt,
+				UpdatedAt:      now,
+			}
+		}
+	}
+
 	return items, observedCats
 }
 

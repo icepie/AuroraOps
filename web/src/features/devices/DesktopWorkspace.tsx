@@ -1,4 +1,4 @@
-/* RDev-aligned interactive Remote Desktop workspace with collapsible settings drawer, multi-monitor source, FPS/quality/resolution controls, fit/1:1 view, screenshot, special keys, and DesktopSessionBar. */
+/* RDev-aligned interactive Remote Desktop workspace with binary <canvas> rendering, live reconfigure without WS reconnect, per-device source memory, blur key-release, clipboard sync, screenshot, special keys, and DesktopSessionBar. */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Device } from '../../api/contracts';
 import { createApiClient } from '../../api/client';
@@ -6,6 +6,12 @@ import { buildAdminWSUrl } from '../../api/telemetry';
 import { SingleSelect } from '../../components/patterns';
 import { Badge, Button, Card, Icon, Input, Tooltip, appToast, cn } from '../../components/ui';
 import { useSession } from '../../state/session';
+import {
+  paintBlobToCanvas,
+  parseDesktopBinaryFrame,
+  type DesktopFrameMeta,
+  type DesktopSource,
+} from './desktop-frame';
 import { formatRate } from './monitor-primitives';
 
 const request = () => createApiClient(window.location.href);
@@ -16,27 +22,6 @@ const DEVICE_SOURCES_STORAGE_KEY = 'auroraops.desktop.device-sources.v1';
 type DesktopState = 'idle' | 'connecting' | 'connected' | 'closed' | 'error';
 type ResolutionMode = 'auto' | 'manual';
 type ViewFitMode = 'fit' | 'actual';
-
-interface DesktopSource {
-  id: string;
-  name?: string;
-  width?: number;
-  height?: number;
-  primary?: boolean;
-}
-
-interface FrameMeta {
-  width: number;
-  height: number;
-  sourceWidth: number;
-  sourceHeight: number;
-  format: string;
-  viewOnly?: boolean;
-  inputBackend?: string;
-  source?: string;
-  sources?: DesktopSource[];
-  ts?: number;
-}
 
 interface DesktopSettings {
   mode: ResolutionMode;
@@ -198,7 +183,9 @@ export function DesktopWorkspace({
   const token = session?.token ?? '';
   const wsRef = useRef<WebSocket | null>(null);
   const stageRef = useRef<HTMLDivElement>(null);
-  const imgRef = useRef<HTMLImageElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const paintingRef = useRef(false);
+  const pendingBlobRef = useRef<Blob | null>(null);
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settings, setSettings] = useState<DesktopSettings>(() => loadSettings());
@@ -214,16 +201,18 @@ export function DesktopWorkspace({
   const [state, setState] = useState<DesktopState>('idle');
   const [disconnected, setDisconnected] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
-  const [frameSrc, setFrameSrc] = useState('');
-  const [meta, setMeta] = useState<FrameMeta | null>(null);
+  const [hasFrame, setHasFrame] = useState(false);
+  const [meta, setMeta] = useState<DesktopFrameMeta | null>(null);
   const [sources, setSources] = useState<DesktopSource[]>([]);
   const [fpsDisplay, setFpsDisplay] = useState(0);
   const [bpsDisplay, setBpsDisplay] = useState(0);
   const [connectSeq, setConnectSeq] = useState(0);
+  const [stageWidth, setStageWidth] = useState(1920);
 
   const frameCountRef = useRef(0);
   const frameBytesRef = useRef(0);
   const lastMoveSentRef = useRef(0);
+  const metaRef = useRef<DesktopFrameMeta | null>(null);
 
   const updateSettings = useCallback((patch: Partial<DesktopSettings>) => {
     setSettings((prev) => {
@@ -254,8 +243,9 @@ export function DesktopWorkspace({
   useEffect(() => {
     setDisconnected(false);
     setErrorMsg('');
-    setFrameSrc('');
+    setHasFrame(false);
     setMeta(null);
+    metaRef.current = null;
     setSources([]);
   }, [device.id]);
 
@@ -268,48 +258,6 @@ export function DesktopWorkspace({
     }, 1000);
     return () => window.clearInterval(timer);
   }, []);
-
-  const controlling = state === 'connected' && settings.control && !meta?.viewOnly;
-
-  const sendInput = useCallback(
-    (payload: Record<string, unknown>) => {
-      if (!settings.control || meta?.viewOnly) return;
-      const ws = wsRef.current;
-      if (ws && ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify(payload));
-      }
-    },
-    [settings.control, meta?.viewOnly],
-  );
-
-  const sendSpecialKeyCombo = (combo: (typeof SPECIAL_KEYS)[number]) => {
-    if (!controlling) return;
-    for (const k of combo.keys) {
-      sendInput({ type: 'key_down', ...k });
-    }
-    for (let i = combo.keys.length - 1; i >= 0; i--) {
-      sendInput({ type: 'key_up', ...combo.keys[i] });
-    }
-    stageRef.current?.focus();
-  };
-
-  const mapPointerCoords = useCallback(
-    (clientX: number, clientY: number): { x: number; y: number } | null => {
-      const img = imgRef.current;
-      if (!img || !meta || meta.sourceWidth <= 0 || meta.sourceHeight <= 0) return null;
-      const rect = img.getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0) return null;
-      const rx = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-      const ry = Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
-      return {
-        x: Math.round(rx * meta.sourceWidth),
-        y: Math.round(ry * meta.sourceHeight),
-      };
-    },
-    [meta],
-  );
-
-  const [stageWidth, setStageWidth] = useState(1920);
 
   useEffect(() => {
     const el = stageRef.current;
@@ -343,6 +291,151 @@ export function DesktopWorkspace({
     return { maxWidth: stageWidth, maxHeight: 0 };
   }, [settings.mode, settings.maxWidth, settings.maxHeight, stageWidth]);
 
+  // Keep latest initial config in ref so WS connection effect only runs on device/reconnect changes.
+  const latestStreamConfigRef = useRef({
+    fps: settings.fps,
+    quality: settings.quality,
+    maxWidth: effectiveBounds.maxWidth,
+    maxHeight: effectiveBounds.maxHeight,
+    source: selectedSource,
+  });
+  latestStreamConfigRef.current = {
+    fps: settings.fps,
+    quality: settings.quality,
+    maxWidth: effectiveBounds.maxWidth,
+    maxHeight: effectiveBounds.maxHeight,
+    source: selectedSource,
+  };
+
+  /* Live reconfigure over open WebSocket without tearing down the session */
+  useEffect(() => {
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    ws.send(
+      JSON.stringify({
+        type: 'config',
+        fps: settings.fps,
+        quality: settings.quality,
+        maxWidth: effectiveBounds.maxWidth,
+        maxHeight: effectiveBounds.maxHeight,
+        source: selectedSource,
+      }),
+    );
+  }, [settings.fps, settings.quality, effectiveBounds.maxWidth, effectiveBounds.maxHeight, selectedSource]);
+
+  const controlling = state === 'connected' && settings.control && !meta?.viewOnly;
+
+  const sendRaw = useCallback((payload: Record<string, unknown>) => {
+    const ws = wsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify(payload));
+    }
+  }, []);
+
+  const sendInput = useCallback(
+    (payload: Record<string, unknown>) => {
+      if (!settings.control || meta?.viewOnly) return;
+      sendRaw(payload);
+    },
+    [settings.control, meta?.viewOnly, sendRaw],
+  );
+
+  const releaseAllKeys = useCallback(() => {
+    sendRaw({ type: 'release_all' });
+  }, [sendRaw]);
+
+  /* Automatically release held keys on window blur, tab switch, or disabling control */
+  useEffect(() => {
+    const onBlur = () => releaseAllKeys();
+    const onVis = () => {
+      if (document.visibilityState === 'hidden') releaseAllKeys();
+    };
+    window.addEventListener('blur', onBlur);
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      window.removeEventListener('blur', onBlur);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, [releaseAllKeys]);
+
+  useEffect(() => {
+    if (!settings.control) releaseAllKeys();
+  }, [settings.control, releaseAllKeys]);
+
+  const sendSpecialKeyCombo = (combo: (typeof SPECIAL_KEYS)[number]) => {
+    if (!controlling) return;
+    for (const k of combo.keys) {
+      sendInput({ type: 'key_down', ...k });
+    }
+    window.setTimeout(() => {
+      for (let i = combo.keys.length - 1; i >= 0; i--) {
+        sendInput({ type: 'key_up', ...combo.keys[i] });
+      }
+    }, 35);
+    stageRef.current?.focus();
+  };
+
+  const handleClipboardPush = async () => {
+    if (!navigator.clipboard?.readText) {
+      appToast.warning('当前浏览器环境不支持读取本地剪贴板（需 HTTPS 或 localhost）');
+      return;
+    }
+    try {
+      const text = await navigator.clipboard.readText();
+      if (!text) {
+        appToast.message('本地剪贴板为空');
+        return;
+      }
+      sendRaw({ type: 'clipboard', action: 'write', text });
+    } catch {
+      appToast.warning('无法读取本地剪贴板，请确认已授予浏览器剪贴板权限');
+    }
+  };
+
+  const handleClipboardPull = () => {
+    sendRaw({ type: 'clipboard', action: 'read' });
+  };
+
+  const mapPointerCoords = useCallback(
+    (clientX: number, clientY: number): { x: number; y: number } | null => {
+      const canvas = canvasRef.current;
+      const curMeta = metaRef.current;
+      if (!canvas || !curMeta || curMeta.sourceWidth <= 0 || curMeta.sourceHeight <= 0) return null;
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return null;
+      const rx = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+      const ry = Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
+      return {
+        x: Math.round(rx * curMeta.sourceWidth),
+        y: Math.round(ry * curMeta.sourceHeight),
+      };
+    },
+    [],
+  );
+
+  const schedulePaint = useCallback((blob: Blob) => {
+    pendingBlobRef.current = blob;
+    if (paintingRef.current) return;
+    const drain = async () => {
+      paintingRef.current = true;
+      try {
+        while (pendingBlobRef.current) {
+          const next = pendingBlobRef.current;
+          pendingBlobRef.current = null;
+          const canvas = canvasRef.current;
+          if (canvas) {
+            await paintBlobToCanvas(canvas, next);
+          }
+        }
+      } catch {
+        /* ignore decode errors */
+      } finally {
+        paintingRef.current = false;
+      }
+    };
+    void drain();
+  }, []);
+
   useEffect(() => {
     if (!token || !device.id || disconnected) return;
     let cancelled = false;
@@ -356,18 +449,21 @@ export function DesktopWorkspace({
     })
       .then((created) => {
         if (cancelled) return;
+        const cfg = latestStreamConfigRef.current;
         const query: Record<string, string> = {
           sessionId: created.sessionId,
           token,
-          fps: String(settings.fps),
-          quality: String(settings.quality),
-          maxWidth: String(effectiveBounds.maxWidth),
-          maxHeight: String(effectiveBounds.maxHeight),
+          fps: String(cfg.fps),
+          quality: String(cfg.quality),
+          maxWidth: String(cfg.maxWidth),
+          maxHeight: String(cfg.maxHeight),
+          binary: '1',
         };
-        if (selectedSource) query.source = selectedSource;
+        if (cfg.source) query.source = cfg.source;
 
         const wsUrl = buildAdminWSUrl('/opsDevice/desktop/ws', query);
         const ws = new WebSocket(wsUrl);
+        ws.binaryType = 'arraybuffer';
         wsRef.current = ws;
 
         ws.addEventListener('open', () => {
@@ -375,14 +471,46 @@ export function DesktopWorkspace({
         });
 
         ws.addEventListener('message', (event) => {
-          if (cancelled || typeof event.data !== 'string') return;
+          if (cancelled) return;
+          if (event.data instanceof ArrayBuffer) {
+            const parsed = parseDesktopBinaryFrame(event.data);
+            if (!parsed) return;
+            frameCountRef.current += 1;
+            frameBytesRef.current += parsed.byteLength;
+            if (parsed.meta) {
+              const prev = metaRef.current;
+              metaRef.current = parsed.meta;
+              // Only trigger React state update when structural metadata actually changes.
+              if (
+                !prev ||
+                prev.width !== parsed.meta.width ||
+                prev.height !== parsed.meta.height ||
+                prev.sourceWidth !== parsed.meta.sourceWidth ||
+                prev.sourceHeight !== parsed.meta.sourceHeight ||
+                prev.viewOnly !== parsed.meta.viewOnly ||
+                prev.inputBackend !== parsed.meta.inputBackend ||
+                prev.source !== parsed.meta.source
+              ) {
+                setMeta(parsed.meta);
+              }
+              if (Array.isArray(parsed.meta.sources) && parsed.meta.sources.length > 0) {
+                setSources(parsed.meta.sources);
+              }
+            }
+            setHasFrame((prev) => (prev ? prev : true));
+            setState((prev) => (prev === 'connected' ? prev : 'connected'));
+            schedulePaint(parsed.jpegBlob);
+            return;
+          }
+          if (typeof event.data !== 'string') return;
           try {
             const msg = JSON.parse(event.data) as {
               type?: string;
               online?: boolean;
-              meta?: FrameMeta;
+              meta?: DesktopFrameMeta;
               data?: string;
               error?: string;
+              payload?: { action?: string; ok?: boolean; text?: string; error?: string };
             };
             if (msg.type === 'ready') {
               if (msg.online === false) {
@@ -393,13 +521,36 @@ export function DesktopWorkspace({
               frameCountRef.current += 1;
               frameBytesRef.current += Math.round((msg.data.length * 3) / 4);
               if (msg.meta) {
+                metaRef.current = msg.meta;
                 setMeta(msg.meta);
                 if (Array.isArray(msg.meta.sources) && msg.meta.sources.length > 0) {
                   setSources(msg.meta.sources);
                 }
               }
-              setFrameSrc(`data:image/jpeg;base64,${msg.data}`);
+              const raw = atob(msg.data);
+              const arr = new Uint8Array(raw.length);
+              for (let i = 0; i < raw.length; i++) arr[i] = raw.charCodeAt(i);
+              setHasFrame(true);
               setState('connected');
+              schedulePaint(new Blob([arr], { type: 'image/jpeg' }));
+            } else if (msg.type === 'clipboard' && msg.payload) {
+              if (msg.payload.action === 'write') {
+                if (msg.payload.ok) appToast.success('已同步本地剪贴板到远程设备');
+                else appToast.error(msg.payload.error || '写入远程剪贴板失败');
+              } else if (msg.payload.action === 'read') {
+                if (msg.payload.ok && typeof msg.payload.text === 'string') {
+                  if (navigator.clipboard?.writeText) {
+                    void navigator.clipboard.writeText(msg.payload.text).then(
+                      () => appToast.success('已获取远程剪贴板并复制到本地'),
+                      () => appToast.message(`远程剪贴板内容：${msg.payload?.text?.slice(0, 80)}`),
+                    );
+                  } else {
+                    appToast.message(`远程剪贴板内容：${msg.payload.text.slice(0, 80)}`);
+                  }
+                } else {
+                  appToast.error(msg.payload.error || '读取远程剪贴板失败');
+                }
+              }
             } else if (msg.type === 'closed') {
               setState('closed');
               if (msg.error) setErrorMsg(msg.error);
@@ -439,26 +590,17 @@ export function DesktopWorkspace({
       }
       wsRef.current = null;
     };
-  }, [
-    token,
-    device.id,
-    disconnected,
-    selectedSource,
-    settings.fps,
-    settings.quality,
-    effectiveBounds.maxWidth,
-    effectiveBounds.maxHeight,
-    connectSeq,
-  ]);
+  }, [token, device.id, disconnected, connectSeq, schedulePaint]);
 
   const handleScreenshot = () => {
-    if (!frameSrc) {
+    const canvas = canvasRef.current;
+    if (!canvas || !hasFrame || canvas.width === 0) {
       appToast.warning('当前尚无画面可截图');
       return;
     }
     const a = document.createElement('a');
     const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-    a.href = frameSrc;
+    a.href = canvas.toDataURL('image/jpeg', 0.92);
     a.download = `${device.name || `device-${device.id}`}-${stamp}.jpg`;
     document.body.appendChild(a);
     a.click();
@@ -519,7 +661,7 @@ export function DesktopWorkspace({
         `${meta.sourceWidth}×${meta.sourceHeight}${
           meta.width !== meta.sourceWidth ? ` → ${meta.width}×${meta.height}` : ''
         }`,
-        meta.format.toUpperCase(),
+        `${meta.format.toUpperCase()} · BIN`,
         meta.viewOnly ? '仅查看' : meta.inputBackend ? `输入：${meta.inputBackend}` : '键鼠可用',
       ].join(' · ')
     : '';
@@ -528,7 +670,7 @@ export function DesktopWorkspace({
 
   return (
     <Card className="flex h-[calc(100vh-14.5rem)] min-h-[500px] flex-col overflow-hidden" data-desktop-workspace="">
-      {/* Row 1: RDev Primary Toolbar (stable, never reflows on frame stats) */}
+      {/* Row 1: RDev Primary Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-seam bg-sidebar px-3.5 py-2">
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <Badge dot tone={statusTone}>
@@ -558,8 +700,20 @@ export function DesktopWorkspace({
             <Icon name="settings" size={14} />
             <span>控制选项</span>
           </Button>
+          <Tooltip label="将本地剪贴板文本发送到远程设备">
+            <Button kind="quiet" disabled={state !== 'connected'} onClick={() => void handleClipboardPush()}>
+              <Icon name="export" size={14} />
+              <span>发送剪贴板</span>
+            </Button>
+          </Tooltip>
+          <Tooltip label="读取远程设备剪贴板文本到本地">
+            <Button kind="quiet" disabled={state !== 'connected'} onClick={handleClipboardPull}>
+              <Icon name="copy" size={14} />
+              <span>读取剪贴板</span>
+            </Button>
+          </Tooltip>
           <Tooltip label="保存当前画面截图">
-            <Button kind="quiet" disabled={!frameSrc} onClick={handleScreenshot}>
+            <Button kind="quiet" disabled={!hasFrame} onClick={handleScreenshot}>
               <Icon name="download" size={14} />
               <span>截图</span>
             </Button>
@@ -571,6 +725,7 @@ export function DesktopWorkspace({
             <Button
               kind="quiet"
               onClick={() => {
+                releaseAllKeys();
                 setDisconnected(true);
                 try {
                   wsRef.current?.close();
@@ -595,7 +750,7 @@ export function DesktopWorkspace({
         </div>
       </div>
 
-      {/* Row 2: RDev Collapsible Control & Quality Options Panel */}
+      {/* Row 2: RDev Collapsible Control & Quality Options Panel (live reconfigure, no reconnect!) */}
       {settingsOpen && (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-border-seam bg-background px-3.5 py-2.5 text-xs">
           <SingleSelect
@@ -744,13 +899,15 @@ export function DesktopWorkspace({
         </div>
       )}
 
-      {/* Stage */}
+      {/* Stage with binary <canvas> renderer */}
       <div
         ref={stageRef}
         tabIndex={0}
         aria-label="远程桌面画布"
+        onBlur={releaseAllKeys}
         onKeyDown={(e) => {
           if (!controlling) return;
+          if (e.nativeEvent.isComposing || e.keyCode === 229) return;
           e.preventDefault();
           sendInput({
             type: 'key_down',
@@ -764,6 +921,7 @@ export function DesktopWorkspace({
         }}
         onKeyUp={(e) => {
           if (!controlling) return;
+          if (e.nativeEvent.isComposing || e.keyCode === 229) return;
           e.preventDefault();
           sendInput({
             type: 'key_up',
@@ -776,54 +934,65 @@ export function DesktopWorkspace({
           });
         }}
         className={cn(
-          'flex min-h-0 flex-1 select-none overflow-auto bg-surface-recessed p-2 sm:p-3 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
+          'relative flex min-h-0 flex-1 select-none overflow-auto bg-surface-recessed p-2 sm:p-3 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
           settings.fit === 'actual' ? 'items-start justify-start' : 'items-center justify-center',
         )}
       >
-        {frameSrc ? (
-          <img
-            ref={imgRef}
-            src={frameSrc}
-            alt={`${device.name} 远程桌面画面`}
-            draggable={false}
-            onContextMenu={(e) => e.preventDefault()}
-            onMouseMove={(e) => {
-              const now = performance.now();
-              if (now - lastMoveSentRef.current < 24) return;
-              const pt = mapPointerCoords(e.clientX, e.clientY);
-              if (!pt) return;
-              lastMoveSentRef.current = now;
-              sendInput({ type: 'mouse_move', x: pt.x, y: pt.y });
-            }}
-            onMouseDown={(e) => {
-              stageRef.current?.focus();
-              const pt = mapPointerCoords(e.clientX, e.clientY);
-              if (!pt) return;
-              sendInput({ type: 'mouse_down', x: pt.x, y: pt.y, button: e.button });
-            }}
-            onMouseUp={(e) => {
-              const pt = mapPointerCoords(e.clientX, e.clientY);
-              if (!pt) return;
-              sendInput({ type: 'mouse_up', x: pt.x, y: pt.y, button: e.button });
-            }}
-            onWheel={(e) => {
-              const pt = mapPointerCoords(e.clientX, e.clientY);
-              if (!pt) return;
-              sendInput({
-                type: 'wheel',
-                x: pt.x,
-                y: pt.y,
-                deltaX: Math.round(e.deltaX),
-                deltaY: Math.round(e.deltaY),
-              });
-            }}
-            className={cn(
-              'rounded-lg border border-border-seam bg-black',
-              settings.fit === 'fit' ? 'max-h-full max-w-full object-contain' : 'max-w-none',
-              controlling ? (settings.showCursor ? 'cursor-crosshair' : 'cursor-none') : 'cursor-default',
-            )}
-          />
-        ) : (
+        <canvas
+          ref={canvasRef}
+          onContextMenu={(e) => e.preventDefault()}
+          onPointerMove={(e) => {
+            const now = performance.now();
+            if (now - lastMoveSentRef.current < 20) return;
+            const pt = mapPointerCoords(e.clientX, e.clientY);
+            if (!pt) return;
+            lastMoveSentRef.current = now;
+            sendInput({ type: 'mouse_move', x: pt.x, y: pt.y });
+          }}
+          onPointerDown={(e) => {
+            stageRef.current?.focus();
+            try {
+              e.currentTarget.setPointerCapture(e.pointerId);
+            } catch {
+              /* ignore */
+            }
+            const pt = mapPointerCoords(e.clientX, e.clientY);
+            if (!pt) return;
+            sendInput({ type: 'mouse_down', x: pt.x, y: pt.y, button: e.button });
+          }}
+          onPointerUp={(e) => {
+            try {
+              if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                e.currentTarget.releasePointerCapture(e.pointerId);
+              }
+            } catch {
+              /* ignore */
+            }
+            const pt = mapPointerCoords(e.clientX, e.clientY);
+            if (!pt) return;
+            sendInput({ type: 'mouse_up', x: pt.x, y: pt.y, button: e.button });
+          }}
+          onWheel={(e) => {
+            if (!controlling) return;
+            e.preventDefault();
+            const pt = mapPointerCoords(e.clientX, e.clientY);
+            if (!pt) return;
+            sendInput({
+              type: 'wheel',
+              x: pt.x,
+              y: pt.y,
+              deltaX: Math.round(e.deltaX),
+              deltaY: Math.round(e.deltaY),
+            });
+          }}
+          className={cn(
+            'rounded-lg border border-border-seam bg-black',
+            !hasFrame && 'hidden',
+            settings.fit === 'fit' ? 'max-h-full max-w-full object-contain' : 'max-w-none',
+            controlling ? (settings.showCursor ? 'cursor-crosshair' : 'cursor-none') : 'cursor-default',
+          )}
+        />
+        {!hasFrame && (
           <div className="flex flex-col items-center gap-2 text-xs text-muted-foreground">
             <Icon name="device" size={28} className="opacity-60" />
             <span>
@@ -835,7 +1004,7 @@ export function DesktopWorkspace({
         )}
       </div>
 
-      {/* Row 3: RDev DesktopSessionBar (control ownership + stream info + live fps/rate) */}
+      {/* Row 3: RDev DesktopSessionBar */}
       {(controlling || streamInfo || frameLine) && (
         <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-t border-border-seam bg-sidebar px-3.5 py-1.5 text-xs text-muted-foreground">
           {controlling && (

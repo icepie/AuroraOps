@@ -38,6 +38,17 @@ type Sections struct {
 	CPU    Section[CPUInfo]    `json:"cpu"`
 	Memory Section[MemoryInfo] `json:"memory"`
 	Disks  Section[[]DiskInfo] `json:"disks"`
+	GPUs   Section[[]GPUInfo]  `json:"gpus,omitempty"`
+}
+
+type GPUInfo struct {
+	GPUKey      string `json:"gpuKey"`
+	Name        string `json:"name"`
+	Vendor      string `json:"vendor,omitempty"`
+	MemoryBytes uint64 `json:"memoryBytes,omitempty"`
+	Cores       int    `json:"cores,omitempty"`
+	Source      string `json:"source"`
+	Quality     string `json:"quality"`
 }
 
 type Section[T any] struct {

@@ -25,6 +25,7 @@ import (
 // ChannelConfig provides hooks for optional remote subsystems (terminal, files, desktop).
 type ChannelConfig struct {
 	Store       *state.Store
+	OnConnected func()
 	OnTermFrame func(ctx context.Context, send func(agentproto.Frame) error, frame agentproto.Frame)
 	OnFileRPC   func(ctx context.Context, frame agentproto.Frame) agentproto.Frame
 	OnDeskFrame func(ctx context.Context, send func(agentproto.Frame) error, frame agentproto.Frame)
@@ -238,6 +239,9 @@ func (c *Channel) connectAndServe(ctx context.Context, wsURL string, st state.Ma
 			_ = send(agentproto.Frame{Type: agentproto.FrameTelemetryMetrics, Payload: raw})
 		}
 	}
+	if c.cfg.OnConnected != nil {
+		go c.cfg.OnConnected()
+	}
 
 	// Dynamic telemetry cadence control (0 = idle 15s, >0 = live subscription cadence e.g. 2000ms).
 	var liveIntervalMs atomic.Int64
@@ -355,7 +359,7 @@ func (c *Channel) connectAndServe(ctx context.Context, wsURL string, st state.Ma
 				res.RequestID = req.RequestID
 				_ = send(res)
 			}(frame)
-		case agentproto.FrameDesktopOpen, agentproto.FrameDesktopInput, agentproto.FrameDesktopClose:
+		case agentproto.FrameDesktopOpen, agentproto.FrameDesktopConfig, agentproto.FrameDesktopInput, agentproto.FrameDesktopClipboard, agentproto.FrameDesktopClose:
 			if c.cfg.OnDeskFrame != nil {
 				c.cfg.OnDeskFrame(connCtx, send, frame)
 			}

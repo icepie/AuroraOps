@@ -277,50 +277,69 @@ export function openTelemetryWS(
 ): () => void {
   if (typeof WebSocket === 'undefined') return () => {};
   let closed = false;
-  handlers.onStateChange?.('connecting');
-  const ws = new WebSocket(buildAdminWSUrl('/opsDevice/telemetry/ws', { id: String(deviceId) }));
+  let ws: WebSocket | null = null;
+  let retryTimer: number | undefined;
+  let backoffMs = 1500;
 
-  ws.addEventListener('open', () => {
-    if (closed) {
-      ws.close();
-      return;
-    }
-    ws.send(JSON.stringify({ token }));
-    handlers.onStateChange?.('open');
-  });
+  const connect = () => {
+    if (closed) return;
+    handlers.onStateChange?.('connecting');
+    const socket = new WebSocket(buildAdminWSUrl('/opsDevice/telemetry/ws', { id: String(deviceId) }));
+    ws = socket;
 
-  ws.addEventListener('message', (event) => {
-    if (closed || typeof event.data !== 'string') return;
-    try {
-      const msg = JSON.parse(event.data) as {
-        type?: string;
-        snapshot?: DeviceTelemetrySnapshot;
-        profile?: HostProfile;
-        metrics?: HostMetrics;
-      };
-      if (msg.type === 'snapshot' && msg.snapshot) handlers.onSnapshot?.(msg.snapshot);
-      else if (msg.type === 'profile' && msg.profile) handlers.onProfile?.(msg.profile);
-      else if (msg.type === 'metrics' && msg.metrics) handlers.onMetrics?.(msg.metrics);
-      else if (msg.type === 'offline') handlers.onOffline?.();
-    } catch {
-      /* ignore malformed frame */
-    }
-  });
+    socket.addEventListener('open', () => {
+      if (closed) {
+        socket.close();
+        return;
+      }
+      backoffMs = 1500;
+      socket.send(JSON.stringify({ token }));
+      handlers.onStateChange?.('open');
+    });
 
-  ws.addEventListener('close', () => {
-    if (!closed) handlers.onStateChange?.('closed');
-  });
+    socket.addEventListener('message', (event) => {
+      if (closed || typeof event.data !== 'string') return;
+      try {
+        const msg = JSON.parse(event.data) as {
+          type?: string;
+          snapshot?: DeviceTelemetrySnapshot;
+          profile?: HostProfile;
+          metrics?: HostMetrics;
+        };
+        if (msg.type === 'snapshot' && msg.snapshot) handlers.onSnapshot?.(msg.snapshot);
+        else if (msg.type === 'profile' && msg.profile) handlers.onProfile?.(msg.profile);
+        else if (msg.type === 'metrics' && msg.metrics) handlers.onMetrics?.(msg.metrics);
+        else if (msg.type === 'offline') handlers.onOffline?.();
+      } catch {
+        /* ignore malformed frame */
+      }
+    });
 
-  ws.addEventListener('error', () => {
-    if (!closed) handlers.onStateChange?.('closed');
-  });
+    const scheduleReconnect = () => {
+      if (closed || ws !== socket) return;
+      ws = null;
+      handlers.onStateChange?.('closed');
+      window.clearTimeout(retryTimer);
+      retryTimer = window.setTimeout(() => {
+        backoffMs = Math.min(20_000, Math.round(backoffMs * 1.8));
+        connect();
+      }, backoffMs);
+    };
+
+    socket.addEventListener('close', scheduleReconnect);
+    socket.addEventListener('error', scheduleReconnect);
+  };
+
+  connect();
 
   return () => {
     closed = true;
+    window.clearTimeout(retryTimer);
     try {
-      ws.close();
+      ws?.close();
     } catch {
       /* ignore */
     }
+    ws = null;
   };
 }

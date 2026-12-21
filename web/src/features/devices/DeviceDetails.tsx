@@ -75,9 +75,17 @@ export function DeviceDetails() {
     if (detail.error instanceof ApiError && detail.error.code === 401) invalidate();
   }, [detail.error, invalidate]);
 
+  const departments = useDeviceDepartments(Boolean(session && can('/dept/option') && detail.data?.departmentId));
+  const deptNameMap = new Map(departmentChoices(departments.query.data?.list).map((item) => [item.value, item.label]));
+
   const data = detail.data;
   const displayLocation = data ? missing(data.locationPath || data.locationName || data.location) : '—';
   const displayGroup = data ? (data.groupName || (data.groupId ? `#${data.groupId}` : '未分组')) : '—';
+  const displayDepartment = data
+    ? data.departmentId
+      ? deptNameMap.get(String(data.departmentId)) || `#${data.departmentId}`
+      : '未指定'
+    : '—';
 
   return (
     <PageShell>
@@ -189,7 +197,7 @@ export function DeviceDetails() {
                   ['设备类型', missing(data.deviceType)],
                   ['分组', displayGroup],
                   ['位置', displayLocation],
-                  ['部门', data.departmentId ? `#${data.departmentId}` : '未指定'],
+                  ['部门', displayDepartment],
                   ['备注', missing(data.remark)],
                 ]}
               />

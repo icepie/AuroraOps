@@ -864,6 +864,13 @@ func (h *Handler) HardwareOverview(c *gin.Context) {
 		deviceIDs = append(deviceIDs, d.ID)
 	}
 	assetsByDevice := make(map[uint64][]OpsAsset)
+	type observedRow struct {
+		DeviceID    uint64 `gorm:"column:device_id"`
+		Category    string `gorm:"column:category"`
+		DisplayName string `gorm:"column:display_name"`
+		SpecSummary string `gorm:"column:spec_summary"`
+	}
+	observedByDevice := make(map[uint64][]observedRow)
 	if len(deviceIDs) > 0 {
 		var assets []OpsAsset
 		h.db.WithContext(ctx).
@@ -872,6 +879,16 @@ func (h *Handler) HardwareOverview(c *gin.Context) {
 			Find(&assets)
 		for _, a := range assets {
 			assetsByDevice[a.DeviceID] = append(assetsByDevice[a.DeviceID], a)
+		}
+		var obs []observedRow
+		_ = h.db.WithContext(ctx).
+			Table("aurora_inventory_item").
+			Select("device_id, category, display_name, spec_summary").
+			Where("device_id IN ? AND state = ?", deviceIDs, "active").
+			Order("category ASC, id ASC").
+			Find(&obs).Error
+		for _, item := range obs {
+			observedByDevice[item.DeviceID] = append(observedByDevice[item.DeviceID], item)
 		}
 	}
 
@@ -906,6 +923,86 @@ func (h *Handler) HardwareOverview(c *gin.Context) {
 				row.Memory = appendSummary(row.Memory, label)
 			case "disk", "storage", "nvme", "ssd", "hdd":
 				row.Disk = appendSummary(row.Disk, label)
+			}
+		}
+
+		// Merge automatic observed inventory items for any category without manual ledger override.
+		var obsCPU, obsGPU, obsMemPhys, obsMemOS, obsDisk string
+		for _, item := range observedByDevice[d.ID] {
+			spec := strings.TrimSpace(item.SpecSummary)
+			if spec == "" {
+				spec = strings.TrimSpace(item.DisplayName)
+			}
+			switch item.Category {
+			case "cpu":
+				obsCPU = appendSummary(obsCPU, spec)
+			case "gpu":
+				obsGPU = appendSummary(obsGPU, spec)
+			case "memory_physical":
+				obsMemPhys = appendSummary(obsMemPhys, spec)
+			case "memory_os":
+				obsMemOS = appendSummary(obsMemOS, spec)
+			case "disk":
+				name := strings.TrimPrefix(strings.TrimSpace(item.DisplayName), "磁盘 ")
+				if name != "" && spec != "" && !strings.Contains(spec, name) {
+					obsDisk = appendSummary(obsDisk, name+" ("+spec+")")
+				} else {
+					obsDisk = appendSummary(obsDisk, spec)
+				}
+			}
+		}
+		if row.CPU == "" {
+			row.CPU = obsCPU
+		}
+		if row.GPU == "" {
+			row.GPU = obsGPU
+		}
+		if row.Memory == "" {
+			if obsMemPhys != "" {
+				row.Memory = obsMemPhys
+			} else {
+				row.Memory = obsMemOS
+			}
+		}
+		if row.Disk == "" {
+			row.Disk = obsDisk
+		}
+
+		// Live telemetry host profile fallback when inventory snapshot hasn't arrived yet.
+		if h.tunnel != nil && (row.CPU == "" || row.GPU == "" || row.Memory == "" || row.Disk == "") {
+			snap := h.tunnel.Telemetry().Snapshot(d.ID, false)
+			if snap.Profile != nil {
+				if row.CPU == "" && strings.TrimSpace(snap.Profile.CPUModel) != "" {
+					cpuLabel := strings.TrimSpace(snap.Profile.CPUModel)
+					if snap.Profile.CPUCores > 0 {
+						cpuLabel = fmt.Sprintf("%s (%d 核)", cpuLabel, snap.Profile.CPUCores)
+					}
+					row.CPU = cpuLabel
+				}
+				if row.GPU == "" && len(snap.Profile.GPUs) > 0 {
+					for _, g := range snap.Profile.GPUs {
+						name := strings.TrimSpace(g.Name)
+						if name == "" {
+							continue
+						}
+						if g.MemTotalMB >= 1024 {
+							name = fmt.Sprintf("%s (%.0f GiB)", name, g.MemTotalMB/1024)
+						}
+						row.GPU = appendSummary(row.GPU, name)
+					}
+				}
+				if row.Memory == "" && snap.Profile.MemoryTotal > 0 {
+					row.Memory = fmt.Sprintf("%.1f GiB", float64(snap.Profile.MemoryTotal)/(1024*1024*1024))
+				}
+			}
+			if row.Disk == "" && snap.Latest != nil && len(snap.Latest.Disks) > 0 {
+				var totalBytes uint64
+				for _, dk := range snap.Latest.Disks {
+					totalBytes += dk.Total
+				}
+				if totalBytes > 0 {
+					row.Disk = fmt.Sprintf("%.0f GiB (%d 挂载点)", float64(totalBytes)/(1024*1024*1024), len(snap.Latest.Disks))
+				}
 			}
 		}
 		rows = append(rows, row)

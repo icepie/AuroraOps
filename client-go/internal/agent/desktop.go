@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"hash/fnv"
 	"image"
 	"image/jpeg"
 	"log/slog"
@@ -26,10 +27,25 @@ type desktopOpenOpts struct {
 	Thumbnail    bool   `json:"thumbnail"`
 }
 
+type desktopConfigPatch struct {
+	FPS       *int    `json:"fps,omitempty"`
+	Quality   *int    `json:"quality,omitempty"`
+	MaxWidth  *int    `json:"maxWidth,omitempty"`
+	MaxHeight *int    `json:"maxHeight,omitempty"`
+	Source    *string `json:"source,omitempty"`
+}
+
+type desktopClipboardMsg struct {
+	Action string `json:"action"` // "write" | "read"
+	Text   string `json:"text,omitempty"`
+}
+
 type desktopSession struct {
-	cancel context.CancelFunc
-	input  desktop.Input
-	inMu   sync.Mutex
+	cancel    context.CancelFunc
+	configCh  chan desktopConfigPatch
+	input     desktop.Input
+	inMu      sync.Mutex
+	boundsMin image.Point
 }
 
 // DesktopManager owns active screen-capture and remote-input sessions.
@@ -48,10 +64,29 @@ func (dm *DesktopManager) HandleFrame(ctx context.Context, send func(agentproto.
 	switch frame.Type {
 	case agentproto.FrameDesktopOpen:
 		go dm.openSession(ctx, send, frame)
+	case agentproto.FrameDesktopConfig:
+		dm.reconfigureSession(frame.SessionID, frame.Payload)
 	case agentproto.FrameDesktopInput:
 		dm.applyInput(frame.SessionID, frame.Payload)
+	case agentproto.FrameDesktopClipboard:
+		go dm.handleClipboard(ctx, send, frame)
 	case agentproto.FrameDesktopClose:
 		dm.closeSession(frame.SessionID)
+	}
+}
+
+func clampDesktopOpts(opts *desktopOpenOpts) {
+	if opts.FPS <= 0 || opts.FPS > 60 {
+		opts.FPS = 12
+	}
+	if opts.Quality < 10 || opts.Quality > 95 {
+		opts.Quality = 78
+	}
+	if opts.MaxWidth < 0 || opts.MaxWidth > 7680 {
+		opts.MaxWidth = 1920
+	}
+	if opts.MaxHeight < 0 || opts.MaxHeight > 4320 {
+		opts.MaxHeight = 0
 	}
 }
 
@@ -60,22 +95,11 @@ func (dm *DesktopManager) openSession(ctx context.Context, send func(agentproto.
 	if sid == "" {
 		return
 	}
-	opts := desktopOpenOpts{FPS: 12, Quality: 70, MaxWidth: 0, MaxHeight: 0}
+	opts := desktopOpenOpts{FPS: 12, Quality: 78, MaxWidth: 0, MaxHeight: 0}
 	if len(frame.Payload) > 0 {
 		_ = json.Unmarshal(frame.Payload, &opts)
 	}
-	if opts.FPS <= 0 || opts.FPS > 60 {
-		opts.FPS = 12
-	}
-	if opts.Quality < 10 || opts.Quality > 95 {
-		opts.Quality = 70
-	}
-	if opts.MaxWidth < 0 || opts.MaxWidth > 7680 {
-		opts.MaxWidth = 1440
-	}
-	if opts.MaxHeight < 0 || opts.MaxHeight > 4320 {
-		opts.MaxHeight = 0
-	}
+	clampDesktopOpts(&opts)
 
 	sources := desktop.Sources()
 	activeSource := opts.Source
@@ -94,7 +118,11 @@ func (dm *DesktopManager) openSession(ctx context.Context, send func(agentproto.
 		})
 		return
 	}
-	defer capturer.Close()
+	defer func() {
+		if capturer != nil {
+			_ = capturer.Close()
+		}
+	}()
 
 	var input desktop.Input
 	inputBackendName := ""
@@ -109,7 +137,12 @@ func (dm *DesktopManager) openSession(ctx context.Context, send func(agentproto.
 	}
 
 	sessCtx, cancel := context.WithCancel(ctx)
-	sess := &desktopSession{cancel: cancel, input: input}
+	sess := &desktopSession{
+		cancel:    cancel,
+		configCh:  make(chan desktopConfigPatch, 8),
+		input:     input,
+		boundsMin: capturer.Bounds().Min,
+	}
 
 	dm.mu.Lock()
 	if old, ok := dm.sessions[sid]; ok {
@@ -120,20 +153,24 @@ func (dm *DesktopManager) openSession(ctx context.Context, send func(agentproto.
 
 	defer func() {
 		dm.closeSession(sid)
-		if input != nil {
-			_ = input.Close()
+		sess.inMu.Lock()
+		if sess.input != nil {
+			_ = sess.input.Close()
+			sess.input = nil
 		}
+		sess.inMu.Unlock()
 	}()
 
-	interval := time.Second / time.Duration(opts.FPS)
-	ticker := time.NewTicker(interval)
+	ticker := time.NewTicker(time.Second / time.Duration(opts.FPS))
 	defer ticker.Stop()
 
 	var jpegBuf bytes.Buffer
 	var scaled *image.RGBA
 	sentSources := false
+	var lastFrameHash uint64
+	var lastEmitAt time.Time
 
-	emitFrame := func() bool {
+	emitFrame := func(force bool) bool {
 		img, err := capturer.Capture()
 		if err != nil || img == nil {
 			return true
@@ -177,16 +214,30 @@ func (dm *DesktopManager) openSession(ctx context.Context, send func(agentproto.
 		if err := jpeg.Encode(&jpegBuf, outImg, &jpeg.Options{Quality: opts.Quality}); err != nil {
 			return true
 		}
+		rawBytes := jpegBuf.Bytes()
+		h := fnv.New64a()
+		_, _ = h.Write(rawBytes)
+		sum := h.Sum64()
+		now := time.Now()
+		if !force && sum == lastFrameHash && now.Sub(lastEmitAt) < 2*time.Second {
+			return true
+		}
+		lastFrameHash = sum
+		lastEmitAt = now
+
+		capBounds := capturer.Bounds()
 		metaMap := map[string]interface{}{
 			"width":        outW,
 			"height":       outH,
 			"sourceWidth":  srcW,
 			"sourceHeight": srcH,
+			"boundsX":      capBounds.Min.X,
+			"boundsY":      capBounds.Min.Y,
 			"format":       "jpeg",
 			"viewOnly":     input == nil,
 			"inputBackend": inputBackendName,
 			"source":       activeSource,
-			"ts":           time.Now().UnixMilli(),
+			"ts":           now.UnixMilli(),
 		}
 		if !sentSources {
 			metaMap["sources"] = sources
@@ -197,7 +248,7 @@ func (dm *DesktopManager) openSession(ctx context.Context, send func(agentproto.
 			Type:      agentproto.FrameDesktopFrame,
 			SessionID: sid,
 			Payload:   meta,
-			Data:      base64.StdEncoding.EncodeToString(jpegBuf.Bytes()),
+			Data:      base64.StdEncoding.EncodeToString(rawBytes),
 		}); err != nil {
 			return false
 		}
@@ -205,7 +256,7 @@ func (dm *DesktopManager) openSession(ctx context.Context, send func(agentproto.
 	}
 
 	// Send first frame immediately so the viewport paints without waiting a tick.
-	if !emitFrame() {
+	if !emitFrame(true) {
 		return
 	}
 
@@ -213,10 +264,84 @@ func (dm *DesktopManager) openSession(ctx context.Context, send func(agentproto.
 		select {
 		case <-sessCtx.Done():
 			return
-		case <-ticker.C:
-			if !emitFrame() {
+		case patch := <-sess.configCh:
+			fpsChanged := false
+			sourceChanged := false
+			if patch.FPS != nil && *patch.FPS >= 1 && *patch.FPS <= 60 && *patch.FPS != opts.FPS {
+				opts.FPS = *patch.FPS
+				fpsChanged = true
+			}
+			if patch.Quality != nil && *patch.Quality >= 10 && *patch.Quality <= 95 {
+				opts.Quality = *patch.Quality
+			}
+			if patch.MaxWidth != nil && *patch.MaxWidth >= 0 && *patch.MaxWidth <= 7680 {
+				opts.MaxWidth = *patch.MaxWidth
+			}
+			if patch.MaxHeight != nil && *patch.MaxHeight >= 0 && *patch.MaxHeight <= 4320 {
+				opts.MaxHeight = *patch.MaxHeight
+			}
+			if patch.Source != nil && *patch.Source != activeSource {
+				nextSource := *patch.Source
+				if nextCap, openErr := desktop.OpenCapturer(nextSource); openErr == nil {
+					_ = capturer.Close()
+					capturer = nextCap
+					activeSource = nextSource
+					sourceChanged = true
+					newBounds := capturer.Bounds()
+					sess.inMu.Lock()
+					sess.boundsMin = newBounds.Min
+					if sess.input != nil {
+						sess.input.SetBounds(newBounds)
+					}
+					sess.inMu.Unlock()
+				} else {
+					slog.Warn("live desktop source switch failed", "sessionId", sid, "source", nextSource, "error", openErr)
+				}
+			}
+			if fpsChanged {
+				ticker.Reset(time.Second / time.Duration(opts.FPS))
+			}
+			if sourceChanged {
+				sources = desktop.Sources()
+				sentSources = false
+			}
+			// Emit updated frame immediately so visual feedback is instant.
+			if !emitFrame(true) {
 				return
 			}
+		case <-ticker.C:
+			if !emitFrame(false) {
+				return
+			}
+		}
+	}
+}
+
+func (dm *DesktopManager) reconfigureSession(sid string, payload json.RawMessage) {
+	if sid == "" || len(payload) == 0 {
+		return
+	}
+	var patch desktopConfigPatch
+	if err := json.Unmarshal(payload, &patch); err != nil {
+		return
+	}
+	dm.mu.Lock()
+	sess := dm.sessions[sid]
+	dm.mu.Unlock()
+	if sess == nil {
+		return
+	}
+	select {
+	case sess.configCh <- patch:
+	default:
+		// Drop stale pending patch and enqueue latest
+		select {
+		case <-sess.configCh:
+		default:
+		}
+		select {
+		case sess.configCh <- patch:
+		default:
 		}
 	}
 }
@@ -238,7 +363,40 @@ func (dm *DesktopManager) applyInput(sid string, payload json.RawMessage) {
 	sess.inMu.Lock()
 	defer sess.inMu.Unlock()
 	if sess.input != nil {
+		if ev.Type == "mouse_move" || ev.Type == "mouse_down" || ev.Type == "mouse_up" || ev.Type == "wheel" {
+			ev.X += sess.boundsMin.X
+			ev.Y += sess.boundsMin.Y
+		}
 		_ = sess.input.Apply(ev)
+	}
+}
+
+func (dm *DesktopManager) handleClipboard(ctx context.Context, send func(agentproto.Frame) error, frame agentproto.Frame) {
+	if frame.SessionID == "" || len(frame.Payload) == 0 {
+		return
+	}
+	var req desktopClipboardMsg
+	if err := json.Unmarshal(frame.Payload, &req); err != nil {
+		return
+	}
+	switch req.Action {
+	case "write":
+		if err := writeHostClipboard(ctx, req.Text); err != nil {
+			res, _ := json.Marshal(map[string]any{"action": "write", "ok": false, "error": err.Error()})
+			_ = send(agentproto.Frame{Type: agentproto.FrameDesktopClipboard, SessionID: frame.SessionID, Payload: res})
+			return
+		}
+		res, _ := json.Marshal(map[string]any{"action": "write", "ok": true})
+		_ = send(agentproto.Frame{Type: agentproto.FrameDesktopClipboard, SessionID: frame.SessionID, Payload: res})
+	case "read":
+		txt, err := readHostClipboard(ctx)
+		if err != nil {
+			res, _ := json.Marshal(map[string]any{"action": "read", "ok": false, "error": err.Error()})
+			_ = send(agentproto.Frame{Type: agentproto.FrameDesktopClipboard, SessionID: frame.SessionID, Payload: res})
+			return
+		}
+		res, _ := json.Marshal(map[string]any{"action": "read", "ok": true, "text": txt})
+		_ = send(agentproto.Frame{Type: agentproto.FrameDesktopClipboard, SessionID: frame.SessionID, Payload: res})
 	}
 }
 

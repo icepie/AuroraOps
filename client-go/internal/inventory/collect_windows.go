@@ -13,6 +13,7 @@ import (
 	"unsafe"
 
 	"github.com/google/uuid"
+	"github.com/shirou/gopsutil/v4/cpu"
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 )
@@ -106,6 +107,7 @@ func Collect(opts CollectOptions) Snapshot {
 		CPU:    collectWindowsCPU(now, smbios),
 		Memory: collectWindowsMemory(now, smbios, smbiosErr),
 		Disks:  collectWindowsDisks(now, opts.IncludeSerials),
+		GPUs:   collectHostGPUs(now),
 	}
 
 	return Snapshot{
@@ -187,11 +189,15 @@ func collectWindowsOS(now string, sm SMBIOSInfo) Section[OSInfo] {
 }
 
 func collectWindowsCPU(now string, sm SMBIOSInfo) Section[CPUInfo] {
+	physCores := runtime.NumCPU()
+	if c, err := cpu.Counts(false); err == nil && c > 0 {
+		physCores = c
+	}
 	info := CPUInfo{
 		Architecture:  runtime.GOARCH,
 		Sockets:       1,
 		LogicalCores:  runtime.NumCPU(),
-		PhysicalCores: runtime.NumCPU(),
+		PhysicalCores: physCores,
 		ModelName:     sm.CPUModel,
 		Vendor:        sm.CPUVendor,
 		MaxFreqMHz:    sm.CPUMaxMHz,
@@ -370,9 +376,12 @@ func queryWindowsPhysicalDisk(devPath string, idx uint32, includeSerials bool) (
 	if err != nil {
 		return DiskInfo{}, err
 	}
-	h, err := windows.CreateFile(pathPtr, 0, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil, windows.OPEN_EXISTING, 0, 0)
+	h, err := windows.CreateFile(pathPtr, windows.GENERIC_READ, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil, windows.OPEN_EXISTING, 0, 0)
 	if err != nil {
-		return DiskInfo{}, err
+		h, err = windows.CreateFile(pathPtr, 0, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil, windows.OPEN_EXISTING, 0, 0)
+		if err != nil {
+			return DiskInfo{}, err
+		}
 	}
 	defer windows.CloseHandle(h)
 

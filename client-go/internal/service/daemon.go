@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"time"
 
 	"auroraops-client/internal/agent"
 	"auroraops-client/internal/enrollclient"
@@ -51,6 +52,7 @@ type Daemon struct {
 	ipc        *ipc.Server
 	channel    *agent.Channel
 	enrollment sync.Mutex
+	invCh      chan string
 }
 
 func New(cfg Config) (*Daemon, error) {
@@ -83,11 +85,13 @@ func New(cfg Config) (*Daemon, error) {
 	d := &Daemon{
 		cfg:   cfg,
 		store: store,
+		invCh: make(chan string, 4),
 	}
 	termMgr := agent.NewTerminalManager()
 	deskMgr := agent.NewDesktopManager()
 	d.channel = agent.NewChannel(agent.ChannelConfig{
 		Store:       store,
+		OnConnected: func() { d.scheduleInventoryReport("connect") },
 		OnTermFrame: termMgr.HandleFrame,
 		OnFileRPC:   agent.HandleFileRPC,
 		OnDeskFrame: deskMgr.HandleFrame,
@@ -116,7 +120,61 @@ func (d *Daemon) RunReady(ctx context.Context, ready func()) error {
 	if d.channel != nil {
 		go d.channel.Run(ctx)
 	}
+	go d.inventoryLoop(ctx)
 	return d.ipc.ServeReady(ctx, ready)
+}
+
+func (d *Daemon) scheduleInventoryReport(trigger string) {
+	if d.invCh == nil {
+		return
+	}
+	select {
+	case d.invCh <- trigger:
+	default:
+	}
+}
+
+func (d *Daemon) inventoryLoop(ctx context.Context) {
+	ticker := time.NewTicker(15 * time.Minute)
+	defer ticker.Stop()
+
+	for {
+		var trigger string
+		select {
+		case <-ctx.Done():
+			return
+		case trigger = <-d.invCh:
+			// Brief coalesce delay so enrollment/channel startup settles cleanly.
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(1500 * time.Millisecond):
+			}
+		case <-ticker.C:
+			trigger = "periodic"
+		}
+		d.reportInventoryBackground(ctx, trigger)
+	}
+}
+
+func (d *Daemon) reportInventoryBackground(ctx context.Context, trigger string) {
+	st := d.store.Snapshot()
+	if !st.Enrolled || strings.TrimSpace(st.ServerURL) == "" || strings.TrimSpace(st.DeviceCredential) == "" {
+		return
+	}
+	cli, err := d.newEndpointClient(st.ServerURL, st.CACertPath)
+	if err != nil {
+		return
+	}
+	reportCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	snap := inventory.Collect(inventory.CollectOptions{
+		Trigger:       trigger,
+		ClientCore:    d.cfg.CoreName,
+		ClientGUI:     d.cfg.GUIName,
+		ClientVersion: d.cfg.Version,
+	})
+	_, _ = cli.UploadInventory(reportCtx, st.DeviceUUID, st.DeviceCredential, snap)
 }
 
 type ProbeParams struct {
@@ -345,6 +403,7 @@ func (d *Daemon) handleIPC(ctx context.Context, _ ipc.CallerIdentity, req ipc.Re
 		if d.channel != nil {
 			d.channel.NotifyStateChanged()
 		}
+		d.scheduleInventoryReport("enroll")
 		// Never return raw DeviceCredential over IPC!
 		return ipc.OKResult(d.publicStatus())
 

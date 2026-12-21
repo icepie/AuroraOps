@@ -39,9 +39,11 @@ const (
 	FrameFileReq = "file_req"
 	FrameFileRes = "file_res"
 
-	FrameDesktopOpen   = "desktop_open"
-	FrameDesktopInput  = "desktop_input"
-	FrameDesktopClose  = "desktop_close"
-	FrameDesktopFrame  = "desktop_frame"
-	FrameDesktopClosed = "desktop_closed"
+	FrameDesktopOpen      = "desktop_open"
+	FrameDesktopConfig    = "desktop_config"
+	FrameDesktopInput     = "desktop_input"
+	FrameDesktopClipboard = "desktop_clipboard"
+	FrameDesktopClose     = "desktop_close"
+	FrameDesktopFrame     = "desktop_frame"
+	FrameDesktopClosed    = "desktop_closed"
 )

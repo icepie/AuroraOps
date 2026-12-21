@@ -80,9 +80,12 @@ function b64ToBytes(b64: string): Uint8Array {
 }
 
 function bytesToB64(bytes: Uint8Array): string {
-  let bin = '';
-  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
-  return btoa(bin);
+  const chunkSize = 0x8000;
+  const parts: string[] = [];
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    parts.push(String.fromCharCode(...bytes.subarray(i, i + chunkSize)));
+  }
+  return btoa(parts.join(''));
 }
 
 function joinPath(base: string, name: string, sep: string): string {
@@ -113,6 +116,11 @@ export function FilesWorkspace({
   const [tabs, setTabs] = useState<OpenFileTab[]>([]);
   const [activePath, setActivePath] = useState('');
   const [paneMode, setPaneMode] = useState<FilePaneMode>('source');
+  const [uploadingCount, setUploadingCount] = useState(0);
+  const [dragActive, setDragActive] = useState(false);
+  const [renameTarget, setRenameTarget] = useState<RemoteFileEntry | null>(null);
+  const [renameValue, setRenameValue] = useState('');
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; entry: RemoteFileEntry } | null>(null);
   const [wrapLines, setWrapLines] = useState(false);
   const [savingFile, setSavingFile] = useState(false);
   const [reloadingFile, setReloadingFile] = useState(false);
@@ -244,6 +252,12 @@ export function FilesWorkspace({
   );
 
   const closeTab = (path: string) => {
+    const target = tabs.find((t) => t.path === path);
+    if (target && target.isText && target.content !== target.savedContent) {
+      if (!window.confirm(`文件「${target.name}」有未保存的修改，确定放弃并关闭吗？`)) {
+        return;
+      }
+    }
     setTabs((prev) => {
       const idx = prev.findIndex((t) => t.path === path);
       if (idx === -1) return prev;
@@ -259,16 +273,21 @@ export function FilesWorkspace({
   const handleDownload = useCallback(
     async (entry: Pick<RemoteFileEntry, 'path' | 'name'>) => {
       try {
-        const res = await request()<ReadResp>('/opsDevice/files/read', {
-          token,
-          query: { id: String(device.id), path: entry.path },
-        });
-        const bytes = b64ToBytes(res.data);
+        const cached = tabs.find((t) => t.path === entry.path && t.rawBase64);
+        const rawB64 = cached
+          ? cached.rawBase64
+          : (
+              await request()<ReadResp>('/opsDevice/files/read', {
+                token,
+                query: { id: String(device.id), path: entry.path },
+              })
+            ).data;
+        const bytes = b64ToBytes(rawB64);
         const blob = new Blob([bytes.buffer as ArrayBuffer]);
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = res.name || entry.name;
+        a.download = entry.name;
         document.body.appendChild(a);
         a.click();
         a.remove();
@@ -277,7 +296,7 @@ export function FilesWorkspace({
         appToast.error(err instanceof Error ? err.message : '下载文件失败');
       }
     },
-    [token, device.id],
+    [token, device.id, tabs],
   );
 
   const handleSaveEditor = useCallback(async () => {
@@ -314,23 +333,63 @@ export function FilesWorkspace({
     });
   };
 
-  const handleUpload = async (file: File) => {
-    if (file.size > 8 * 1024 * 1024) {
-      appToast.warning('单次上传文件暂支持最大 8 MB');
+  const handleUploadFiles = async (fileList: FileList | File[]) => {
+    const files = Array.from(fileList);
+    if (files.length === 0) return;
+    setUploadingCount((c) => c + files.length);
+    let okCount = 0;
+    try {
+      for (const file of files) {
+        if (file.size > 8 * 1024 * 1024) {
+          appToast.warning(`${file.name} 超过单次上传 8 MB 上限，已跳过`);
+          continue;
+        }
+        try {
+          const buf = new Uint8Array(await file.arrayBuffer());
+          const target = joinPath(cwd, file.name, sep);
+          await request()('/opsDevice/files/write', {
+            token,
+            method: 'POST',
+            body: { deviceId: device.id, path: target, data: bytesToB64(buf) },
+          });
+          okCount += 1;
+        } catch (err) {
+          appToast.error(`${file.name} 上传失败：${err instanceof Error ? err.message : '未知错误'}`);
+        }
+      }
+      if (okCount > 0) {
+        appToast.success(okCount === 1 ? `已上传 ${files[0].name}` : `已上传 ${okCount} 个文件`);
+        void loadDir(cwd);
+      }
+    } finally {
+      setUploadingCount((c) => Math.max(0, c - files.length));
+    }
+  };
+
+  const handleRenameSubmit = async () => {
+    if (!renameTarget) return;
+    const nextName = renameValue.trim();
+    if (!nextName || nextName === renameTarget.name) {
+      setRenameTarget(null);
       return;
     }
+    const dirPart = renameTarget.path.slice(0, renameTarget.path.length - renameTarget.name.length);
+    const toPath = `${dirPart}${nextName}`;
     try {
-      const buf = new Uint8Array(await file.arrayBuffer());
-      const target = joinPath(cwd, file.name, sep);
-      await request()('/opsDevice/files/write', {
+      await request()('/opsDevice/files/rename', {
         token,
         method: 'POST',
-        body: { deviceId: device.id, path: target, data: bytesToB64(buf) },
+        body: { deviceId: device.id, from: renameTarget.path, to: toPath },
       });
-      appToast.success(`已上传 ${file.name}`);
+      setTabs((prev) =>
+        prev.map((t) => (t.path === renameTarget.path ? { ...t, path: toPath, name: nextName } : t)),
+      );
+      if (activePath === renameTarget.path) setActivePath(toPath);
+      appToast.success(`已重命名为 ${nextName}`);
+      setRenameTarget(null);
       void loadDir(cwd);
     } catch (err) {
-      appToast.error(err instanceof Error ? err.message : '上传文件失败');
+      appToast.error(err instanceof Error ? err.message : '重命名失败');
     }
   };
 
@@ -426,19 +485,19 @@ export function FilesWorkspace({
 
           <Button
             kind="primary"
-            disabled={!online || loading}
+            disabled={!online || loading || uploadingCount > 0}
             onClick={() => uploadInputRef.current?.click()}
           >
             <Icon name="export" size={14} />
-            上传文件
+            {uploadingCount > 0 ? `正在上传 (${uploadingCount})…` : '上传文件'}
           </Button>
           <input
             ref={uploadInputRef}
             type="file"
+            multiple
             className="hidden"
             onChange={(e) => {
-              const f = e.target.files?.[0];
-              if (f) void handleUpload(f);
+              if (e.target.files?.length) void handleUploadFiles(e.target.files);
               e.target.value = '';
             }}
           />
@@ -483,6 +542,99 @@ export function FilesWorkspace({
         </Card>
       )}
 
+      {renameTarget && (
+        <Card>
+          <CardContent className="flex flex-wrap items-center gap-2 p-3">
+            <span className="text-xs text-muted-foreground">重命名「{renameTarget.name}」为：</span>
+            <Input
+              autoFocus
+              value={renameValue}
+              onChange={(e) => setRenameValue(e.target.value)}
+              className="max-w-xs"
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') void handleRenameSubmit();
+                if (e.key === 'Escape') setRenameTarget(null);
+              }}
+            />
+            <Button kind="primary" onClick={() => void handleRenameSubmit()}>
+              确认
+            </Button>
+            <Button kind="quiet" onClick={() => setRenameTarget(null)}>
+              取消
+            </Button>
+          </CardContent>
+        </Card>
+      )}
+
+      {contextMenu && (
+        <div
+          className="fixed inset-0 z-50"
+          onClick={() => setContextMenu(null)}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            setContextMenu(null);
+          }}
+        >
+          <div
+            style={{ left: Math.min(contextMenu.x, window.innerWidth - 168), top: Math.min(contextMenu.y, window.innerHeight - 160) }}
+            className="fixed min-w-36 rounded-md border border-border-seam bg-popover p-1 shadow-lg"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              onClick={() => {
+                const entry = contextMenu.entry;
+                setContextMenu(null);
+                handleOpenEntry(entry);
+              }}
+              className="flex w-full cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 text-left text-xs text-foreground hover:bg-state-hover"
+            >
+              <Icon name={contextMenu.entry.isDir ? 'folder' : 'file'} size={13} />
+              <span>{contextMenu.entry.isDir ? '打开目录' : '查看 / 编辑'}</span>
+            </button>
+            {!contextMenu.entry.isDir && (
+              <button
+                type="button"
+                onClick={() => {
+                  const entry = contextMenu.entry;
+                  setContextMenu(null);
+                  void handleDownload(entry);
+                }}
+                className="flex w-full cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 text-left text-xs text-foreground hover:bg-state-hover"
+              >
+                <Icon name="download" size={13} />
+                <span>下载文件</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                const entry = contextMenu.entry;
+                setContextMenu(null);
+                setRenameTarget(entry);
+                setRenameValue(entry.name);
+              }}
+              className="flex w-full cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 text-left text-xs text-foreground hover:bg-state-hover"
+            >
+              <Icon name="edit" size={13} />
+              <span>重命名</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const entry = contextMenu.entry;
+                setContextMenu(null);
+                setDeleting(entry);
+              }}
+              className="flex w-full cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 text-left text-xs text-destructive-text hover:bg-surface-destructive"
+            >
+              <Icon name="delete" size={13} />
+              <span>删除</span>
+            </button>
+          </div>
+        </div>
+      )}
+
       {error ? (
         <Feedback title="无法读取远程文件" retry={() => void loadDir(cwd)}>
           {error}
@@ -496,8 +648,36 @@ export function FilesWorkspace({
               : 'grid-cols-1',
           )}
         >
-          {/* Left: Directory Browser */}
-          <Card className="flex h-[calc(100vh-17.5rem)] min-h-[460px] flex-col overflow-hidden">
+          {/* Left: Directory Browser with drag-and-drop upload */}
+          <Card
+            onDragOver={(e) => {
+              if (!online) return;
+              if (e.dataTransfer.types.includes('Files')) {
+                e.preventDefault();
+                setDragActive(true);
+              }
+            }}
+            onDragLeave={(e) => {
+              if (e.currentTarget === e.target) setDragActive(false);
+            }}
+            onDrop={(e) => {
+              setDragActive(false);
+              if (!online) return;
+              if (e.dataTransfer.files?.length) {
+                e.preventDefault();
+                void handleUploadFiles(e.dataTransfer.files);
+              }
+            }}
+            className={cn(
+              'relative flex h-[calc(100vh-17.5rem)] min-h-[460px] flex-col overflow-hidden transition-shadow',
+              dragActive && 'ring-2 ring-primary ring-inset',
+            )}
+          >
+            {dragActive && (
+              <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-primary/10 text-xs font-medium text-primary">
+                松开鼠标上传文件至 {cwd || '当前目录'}
+              </div>
+            )}
             <div className="min-h-0 flex-1 overflow-auto">
               {visibleEntries.length === 0 && !loading ? (
                 <div className="p-8">
@@ -519,6 +699,10 @@ export function FilesWorkspace({
                     {visibleEntries.map((entry) => (
                       <TableRow
                         key={entry.path}
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          setContextMenu({ x: e.clientX, y: e.clientY, entry });
+                        }}
                         className={cn(activePath === entry.path && 'bg-state-active/50')}
                       >
                         <TableCell className="max-w-[260px]">
@@ -560,6 +744,19 @@ export function FilesWorkspace({
                                 </Button>
                               </Tooltip>
                             )}
+                            <Tooltip label="重命名">
+                              <Button
+                                kind="quiet"
+                                size="icon"
+                                aria-label={`重命名 ${entry.name}`}
+                                onClick={() => {
+                                  setRenameTarget(entry);
+                                  setRenameValue(entry.name);
+                                }}
+                              >
+                                <Icon name="edit" size={13} />
+                              </Button>
+                            </Tooltip>
                             <Tooltip label="删除">
                               <Button
                                 kind="quiet"

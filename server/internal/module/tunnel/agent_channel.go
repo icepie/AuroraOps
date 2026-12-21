@@ -277,7 +277,7 @@ func (m *Manager) HandleDeviceChannelWS(authFn DeviceAuthenticator, onHeartbeat 
 				}
 			case agentproto.FrameTelemetryInspectRes, agentproto.FramePowerCommandRes, agentproto.FrameFileRes:
 				m.resolveRPC(frame)
-			case agentproto.FrameTermOutput, agentproto.FrameTermExit, agentproto.FrameDesktopFrame, agentproto.FrameDesktopClosed:
+			case agentproto.FrameTermOutput, agentproto.FrameTermExit, agentproto.FrameDesktopFrame, agentproto.FrameDesktopClosed, agentproto.FrameDesktopClipboard:
 				m.routeStreamFrame(frame)
 			}
 		}
@@ -287,16 +287,17 @@ func (m *Manager) HandleDeviceChannelWS(authFn DeviceAuthenticator, onHeartbeat 
 // Stream forwarding hooks for terminal & desktop WebSocket sessions.
 type streamSink struct {
 	deviceID uint64
+	kind     SessionKind
 	ch       chan agentproto.Frame
 }
 
-func (m *Manager) registerStreamSink(sessionID string, deviceID uint64) chan agentproto.Frame {
+func (m *Manager) registerStreamSink(sessionID string, deviceID uint64, kind SessionKind) chan agentproto.Frame {
 	ch := make(chan agentproto.Frame, 64)
 	m.mu.Lock()
 	if m.streams == nil {
 		m.streams = make(map[string]*streamSink)
 	}
-	m.streams[sessionID] = &streamSink{deviceID: deviceID, ch: ch}
+	m.streams[sessionID] = &streamSink{deviceID: deviceID, kind: kind, ch: ch}
 	m.mu.Unlock()
 	return ch
 }
@@ -348,9 +349,13 @@ func (m *Manager) notifyDeviceStreamsClosed(deviceID uint64, reason string) {
 	}
 	m.mu.RUnlock()
 	for i, sink := range targets {
+		closeType := agentproto.FrameTermExit
+		if sink.kind == SessionDesktop {
+			closeType = agentproto.FrameDesktopClosed
+		}
 		select {
 		case sink.ch <- agentproto.Frame{
-			Type:      agentproto.FrameTermExit,
+			Type:      closeType,
 			SessionID: ids[i],
 			Error:     reason,
 		}:

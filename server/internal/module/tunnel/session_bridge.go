@@ -3,6 +3,7 @@ package tunnel
 import (
 	"context"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"net/http"
 	"strconv"
@@ -114,8 +115,9 @@ func (m *Manager) HandleWSWithPrincipal(kind SessionKind, resolve func(context.C
 			}
 		}
 
-		sinkCh := m.registerStreamSink(sess.ID, sess.DeviceID)
+		sinkCh := m.registerStreamSink(sess.ID, sess.DeviceID, kind)
 		defer m.unregisterStreamSink(sess.ID)
+		preferBinaryDesktop := kind == SessionDesktop && c.Query("binary") == "1"
 
 		if kind == SessionTerminal {
 			cols, _ := strconv.Atoi(c.DefaultQuery("cols", "80"))
@@ -203,10 +205,38 @@ func (m *Manager) HandleWSWithPrincipal(kind SessionKind, resolve func(context.C
 						_ = writeJSON(gin.H{"type": "exit", "error": frame.Error})
 						return
 					case agentproto.FrameDesktopFrame:
+						if preferBinaryDesktop {
+							jpegBytes, decErr := base64.StdEncoding.DecodeString(frame.Data)
+							if decErr == nil {
+								metaBytes := frame.Payload
+								if len(metaBytes) == 0 {
+									metaBytes = []byte("{}")
+								}
+								pkt := make([]byte, 4+len(metaBytes)+len(jpegBytes))
+								binary.BigEndian.PutUint32(pkt[:4], uint32(len(metaBytes)))
+								copy(pkt[4:4+len(metaBytes)], metaBytes)
+								copy(pkt[4+len(metaBytes):], jpegBytes)
+								wsWriteMu.Lock()
+								_ = ws.SetWriteDeadline(time.Now().Add(15 * time.Second))
+								err := ws.WriteMessage(websocket.BinaryMessage, pkt)
+								wsWriteMu.Unlock()
+								if err != nil {
+									return
+								}
+								continue
+							}
+						}
 						if err := writeJSON(gin.H{
-							"type":    "frame",
-							"meta":    frame.Payload,
-							"data":    frame.Data,
+							"type": "frame",
+							"meta": frame.Payload,
+							"data": frame.Data,
+						}); err != nil {
+							return
+						}
+					case agentproto.FrameDesktopClipboard:
+						if err := writeJSON(gin.H{
+							"type":    "clipboard",
+							"payload": frame.Payload,
 						}); err != nil {
 							return
 						}
@@ -269,9 +299,22 @@ func (m *Manager) HandleWSWithPrincipal(kind SessionKind, resolve func(context.C
 					}
 				}
 			} else if kind == SessionDesktop {
-				// Forward mouse/keyboard/clipboard JSON events directly to device desktop controller.
+				var header struct {
+					Type string `json:"type"`
+				}
+				_ = json.Unmarshal(payload, &header)
+				frameType := agentproto.FrameDesktopInput
+				switch header.Type {
+				case "config":
+					frameType = agentproto.FrameDesktopConfig
+				case "clipboard":
+					frameType = agentproto.FrameDesktopClipboard
+				case "ping":
+					_ = writeJSON(gin.H{"type": "pong"})
+					continue
+				}
 				_ = m.SendFrame(sess.DeviceID, agentproto.Frame{
-					Type:      agentproto.FrameDesktopInput,
+					Type:      frameType,
 					SessionID: sess.ID,
 					Payload:   json.RawMessage(payload),
 				})

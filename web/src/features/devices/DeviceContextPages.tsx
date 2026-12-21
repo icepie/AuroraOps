@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { getDevice, getDevices } from '../../api/operations';
+import { getDevice, getDevices, getLocationOptions } from '../../api/operations';
 import { PageContent, PageHeader, PageShell, SingleSelect } from '../../components/patterns';
 import {
   Badge,
@@ -12,7 +12,9 @@ import {
   Feedback,
   Icon,
 } from '../../components/ui';
+import { useAccess } from '../../state/access';
 import { useSession } from '../../state/session';
+import { useDeviceDepartments } from './DeviceDepartment';
 import { DeviceRail } from './DeviceRail';
 import { DeviceTelemetryMonitor } from './DeviceTelemetryMonitor';
 import { DesktopWorkspace } from './DesktopWorkspace';
@@ -58,18 +60,30 @@ const WORKSPACE_LINKS: { kind: DeviceContextKind; path: string; label: string; i
 
 export function DeviceContextWorkspacePage({ kind }: { kind: DeviceContextKind }) {
   const { session } = useSession();
+  const { can } = useAccess();
   const token = session?.token ?? '';
+  const canLocation = can('/opsLocation/option');
+  const canDepartment = can('/dept/option');
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const selectedId = searchParams.get('deviceId') ?? '';
   const validId = /^[1-9][0-9]*$/.test(selectedId) ? selectedId : '';
 
   const devicesQ = useQuery({
-    queryKey: ['device-selector-list'],
+    queryKey: ['device-selector-list', session?.id],
     queryFn: ({ signal }) =>
-      getDevices(token, { name: '', status: '', groupId: '', page: 1, pageSize: 100 }, signal),
+      getDevices(token, { name: '', status: '', groupId: '', page: 1, pageSize: 500 }, signal),
     enabled: Boolean(token),
   });
+
+  const locationsQ = useQuery({
+    queryKey: ['ops-location-options', session?.id],
+    queryFn: ({ signal }) => getLocationOptions(token, signal),
+    enabled: Boolean(token && canLocation),
+    staleTime: 90_000,
+  });
+
+  const departmentsQ = useDeviceDepartments(Boolean(token && canDepartment));
 
   const baselineDevices = devicesQ.data?.list ?? [];
   const liveStatuses = useDeviceStatus(
@@ -110,7 +124,15 @@ export function DeviceContextWorkspacePage({ kind }: { kind: DeviceContextKind }
               onSelect={selectDevice}
               loading={devicesQ.isPending}
               error={devicesQ.error instanceof Error ? devicesQ.error.message : null}
-              onRefresh={() => void devicesQ.refetch()}
+              onRefresh={() => {
+                void devicesQ.refetch();
+                if (canLocation) void locationsQ.refetch();
+                if (canDepartment) void departmentsQ.query.refetch();
+              }}
+              locations={locationsQ.data?.list ?? []}
+              departments={departmentsQ.query.data?.list ?? []}
+              canLocation={canLocation}
+              canDepartment={canDepartment}
             />
           </div>
 
@@ -178,7 +200,7 @@ export function DeviceContextWorkspacePage({ kind }: { kind: DeviceContextKind }
                   refreshing={detailQ.isFetching}
                 />
               ) : kind === 'terminal' ? (
-                <TerminalWorkspace device={detailQ.data} online={selectedOnline} />
+                <TerminalWorkspace device={detailQ.data} online={selectedOnline} devices={deviceList} />
               ) : kind === 'files' ? (
                 <FilesWorkspace device={detailQ.data} online={selectedOnline} />
               ) : kind === 'desktop' ? (

@@ -99,6 +99,13 @@ func (s *statefulDesktopInput) flushPendingKeyUps(skipID string) {
 }
 
 func (s *statefulDesktopInput) Apply(event desktopInputEvent) error {
+	if s.input == nil {
+		return nil
+	}
+	if event.Type == "release_all" {
+		s.releaseAllHeld()
+		return nil
+	}
 	if len(s.pendingKeyUps) > 0 {
 		id := event.keyIdentity()
 		if event.Type == "key_down" {
@@ -152,7 +159,7 @@ func (s *statefulDesktopInput) Apply(event desktopInputEvent) error {
 	return nil
 }
 
-func (s *statefulDesktopInput) Close() error {
+func (s *statefulDesktopInput) releaseAllHeld() error {
 	if s.input == nil {
 		return nil
 	}
@@ -179,6 +186,14 @@ func (s *statefulDesktopInput) Close() error {
 	s.heldKeys = nil
 	s.pendingKeyUps = nil
 	s.heldPointers = nil
+	return first
+}
+
+func (s *statefulDesktopInput) Close() error {
+	if s.input == nil {
+		return nil
+	}
+	first := s.releaseAllHeld()
 	if err := s.input.Close(); err != nil && first == nil {
 		first = err
 	}

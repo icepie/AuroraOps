@@ -1,5 +1,5 @@
 /* 32-way Screen Monitor Wall (manual opt-in, strictly capped at 32 simultaneous tiles, auto-pauses when hidden). */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { DeviceRow } from '../../api/contracts';
 import { createApiClient } from '../../api/client';
@@ -19,6 +19,7 @@ import {
   appToast,
   cn,
 } from '../../components/ui';
+import { paintBlobToCanvas, parseDesktopBinaryFrame } from './desktop-frame';
 import { timeLabel } from './device-model';
 import { StatusDot } from './monitor-primitives';
 
@@ -101,15 +102,61 @@ function ScreenTileFeed({
 }) {
   const { session } = useSession();
   const token = session?.token ?? '';
-  const [frameSrc, setFrameSrc] = useState('');
+  const wsRef = useRef<WebSocket | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const paintingRef = useRef(false);
+  const pendingBlobRef = useRef<Blob | null>(null);
+  const [hasFrame, setHasFrame] = useState(false);
+  const [feedError, setFeedError] = useState('');
+  const [retrySeq, setRetrySeq] = useState(0);
   const profile = tileStreamProfile(cols, focused);
+  const latestProfileRef = useRef(profile);
+  latestProfileRef.current = profile;
+
+  /* Live reconfigure when grid preset or zoom changes without tearing down the WebSocket */
+  useEffect(() => {
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    ws.send(
+      JSON.stringify({
+        type: 'config',
+        fps: Number(profile.fps),
+        quality: Number(profile.quality),
+        maxWidth: Number(profile.maxWidth),
+        maxHeight: 0,
+      }),
+    );
+  }, [profile.fps, profile.quality, profile.maxWidth]);
 
   useEffect(() => {
     if (!token || !device.online || paused || typeof WebSocket === 'undefined') {
       return;
     }
     let cancelled = false;
-    let ws: WebSocket | null = null;
+    setFeedError('');
+
+    const schedulePaint = (blob: Blob) => {
+      pendingBlobRef.current = blob;
+      if (paintingRef.current) return;
+      const drain = async () => {
+        paintingRef.current = true;
+        try {
+          while (pendingBlobRef.current) {
+            const next = pendingBlobRef.current;
+            pendingBlobRef.current = null;
+            const canvas = canvasRef.current;
+            if (canvas) {
+              await paintBlobToCanvas(canvas, next);
+            }
+          }
+        } catch {
+          /* ignore */
+        } finally {
+          paintingRef.current = false;
+        }
+      };
+      void drain();
+    };
 
     monitorApi()<{ sessionId: string }>('/opsDevice/desktop/create', {
       token,
@@ -118,57 +165,86 @@ function ScreenTileFeed({
     })
       .then((created) => {
         if (cancelled) return;
+        const cur = latestProfileRef.current;
         const query: Record<string, string> = {
           sessionId: created.sessionId,
           token,
-          fps: profile.fps,
-          quality: profile.quality,
-          maxWidth: profile.maxWidth,
+          fps: cur.fps,
+          quality: cur.quality,
+          maxWidth: cur.maxWidth,
           thumbnail: '1',
+          binary: '1',
         };
         const source = rememberedDeviceSource(device.id);
         if (source) query.source = source;
         const wsUrl = buildAdminWSUrl('/opsDevice/desktop/ws', query);
-        ws = new WebSocket(wsUrl);
+        const ws = new WebSocket(wsUrl);
+        ws.binaryType = 'arraybuffer';
+        wsRef.current = ws;
+
         ws.addEventListener('message', (event) => {
-          if (cancelled || typeof event.data !== 'string') return;
+          if (cancelled) return;
+          if (event.data instanceof ArrayBuffer) {
+            const parsed = parseDesktopBinaryFrame(event.data);
+            if (parsed) {
+              setHasFrame((prev) => (prev ? prev : true));
+              setFeedError('');
+              schedulePaint(parsed.jpegBlob);
+            }
+            return;
+          }
+          if (typeof event.data !== 'string') return;
           try {
-            const msg = JSON.parse(event.data) as { type?: string; data?: string };
+            const msg = JSON.parse(event.data) as { type?: string; data?: string; error?: string };
             if (msg.type === 'frame' && msg.data) {
-              setFrameSrc(`data:image/jpeg;base64,${msg.data}`);
+              const raw = atob(msg.data);
+              const arr = new Uint8Array(raw.length);
+              for (let i = 0; i < raw.length; i++) arr[i] = raw.charCodeAt(i);
+              setHasFrame(true);
+              setFeedError('');
+              schedulePaint(new Blob([arr], { type: 'image/jpeg' }));
+            } else if (msg.type === 'closed' && msg.error) {
+              setFeedError(msg.error);
             }
           } catch {
             /* ignore */
           }
         });
+        ws.addEventListener('error', () => {
+          if (!cancelled) setFeedError('画面通道连接失败');
+        });
       })
-      .catch(() => {
-        /* ignore offline or permission errors in passive wall */
+      .catch((err) => {
+        if (!cancelled) {
+          setFeedError(err instanceof Error ? err.message : '无法建立屏幕订阅');
+        }
       });
 
     return () => {
       cancelled = true;
       try {
-        ws?.close();
+        wsRef.current?.close();
       } catch {
         /* ignore */
       }
+      wsRef.current = null;
     };
-  }, [token, device.id, device.online, paused, profile.fps, profile.quality, profile.maxWidth]);
+  }, [token, device.id, device.online, paused, retrySeq]);
 
-  if (frameSrc && device.online) {
-    return (
-      <div
-        className={cn(
-          'relative flex items-center justify-center overflow-hidden bg-black',
-          focused ? 'min-h-[420px]' : 'aspect-video min-h-[140px]',
-        )}
-      >
-        <img
-          src={frameSrc}
-          alt={`${device.name} 实时画面`}
-          className="h-full w-full object-contain"
-        />
+  return (
+    <div
+      className={cn(
+        'relative flex items-center justify-center overflow-hidden',
+        hasFrame && device.online ? 'bg-black' : 'bg-surface-recessed/70 p-4 text-center',
+        focused ? 'min-h-[420px]' : 'aspect-video min-h-[140px]',
+      )}
+    >
+      <canvas
+        ref={canvasRef}
+        aria-label={`${device.name} 实时画面`}
+        className={cn('h-full w-full object-contain', (!hasFrame || !device.online) && 'hidden')}
+      />
+      {hasFrame && device.online ? (
         <div className="absolute right-2 bottom-2 flex items-center gap-1.5 opacity-85">
           <Link
             to={`/ops/desktop?deviceId=${device.id}`}
@@ -177,48 +253,50 @@ function ScreenTileFeed({
             远程桌面
           </Link>
         </div>
-      </div>
-    );
-  }
-
-  return (
-    <div
-      className={cn(
-        'flex flex-col items-center justify-center gap-2 bg-surface-recessed/70 p-4 text-center',
-        focused ? 'min-h-[420px]' : 'aspect-video min-h-[140px]',
+      ) : (
+        <div className="flex flex-col items-center justify-center gap-2">
+          <Icon
+            name="device"
+            size={focused ? 28 : 20}
+            className="text-muted-foreground/60"
+          />
+          <div className="space-y-0.5 text-xs">
+            <div className={cn('font-medium', feedError ? 'text-destructive-text' : 'text-foreground')}>
+              {!device.online
+                ? '设备离线'
+                : paused
+                  ? '画面订阅已暂停'
+                  : feedError || '正在拉取实时屏幕画面…'}
+            </div>
+            <div className="font-mono text-[11px] text-muted-foreground">
+              {device.ip || device.hostname || `#${device.id}`} · {timeLabel(device.heartbeatAt)}
+            </div>
+          </div>
+          <div className="flex items-center gap-2 pt-1">
+            {feedError && device.online && !paused && (
+              <button
+                type="button"
+                onClick={() => setRetrySeq((s) => s + 1)}
+                className="cursor-pointer rounded-md border border-border-seam bg-card px-2 py-1 text-[11px] text-foreground hover:bg-state-hover"
+              >
+                重试
+              </button>
+            )}
+            <Link
+              to={`/ops/desktop?deviceId=${device.id}`}
+              className="rounded-md border border-border-seam bg-card px-2 py-1 text-[11px] text-foreground no-underline hover:bg-state-hover"
+            >
+              远程桌面
+            </Link>
+            <Link
+              to={`/ops/telemetry?deviceId=${device.id}`}
+              className="rounded-md border border-border-seam bg-card px-2 py-1 text-[11px] text-muted-foreground no-underline hover:bg-state-hover hover:text-foreground"
+            >
+              性能监控
+            </Link>
+          </div>
+        </div>
       )}
-    >
-      <Icon
-        name="device"
-        size={focused ? 28 : 20}
-        className="text-muted-foreground/60"
-      />
-      <div className="space-y-0.5 text-xs">
-        <div className="font-medium text-foreground">
-          {!device.online
-            ? '设备离线'
-            : paused
-              ? '画面订阅已暂停'
-              : '正在拉取实时屏幕画面…'}
-        </div>
-        <div className="font-mono text-[11px] text-muted-foreground">
-          {device.ip || device.hostname || `#${device.id}`} · {timeLabel(device.heartbeatAt)}
-        </div>
-      </div>
-      <div className="flex items-center gap-2 pt-1">
-        <Link
-          to={`/ops/desktop?deviceId=${device.id}`}
-          className="rounded-md border border-border-seam bg-card px-2 py-1 text-[11px] text-foreground no-underline hover:bg-state-hover"
-        >
-          远程桌面
-        </Link>
-        <Link
-          to={`/ops/telemetry?deviceId=${device.id}`}
-          className="rounded-md border border-border-seam bg-card px-2 py-1 text-[11px] text-muted-foreground no-underline hover:bg-state-hover hover:text-foreground"
-        >
-          性能监控
-        </Link>
-      </div>
     </div>
   );
 }

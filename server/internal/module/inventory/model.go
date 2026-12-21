@@ -52,6 +52,17 @@ type SnapshotSections struct {
 	CPU    SectionPayload[CPUInfo]    `json:"cpu"`
 	Memory SectionPayload[MemoryInfo] `json:"memory"`
 	Disks  SectionPayload[[]DiskInfo] `json:"disks"`
+	GPUs   SectionPayload[[]GPUInfo]  `json:"gpus,omitempty"`
+}
+
+type GPUInfo struct {
+	GPUKey      string `json:"gpuKey"`
+	Name        string `json:"name"`
+	Vendor      string `json:"vendor,omitempty"`
+	MemoryBytes uint64 `json:"memoryBytes,omitempty"`
+	Cores       int    `json:"cores,omitempty"`
+	Source      string `json:"source"`
+	Quality     string `json:"quality"`
 }
 
 type SectionPayload[T any] struct {
