@@ -67,33 +67,43 @@ export function AdminDialog({ title, caption, children, onClose, pending = false
         }
       }}
       onAfterCloseAutoFocus={() => { if (closing.current) onClose(); }}
-      onEscapeKeyDown={(event) => { event.preventDefault(); if (confirmDiscard) keepEditing(); else close(); }}
+      onEscapeKeyDown={(event) => {
+        event.preventDefault();
+        if (event.isComposing || event.keyCode === 229) return;
+        if (confirmDiscard) keepEditing();
+        else close();
+      }}
       onInteractOutside={(event) => event.preventDefault()}
     >
       <DialogHeader className="ao-bb-admin-header">
-        <div>
+        <div className="ao-bb-admin-header-copy">
           <DialogTitle data-dialog-title tabIndex={-1}>{title}</DialogTitle>
           <DialogDescription className={caption ? undefined : 'sr-only'}>{caption || '管理操作'}</DialogDescription>
         </div>
-        <Button kind="quiet" size="icon" aria-label="关闭窗口" onClick={close} disabled={pending}><Icon name="close" /></Button>
+        <Button kind="quiet" size="icon" className="ao-bb-admin-close" aria-label="关闭窗口" onClick={close} disabled={pending}><Icon name="close" /></Button>
       </DialogHeader>
       {confirmDiscard && <div className="ao-dialog-discard" role="alert">
-        <p>有未保存的改动，要放弃吗？</p>
-        <Button ref={discard} onClick={keepEditing}>继续编辑</Button>
-        <Button onClick={finish}>放弃改动</Button>
+        <span className="ao-dialog-discard-copy">
+          <Icon name="alert" size={14} className="shrink-0" />
+          <p>当前表单有未保存的更改，关闭后将不会保留。</p>
+        </span>
+        <div className="ao-dialog-discard-actions">
+          <Button ref={discard} onClick={keepEditing}>继续编辑</Button>
+          <Button kind="destructive" onClick={finish}>放弃改动</Button>
+        </div>
       </div>}
       <div className="ao-bb-admin-body" inert={confirmDiscard || undefined}><CloseContext.Provider value={close}>{children}</CloseContext.Provider></div>
     </DialogContent>
   </Dialog>;
 }
 
-export function FormActions({ cancel, saving, text, disabled }: {
-  cancel(): void; saving: boolean; text: string; disabled?: boolean;
+export function FormActions({ cancel, saving, text, disabled, savingText = '正在保存…', cancelText = '取消' }: {
+  cancel(): void; saving: boolean; text: string; disabled?: boolean; savingText?: string; cancelText?: string;
 }) {
   const close = useContext(CloseContext) ?? cancel;
   return <DialogFooter className="admin-actions ao-dialog-footer">
-    <Button onClick={close} disabled={saving}>取消</Button>
-    <Button kind="primary" type="submit" disabled={saving || disabled}>{saving ? '正在保存…' : text}</Button>
+    <Button onClick={close} disabled={saving}>{cancelText}</Button>
+    <Button kind="primary" type="submit" disabled={saving || disabled}>{saving ? savingText : text}</Button>
   </DialogFooter>;
 }
 

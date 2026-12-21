@@ -1,9 +1,9 @@
-/* BB's compact centered overlay and close affordance, using unified BB design tokens. */
+/* BB's compact centered overlay and mobile bottom-sheet presentation, using unified BB design tokens. */
 .ao-bb-dialog-overlay {
   position: fixed;
   inset: 0;
   z-index: 50;
-  background-color: rgb(0 0 0 / 42%);
+  background-color: var(--bb-scrim);
 }
 .ao-bb-dialog-content {
   position: fixed;
@@ -13,7 +13,7 @@
   flex-direction: column;
   width: min(520px, calc(100vw - 32px));
   height: max-content;
-  max-height: min(86vh, 760px);
+  max-height: min(86dvh, 760px);
   margin: auto;
   padding: 20px;
   gap: 14px;
@@ -22,32 +22,227 @@
   background: var(--card);
   color: var(--foreground);
   box-shadow: var(--bb-shadow-overlay);
+  overflow: hidden;
+  outline: none;
 }
-.ao-bb-dialog-wide { width: min(820px, calc(100vw - 32px)); }
-.ao-bb-dialog-content[data-state='open'] { animation: ao-bb-dialog-in 200ms cubic-bezier(.2,.72,.25,1) both; }
-.ao-bb-dialog-overlay[data-state='open'] { animation: ao-bb-fade-in 140ms ease-out both; }
-.ao-bb-dialog-content[data-state='closed'] { animation: ao-bb-dialog-out 140ms ease-in both; }
-.ao-bb-dialog-overlay[data-state='closed'] { animation: ao-bb-fade-out 140ms ease-in both; }
-.ao-bb-dialog-header { display: flex; flex-direction: column; gap: 4px; text-align: start; padding-right: 28px; }
-.ao-bb-dialog-title { margin: 0; font-size: 15px; line-height: 1.35; letter-spacing: -0.015em; font-weight: 600; overflow-wrap: anywhere; }
-.ao-bb-dialog-description { margin: 0; color: var(--muted-foreground); font-size: 12px; line-height: 1.5; }
-.ao-bb-dialog-footer { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding-top: 4px; }
-.ao-bb-dialog-close { position: absolute; display: grid; place-items: center; top: 12px; right: 12px; width: 28px; height: 28px; border: 0; border-radius: 6px; background: transparent; color: var(--subtle-foreground); }
-.ao-bb-dialog-close:hover { background: var(--state-hover); color: var(--foreground); }
-.ao-bb-admin-dialog { padding: 0; gap: 0; }
-.ao-bb-admin-header { position: relative; display: flex; flex-direction: row; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 14px 16px; border-bottom: 1px solid var(--border-seam); }
-.ao-bb-admin-header .ao-bb-dialog-description { margin-top: 3px; }
-.ao-bb-admin-body { min-height: 0; overflow: auto; overscroll-behavior: contain; }
-.ao-bb-admin-body .admin-editor { border: 0; border-radius: 0; }
-.ao-bb-admin-body[inert] { pointer-events: none; }
-@keyframes ao-bb-dialog-in { from { opacity: 0; transform: translateY(4px) scale(.985); } to { opacity: 1; transform: none; } }
-@keyframes ao-bb-dialog-out { from { opacity: 1; } to { opacity: 0; transform: translateY(3px) scale(.99); } }
-@keyframes ao-bb-fade-in { from { opacity: 0; } to { opacity: 1; } }
-@keyframes ao-bb-fade-out { from { opacity: 1; } to { opacity: 0; } }
-@media (max-width: 650px) {
-  .ao-bb-dialog-content, .ao-bb-dialog-wide { width: 100vw; max-width: none; height: 100vh; height: 100dvh; max-height: none; margin: 0; border: 0; border-radius: 0; }
-  .ao-bb-admin-body { flex: 1; }
+.ao-bb-dialog-wide {
+  width: min(780px, calc(100vw - 32px));
 }
+.ao-bb-dialog-content[data-state='open'] {
+  animation: ao-bb-dialog-in 180ms var(--bb-ease-out) both;
+}
+.ao-bb-dialog-overlay[data-state='open'] {
+  animation: ao-bb-fade-in 140ms ease-out both;
+}
+.ao-bb-dialog-content[data-state='closed'] {
+  animation: ao-bb-dialog-out 140ms var(--bb-ease-in) both;
+}
+.ao-bb-dialog-overlay[data-state='closed'] {
+  animation: ao-bb-fade-out 140ms ease-in both;
+}
+.ao-bb-dialog-header {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  text-align: start;
+  padding-right: 28px;
+}
+.ao-bb-dialog-title {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.35;
+  letter-spacing: -0.015em;
+  font-weight: 600;
+  color: var(--foreground);
+  overflow-wrap: anywhere;
+}
+.ao-bb-dialog-description {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.ao-bb-dialog-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 4px;
+}
+.ao-bb-dialog-close {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  top: 12px;
+  right: 12px;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--subtle-foreground);
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.ao-bb-dialog-close:hover {
+  background: var(--state-hover);
+  color: var(--foreground);
+  transition-duration: 0ms;
+}
+.ao-bb-admin-dialog {
+  padding: 0;
+  gap: 0;
+}
+.ao-bb-admin-header {
+  position: relative;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--border-seam);
+  background: var(--card);
+}
+.ao-bb-admin-header-copy {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.ao-bb-admin-header .ao-bb-dialog-description {
+  margin-top: 3px;
+}
+.ao-bb-admin-close {
+  margin: -3px -6px -3px 0;
+  flex-shrink: 0;
+}
+.ao-bb-admin-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+}
+.ao-bb-admin-body .admin-editor {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.ao-bb-admin-body[inert] {
+  pointer-events: none;
+  opacity: 0.65;
+}
+
+@keyframes ao-bb-dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes ao-bb-dialog-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+    transform: translateY(4px) scale(0.99);
+  }
+}
+@keyframes ao-bb-sheet-in {
+  from {
+    opacity: 0.85;
+    transform: translate3d(0, 20px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+@keyframes ao-bb-sheet-out {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(0, 16px, 0);
+  }
+}
+@keyframes ao-bb-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes ao-bb-fade-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+/* Narrow split / small tablet (e.g. 570px): keep compact centered dialog instead of full-height void. */
+@media (max-width: 640px) {
+  .ao-bb-dialog-content {
+    width: min(520px, calc(100vw - 24px));
+    max-height: calc(100dvh - 28px);
+  }
+  .ao-bb-dialog-wide {
+    width: min(680px, calc(100vw - 24px));
+  }
+}
+
+/* Mobile phone (e.g. 390px): GetBB-aligned bottom sheet without remounting form state. */
+@media (max-width: 480px) {
+  .ao-bb-dialog-content,
+  .ao-bb-dialog-wide {
+    inset: auto 0 0 0;
+    width: 100vw;
+    max-width: none;
+    height: max-content;
+    max-height: 92dvh;
+    margin: 0;
+    border-inline: 0;
+    border-bottom: 0;
+    border-radius: 14px 14px 0 0;
+  }
+  .ao-bb-dialog-content::before {
+    content: '';
+    display: block;
+    width: 36px;
+    height: 4px;
+    margin: 8px auto 0;
+    border-radius: 9999px;
+    background: color-mix(in oklab, var(--muted-foreground) 28%, transparent);
+    flex-shrink: 0;
+  }
+  .ao-bb-dialog-content:not(.ao-bb-admin-dialog) {
+    padding: 16px;
+    padding-bottom: max(16px, env(safe-area-inset-bottom));
+  }
+  .ao-bb-dialog-content[data-state='open'] {
+    animation: ao-bb-sheet-in 200ms var(--bb-ease-out) both;
+  }
+  .ao-bb-dialog-content[data-state='closed'] {
+    animation: ao-bb-sheet-out 160ms var(--bb-ease-in) both;
+  }
+  .ao-bb-admin-header {
+    padding: 10px 16px 12px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .ao-bb-dialog-overlay[data-state], .ao-bb-dialog-content[data-state] { animation: none; }
+  .ao-bb-dialog-overlay,
+  .ao-bb-dialog-overlay[data-state],
+  .ao-bb-dialog-content,
+  .ao-bb-dialog-content[data-state],
+  .ao-bb-dialog-content *,
+  .ao-bb-dialog-content *::before,
+  .ao-bb-dialog-content *::after {
+    animation: none !important;
+    transition-duration: 0ms !important;
+    transition-delay: 0ms !important;
+    scroll-behavior: auto !important;
+  }
 }

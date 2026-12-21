@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError } from '../../api/client';
 import {
@@ -6,22 +6,28 @@ import {
   Badge,
   Button,
   Card,
+  Checkbox,
   DataTableWrap,
+  DialogFooter,
   Feedback,
   Icon,
+  Input,
   PendingRows,
   Table as BBTable,
   TableBody,
   TableHead,
   TableHeader,
   TableRow,
+  Textarea,
 } from '../../components/ui';
 import {
   DataTable,
+  FormField,
   PageContent,
   PageHeader,
   PageShell,
   PaginationBar,
+  SearchField,
   SingleSelect,
   type DataTableColumn,
   type SingleSelectOption,
@@ -129,14 +135,21 @@ export function DeleteConfirmation({ kind, label, action, cancel, done }: {
 }) {
   const mutation = useMutation({ mutationFn: action, onSuccess: done });
   useExpired(mutation.error);
-  return <AdminDialog title={`删除${kind}：${label}`} onClose={cancel} pending={mutation.isPending}><section className="admin-editor" aria-label={`确认删除${kind}`}>
-    <p>此操作无法撤回。{kind === '角色' && '仍有用户绑定该角色时，服务端会拒绝删除。'}</p>
-    {mutation.error && <Failed error={mutation.error} />}
-    <div className="admin-actions">
-      <Button kind="primary" disabled={mutation.isPending} onClick={() => mutation.mutate()}>确认删除</Button>
-      <Button onClick={cancel} disabled={mutation.isPending} data-dialog-focus>取消</Button>
-    </div>
-  </section></AdminDialog>;
+  return <AdminDialog title={`删除${kind}：${label}`} caption={kind === '角色' ? '删除前请确认已解除关联用户。' : '删除后将移除该组织账号。'} onClose={cancel} pending={mutation.isPending}>
+    <section className="admin-editor" aria-label={`确认删除${kind}`}>
+      <div className="ao-confirm-body">
+        <p className="ao-confirm-copy">确定要删除{kind}「{label}」吗？</p>
+        <p className="ao-confirm-hint">此操作无法撤回。{kind === '角色' && '仍有用户绑定该角色时，服务端会拒绝删除。'}</p>
+      </div>
+      {mutation.error && <Failed error={mutation.error} />}
+      <DialogFooter className="admin-actions ao-dialog-footer">
+        <Button onClick={cancel} disabled={mutation.isPending} data-dialog-focus>取消</Button>
+        <Button kind="destructive" disabled={mutation.isPending} onClick={() => mutation.mutate()}>
+          {mutation.isPending ? '正在删除…' : '确认删除'}
+        </Button>
+      </DialogFooter>
+    </section>
+  </AdminDialog>;
 }
 
 export function RoleAdminPage() {
@@ -252,30 +265,96 @@ export function RoleAdminPage() {
 }
 
 export function RoleEditor({ value, token, cancel, done }: { value: api.Role; token: string; cancel(): void; done(): void }) {
+  const formId = useId();
   const [draft, setDraft] = useState(value);
   const [validation, setValidation] = useState('');
   const save = useMutation({ mutationFn: (next: api.Role) => api.saveRole(token, next), onSuccess: done });
   useExpired(save.error);
+  function updateField<K extends keyof api.Role>(field: K, next: api.Role[K]) {
+    setValidation('');
+    setDraft((prev) => ({ ...prev, [field]: next }));
+  }
   function submit(event: FormEvent) {
     event.preventDefault();
     if (save.isPending) return;
-    if (!draft.name.trim() || !draft.key.trim()) return setValidation('角色名称和权限标识不能只有空格。');
+    const name = draft.name.trim();
+    const key = draft.key.trim();
+    if (!name || !key) return setValidation('角色名称和权限标识不能为空。');
+    if (!/^[a-zA-Z0-9_-]+$/.test(key)) return setValidation('权限标识仅支持英文字母、数字、下划线或短横线。');
     setValidation('');
-    save.mutate({ ...draft, name: draft.name.trim(), key: draft.key.trim() });
+    save.mutate({ ...draft, name, key });
   }
-  return <AdminDialog title={value.id ? '编辑角色' : '新建角色'} onClose={cancel} pending={save.isPending} dirty={areDraftsDifferent(value, draft)}>
+  return <AdminDialog
+    title={value.id ? '编辑角色' : '新建角色'}
+    caption={value.id ? '调整角色基本信息与状态；菜单权限请在角色列表中点击「权限」配置。' : '创建业务角色后，可在角色列表中为其分配菜单与操作权限。'}
+    onClose={cancel}
+    pending={save.isPending}
+    dirty={areDraftsDifferent(value, draft)}
+  >
     <form className="admin-editor" onSubmit={submit}>
-    {validation && <p className="ao-admin-error" role="alert">{validation}</p>}
-    {save.error && <Failed error={save.error} />}
-    <fieldset disabled={save.isPending} className="admin-fields">
-      <label>角色名称<input required value={draft.name} maxLength={64} onChange={(e) => setDraft({ ...draft, name: e.target.value })} /></label>
-      <label>权限标识<input required value={draft.key} readOnly={Boolean(value.id)} maxLength={64} pattern="[a-zA-Z0-9_-]+" onChange={(e) => setDraft({ ...draft, key: e.target.value })} /></label>
-      <StateField value={draft.status} onChange={(status) => setDraft({ ...draft, status })} disabled={save.isPending} />
-      <label>排序<input type="number" required value={draft.sort} onChange={(e) => setDraft({ ...draft, sort: Number(e.target.value) })} /></label>
-      <label>备注<input value={draft.remark} maxLength={255} onChange={(e) => setDraft({ ...draft, remark: e.target.value })} /></label>
-    </fieldset>
-    <FormActions saving={save.isPending} cancel={cancel} text="保存角色" />
-  </form></AdminDialog>;
+      {validation && (
+        <AlertBanner tone="destructive" icon={<Icon name="alert" size={14} />}>
+          {validation}
+        </AlertBanner>
+      )}
+      {save.error && <Failed error={save.error} />}
+      <fieldset disabled={save.isPending} className="ao-form-grid">
+        <FormField label="角色名称" htmlFor={`${formId}-name`} required>
+          <Input
+            id={`${formId}-name`}
+            required
+            value={draft.name}
+            maxLength={64}
+            placeholder="如：值班运维"
+            onChange={(e) => updateField('name', e.target.value)}
+          />
+        </FormField>
+        <FormField
+          label="权限标识"
+          htmlFor={`${formId}-key`}
+          required
+          hint={value.id ? '权限标识创建后不可修改' : '支持字母、数字、下划线或短横线'}
+        >
+          <Input
+            id={`${formId}-key`}
+            className="font-mono"
+            required
+            value={draft.key}
+            readOnly={Boolean(value.id)}
+            maxLength={64}
+            pattern="[a-zA-Z0-9_-]+"
+            placeholder="如：ops_oncall"
+            onChange={(e) => updateField('key', e.target.value)}
+          />
+        </FormField>
+        <StateField value={draft.status} onChange={(status) => updateField('status', status)} disabled={save.isPending} />
+        <FormField label="排序" htmlFor={`${formId}-sort`} required hint="数值越小排序越靠前">
+          <Input
+            id={`${formId}-sort`}
+            className="tabular-nums"
+            type="number"
+            min={0}
+            max={999999}
+            step={1}
+            required
+            value={draft.sort}
+            onChange={(e) => updateField('sort', Number(e.target.value))}
+          />
+        </FormField>
+        <FormField label="备注" htmlFor={`${formId}-remark`} className="ao-form-full-row">
+          <Textarea
+            id={`${formId}-remark`}
+            rows={2}
+            value={draft.remark}
+            maxLength={255}
+            placeholder="补充角色职责或适用范围（选填）"
+            onChange={(e) => updateField('remark', e.target.value)}
+          />
+        </FormField>
+      </fieldset>
+      <FormActions saving={save.isPending} cancel={cancel} text="保存角色" />
+    </form>
+  </AdminDialog>;
 }
 
 function GrantEditor({ role, token, writable, cancel, done }: { role: api.Role; token: string; writable: boolean; cancel(): void; done(): void }) {
@@ -314,30 +393,85 @@ function GrantEditor({ role, token, writable, cancel, done }: { role: api.Role; 
     if (draft && writable && loaded && modified && !save.isPending) save.mutate(draft);
   }
   return <AdminDialog title={`${role.name} · 菜单权限`} wide onClose={cancel} pending={save.isPending} dirty={modified}
-    caption={writable ? '逐项勾选并核对变更。选择子菜单不会额外授予父目录权限。' : '当前为只读查看。'}>
+    caption={writable ? '勾选需要开放的菜单或按钮权限并核对变更；勾选子项不会自动授予父目录权限。' : '当前为只读视图，仅可查看该角色的已授权范围。'}>
     <form className="admin-editor" onSubmit={submit}>
-      <label className="ao-dialog-textfield">搜索权限<input type="search" maxLength={128} value={keyword} onChange={(e) => setKeyword(e.target.value)} placeholder="菜单名称、路径或接口" /></label>
+      <div className="ao-grant-toolbar">
+        <SearchField
+          className="ao-grant-search"
+          value={keyword}
+          onChange={setKeyword}
+          onClear={() => setKeyword('')}
+          placeholder="搜索菜单名称、路径或接口…"
+          ariaLabel="搜索权限"
+        />
+        {loaded && (
+          <span className="ao-form-section-meta">
+            {term ? `匹配 ${rows.length} / ${fullRows.length} 项` : `共 ${fullRows.length} 项`}
+          </span>
+        )}
+      </div>
       {error ? <Failed error={error} retry={() => { void available.refetch(); void granted.refetch(); }} /> : !loaded ? <PendingRows /> :
-        <fieldset className="admin-tree" disabled={!writable || save.isPending}><legend>菜单权限清单</legend>
-          {rows.length === 0 && <p>{term ? '没有匹配的权限' : '没有可选菜单'}</p>}
-          {rows.map(({ item, depth }) => <label key={item.id} style={{ paddingInlineStart: Math.min(depth, 7) * 15 }}>
-            <input type="checkbox" checked={selected.has(item.id)} onChange={(e) => update(item.id, e.target.checked)} />
-            {item.title} <small>{menuType(item.type)}{item.status === 2 ? ' · 停用' : ''}</small>
-            {item.permissions && <code className="admin-long">{item.permissions}</code>}
-          </label>)}
-        </fieldset>}
+        <div className="ao-form-section">
+          <div className="ao-form-section-head">
+            <h3 className="ao-form-section-title">菜单权限清单</h3>
+            {!writable && <Badge pill tone="neutral">只读</Badge>}
+          </div>
+          <fieldset className="admin-tree" aria-label="菜单权限清单" disabled={!writable || save.isPending}>
+            {rows.length === 0 && (
+              <p className="ao-grant-empty">{term ? '没有匹配的菜单或接口权限' : '当前没有可分配的菜单'}</p>
+            )}
+            {rows.map(({ item, depth }) => (
+              <label
+                key={item.id}
+                className="ao-grant-row"
+                data-disabled={!writable || save.isPending ? 'true' : undefined}
+                style={{ paddingInlineStart: 8 + Math.min(depth, 7) * 16 }}
+              >
+                <Checkbox
+                  className="ao-grant-row-check"
+                  checked={selected.has(item.id)}
+                  disabled={!writable || save.isPending}
+                  onCheckedChange={(checked) => update(item.id, checked)}
+                />
+                <span className="ao-grant-row-main">
+                  <span className="ao-grant-row-title">{item.title}</span>
+                  <Badge pill tone="neutral">{menuType(item.type)}</Badge>
+                  {item.status === 2 && <Badge pill tone="warning">停用</Badge>}
+                  {item.permissions && <code className="ao-grant-row-perm">{item.permissions}</code>}
+                </span>
+              </label>
+            ))}
+          </fieldset>
+        </div>}
       <div className="ao-grant-summary" aria-live="polite">
-        <p>已授权 {selected.size} 项 · 新增 {changes.added.length} 项 · 移除 {changes.removed.length} 项</p>
-        {modified && <details><summary>查看变更明细</summary><ul>
-          {changes.added.map((id) => <li key={id}>＋{labels.get(id) ?? `菜单 #${id}`}</li>)}
-          {changes.removed.map((id) => <li key={id}>－{labels.get(id) ?? `菜单 #${id}`}</li>)}
-        </ul></details>}
+        <div className="ao-grant-summary-row">
+          <div className="ao-grant-summary-stats">
+            <span>已授权 {selected.size} 项</span>
+            {changes.added.length > 0 && <Badge pill tone="positive">+{changes.added.length} 新增</Badge>}
+            {changes.removed.length > 0 && <Badge pill tone="destructive">-{changes.removed.length} 移除</Badge>}
+            {!modified && <span>· 暂无待保存变更</span>}
+          </div>
+        </div>
+        {modified && (
+          <details>
+            <summary>查看变更明细（共 {changes.added.length + changes.removed.length} 项）</summary>
+            <ul>
+              {changes.added.map((id) => <li key={id}>＋ {labels.get(id) ?? `菜单 #${id}`}</li>)}
+              {changes.removed.map((id) => <li key={id}>－ {labels.get(id) ?? `菜单 #${id}`}</li>)}
+            </ul>
+          </details>
+        )}
       </div>
       {save.error && <Failed error={save.error} retry={save.error instanceof ApiError && save.error.code === 409 ? () => {
         save.reset(); setDraft(null); void granted.refetch();
       } : undefined} />}
-      {writable ? <FormActions saving={save.isPending} cancel={cancel} disabled={!modified || !loaded} text="保存权限" /> :
-        <Button onClick={cancel}>关闭</Button>}
+      {writable ? (
+        <FormActions saving={save.isPending} cancel={cancel} disabled={!modified || !loaded} text="保存权限" />
+      ) : (
+        <DialogFooter className="admin-actions ao-dialog-footer">
+          <Button onClick={cancel}>关闭</Button>
+        </DialogFooter>
+      )}
     </form>
   </AdminDialog>;
 }

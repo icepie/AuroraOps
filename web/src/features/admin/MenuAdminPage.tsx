@@ -1,7 +1,7 @@
-import { useMemo, useRef, useState, type FormEvent } from 'react';
+import { useId, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertBanner, Badge, Button, cn, Icon } from '../../components/ui';
-import { DataTable, FilterBar, SearchField, SingleSelect, type DataTableColumn, type SingleSelectOption } from '../../components/patterns';
+import { AlertBanner, Badge, Button, cn, DialogFooter, Icon, Input, Textarea } from '../../components/ui';
+import { DataTable, FilterBar, FormField, SearchField, SingleSelect, type DataTableColumn, type SingleSelectOption } from '../../components/patterns';
 import { FilePicker } from '../../components/bb';
 import { useSession } from '../../state/session';
 import { useAccess } from '../../state/access';
@@ -211,11 +211,32 @@ export function MenuAdminPage() {
   </Panel>;
 }
 
-function Toggle({ label, checked, disabled, onChange }: {
-  label: string; checked: boolean; disabled?: boolean; onChange(value: number): void;
+function Toggle({ label, hint, checked, disabled, onChange }: {
+  label: string; hint?: string; checked: boolean; disabled?: boolean; onChange(value: number): void;
 }) {
-  return <label className="ao-admin-toggle"><input type="checkbox" role="switch" disabled={disabled} checked={checked}
-    onChange={(e) => onChange(Number(e.target.checked))} /><span>{label}</span></label>;
+  const labelId = useId();
+  const hintId = useId();
+  return (
+    <div className="ao-admin-toggle">
+      <div className="ao-admin-toggle-copy">
+        <span id={labelId} className="ao-admin-toggle-label">{label}</span>
+        {hint && <span id={hintId} className="ao-admin-toggle-hint">{hint}</span>}
+      </div>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        aria-labelledby={labelId}
+        aria-describedby={hint ? hintId : undefined}
+        data-state={checked ? 'checked' : 'unchecked'}
+        disabled={disabled}
+        className="ao-switch"
+        onClick={() => onChange(checked ? 0 : 1)}
+      >
+        <span aria-hidden="true" className="ao-switch-thumb" />
+      </button>
+    </div>
+  );
 }
 
 const FRAME_MODE_OPTIONS: readonly SingleSelectOption<number>[] = [
@@ -225,6 +246,7 @@ const FRAME_MODE_OPTIONS: readonly SingleSelectOption<number>[] = [
 
 export function MenuEditor({ target, token, cancel, done }: { target: Target; token: string; cancel(): void; done(): void }) {
   const { value } = target;
+  const formId = useId();
   const original = useRef({ ...menuDraft(value, target.pid), ...(target.buttonOnly ? { type: 3 } : {}) });
   const [draft, setDraft] = useState(original.current);
   const [validation, setValidation] = useState('');
@@ -264,59 +286,199 @@ export function MenuEditor({ target, token, cancel, done }: { target: Target; to
     ...(Boolean(draft.pid) || draft.type === 3 ? [{ value: 3, label: '按钮权限' }] : []),
   ];
   const busy = save.isPending || uploading;
+  const caption = target.parent
+    ? `上级菜单：${target.parent}`
+    : value
+      ? '调整菜单显示信息、入口配置与启用状态。'
+      : '创建菜单目录、外部入口或按钮权限。';
   return <AdminDialog title={value ? `编辑菜单：${value.title}` : '新增菜单'} wide
-    caption={target.parent ? `上级：${target.parent}` : undefined}
+    caption={caption}
     onClose={cancel} pending={busy} dirty={areDraftsDifferent(original.current, draft)}>
     <form className="admin-editor ao-menu-editor" onSubmit={submit}>
-      {validation && <p className="ao-admin-error" role="alert">{validation}</p>}
+      {validation && (
+        <AlertBanner tone="destructive" icon={<Icon name="alert" size={14} />}>
+          {validation}
+        </AlertBanner>
+      )}
       {save.error && <Failed error={save.error} />}
-      <fieldset className="admin-fields ao-menu-details" disabled={busy}>
-        <legend>基本信息</legend>
-        <label>菜单名称<input value={draft.title} required maxLength={64} onChange={(e) => assign('title', e.target.value)} /></label>
-        <SingleSelect
-          label="菜单类型"
-          value={draft.type}
-          options={menuTypeOptions}
-          disabled={Boolean(value || target.buttonOnly) || busy}
-          onValueChange={(nextType) => assign('type', nextType)}
-        />
-        <label>菜单标识<input value={draft.name} required={!current} maxLength={64} readOnly={current} onChange={(e) => assign('name', e.target.value)} /></label>
-        {draft.type !== 3 && <label>路径<input value={draft.path} maxLength={200} readOnly={current} onChange={(e) => assign('path', e.target.value)} placeholder="release-notes" /></label>}
-        <label>排序<input required type="number" min={0} max={999999} value={draft.sort} onChange={(e) => assign('sort', Number(e.target.value))} /></label>
-        <StateField value={draft.status} onChange={(status) => assign('status', status)} disabled={protectedMenu || busy} />
-        {editLink && <>
-          <label className="ao-menu-full-row">HTTPS 地址<input type="url" required maxLength={255} value={draft.frameSrc} onChange={(e) => assign('frameSrc', e.target.value)} placeholder="https://example.com" /></label>
-          <SingleSelect
-            label="打开方式"
-            value={draft.isFrame}
-            options={FRAME_MODE_OPTIONS}
-            disabled={busy}
-            onValueChange={(isFrame) => assign('isFrame', isFrame)}
-          />
-        </>}
-      </fieldset>
-      {editLink && draft.isFrame === 1 && <p>部分站点禁止嵌入，遇到拦截时改用新窗口。</p>}
-      <fieldset disabled={save.isPending || uploading} className="ao-menu-toggles"><legend>显示与行为</legend>
-        <Toggle label="从导航隐藏" checked={draft.hidden === 1} disabled={protectedMenu}
-          onChange={(v) => assign('hidden', v)} />
-        {draft.type === 1 && <Toggle label="总是显示目录" checked={draft.alwaysShow === 1} onChange={(v) => assign('alwaysShow', v)} />}
-      </fieldset>
-      <p>{protectedMenu ? '此入口是内置管理入口，不能隐藏或停用。' : '隐藏只影响导航；停用会移除这个条目本身授予的权限。'}</p>
-      {!current && draft.type === 3 && <label className="ao-dialog-textfield">接口权限（可选，每行一项）
-        <textarea spellCheck={false} value={draft.permissions} maxLength={4096} disabled={save.isPending} onChange={(e) => assign('permissions', e.target.value)} placeholder="GET:/member/list" />
-      </label>}
-      <details className="ao-menu-advanced"><summary>备注（可选）</summary>
-        <label className="ao-dialog-textfield">备注<textarea rows={2} value={draft.remark} maxLength={255} disabled={save.isPending} onChange={(e) => assign('remark', e.target.value)} /></label>
-      </details>
-      <fieldset className="ao-menu-icon-picker" disabled={save.isPending || uploading}>
-        <legend>菜单图标</legend>
-        <div className="ao-menu-icon-grid">
-          {Object.entries(menuIcons).map(([key, setting]) => <Button key={key} kind="quiet" aria-pressed={!draft.iconData && draft.icon === key}
-            onClick={() => setDraft((prev) => ({ ...prev, icon: key, iconData: '' }))}><Icon name={setting.icon} />{setting.label}</Button>)}
+
+      <fieldset className="ao-form-section" disabled={busy}>
+        <div className="ao-form-section-head">
+          <h3 className="ao-form-section-title">基本信息</h3>
+          {current && <Badge pill tone="neutral">内置保护</Badge>}
         </div>
-        <div className="admin-actions">
-          {draft.iconData && <span>当前：上传图标</span>}
-          {(draft.icon || draft.iconData) && <Button onClick={() => setDraft((prev) => ({ ...prev, icon: '', iconData: '' }))}>清除图标</Button>}
+        <div className="ao-form-grid ao-menu-details">
+          <FormField label="菜单名称" htmlFor={`${formId}-title`} required>
+            <Input
+              id={`${formId}-title`}
+              value={draft.title}
+              required
+              maxLength={64}
+              placeholder="如：巡检看板"
+              onChange={(e) => assign('title', e.target.value)}
+            />
+          </FormField>
+          <SingleSelect
+            label="菜单类型"
+            value={draft.type}
+            options={menuTypeOptions}
+            disabled={Boolean(value || target.buttonOnly) || busy}
+            hint={value ? '创建后不可变更类型' : undefined}
+            onValueChange={(nextType) => assign('type', nextType)}
+          />
+          <FormField
+            label="菜单标识"
+            htmlFor={`${formId}-name`}
+            required={!current}
+            hint={current ? '内置菜单标识不可修改' : '字母开头，支持字母、数字、下划线或短横线'}
+          >
+            <Input
+              id={`${formId}-name`}
+              className="font-mono"
+              value={draft.name}
+              required={!current}
+              maxLength={64}
+              readOnly={current}
+              placeholder="如：ops_board"
+              onChange={(e) => assign('name', e.target.value)}
+            />
+          </FormField>
+          {draft.type !== 3 && (
+            <FormField
+              label="路径"
+              htmlFor={`${formId}-path`}
+              hint={current ? '内置路由路径不可修改' : '小写英文、数字、横线或下划线'}
+            >
+              <Input
+                id={`${formId}-path`}
+                className="font-mono"
+                value={draft.path}
+                maxLength={200}
+                readOnly={current}
+                placeholder="release-notes"
+                onChange={(e) => assign('path', e.target.value)}
+              />
+            </FormField>
+          )}
+          <FormField label="排序" htmlFor={`${formId}-sort`} required hint="数值越小排序越靠前">
+            <Input
+              id={`${formId}-sort`}
+              className="tabular-nums"
+              required
+              type="number"
+              min={0}
+              max={999999}
+              step={1}
+              value={draft.sort}
+              onChange={(e) => assign('sort', Number(e.target.value))}
+            />
+          </FormField>
+          <StateField value={draft.status} onChange={(status) => assign('status', status)} disabled={protectedMenu || busy} />
+          {editLink && <>
+            <FormField
+              label="HTTPS 地址"
+              htmlFor={`${formId}-frame`}
+              required
+              className="ao-form-full-row"
+              hint="仅支持标准 HTTPS 链接，请勿在地址中包含账号或密码"
+            >
+              <Input
+                id={`${formId}-frame`}
+                className="font-mono"
+                type="url"
+                required
+                maxLength={255}
+                value={draft.frameSrc}
+                onChange={(e) => assign('frameSrc', e.target.value)}
+                placeholder="https://example.com"
+              />
+            </FormField>
+            <SingleSelect
+              label="打开方式"
+              value={draft.isFrame}
+              options={FRAME_MODE_OPTIONS}
+              disabled={busy}
+              hint={draft.isFrame === 1 ? '部分站点禁止嵌入，遇到拦截时改用新窗口。' : '将在浏览器新标签页打开目标地址。'}
+              onValueChange={(isFrame) => assign('isFrame', isFrame)}
+            />
+          </>}
+        </div>
+      </fieldset>
+
+      <fieldset disabled={busy} className="ao-form-section ao-form-section-card">
+        <h3 className="ao-form-section-title">显示与行为</h3>
+        <div className="ao-menu-switch-list">
+          <Toggle
+            label="从导航隐藏"
+            hint="隐藏后不在左侧导航栏显示，但仍可通过路由或权限规则访问"
+            checked={draft.hidden === 1}
+            disabled={protectedMenu}
+            onChange={(v) => assign('hidden', v)}
+          />
+          {draft.type === 1 && (
+            <Toggle
+              label="总是显示目录"
+              hint="即使仅包含单个子项，也保留当前分组目录层级"
+              checked={draft.alwaysShow === 1}
+              onChange={(v) => assign('alwaysShow', v)}
+            />
+          )}
+        </div>
+        <p className="ao-form-section-note">
+          {protectedMenu ? '此入口是内置管理入口，不能隐藏或停用。' : '隐藏只影响导航；停用会移除这个条目本身授予的权限。'}
+        </p>
+      </fieldset>
+
+      {!current && draft.type === 3 && (
+        <FormField
+          label="接口权限（选填，每行一项）"
+          htmlFor={`${formId}-perms`}
+          hint="绑定后端接口规则，格式如 GET:/member/list；留空则仅作前端按钮标识。"
+        >
+          <Textarea
+            id={`${formId}-perms`}
+            className="font-mono"
+            rows={3}
+            spellCheck={false}
+            value={draft.permissions}
+            maxLength={4096}
+            disabled={busy}
+            onChange={(e) => assign('permissions', e.target.value)}
+            placeholder="GET:/member/list"
+          />
+        </FormField>
+      )}
+
+      <fieldset className="ao-form-section ao-form-section-card ao-menu-icon-picker" disabled={busy}>
+        <div className="ao-form-section-head">
+          <h3 className="ao-form-section-title">菜单图标</h3>
+          <div className="admin-actions">
+            {draft.iconData && (
+              <span className="ao-menu-icon-current">
+                <img className="ao-menu-icon-preview" src={draft.iconData} alt="" width={18} height={18} />
+                当前：上传图标
+              </span>
+            )}
+            {(draft.icon || draft.iconData) && (
+              <Button kind="quiet" onClick={() => setDraft((prev) => ({ ...prev, icon: '', iconData: '' }))}>
+                清除图标
+              </Button>
+            )}
+          </div>
+        </div>
+        <div className="ao-menu-icon-grid">
+          {Object.entries(menuIcons).map(([key, setting]) => (
+            <Button
+              key={key}
+              kind="quiet"
+              className="ao-menu-icon-option"
+              aria-pressed={!draft.iconData && draft.icon === key}
+              onClick={() => setDraft((prev) => ({ ...prev, icon: key, iconData: '' }))}
+            >
+              <Icon name={setting.icon} size={14} />
+              {setting.label}
+            </Button>
+          ))}
         </div>
         <FilePicker
           ariaLabel="上传菜单图标"
@@ -329,7 +491,23 @@ export function MenuEditor({ target, token, cancel, done }: { target: Target; to
           onChange={(file) => { if (file) void upload(file); }}
         />
       </fieldset>
-      <FormActions saving={save.isPending || uploading} cancel={cancel} text="保存菜单" />
+
+      <details className="ao-menu-advanced" open={Boolean(draft.remark)}>
+        <summary>备注（选填）</summary>
+        <FormField label="备注说明" htmlFor={`${formId}-remark`}>
+          <Textarea
+            id={`${formId}-remark`}
+            rows={2}
+            value={draft.remark}
+            maxLength={255}
+            disabled={busy}
+            placeholder="补充菜单用途或维护说明（选填）"
+            onChange={(e) => assign('remark', e.target.value)}
+          />
+        </FormField>
+      </details>
+
+      <FormActions saving={busy} cancel={cancel} text="保存菜单" />
     </form>
   </AdminDialog>;
 }
@@ -337,14 +515,19 @@ export function MenuEditor({ target, token, cancel, done }: { target: Target; to
 function MenuDelete({ value, token, cancel, done }: { value: api.Menu; token: string; cancel(): void; done(): void }) {
   const action = useMutation({ mutationFn: () => api.removeMenu(token, value.id), onSuccess: done });
   useExpired(action.error);
-  return <AdminDialog title={`删除菜单：${value.title}`} onClose={cancel} pending={action.isPending}>
-    <section className="admin-editor">
-      <p>此操作无法撤回。仍被角色引用或包含子项的菜单无法删除。</p>
-      {action.error && <Failed error={action.error} />}
-      <div className="admin-actions ao-dialog-footer">
-        <Button data-dialog-focus onClick={cancel} disabled={action.isPending}>取消</Button>
-        <Button kind="primary" className={cn('ao-menu-delete')} onClick={() => action.mutate()} disabled={action.isPending}>确认删除</Button>
+  return <AdminDialog title={`删除菜单：${value.title}`} caption="删除后将同步失效关联导航入口。" onClose={cancel} pending={action.isPending}>
+    <section className="admin-editor" aria-label="确认删除菜单">
+      <div className="ao-confirm-body">
+        <p className="ao-confirm-copy">确定要删除菜单「{value.title}」吗？</p>
+        <p className="ao-confirm-hint">此操作无法撤回。仍被角色引用或包含子项的菜单无法删除。</p>
       </div>
+      {action.error && <Failed error={action.error} />}
+      <DialogFooter className="admin-actions ao-dialog-footer">
+        <Button data-dialog-focus onClick={cancel} disabled={action.isPending}>取消</Button>
+        <Button kind="destructive" className={cn('ao-menu-delete')} onClick={() => action.mutate()} disabled={action.isPending}>
+          {action.isPending ? '正在删除…' : '确认删除'}
+        </Button>
+      </DialogFooter>
     </section>
   </AdminDialog>;
 }

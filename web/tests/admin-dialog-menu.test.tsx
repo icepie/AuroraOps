@@ -1,14 +1,31 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { MemoryRouter } from 'react-router-dom';
 
 vi.mock('@radix-ui/react-dialog', async (load) => ({
   ...await load<typeof import('@radix-ui/react-dialog')>(),
   Portal: ({ children }: { children: React.ReactNode }) => children,
 }));
+vi.mock('@radix-ui/react-select', async (load) => ({
+  ...await load<typeof import('@radix-ui/react-select')>(),
+  Portal: ({ children }: { children: React.ReactNode }) => children,
+}));
+vi.mock('../src/state/session', () => ({
+  useSession: () => ({ session: { id: 1, token: 'fixture-token' }, invalidate: vi.fn() }),
+}));
+vi.mock('../src/api/operations', () => ({ signIn: vi.fn(), signOut: vi.fn() }));
+
 import { expect, it, vi } from 'vitest';
+import { SingleSelect } from '../src/components/patterns';
+import { DeleteConfirmation, RoleEditor } from '../src/features/admin';
 import { AdminDialog, areDraftsDifferent, FormActions } from '../src/features/admin/AdminDialog';
+import { MenuEditor } from '../src/features/admin/MenuAdminPage';
+import { PostEditor } from '../src/features/admin/related';
 import type { Menu } from '../src/features/admin/data';
 import { grantDiff, sameGrantSet } from '../src/features/admin/data';
 import { menuDraft, menuPayload, validHttpsLink, validMenuIconFile, visibleMenus } from '../src/features/admin/menu-model';
+import { AccessProvider } from '../src/state/access';
+import { buildAccess } from '../src/state/access-model';
 
 const item = (id: number, title: string, children?: Menu[]): Menu => ({
   id, title, name: 'item' + id, path: 'item' + id, sort: 1, type: children ? 1 : 2, remark: '', permissions: '', status: 1, children,
@@ -63,4 +80,73 @@ it('restricts uploaded icon file types and handles reorder-independent grant cha
   expect(sameGrantSet(new Set([1, 2]), new Set([2, 1]))).toBe(true);
   expect(sameGrantSet(new Set([1, 2]), new Set([2, 3]))).toBe(false);
   expect(grantDiff(new Set([1, 2, 8]), new Set([2, 3, 8, 4]))).toEqual({ added: [3, 4], removed: [1] });
+});
+
+it('renders commercial role, menu, and position dialogs with BB controls, destructive delete order, and SingleSelect hints', () => {
+  const superAccess = buildAccess({ isSuper: true, permissions: ['*'], roleId: 1 }, { list: [] });
+  const renderWithProviders = (ui: React.ReactNode) => {
+    const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    return renderToStaticMarkup(
+      <QueryClientProvider client={query}>
+        <MemoryRouter>
+          <AccessProvider access={superAccess}>{ui}</AccessProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+  };
+
+  const roleHtml = renderWithProviders(
+    <RoleEditor
+      value={{ id: 0, name: '', key: '', dataScope: 1, customDept: '', pid: 0, remark: '', sort: 10, status: 1 }}
+      token="fixture"
+      cancel={() => {}}
+      done={() => {}}
+    />,
+  );
+  expect(roleHtml).toContain('创建业务角色后，可在角色列表中为其分配菜单与操作权限。');
+  expect(roleHtml).toContain('ao-form-grid');
+  expect(roleHtml).toContain('ao-form-full-row');
+  expect(roleHtml).toContain('ao-dialog-footer');
+
+  const postHtml = renderWithProviders(
+    <PostEditor
+      value={{ id: 0, name: '', code: '', remark: '', sort: 10, status: 1 }}
+      token="fixture"
+      cancel={() => {}}
+      done={() => {}}
+    />,
+  );
+  expect(postHtml).toContain('创建组织岗位，用于标识人员职级或业务分工。');
+  expect(postHtml).toContain('保存岗位');
+  expect(postHtml).toContain('ao-form-full-row');
+
+  const menuHtml = renderWithProviders(
+    <MenuEditor
+      target={{ value: { ...item(21, '巡检看板'), frameSrc: 'https://board.example.test/ops', isFrame: 1, builtin: false, protected: false } }}
+      token="fixture"
+      cancel={() => {}}
+      done={() => {}}
+    />,
+  );
+  expect(menuHtml).toContain('role="switch"');
+  expect(menuHtml).toContain('部分站点禁止嵌入，遇到拦截时改用新窗口。');
+  expect(menuHtml).toContain('ao-menu-icon-option');
+
+  const deleteHtml = renderWithProviders(
+    <DeleteConfirmation kind="角色" label="值班运维" action={async () => null} cancel={() => {}} done={() => {}} />,
+  );
+  expect(deleteHtml).toContain('button--destructive');
+  expect(deleteHtml.indexOf('>取消<')).toBeLessThan(deleteHtml.indexOf('>确认删除<'));
+
+  const hintedSelectHtml = renderToStaticMarkup(
+    <SingleSelect
+      label="打开方式"
+      value={1}
+      options={[{ value: 0, label: '新窗口' }, { value: 1, label: '沙盒嵌入' }]}
+      hint="遇到拦截时改用新窗口。"
+      onValueChange={() => {}}
+    />,
+  );
+  expect(hintedSelectHtml).toContain('aria-describedby=');
+  expect(hintedSelectHtml).toContain('遇到拦截时改用新窗口。');
 });

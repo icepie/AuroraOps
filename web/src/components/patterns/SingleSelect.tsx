@@ -21,6 +21,8 @@ export interface SingleSelectProps<T extends string | number> {
   options: readonly SingleSelectOption<T>[];
   onValueChange: (value: T) => void;
   placeholder?: string;
+  hint?: ReactNode;
+  error?: ReactNode;
   disabled?: boolean;
   required?: boolean;
   name?: string;
@@ -43,6 +45,8 @@ export function SingleSelect<T extends string | number>({
   options,
   onValueChange,
   placeholder,
+  hint,
+  error,
   disabled = false,
   required = false,
   name,
@@ -57,6 +61,7 @@ export function SingleSelect<T extends string | number>({
   const generatedId = useId();
   const controlId = id ?? generatedId;
   const labelId = `${controlId}-label`;
+  const helpId = !layout || layout === 'field' ? `${controlId}-help` : undefined;
 
   const encodedOptions = useMemo(
     () =>
@@ -81,13 +86,14 @@ export function SingleSelect<T extends string | number>({
 
   const isInline = layout === 'inline';
   const isCompact = size === 'compact';
+  const hasHelp = !isInline && Boolean(error || hint);
 
   return (
     <div
       className={cn(
         isInline
           ? 'ao-select-inline relative inline-flex items-center gap-1.5 text-xs text-muted-foreground'
-          : 'ao-select-field relative grid min-w-0 content-start gap-[5px]',
+          : 'ao-select-field relative grid min-w-0 content-start gap-1.5',
         className,
       )}
     >
@@ -97,7 +103,7 @@ export function SingleSelect<T extends string | number>({
         className={cn(
           isInline
             ? 'whitespace-nowrap text-xs font-normal text-muted-foreground'
-            : 'block text-[12px] leading-normal font-medium text-foreground',
+            : 'block text-xs leading-4 font-medium text-foreground',
         )}
       >
         {label}
@@ -115,6 +121,8 @@ export function SingleSelect<T extends string | number>({
         <SelectTrigger
           id={controlId}
           aria-labelledby={labelId}
+          aria-describedby={hasHelp ? helpId : undefined}
+          aria-invalid={error ? true : undefined}
           className={cn(
             isCompact && 'h-7 w-auto min-w-[4.5rem] gap-1.5 px-2 py-1 text-xs',
             triggerClassName,
@@ -133,6 +141,15 @@ export function SingleSelect<T extends string | number>({
           ))}
         </SelectContent>
       </Select>
+      {!isInline && error ? (
+        <p id={helpId} className="text-xs leading-4 text-destructive-text" role="alert">
+          {error}
+        </p>
+      ) : !isInline && hint ? (
+        <p id={helpId} className="text-xs leading-4 text-subtle-foreground">
+          {hint}
+        </p>
+      ) : null}
     </div>
   );
 }

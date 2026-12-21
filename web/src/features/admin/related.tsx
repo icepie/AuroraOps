@@ -1,9 +1,9 @@
 import { DeviceDepartmentFilter, useDeviceDepartments } from '../devices/DeviceDepartment';
-import { useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { AlertBanner, Button, Icon } from '../../components/ui';
-import { DataTable, FilterBar, FilterDropdown, SearchField, type DataTableColumn } from '../../components/patterns';
+import { AlertBanner, Button, Icon, Input, Textarea } from '../../components/ui';
+import { DataTable, FilterBar, FilterDropdown, FormField, SearchField, type DataTableColumn } from '../../components/patterns';
 import { getLocationOptions } from '../../api/operations';
 import { useAccess } from '../../state/access';
 import { useSession } from '../../state/session';
@@ -286,27 +286,82 @@ export function PostAdminPage() {
 }
 
 export function PostEditor({ value, token, cancel, done }: { value: api.PostRecord; token: string; cancel(): void; done(): void }) {
+  const formId = useId();
   const [draft, setDraft] = useState(value);
   const [validation, setValidation] = useState('');
   const action = useMutation({ mutationFn: () => api.savePost(token, { ...draft, name: draft.name.trim(), code: draft.code.trim() }), onSuccess: done });
   useExpired(action.error);
+  function updateField<K extends keyof api.PostRecord>(field: K, next: api.PostRecord[K]) {
+    setValidation('');
+    setDraft((prev) => ({ ...prev, [field]: next }));
+  }
   return (
-    <AdminDialog title={draft.id ? '编辑岗位' : '新建岗位'} onClose={cancel} pending={action.isPending} dirty={areDraftsDifferent(value, draft)}>
+    <AdminDialog
+      title={draft.id ? '编辑岗位' : '新建岗位'}
+      caption={draft.id ? '更新岗位名称、编码、排序或启用状态。' : '创建组织岗位，用于标识人员职级或业务分工。'}
+      onClose={cancel}
+      pending={action.isPending}
+      dirty={areDraftsDifferent(value, draft)}
+    >
       <form className="admin-editor" onSubmit={(event) => {
         event.preventDefault();
         if (action.isPending) return;
-        if (!draft.name.trim() || !draft.code.trim()) return setValidation('岗位名称和编码不能只有空格。');
+        if (!draft.name.trim() || !draft.code.trim()) return setValidation('岗位名称和编码不能为空。');
         setValidation('');
         action.mutate();
       }}>
-        {validation && <p className="ao-admin-error" role="alert">{validation}</p>}
+        {validation && (
+          <AlertBanner tone="destructive" icon={<Icon name="alert" size={14} />}>
+            {validation}
+          </AlertBanner>
+        )}
         {action.error && <Failed error={action.error} />}
-        <fieldset className="admin-fields" disabled={action.isPending}>
-          <label>岗位名称<input required maxLength={64} value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} /></label>
-          <label>岗位编码<input required maxLength={64} value={draft.code} onChange={(e) => setDraft({ ...draft, code: e.target.value })} /></label>
-          <label>排序<input type="number" required value={draft.sort} onChange={(e) => setDraft({ ...draft, sort: Number(e.target.value) })} /></label>
-          <StateField value={draft.status} onChange={(status) => setDraft({ ...draft, status })} disabled={action.isPending} />
-          <label>备注<input maxLength={255} value={draft.remark} onChange={(e) => setDraft({ ...draft, remark: e.target.value })} /></label>
+        <fieldset className="ao-form-grid" disabled={action.isPending}>
+          <FormField label="岗位名称" htmlFor={`${formId}-name`} required>
+            <Input
+              id={`${formId}-name`}
+              required
+              maxLength={64}
+              placeholder="如：值班工程师"
+              value={draft.name}
+              onChange={(e) => updateField('name', e.target.value)}
+            />
+          </FormField>
+          <FormField label="岗位编码" htmlFor={`${formId}-code`} required hint="建议使用简洁英文或数字编码">
+            <Input
+              id={`${formId}-code`}
+              className="font-mono"
+              required
+              maxLength={64}
+              placeholder="如：ops-oncall"
+              value={draft.code}
+              onChange={(e) => updateField('code', e.target.value)}
+            />
+          </FormField>
+          <FormField label="排序" htmlFor={`${formId}-sort`} required hint="数值越小排序越靠前">
+            <Input
+              id={`${formId}-sort`}
+              className="tabular-nums"
+              type="number"
+              min={0}
+              max={999999}
+              step={1}
+              required
+              value={draft.sort}
+              onChange={(e) => updateField('sort', Number(e.target.value))}
+            />
+          </FormField>
+          <StateField value={draft.status} onChange={(status) => updateField('status', status)} disabled={action.isPending} />
+          <FormField label="备注" htmlFor={`${formId}-remark`} className="ao-form-full-row">
+            <Textarea
+              id={`${formId}-remark`}
+              rows={2}
+              maxLength={255}
+              placeholder="补充岗位职责或说明（选填）"
+              value={draft.remark}
+              onChange={(e) => updateField('remark', e.target.value)}
+            />
+          </FormField>
         </fieldset>
         <FormActions saving={action.isPending} cancel={cancel} text="保存岗位" />
       </form>
