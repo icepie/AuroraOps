@@ -122,7 +122,7 @@ export function LoginPage() {
               name="username"
               autoComplete="username"
               autoCapitalize="none"
-              autoFocus
+              autoFocus={!username}
               required
               maxLength={64}
               placeholder="请输入用户名"
@@ -144,6 +144,7 @@ export function LoginPage() {
                 name="password"
                 type={showPassword ? 'text' : 'password'}
                 autoComplete="current-password"
+                autoFocus={Boolean(username)}
                 required
                 placeholder="请输入密码"
                 disabled={!secure || busy}

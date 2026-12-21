@@ -26,6 +26,127 @@ type browserTerminalMsg struct {
 	Rows int    `json:"rows,omitempty"`
 }
 
+type wsAuthFrame struct {
+	Type  string `json:"type"`
+	Token string `json:"token"`
+}
+
+func extractBearerOrQueryToken(c *gin.Context) string {
+	authHeader := strings.TrimSpace(c.GetHeader("Authorization"))
+	if strings.HasPrefix(strings.ToLower(authHeader), "bearer ") {
+		return strings.TrimSpace(authHeader[7:])
+	}
+	if authHeader != "" {
+		return authHeader
+	}
+	if tok := strings.TrimSpace(c.Query("authorization")); tok != "" {
+		return tok
+	}
+	return strings.TrimSpace(c.Query("token"))
+}
+
+// HandleWSFirstFrameOrHeader upgrades terminal/desktop WebSocket sessions,
+// accepting either an Authorization header / legacy query token OR a first-frame
+// {"type":"auth","token":"..."} message (keeping JWTs out of browser URLs),
+// enforces session owner binding and periodic principal revocation checks,
+// and relays live bidirectional frames to/from the device agent channel.
+func (m *Manager) HandleWSFirstFrameOrHeader(
+	kind SessionKind,
+	parseToken func(string) (*jwtpkg.Claims, error),
+	resolve func(context.Context, *jwtpkg.Claims) (bool, error),
+) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		sessionID := c.Query("sessionId")
+		sess, ok := m.GetSession(sessionID)
+		if !ok || sess.Kind != kind {
+			c.JSON(http.StatusNotFound, gin.H{"code": 404, "message": "会话不存在或已过期"})
+			return
+		}
+
+		// Optional pre-upgrade auth (Authorization header or legacy query token for non-browser callers/tests).
+		var claims *jwtpkg.Claims
+		if existing, has := middleware.CurrentClaims(c); has && existing != nil {
+			claims = existing
+		} else if parseToken != nil {
+			if rawTok := extractBearerOrQueryToken(c); rawTok != "" {
+				parsed, err := parseToken(rawTok)
+				if err != nil {
+					c.JSON(http.StatusUnauthorized, gin.H{"code": 401, "message": "登录状态已失效，请重新登录"})
+					return
+				}
+				if resolve != nil {
+					valid, err := resolve(c.Request.Context(), parsed)
+					if err != nil || !valid {
+						c.JSON(http.StatusUnauthorized, gin.H{"code": 401, "message": "登录状态已失效，请重新登录"})
+						return
+					}
+				}
+				if sess.UserID != 0 && parsed.UserID != sess.UserID {
+					c.JSON(http.StatusForbidden, gin.H{"code": 403, "message": "无权访问该控制会话"})
+					return
+				}
+				claims = parsed
+			}
+		}
+
+		ws, err := m.upgrader.Upgrade(c.Writer, c.Request, nil)
+		if err != nil {
+			return
+		}
+		defer ws.Close()
+
+		var wsWriteMu sync.Mutex
+		writeControlClose := func(reason string) {
+			wsWriteMu.Lock()
+			defer wsWriteMu.Unlock()
+			_ = ws.WriteControl(
+				websocket.CloseMessage,
+				websocket.FormatCloseMessage(websocket.ClosePolicyViolation, reason),
+				time.Now().Add(time.Second),
+			)
+		}
+
+		// If not authenticated before upgrade, require first-frame JSON auth within 5s.
+		if claims == nil && (parseToken != nil || resolve != nil) {
+			_ = ws.SetReadDeadline(time.Now().Add(5 * time.Second))
+			msgType, payload, err := ws.ReadMessage()
+			if err != nil || msgType != websocket.TextMessage {
+				writeControlClose("authentication required")
+				return
+			}
+			_ = ws.SetReadDeadline(time.Time{})
+			var authMsg wsAuthFrame
+			if err := json.Unmarshal(payload, &authMsg); err != nil || authMsg.Type != "auth" || strings.TrimSpace(authMsg.Token) == "" {
+				writeControlClose("invalid auth frame")
+				return
+			}
+			if parseToken == nil {
+				writeControlClose("auth parser unavailable")
+				return
+			}
+			parsed, err := parseToken(strings.TrimSpace(authMsg.Token))
+			if err != nil {
+				writeControlClose("invalid token")
+				return
+			}
+			if resolve != nil {
+				valid, err := resolve(c.Request.Context(), parsed)
+				if err != nil || !valid {
+					writeControlClose("session expired")
+					return
+				}
+			}
+			if sess.UserID != 0 && parsed.UserID != sess.UserID {
+				writeControlClose("session owner mismatch")
+				return
+			}
+			claims = parsed
+		}
+
+		m.serveSessionWS(c, ws, &wsWriteMu, sess, kind, claims, resolve)
+	}
+}
+
 // HandleWSWithPrincipal upgrades terminal/desktop WebSocket sessions, enforces session revocation,
 // and relays live bidirectional frames to/from the enrolled device's WebSocket agent channel.
 func (m *Manager) HandleWSWithPrincipal(kind SessionKind, resolve func(context.Context, *jwtpkg.Claims) (bool, error)) gin.HandlerFunc {
@@ -41,13 +162,29 @@ func (m *Manager) HandleWSWithPrincipal(kind SessionKind, resolve func(context.C
 			c.JSON(http.StatusNotFound, gin.H{"code": 404, "message": "会话不存在或已过期"})
 			return
 		}
+		if claims != nil && sess.UserID != 0 && claims.UserID != sess.UserID {
+			c.JSON(http.StatusForbidden, gin.H{"code": 403, "message": "无权访问该控制会话"})
+			return
+		}
 		ws, err := m.upgrader.Upgrade(c.Writer, c.Request, nil)
 		if err != nil {
 			return
 		}
 		defer ws.Close()
-
 		var wsWriteMu sync.Mutex
+		m.serveSessionWS(c, ws, &wsWriteMu, sess, kind, claims, resolve)
+	}
+}
+
+func (m *Manager) serveSessionWS(
+	c *gin.Context,
+	ws *websocket.Conn,
+	wsWriteMu *sync.Mutex,
+	sess *Session,
+	kind SessionKind,
+	claims *jwtpkg.Claims,
+	resolve func(context.Context, *jwtpkg.Claims) (bool, error),
+) {
 		writeJSON := func(v interface{}) error {
 			wsWriteMu.Lock()
 			defer wsWriteMu.Unlock()
@@ -67,7 +204,7 @@ func (m *Manager) HandleWSWithPrincipal(kind SessionKind, resolve func(context.C
 		ctx, cancel := context.WithCancel(c.Request.Context())
 		defer cancel()
 
-		if resolve != nil {
+		if resolve != nil && claims != nil {
 			principal := *claims
 			go func() {
 				tick := time.NewTicker(5 * time.Second)
@@ -320,5 +457,4 @@ func (m *Manager) HandleWSWithPrincipal(kind SessionKind, resolve func(context.C
 				})
 			}
 		}
-	}
 }

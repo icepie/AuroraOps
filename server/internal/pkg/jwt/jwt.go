@@ -40,8 +40,15 @@ func NewManager(secret, issuer string, expireHours int) *Manager {
 }
 
 func (m *Manager) Sign(claims Claims) (string, time.Time, error) {
+	return m.SignWithTTL(claims, m.ttl)
+}
+
+func (m *Manager) SignWithTTL(claims Claims, ttl time.Duration) (string, time.Time, error) {
+	if ttl <= 0 || ttl > m.ttl {
+		ttl = m.ttl
+	}
 	now := time.Now()
-	expiresAt := now.Add(m.ttl)
+	expiresAt := now.Add(ttl)
 	claims.RegisteredClaims = jwtv5.RegisteredClaims{
 		ID:        claims.ID,
 		Issuer:    m.issuer,

@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"auroraops/internal/middleware"
 	"auroraops/internal/module/system"
 	"auroraops/internal/module/tunnel"
 	"auroraops/internal/pkg/agentproto"
@@ -18,13 +19,21 @@ import (
 )
 
 type Handler struct {
-	db         *gorm.DB
-	tunnel     *tunnel.Manager
-	locationMu sync.Mutex
+	db           *gorm.DB
+	tunnel       *tunnel.Manager
+	superRoleKey string
+	locationMu   sync.Mutex
 }
 
 func NewHandler(db *gorm.DB, tm *tunnel.Manager) *Handler {
-	return &Handler{db: db, tunnel: tm}
+	return &Handler{db: db, tunnel: tm, superRoleKey: "super"}
+}
+
+func (h *Handler) WithSuperRoleKey(key string) *Handler {
+	if strings.TrimSpace(key) != "" {
+		h.superRoleKey = strings.TrimSpace(key)
+	}
+	return h
 }
 
 // RecordAgentHeartbeat updates heartbeat_at (and optional host profile fields) when an enrolled agent reports in.
@@ -158,16 +167,15 @@ func (h *Handler) DeviceView(c *gin.Context) {
 		return
 	}
 	ctx := c.Request.Context()
-	var d OpsDevice
-	if err := h.db.WithContext(ctx).First(&d, id).Error; err != nil {
-		response.Fail(c, response.CodeNotFound, "设备不存在")
+	d, ok := h.loadScopedDevice(c, id)
+	if !ok {
 		return
 	}
 	groupNames := h.loadGroupNames(c)
 	locMeta := h.loadLocationMeta(ctx)
 	lm := locMeta[d.LocationID]
 	response.OK(c, deviceDetail{
-		OpsDevice:    d,
+		OpsDevice:    *d,
 		GroupName:    groupNames[d.GroupID],
 		LocationName: lm.Name,
 		LocationPath: lm.Path,
@@ -731,7 +739,14 @@ func (h *Handler) TerminalCreate(c *gin.Context) {
 		response.Fail(c, response.CodeBadRequest, err.Error())
 		return
 	}
-	sess := h.tunnel.CreateSession(tunnel.SessionTerminal, req.DeviceID)
+	if !h.checkDeviceAccessIfScoped(c, req.DeviceID) {
+		return
+	}
+	var userID int64
+	if claims, ok := middleware.CurrentClaims(c); ok && claims != nil {
+		userID = claims.UserID
+	}
+	sess := h.tunnel.CreateSessionForUser(tunnel.SessionTerminal, req.DeviceID, userID)
 	response.OK(c, gin.H{
 		"sessionId": sess.ID,
 		"deviceId":  sess.DeviceID,
@@ -745,7 +760,14 @@ func (h *Handler) DesktopCreate(c *gin.Context) {
 		response.Fail(c, response.CodeBadRequest, err.Error())
 		return
 	}
-	sess := h.tunnel.CreateSession(tunnel.SessionDesktop, req.DeviceID)
+	if !h.checkDeviceAccessIfScoped(c, req.DeviceID) {
+		return
+	}
+	var userID int64
+	if claims, ok := middleware.CurrentClaims(c); ok && claims != nil {
+		userID = claims.UserID
+	}
+	sess := h.tunnel.CreateSessionForUser(tunnel.SessionDesktop, req.DeviceID, userID)
 	response.OK(c, gin.H{
 		"sessionId": sess.ID,
 		"deviceId":  sess.DeviceID,
@@ -1232,9 +1254,77 @@ func (h *Handler) loadGroupNames(c *gin.Context) map[uint64]string {
 	return m
 }
 
+func (h *Handler) callerAllowedDepartments(c *gin.Context) ([]int64, bool, bool) {
+	claims, ok := middleware.CurrentClaims(c)
+	if !ok || claims == nil {
+		return nil, false, true
+	}
+	if h.superRoleKey != "" && claims.RoleKey == h.superRoleKey {
+		return nil, false, true
+	}
+	if claims.DeptID <= 0 {
+		// Accounts without an assigned department have no subtree restriction when explicitly granted ops routes.
+		return nil, false, true
+	}
+	ids, err := system.DeviceDepartmentIDs(c.Request.Context(), h.db, claims.DeptID)
+	if err != nil {
+		response.Fail(c, response.CodeInternal, err.Error())
+		return nil, true, false
+	}
+	if ids == nil {
+		ids = []int64{}
+	}
+	return ids, true, true
+}
+
+func (h *Handler) checkDeviceAccessIfScoped(c *gin.Context, id uint64) bool {
+	_, scoped, ok := h.callerAllowedDepartments(c)
+	if !ok {
+		return false
+	}
+	if !scoped {
+		return true
+	}
+	_, allowed := h.loadScopedDevice(c, id)
+	return allowed
+}
+
+func (h *Handler) loadScopedDevice(c *gin.Context, id uint64) (*OpsDevice, bool) {
+	var d OpsDevice
+	if err := h.db.WithContext(c.Request.Context()).First(&d, id).Error; err != nil {
+		response.Fail(c, response.CodeNotFound, "设备不存在")
+		return nil, false
+	}
+	allowed, scoped, ok := h.callerAllowedDepartments(c)
+	if !ok {
+		return nil, false
+	}
+	if scoped {
+		found := false
+		for _, deptID := range allowed {
+			if deptID == d.DepartmentID {
+				found = true
+				break
+			}
+		}
+		if !found {
+			response.Fail(c, response.CodeForbidden, "无权访问该部门设备")
+			return nil, false
+		}
+	}
+	return &d, true
+}
+
 func (h *Handler) departmentFilter(c *gin.Context) ([]int64, bool) {
+	allowed, scoped, ok := h.callerAllowedDepartments(c)
+	if !ok {
+		return nil, false
+	}
 	raw := strings.TrimSpace(c.Query("departmentId"))
 	if raw == "" || raw == "0" {
+		if scoped {
+			return allowed, true
+		}
 		return nil, true
 	}
 	id, err := strconv.ParseInt(raw, 10, 64)
@@ -1249,6 +1339,19 @@ func (h *Handler) departmentFilter(c *gin.Context) ([]int64, bool) {
 	}
 	if ids == nil {
 		ids = []int64{}
+	}
+	if scoped {
+		allowedSet := make(map[int64]bool, len(allowed))
+		for _, a := range allowed {
+			allowedSet[a] = true
+		}
+		intersect := make([]int64, 0, len(ids))
+		for _, candidate := range ids {
+			if allowedSet[candidate] {
+				intersect = append(intersect, candidate)
+			}
+		}
+		return intersect, true
 	}
 	return ids, true
 }

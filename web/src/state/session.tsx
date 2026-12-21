@@ -1,10 +1,16 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { LoginInput, Session } from '../api/contracts';
 import { signIn, signOut } from '../api/operations';
+import { defaultHomeTab, useWorkspaceTabs } from './tabs';
 
 const SESSION_STORAGE_KEY = 'auroraops.session.v1';
+
+function sessionRemainingMs(s: Pick<Session, 'expires' | 'clockOffsetMs'>): number {
+  const offset = typeof s.clockOffsetMs === 'number' && Number.isFinite(s.clockOffsetMs) ? s.clockOffsetMs : 0;
+  return s.expires * 1000 - (Date.now() + offset);
+}
 
 function isValidSession(raw: unknown): raw is Session {
   if (!raw || typeof raw !== 'object') return false;
@@ -19,7 +25,7 @@ function isValidSession(raw: unknown): raw is Session {
     candidate.token.length > 0 &&
     typeof candidate.expires === 'number' &&
     Number.isFinite(candidate.expires) &&
-    candidate.expires * 1000 > Date.now()
+    sessionRemainingMs({ expires: candidate.expires, clockOffsetMs: candidate.clockOffsetMs }) > 0
   );
 }
 
@@ -89,18 +95,23 @@ const AuthContext = createContext<AuthState | null>(null);
 
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(() => loadStoredSession());
+  const sessionRef = useRef<Session | null>(session);
+  sessionRef.current = session;
   const queryClient = useQueryClient();
+
   const invalidate = useCallback(() => {
     clearStoredSession();
     setSession(null);
     queryClient.clear();
+    useWorkspaceTabs.getState().reset(defaultHomeTab);
   }, [queryClient]);
 
   const login = useCallback(async (input: LoginInput, options?: LoginOptions) => {
-    const next = await signIn(input);
-    const remember = options?.remember ?? true;
+    const remember = options?.remember ?? input.remember ?? true;
+    const next = await signIn({ ...input, remember });
     saveStoredSession(next, remember);
     queryClient.clear();
+    useWorkspaceTabs.getState().reset(defaultHomeTab);
     setSession(next);
   }, [queryClient]);
 
@@ -111,12 +122,20 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const onStorage = (event: StorageEvent) => {
-      if (event.key !== SESSION_STORAGE_KEY) return;
+      if (event.key !== null && event.key !== SESSION_STORAGE_KEY) return;
+      const prev = sessionRef.current;
       const next = loadStoredSession();
       if (!next) {
-        setSession(null);
+        if (prev) {
+          setSession(null);
+          queryClient.clear();
+          useWorkspaceTabs.getState().reset(defaultHomeTab);
+        }
+        return;
+      }
+      if (!prev || prev.id !== next.id || prev.token !== next.token) {
         queryClient.clear();
-      } else {
+        useWorkspaceTabs.getState().reset(defaultHomeTab);
         setSession(next);
       }
     };
@@ -127,10 +146,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!session) return;
     const invalidateExpired = () => {
-      if (session.expires * 1000 <= Date.now()) invalidate();
+      if (sessionRemainingMs(session) <= 0) invalidate();
     };
     const interval = window.setInterval(invalidateExpired, 15_000);
-    const timeout = window.setTimeout(invalidateExpired, Math.max(0, Math.min(2_147_483_647, session.expires * 1000 - Date.now())));
+    const timeout = window.setTimeout(
+      invalidateExpired,
+      Math.max(0, Math.min(2_147_483_647, sessionRemainingMs(session))),
+    );
     window.addEventListener('focus', invalidateExpired);
     return () => {
       window.clearInterval(interval);

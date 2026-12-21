@@ -195,7 +195,6 @@ export function TerminalWorkspace({
 
         const wsUrl = buildAdminWSUrl('/opsDevice/terminal/ws', {
           sessionId: created.sessionId,
-          token,
           cols: String(cols),
           rows: String(rows),
         });
@@ -205,6 +204,7 @@ export function TerminalWorkspace({
 
         ws.addEventListener('open', () => {
           if (tab.ws !== ws || tab.disposed) return;
+          ws.send(JSON.stringify({ type: 'auth', token }));
           tab.status = 'connected';
           tab.error = '';
           patchMeta(tab.id, { status: 'connected', error: '' });

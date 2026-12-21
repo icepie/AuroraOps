@@ -15,10 +15,16 @@ const request = () => createApiClient(window.location.href);
 
 export async function signIn(input: LoginInput): Promise<Session> {
   const session = await request()<Session>('/site/accountLogin', { method: 'POST', body: input });
-  if (!session?.token || !Number.isFinite(session.expires) || session.expires * 1000 <= Date.now()) {
+  const nowMs = Date.now();
+  const clockOffsetMs =
+    typeof session?.serverTime === 'number' && Number.isFinite(session.serverTime)
+      ? session.serverTime * 1000 - nowMs
+      : 0;
+  const effectiveNowMs = nowMs + clockOffsetMs;
+  if (!session?.token || !Number.isFinite(session.expires) || session.expires * 1000 <= effectiveNowMs) {
     throw new ApiError(0, '服务未返回有效的登录会话。');
   }
-  return session;
+  return clockOffsetMs !== 0 ? { ...session, clockOffsetMs } : session;
 }
 
 export function signOut(token: string) {

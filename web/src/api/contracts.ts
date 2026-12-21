@@ -1,13 +1,16 @@
 export interface LoginInput {
   username: string;
   password: string;
+  remember?: boolean;
 }
 
 export interface Session {
   id: number;
   username: string;
   token: string;
-  expires: number; // Unix seconds
+  expires: number; // Unix seconds (server clock)
+  serverTime?: number; // Unix seconds at sign-in
+  clockOffsetMs?: number; // serverNowMs - clientNowMs
 }
 
 export interface Member {

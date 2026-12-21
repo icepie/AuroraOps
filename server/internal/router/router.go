@@ -51,6 +51,10 @@ func New(deps Dependencies) *gin.Engine {
 	if deps.Config.Server.Mode != "" {
 		gin.SetMode(deps.Config.Server.Mode)
 	}
+	if deps.OpsH != nil && deps.Enforcer != nil {
+		deps.OpsH.WithSuperRoleKey(deps.Enforcer.SuperRoleKey())
+	}
+
 	r := gin.New()
 	r.Use(gin.Recovery(), middleware.CORS())
 
@@ -187,12 +191,10 @@ func New(deps Dependencies) *gin.Engine {
 			))
 		}
 
-		// WebSocket terminal & desktop endpoints (authenticated via JWT header or ?authorization=/?token=)
-		if deps.Tunnel != nil {
-			wsGroup := admin.Group("")
-			wsGroup.Use(middleware.Auth(deps.JWT), middleware.CurrentPrincipal(deps.AuthH.ResolvePrincipal))
-			wsGroup.GET("/opsDevice/terminal/ws", deps.Tunnel.HandleWSWithPrincipal(tunnel.SessionTerminal, deps.AuthH.CheckPrincipal))
-			wsGroup.GET("/opsDevice/desktop/ws", deps.Tunnel.HandleWSWithPrincipal(tunnel.SessionDesktop, deps.AuthH.CheckPrincipal))
+		// WebSocket terminal & desktop endpoints (first-frame auth for browsers, with header/query fallback for tests)
+		if deps.Tunnel != nil && deps.JWT != nil && deps.AuthH != nil {
+			admin.GET("/opsDevice/terminal/ws", deps.Tunnel.HandleWSFirstFrameOrHeader(tunnel.SessionTerminal, deps.JWT.Parse, deps.AuthH.CheckPrincipal))
+			admin.GET("/opsDevice/desktop/ws", deps.Tunnel.HandleWSFirstFrameOrHeader(tunnel.SessionDesktop, deps.JWT.Parse, deps.AuthH.CheckPrincipal))
 		}
 
 		// Self settings require a fresh, active session but are not role-granted admin operations.

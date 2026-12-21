@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
+	"strings"
 	"sync"
 	"time"
 
@@ -20,12 +22,15 @@ type SessionKind string
 const (
 	SessionTerminal SessionKind = "terminal"
 	SessionDesktop  SessionKind = "desktop"
+
+	sessionMaxLifetime = 2 * time.Hour
 )
 
 type Session struct {
 	ID        string      `json:"sessionId"`
 	Kind      SessionKind `json:"kind"`
 	DeviceID  uint64      `json:"deviceId"`
+	UserID    int64       `json:"userId,omitempty"`
 	CreatedAt time.Time   `json:"createdAt"`
 }
 
@@ -60,7 +65,17 @@ func NewManager() *Manager {
 		pendingRPC:     make(map[string]*pendingRPC),
 		streams:        make(map[string]*streamSink),
 		upgrader: websocket.Upgrader{
-			CheckOrigin: func(r *http.Request) bool { return true },
+			CheckOrigin: func(r *http.Request) bool {
+				origin := strings.TrimSpace(r.Header.Get("Origin"))
+				if origin == "" {
+					return true
+				}
+				u, err := url.Parse(origin)
+				if err != nil {
+					return false
+				}
+				return strings.EqualFold(u.Host, r.Host)
+			},
 		},
 	}
 	m.telemetry = NewTelemetryStore(m)
@@ -103,15 +118,27 @@ func (m *Manager) IsDeviceOnline(deviceID uint64) bool {
 }
 
 func (m *Manager) CreateSession(kind SessionKind, deviceID uint64) *Session {
+	return m.CreateSessionForUser(kind, deviceID, 0)
+}
+
+func (m *Manager) CreateSessionForUser(kind SessionKind, deviceID uint64, userID int64) *Session {
 	buf := make([]byte, 16)
 	_, _ = rand.Read(buf)
+	now := time.Now()
 	sess := &Session{
 		ID:        hex.EncodeToString(buf),
 		Kind:      kind,
 		DeviceID:  deviceID,
-		CreatedAt: time.Now(),
+		UserID:    userID,
+		CreatedAt: now,
 	}
 	m.mu.Lock()
+	// Prune stale sessions on creation to bound memory.
+	for id, existing := range m.sessions {
+		if now.Sub(existing.CreatedAt) > sessionMaxLifetime {
+			delete(m.sessions, id)
+		}
+	}
 	m.sessions[sess.ID] = sess
 	m.mu.Unlock()
 	return sess
@@ -119,9 +146,18 @@ func (m *Manager) CreateSession(kind SessionKind, deviceID uint64) *Session {
 
 func (m *Manager) GetSession(id string) (*Session, bool) {
 	m.mu.RLock()
-	defer m.mu.RUnlock()
 	s, ok := m.sessions[id]
-	return s, ok
+	m.mu.RUnlock()
+	if !ok || s == nil {
+		return nil, false
+	}
+	if time.Since(s.CreatedAt) > sessionMaxLifetime {
+		m.mu.Lock()
+		delete(m.sessions, id)
+		m.mu.Unlock()
+		return nil, false
+	}
+	return s, true
 }
 
 // ServeTCP starts a lightweight TCP listener on addr (default :8099) for device channel connections.

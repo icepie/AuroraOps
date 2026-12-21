@@ -81,7 +81,7 @@ func EnsureDeviceAndEnrollmentMenus(ctx context.Context, db *gorm.DB) error {
 		}
 
 		// Dedicated read-only permissions are not auto-assigned to existing roles.
-		return ensureMenuButtonPermissions(tx, "settings_enrollment", []AdminMenu{
+		if err := ensureMenuButtonPermissions(tx, "settings_enrollment", []AdminMenu{
 			{
 				Title:       "查看设备诊断",
 				Name:        "settings_enrollment_diagnostics",
@@ -94,6 +94,37 @@ func EnsureDeviceAndEnrollmentMenus(ctx context.Context, db *gorm.DB) error {
 				Permissions: "GET:/enrollment/images/*",
 				Sort:        10,
 			},
+		}); err != nil {
+			return err
+		}
+
+		// Seed granular device control / batch / file / telemetry permissions so
+		// administrators can assign them selectively to non-super roles.
+		if err := ensureMenuButtonPermissions(tx, "opsDevice", []AdminMenu{
+			{Title: "批量电源控制", Name: "opsDevice_batchPower", Permissions: "POST:/opsDevice/batchPower", Sort: 40},
+			{Title: "批量命令执行", Name: "opsDevice_batchExec", Permissions: "POST:/opsDevice/batchExec", Sort: 41},
+			{Title: "远程唤醒 (WOL)", Name: "opsDevice_wake", Permissions: "POST:/opsDevice/wake", Sort: 42},
+		}); err != nil {
+			return err
+		}
+		if err := ensureMenuButtonPermissions(tx, "opsDeviceDesktop", []AdminMenu{
+			{Title: "发起远程桌面会话", Name: "opsDeviceDesktop_create", Permissions: "POST:/opsDevice/desktop/create", Sort: 10},
+		}); err != nil {
+			return err
+		}
+		if err := ensureMenuButtonPermissions(tx, "opsDeviceTerminal", []AdminMenu{
+			{Title: "发起远程终端会话", Name: "opsDeviceTerminal_create", Permissions: "POST:/opsDevice/terminal/create", Sort: 10},
+		}); err != nil {
+			return err
+		}
+		if err := ensureMenuButtonPermissions(tx, "opsDeviceFiles", []AdminMenu{
+			{Title: "浏览与下载文件", Name: "opsDeviceFiles_read", Permissions: "GET:/opsDevice/files/home,GET:/opsDevice/files/list,GET:/opsDevice/files/read", Sort: 10},
+			{Title: "编辑与管理文件", Name: "opsDeviceFiles_write", Permissions: "POST:/opsDevice/files/write,POST:/opsDevice/files/mkdir,POST:/opsDevice/files/rename,POST:/opsDevice/files/delete", Sort: 11},
+		}); err != nil {
+			return err
+		}
+		return ensureMenuButtonPermissions(tx, "opsDeviceTelemetry", []AdminMenu{
+			{Title: "查询主机性能遥测", Name: "opsDeviceTelemetry_read", Permissions: "GET:/opsDevice/telemetry,GET:/opsDevice/telemetry/summary,GET:/opsDevice/telemetry/processes,GET:/opsDevice/telemetry/processDetail,POST:/opsDevice/telemetry/refresh", Sort: 10},
 		})
 	})
 }

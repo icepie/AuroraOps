@@ -168,7 +168,6 @@ function ScreenTileFeed({
         const cur = latestProfileRef.current;
         const query: Record<string, string> = {
           sessionId: created.sessionId,
-          token,
           fps: cur.fps,
           quality: cur.quality,
           maxWidth: cur.maxWidth,
@@ -181,6 +180,10 @@ function ScreenTileFeed({
         const ws = new WebSocket(wsUrl);
         ws.binaryType = 'arraybuffer';
         wsRef.current = ws;
+
+        ws.addEventListener('open', () => {
+          ws.send(JSON.stringify({ type: 'auth', token }));
+        });
 
         ws.addEventListener('message', (event) => {
           if (cancelled) return;

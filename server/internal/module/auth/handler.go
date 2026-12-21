@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"errors"
+	"time"
 
 	"auroraops/internal/middleware"
 	"auroraops/internal/module/system"
@@ -48,6 +49,7 @@ func (h *Handler) LoginConfig(c *gin.Context) {
 type accountLoginReq struct {
 	Username string `json:"username" binding:"required"`
 	Password string `json:"password" binding:"required"`
+	Remember *bool  `json:"remember,omitempty"`
 }
 
 func (h *Handler) AccountLogin(c *gin.Context) {
@@ -101,7 +103,15 @@ func (h *Handler) AccountLogin(c *gin.Context) {
 			return
 		}
 	}
-	token, expiresAt, err := h.jwtMgr.Sign(claims)
+	var (
+		token     string
+		expiresAt time.Time
+	)
+	if req.Remember != nil && !*req.Remember {
+		token, expiresAt, err = h.jwtMgr.SignWithTTL(claims, 12*time.Hour)
+	} else {
+		token, expiresAt, err = h.jwtMgr.Sign(claims)
+	}
 	if err != nil {
 		response.Fail(c, response.CodeInternal, "签发登录令牌失败")
 		return
@@ -119,10 +129,11 @@ func (h *Handler) AccountLogin(c *gin.Context) {
 	}
 
 	response.OK(c, gin.H{
-		"id":       member.ID,
-		"username": member.Username,
-		"token":    token,
-		"expires":  expiresAt.Unix(),
+		"id":         member.ID,
+		"username":   member.Username,
+		"token":      token,
+		"expires":    expiresAt.Unix(),
+		"serverTime": time.Now().Unix(),
 	})
 }
 

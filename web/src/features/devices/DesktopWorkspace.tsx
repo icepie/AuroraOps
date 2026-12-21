@@ -452,7 +452,6 @@ export function DesktopWorkspace({
         const cfg = latestStreamConfigRef.current;
         const query: Record<string, string> = {
           sessionId: created.sessionId,
-          token,
           fps: String(cfg.fps),
           quality: String(cfg.quality),
           maxWidth: String(cfg.maxWidth),
@@ -467,6 +466,7 @@ export function DesktopWorkspace({
         wsRef.current = ws;
 
         ws.addEventListener('open', () => {
+          ws.send(JSON.stringify({ type: 'auth', token }));
           if (!cancelled) setState('connected');
         });
 
