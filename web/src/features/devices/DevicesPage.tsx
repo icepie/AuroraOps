@@ -516,7 +516,7 @@ export function DevicesPage() {
                   aria-label={`终端控制 ${labelName}`}
                   className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-state-hover hover:text-foreground"
                 >
-                  <Icon name="server" size={14} />
+                  <Icon name="terminal" size={14} />
                 </Link>
               </Tooltip>
               <Tooltip label="文件管理">
@@ -545,8 +545,27 @@ export function DevicesPage() {
     [canDetail, location.search],
   );
 
+  const activeScopeCount = (filters.locationId ? 1 : 0) + (filters.departmentId ? 1 : 0);
+
   const filterBar = (
     <FilterBar aria-label="筛选设备" onSubmit={submit}>
+      {(canFilterLocation || canFilterDepartment) && !sidebarOpen && (
+        <Button
+          type="button"
+          kind="secondary"
+          onClick={() => setSidebarOpen(true)}
+          aria-expanded={false}
+          aria-label="展开位置与部门树筛选器"
+        >
+          <Icon name="filter" size={14} />
+          <span>树形筛选</span>
+          {activeScopeCount > 0 && (
+            <Badge pill tone="info">
+              {activeScopeCount}
+            </Badge>
+          )}
+        </Button>
+      )}
       <div className="flex w-full min-w-0 flex-1 flex-wrap items-center gap-2 sm:flex-nowrap md:w-auto md:min-w-[240px] md:max-w-md">
         <div className="min-w-0 flex-1">
           <SearchField

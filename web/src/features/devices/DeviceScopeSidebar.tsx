@@ -2,7 +2,7 @@
 import { useMemo, useState } from 'react';
 import type { LocationChoice } from '../../api/contracts';
 import type { Department } from '../admin/data';
-import { Badge, Button, Card, Icon, Input, SegmentedControl, cn } from '../../components/ui';
+import { Button, Card, Icon, Input, SegmentedControl, cn } from '../../components/ui';
 
 type ScopeTab = 'location' | 'department';
 
@@ -102,27 +102,7 @@ export function DeviceScopeSidebar({
   );
 
   if (!canLocation && !canDepartment) return null;
-
-  if (!open) {
-    return (
-      <div className="shrink-0">
-        <Button
-          kind="secondary"
-          onClick={onToggleOpen}
-          aria-expanded={false}
-          aria-label="展开位置与部门树筛选器"
-        >
-          <Icon name="filter" size={14} />
-          <span>树形筛选</span>
-          {(locationId || departmentId) && (
-            <Badge pill tone="info">
-              {(locationId ? 1 : 0) + (departmentId ? 1 : 0)}
-            </Badge>
-          )}
-        </Button>
-      </div>
-    );
-  }
+  if (!open) return null;
 
   const toggleCollapse = (key: string) => {
     setCollapsed((prev) => {

@@ -47,7 +47,7 @@ function buildPathMap(tree: Node[] | null | undefined): Map<number, string> {
   return paths;
 }
 
-export function AssetScopeTree({ scopes, rows, page, pageCount, waiting, failed, device, selectDevice }: {
+export function AssetScopeTree({ scopes, rows, page, pageCount, waiting, failed, device, selectDevice, open, onOpenChange }: {
   scopes: Record<View, Scope>;
   rows: HardwareRecord[];
   page: number;
@@ -56,11 +56,19 @@ export function AssetScopeTree({ scopes, rows, page, pageCount, waiting, failed,
   failed: boolean;
   device: Leaf | null;
   selectDevice(v: Leaf | null): void;
+  open?: boolean;
+  onOpenChange?(next: boolean): void;
 }) {
   const [view, setView] = useState<View>('location');
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const viewName = useId();
-  const [panelOpen, setPanelOpen] = useState(true);
+  const [internalOpen, setInternalOpen] = useState(true);
+  const panelOpen = open ?? internalOpen;
+  const togglePanelOpen = () => {
+    const next = !panelOpen;
+    if (onOpenChange) onOpenChange(next);
+    else setInternalOpen(next);
+  };
 
   const allowedViews = (['location', 'department'] as const).filter((v) => scopes[v].allowed);
   const active: View = scopes[view].allowed ? view : view === 'location' ? 'department' : 'location';
@@ -302,7 +310,7 @@ export function AssetScopeTree({ scopes, rows, page, pageCount, waiting, failed,
           'flex w-full min-w-0 items-center justify-between gap-2 px-3 py-2.5 text-left transition-colors hover:bg-state-hover motion-reduce:transition-none',
           'focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring',
         )}
-        onClick={() => setPanelOpen((open) => !open)}
+        onClick={togglePanelOpen}
       >
         <span className="flex min-w-0 items-center gap-1.5">
           <Icon

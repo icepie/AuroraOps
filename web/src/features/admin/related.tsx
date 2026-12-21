@@ -961,6 +961,7 @@ export function HardwarePage() {
   const [locationId, setLocationId] = useState('');
   const [departmentId, setDepartmentId] = useState('');
   const [selectedDevice, setSelectedDevice] = useState<{id: number; label: string} | null>(null);
+  const [treeOpen, setTreeOpen] = useState(true);
   const exactId = selectedDevice?.id ?? 0;
   const effectiveDepartmentId = can('/dept/option') ? Number(departmentId) : 0;
   const [page, setPage] = useState(1);
@@ -1065,13 +1066,21 @@ export function HardwarePage() {
     [canDetail],
   );
 
+  const showScopeTree = canFilterLocation || departments.allowed || Boolean(selectedDevice);
+  const activeScopeFilters =
+    (effectiveLocationId > 0 ? 1 : 0) +
+    (effectiveDepartmentId > 0 ? 1 : 0) +
+    (exactId > 0 ? 1 : 0);
+
   return (
     <Panel title="硬件管理" subtitle="查看服务端已登记的硬件信息。">
       {!allowed ? (
         <Unavailable />
       ) : (
         <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
-          {(canFilterLocation || departments.allowed || selectedDevice) && <AssetScopeTree
+          {showScopeTree && treeOpen && <AssetScopeTree
+            open={treeOpen}
+            onOpenChange={setTreeOpen}
             scopes={{
               location: { allowed: canFilterLocation, tree: locations.data?.list, selected: effectiveLocationId, set: (id) => { setLocationId(id ? String(id) : ''); setPage(1); }, failed: locations.isError, loading: locations.isPending, retry: () => void locations.refetch() },
               department: { allowed: departments.allowed, tree: departments.query.data?.list, selected: effectiveDepartmentId, set: (id) => { setDepartmentId(id ? String(id) : ''); setPage(1); }, failed: departments.query.isError, loading: departments.query.isPending, retry: () => void departments.query.refetch() },
@@ -1096,6 +1105,23 @@ export function HardwarePage() {
               empty={{ title: '暂无匹配设备', filtered: Boolean(keyword || effectiveLocationId || effectiveDepartmentId || exactId) }}
               toolbar={
                 <FilterBar onSubmit={(e) => { e.preventDefault(); setPage(1); setKeyword(name.trim()); }}>
+                  {showScopeTree && !treeOpen && (
+                    <Button
+                      type="button"
+                      kind="secondary"
+                      onClick={() => setTreeOpen(true)}
+                      aria-expanded={false}
+                      aria-label="展开设备范围树"
+                    >
+                      <Icon name="filter" size={14} />
+                      <span>设备范围树</span>
+                      {activeScopeFilters > 0 && (
+                        <Badge pill tone="info">
+                          {activeScopeFilters}
+                        </Badge>
+                      )}
+                    </Button>
+                  )}
                   <SearchField
                     value={name}
                     onChange={setName}
