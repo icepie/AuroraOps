@@ -1,4 +1,4 @@
-/* RDev-inspired GetBB remote file manager workspace wired to /admin/opsDevice/files/*. */
+/* RDev-aligned remote file manager with multi-tab editor strip, sugar-high syntax highlighting, image preview, and inline edit mode. */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Device } from '../../api/contracts';
 import { createApiClient } from '../../api/client';
@@ -7,12 +7,11 @@ import {
   Button,
   Card,
   CardContent,
-  CardHeader,
-  CardTitle,
   Empty,
   Feedback,
   Icon,
   Input,
+  SegmentedControl,
   Table,
   TableBody,
   TableCell,
@@ -27,6 +26,11 @@ import {
 import { ConfirmDialog } from '../../components/patterns';
 import { useSession } from '../../state/session';
 import { formatBytes } from './monitor-primitives';
+import {
+  detectImageMime,
+  detectLanguageLabel,
+  highlightSourceCode,
+} from './code-highlight';
 
 const request = () => createApiClient(window.location.href);
 
@@ -53,6 +57,20 @@ interface ReadResp {
   modTime: string;
   data: string;
 }
+
+interface OpenFileTab {
+  path: string;
+  name: string;
+  size: number;
+  isText: boolean;
+  modTime: string;
+  rawBase64: string;
+  content: string;
+  savedContent: string;
+  imageMime: string | null;
+}
+
+type FilePaneMode = 'source' | 'edit';
 
 function b64ToBytes(b64: string): Uint8Array {
   const bin = atob(b64);
@@ -92,14 +110,28 @@ export function FilesWorkspace({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
-  const [openFile, setOpenFile] = useState<ReadResp | null>(null);
-  const [editorText, setEditorText] = useState('');
-  const [editorDirty, setEditorDirty] = useState(false);
+  const [tabs, setTabs] = useState<OpenFileTab[]>([]);
+  const [activePath, setActivePath] = useState('');
+  const [paneMode, setPaneMode] = useState<FilePaneMode>('source');
+  const [wrapLines, setWrapLines] = useState(false);
   const [savingFile, setSavingFile] = useState(false);
+  const [reloadingFile, setReloadingFile] = useState(false);
+  const [copiedPath, setCopiedPath] = useState('');
 
   const [newDirOpen, setNewDirOpen] = useState(false);
   const [newDirName, setNewDirName] = useState('');
   const [deleting, setDeleting] = useState<RemoteFileEntry | null>(null);
+
+  const activeTab = useMemo(
+    () => tabs.find((t) => t.path === activePath) ?? null,
+    [tabs, activePath],
+  );
+  const activeDirty = Boolean(activeTab && activeTab.isText && activeTab.content !== activeTab.savedContent);
+
+  const highlightedHtml = useMemo(() => {
+    if (!activeTab || !activeTab.isText || paneMode !== 'source') return '';
+    return highlightSourceCode(activeTab.content, activeTab.name);
+  }, [activeTab, paneMode]);
 
   const loadDir = useCallback(
     async (targetPath: string) => {
@@ -127,7 +159,9 @@ export function FilesWorkspace({
   // Initialize home directory on device change
   useEffect(() => {
     setEntries([]);
-    setOpenFile(null);
+    setTabs([]);
+    setActivePath('');
+    setPaneMode('source');
     setError('');
     if (!token || !device.id) return;
     let cancelled = false;
@@ -152,33 +186,78 @@ export function FilesWorkspace({
     };
   }, [token, device.id, loadDir]);
 
-  const handleOpenFile = useCallback(
-    async (entry: RemoteFileEntry) => {
+  const fetchAndOpenFile = useCallback(
+    async (filePath: string, forceReload = false) => {
+      if (!token || !device.id) return;
+      if (!forceReload && tabs.some((t) => t.path === filePath)) {
+        setActivePath(filePath);
+        return;
+      }
+      if (forceReload) setReloadingFile(true);
+      try {
+        const res = await request()<ReadResp>('/opsDevice/files/read', {
+          token,
+          query: { id: String(device.id), path: filePath },
+        });
+        const imageMime = detectImageMime(res.name);
+        const text = res.isText ? new TextDecoder().decode(b64ToBytes(res.data)) : '';
+        const nextTab: OpenFileTab = {
+          path: res.path,
+          name: res.name,
+          size: res.size,
+          isText: res.isText,
+          modTime: res.modTime,
+          rawBase64: res.data,
+          content: text,
+          savedContent: text,
+          imageMime,
+        };
+        setTabs((prev) => {
+          const idx = prev.findIndex((t) => t.path === res.path);
+          if (idx >= 0) {
+            const copy = prev.slice();
+            copy[idx] = nextTab;
+            return copy;
+          }
+          return [...prev, nextTab];
+        });
+        setActivePath(res.path);
+        if (!forceReload) setPaneMode('source');
+      } catch (err) {
+        appToast.error(err instanceof Error ? err.message : '打开文件失败');
+      } finally {
+        if (forceReload) setReloadingFile(false);
+      }
+    },
+    [token, device.id, tabs],
+  );
+
+  const handleOpenEntry = useCallback(
+    (entry: RemoteFileEntry) => {
       if (entry.isDir) {
         void loadDir(entry.path);
         return;
       }
-      try {
-        const res = await request()<ReadResp>('/opsDevice/files/read', {
-          token,
-          query: { id: String(device.id), path: entry.path },
-        });
-        setOpenFile(res);
-        if (res.isText) {
-          setEditorText(new TextDecoder().decode(b64ToBytes(res.data)));
-        } else {
-          setEditorText('');
-        }
-        setEditorDirty(false);
-      } catch (err) {
-        appToast.error(err instanceof Error ? err.message : '打开文件失败');
-      }
+      void fetchAndOpenFile(entry.path);
     },
-    [token, device.id, loadDir],
+    [loadDir, fetchAndOpenFile],
   );
 
+  const closeTab = (path: string) => {
+    setTabs((prev) => {
+      const idx = prev.findIndex((t) => t.path === path);
+      if (idx === -1) return prev;
+      const next = prev.filter((t) => t.path !== path);
+      if (activePath === path) {
+        const fallback = next[Math.min(idx, next.length - 1)]?.path ?? '';
+        setActivePath(fallback);
+      }
+      return next;
+    });
+  };
+
   const handleDownload = useCallback(
-    async (entry: RemoteFileEntry) => {
+    async (entry: Pick<RemoteFileEntry, 'path' | 'name'>) => {
       try {
         const res = await request()<ReadResp>('/opsDevice/files/read', {
           token,
@@ -201,24 +280,38 @@ export function FilesWorkspace({
     [token, device.id],
   );
 
-  const handleSaveEditor = async () => {
-    if (!openFile) return;
+  const handleSaveEditor = useCallback(async () => {
+    if (!activeTab || !activeTab.isText) return;
     setSavingFile(true);
     try {
-      const encoded = bytesToB64(new TextEncoder().encode(editorText));
+      const encoded = bytesToB64(new TextEncoder().encode(activeTab.content));
       await request()('/opsDevice/files/write', {
         token,
         method: 'POST',
-        body: { deviceId: device.id, path: openFile.path, data: encoded },
+        body: { deviceId: device.id, path: activeTab.path, data: encoded },
       });
-      setEditorDirty(false);
-      appToast.success(`已保存 ${openFile.name}`);
+      setTabs((prev) =>
+        prev.map((t) =>
+          t.path === activeTab.path
+            ? { ...t, savedContent: t.content, size: new TextEncoder().encode(t.content).length }
+            : t,
+        ),
+      );
+      appToast.success(`已保存 ${activeTab.name}`);
       void loadDir(cwd);
     } catch (err) {
       appToast.error(err instanceof Error ? err.message : '保存文件失败');
     } finally {
       setSavingFile(false);
     }
+  }, [activeTab, token, device.id, cwd, loadDir]);
+
+  const handleCopyContent = () => {
+    if (!activeTab || !activeTab.isText || typeof navigator === 'undefined' || !navigator.clipboard) return;
+    void navigator.clipboard.writeText(activeTab.content).then(() => {
+      setCopiedPath(activeTab.path);
+      window.setTimeout(() => setCopiedPath((cur) => (cur === activeTab.path ? '' : cur)), 1500);
+    });
   };
 
   const handleUpload = async (file: File) => {
@@ -267,7 +360,7 @@ export function FilesWorkspace({
         method: 'POST',
         body: { deviceId: device.id, path: deleting.path },
       });
-      if (openFile?.path === deleting.path) setOpenFile(null);
+      closeTab(deleting.path);
       setDeleting(null);
       appToast.success('已删除');
       void loadDir(cwd);
@@ -282,6 +375,8 @@ export function FilesWorkspace({
     if (!q) return entries;
     return entries.filter((e) => e.name.toLocaleLowerCase().includes(q));
   }, [entries, filter]);
+
+  const lineCount = activeTab?.isText ? activeTab.content.split('\n').length : 0;
 
   return (
     <div className="space-y-3" data-files-workspace="">
@@ -395,12 +490,15 @@ export function FilesWorkspace({
       ) : (
         <div
           className={cn(
-            'grid gap-4',
-            openFile ? 'grid-cols-1 xl:grid-cols-[minmax(0,1fr)_minmax(380px,45%)]' : 'grid-cols-1',
+            'grid gap-3.5',
+            tabs.length > 0
+              ? 'grid-cols-1 xl:grid-cols-[minmax(320px,38%)_minmax(0,1fr)]'
+              : 'grid-cols-1',
           )}
         >
-          <Card className="overflow-hidden">
-            <div className="max-h-[60vh] overflow-auto">
+          {/* Left: Directory Browser */}
+          <Card className="flex h-[calc(100vh-17.5rem)] min-h-[460px] flex-col overflow-hidden">
+            <div className="min-h-0 flex-1 overflow-auto">
               {visibleEntries.length === 0 && !loading ? (
                 <div className="p-8">
                   <Empty title="当前目录为空" text={cwd || '暂无文件'} />
@@ -410,22 +508,24 @@ export function FilesWorkspace({
                   <TableHeader>
                     <TableRow>
                       <TableHead>名称</TableHead>
-                      <TableHead className="w-28 text-right">大小</TableHead>
-                      <TableHead className="hidden w-44 md:table-cell">修改时间</TableHead>
-                      <TableHead className="w-32 text-right">操作</TableHead>
+                      <TableHead className="w-24 text-right">大小</TableHead>
+                      {tabs.length === 0 && (
+                        <TableHead className="hidden w-44 md:table-cell">修改时间</TableHead>
+                      )}
+                      <TableHead className="w-24 text-right">操作</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
                     {visibleEntries.map((entry) => (
                       <TableRow
                         key={entry.path}
-                        className={cn(openFile?.path === entry.path && 'bg-state-active/50')}
+                        className={cn(activePath === entry.path && 'bg-state-active/50')}
                       >
-                        <TableCell>
+                        <TableCell className="max-w-[260px]">
                           <button
                             type="button"
-                            onClick={() => void handleOpenFile(entry)}
-                            className="flex min-w-0 cursor-pointer items-center gap-2 text-left text-xs font-medium text-foreground hover:underline"
+                            onClick={() => handleOpenEntry(entry)}
+                            className="flex w-full min-w-0 cursor-pointer items-center gap-2 text-left text-xs font-medium text-foreground hover:underline"
                           >
                             <Icon
                               name={entry.isDir ? 'folder' : 'file'}
@@ -441,11 +541,13 @@ export function FilesWorkspace({
                         <TableCell className="text-right font-mono text-xs tabular-nums text-muted-foreground">
                           {entry.isDir ? '—' : formatBytes(entry.size)}
                         </TableCell>
-                        <TableCell className="hidden font-mono text-xs tabular-nums text-muted-foreground md:table-cell">
-                          {entry.modTime.replace('T', ' ').replace('Z', '')}
-                        </TableCell>
+                        {tabs.length === 0 && (
+                          <TableCell className="hidden font-mono text-xs tabular-nums text-muted-foreground md:table-cell">
+                            {entry.modTime.replace('T', ' ').replace('Z', '')}
+                          </TableCell>
+                        )}
                         <TableCell className="text-right">
-                          <div className="inline-flex items-center gap-1">
+                          <div className="inline-flex items-center gap-0.5">
                             {!entry.isDir && (
                               <Tooltip label="下载">
                                 <Button
@@ -478,64 +580,192 @@ export function FilesWorkspace({
             </div>
           </Card>
 
-          {openFile && (
-            <Card className="flex flex-col overflow-hidden">
-              <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0 border-b border-border-seam py-2.5">
-                <div className="min-w-0">
-                  <CardTitle className="truncate text-sm">{openFile.name}</CardTitle>
-                  <div className="truncate font-mono text-2xs text-muted-foreground">
-                    {openFile.path} · {formatBytes(openFile.size)}
-                  </div>
-                </div>
-                <div className="flex shrink-0 items-center gap-1.5">
-                  {openFile.isText && (
-                    <Button
-                      kind="primary"
-                      disabled={!editorDirty || savingFile}
-                      onClick={() => void handleSaveEditor()}
+          {/* Right: RDev-aligned Multi-Tab Syntax Highlighted Preview & Editor */}
+          {tabs.length > 0 && activeTab && (
+            <Card className="flex h-[calc(100vh-17.5rem)] min-h-[460px] min-w-0 flex-col overflow-hidden bg-background">
+              {/* RDev FileEditorTabs strip */}
+              <div
+                role="tablist"
+                aria-label="已打开文件"
+                className="scrollbar-none flex min-h-9 shrink-0 overflow-x-auto border-b border-border-seam bg-sidebar"
+              >
+                {tabs.map((tab) => {
+                  const isActive = tab.path === activeTab.path;
+                  const isDirty = tab.isText && tab.content !== tab.savedContent;
+                  return (
+                    <div
+                      key={tab.path}
+                      className={cn(
+                        'flex shrink-0 items-center border-r border-border-seam',
+                        isActive ? 'bg-background text-foreground' : 'text-muted-foreground hover:text-foreground',
+                      )}
                     >
-                      {savingFile ? '保存中…' : '保存'}
-                    </Button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={isActive}
+                        title={tab.path}
+                        onClick={() => setActivePath(tab.path)}
+                        className={cn(
+                          'flex h-9 max-w-52 cursor-pointer items-center gap-1.5 border-t-2 px-3 text-xs',
+                          isActive ? 'border-t-timeline-accent font-medium' : 'border-t-transparent',
+                        )}
+                      >
+                        <Icon name="file" size={13} className="shrink-0 opacity-75" />
+                        <span className="truncate">{tab.name}</span>
+                        {isDirty && (
+                          <span
+                            className="size-1.5 shrink-0 rounded-full bg-warning"
+                            title="有未保存更改"
+                          />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`关闭 ${tab.name}`}
+                        onClick={() => closeTab(tab.path)}
+                        className="mr-1 cursor-pointer rounded p-1 text-muted-foreground hover:bg-state-hover hover:text-foreground"
+                      >
+                        <Icon name="close" size={12} />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* File Preview Header */}
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-seam bg-background px-3 py-2 text-xs">
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className="truncate font-mono text-2xs text-muted-foreground" title={activeTab.path}>
+                    {activeTab.path}
+                  </span>
+                  {activeTab.isText && (
+                    <Badge tone="neutral">{detectLanguageLabel(activeTab.name)}</Badge>
                   )}
-                  <Button kind="quiet" size="icon" aria-label="关闭预览" onClick={() => setOpenFile(null)}>
-                    <Icon name="close" size={14} />
-                  </Button>
+                  <span className="shrink-0 font-mono text-2xs text-subtle-foreground tabular-nums">
+                    {formatBytes(activeTab.size)}
+                    {activeTab.isText ? ` · ${lineCount} 行` : ''}
+                  </span>
                 </div>
-              </CardHeader>
-              <CardContent className="flex-1 p-3">
-                {openFile.isText ? (
-                  <Textarea
-                    value={editorText}
-                    onChange={(e) => {
-                      setEditorText(e.target.value);
-                      setEditorDirty(true);
-                    }}
-                    rows={20}
-                    className="h-[52vh] font-mono text-xs leading-5"
-                  />
-                ) : (
-                  <div className="flex flex-col items-center justify-center gap-3 py-12 text-center text-xs text-muted-foreground">
-                    <Badge tone="neutral">二进制文件</Badge>
-                    <p>该文件为二进制格式，暂不支持在线文本编辑，请直接下载查看。</p>
+
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {activeTab.isText && (
+                    <>
+                      <SegmentedControl<FilePaneMode>
+                        value={paneMode}
+                        onChange={setPaneMode}
+                        ariaLabel="文件查看模式"
+                        options={[
+                          { value: 'source', label: '高亮预览' },
+                          { value: 'edit', label: '编辑' },
+                        ]}
+                      />
+                      {paneMode === 'source' && (
+                        <Button
+                          kind={wrapLines ? 'secondary' : 'quiet'}
+                          onClick={() => setWrapLines((w) => !w)}
+                        >
+                          {wrapLines ? '已换行' : '换行'}
+                        </Button>
+                      )}
+                      <Button kind="quiet" onClick={handleCopyContent}>
+                        <Icon name={copiedPath === activeTab.path ? 'check' : 'copy'} size={13} />
+                        <span>{copiedPath === activeTab.path ? '已复制' : '复制'}</span>
+                      </Button>
+                      {activeDirty && (
+                        <Button
+                          kind="primary"
+                          disabled={savingFile}
+                          onClick={() => void handleSaveEditor()}
+                        >
+                          {savingFile ? '保存中…' : '保存'}
+                        </Button>
+                      )}
+                    </>
+                  )}
+                  <Tooltip label="重新读取">
                     <Button
-                      kind="primary"
-                      onClick={() =>
-                        void handleDownload({
-                          name: openFile.name,
-                          path: openFile.path,
-                          isDir: false,
-                          size: openFile.size,
-                          modTime: openFile.modTime,
-                          mode: '',
-                        })
-                      }
+                      kind="quiet"
+                      size="icon"
+                      aria-label="重新读取文件"
+                      disabled={!online || reloadingFile}
+                      onClick={() => void fetchAndOpenFile(activeTab.path, true)}
                     >
+                      <Icon
+                        name="refresh"
+                        size={13}
+                        className={cn(reloadingFile && 'animate-spin motion-reduce:animate-none')}
+                      />
+                    </Button>
+                  </Tooltip>
+                  <Tooltip label="下载文件">
+                    <Button
+                      kind="quiet"
+                      size="icon"
+                      aria-label="下载文件"
+                      onClick={() => void handleDownload(activeTab)}
+                    >
+                      <Icon name="download" size={13} />
+                    </Button>
+                  </Tooltip>
+                </div>
+              </div>
+
+              {/* File Body: Syntax-Highlighted Source / Editor / Image Preview / Binary Fallback */}
+              <div className="min-h-0 flex-1 overflow-auto">
+                {activeTab.imageMime && (!activeTab.isText || activeTab.imageMime === 'image/svg+xml') && paneMode === 'source' ? (
+                  <div className="flex h-full min-h-[260px] items-center justify-center bg-surface-recessed/50 p-6">
+                    <img
+                      src={`data:${activeTab.imageMime};base64,${activeTab.rawBase64}`}
+                      alt={activeTab.name}
+                      className="max-h-full max-w-full rounded border border-border-seam object-contain shadow-xs"
+                    />
+                  </div>
+                ) : activeTab.isText ? (
+                  paneMode === 'source' ? (
+                    <pre
+                      data-code-preview=""
+                      className={cn(
+                        'm-0 min-h-full bg-background py-3 pr-4 font-mono text-xs leading-6 text-foreground',
+                        wrapLines ? 'whitespace-pre-wrap break-all' : 'whitespace-pre',
+                      )}
+                    >
+                      <code
+                        className="code-highlight code-highlight-numbered block font-mono"
+                        dangerouslySetInnerHTML={{ __html: highlightedHtml }}
+                      />
+                    </pre>
+                  ) : (
+                    <div className="flex h-full flex-col p-3">
+                      <Textarea
+                        value={activeTab.content}
+                        onChange={(e) => {
+                          const next = e.target.value;
+                          setTabs((prev) =>
+                            prev.map((t) => (t.path === activeTab.path ? { ...t, content: next } : t)),
+                          );
+                        }}
+                        onKeyDown={(e) => {
+                          if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+                            e.preventDefault();
+                            if (activeDirty && !savingFile) void handleSaveEditor();
+                          }
+                        }}
+                        className="min-h-0 flex-1 resize-none font-mono text-xs leading-6"
+                      />
+                    </div>
+                  )
+                ) : (
+                  <div className="flex h-full flex-col items-center justify-center gap-3 p-12 text-center text-xs text-muted-foreground">
+                    <Badge tone="neutral">二进制文件</Badge>
+                    <p>该文件为二进制格式，暂不支持在线预览或编辑，请直接下载查看。</p>
+                    <Button kind="primary" onClick={() => void handleDownload(activeTab)}>
                       <Icon name="download" size={14} />
                       下载文件
                     </Button>
                   </div>
                 )}
-              </CardContent>
+              </div>
             </Card>
           )}
         </div>
