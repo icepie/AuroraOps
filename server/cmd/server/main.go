@@ -141,7 +141,11 @@ func main() {
 		os.Exit(1)
 	}
 	enrollSvc := enrollment.NewService(gdb, tunnelMgr, enrollImgDir, "AuroraOps")
-	enrollHandler := enrollment.NewHandler(enrollSvc)
+	enrollHandler := enrollment.NewHandler(enrollSvc).WithChannelConfig(
+		cfg.Server.TCPAddress,
+		cfg.Server.KCPAddress,
+		cfg.Server.ChannelEndpoints,
+	)
 	invSvc := inventory.NewService(gdb, enrollSvc)
 	invHandler := inventory.NewHandler(invSvc)
 	if cfg.OfflineUpdate.Enabled && (len(cfg.JWT.Secret) < 32 || cfg.JWT.Secret == config.Default().JWT.Secret) {
@@ -153,6 +157,7 @@ func main() {
 		slog.Error("invalid offline update configuration", "error", err)
 		os.Exit(1)
 	}
+	opsHandler := ops.NewHandler(gdb, tunnelMgr)
 	engine := router.New(router.Dependencies{
 		Config:         cfg,
 		OfflineUpdateH: offlineUpdateHandler,
@@ -165,16 +170,30 @@ func main() {
 		ReleasesH:      releaseHandler,
 		MonitorH:       monitorHandler,
 		SysH:           system.NewHandler(sysSvc),
-		OpsH:           ops.NewHandler(gdb, tunnelMgr),
+		OpsH:           opsHandler,
 		EnrollH:        enrollHandler,
 		InventoryH:     invHandler,
 		Tunnel:         tunnelMgr,
 	})
 
+	authDevice := func(ctx context.Context, deviceUUID, credential string) (uint64, error) {
+		dev, err := enrollSvc.AuthenticateDevice(ctx, deviceUUID, credential)
+		if err != nil {
+			return 0, err
+		}
+		return dev.DeviceID, nil
+	}
 	if cfg.Server.TCPAddress != "" {
 		go func() {
-			if err := tunnelMgr.ServeTCP(runCtx, cfg.Server.TCPAddress); err != nil {
+			if err := tunnelMgr.ServeTCPAuth(runCtx, cfg.Server.TCPAddress, authDevice, opsHandler.RecordAgentHeartbeat); err != nil {
 				slog.Error("TCP channel server error", "error", err)
+			}
+		}()
+	}
+	if cfg.Server.KCPAddress != "" {
+		go func() {
+			if err := tunnelMgr.ServeKCPAuth(runCtx, cfg.Server.KCPAddress, authDevice, opsHandler.RecordAgentHeartbeat); err != nil {
+				slog.Error("KCP channel server error", "error", err)
 			}
 		}()
 	}

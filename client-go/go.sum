@@ -128,6 +128,8 @@ github.com/pion/srtp/v3 v3.1.3 h1:O3sfbfWfq/OyEaXRbX02Z0SNQRijS9nDdc/DEb8jxlU=
 github.com/pion/srtp/v3 v3.1.3/go.mod h1:v3uQtrCz9LH3aahau0jtzRDsWGwKkh4a0BiBwzzxhtQ=
 github.com/pion/stun/v4 v4.0.1 h1:S2ggK4hsUJJKoZfpL90uIqIRTj6xJ0NOIEkXgcpQif0=
 github.com/pion/stun/v4 v4.0.1/go.mod h1:byktbPA8U7HjJ2H8w3moP7nzq0Q+kYNulvMLPaubQL4=
+github.com/pion/transport/v5 v5.1.6 h1:UX28ez9Hn1kwiDEfUd4dB5RC7Ufjv/zhZ6PB0EkxEU4=
+github.com/pion/transport/v5 v5.1.6/go.mod h1:Qxw6fCEjFWQkRDZOhS4Vf+neJBcihauvA3uyEa1J1F0=
 github.com/pion/transport/v5 v5.1.7 h1:cE0CkAEx6jEco/XExkh5Ghv6y0YPoGIKlORQrpktkfs=
 github.com/pion/transport/v5 v5.1.7/go.mod h1:Qxw6fCEjFWQkRDZOhS4Vf+neJBcihauvA3uyEa1J1F0=
 github.com/pion/turn/v5 v5.1.4 h1:8/PKMwSHxy5QvgolkzD5sggFk9NysJd9kJLKvhxYyyU=
@@ -143,6 +145,8 @@ github.com/pkg/sftp v1.13.13/go.mod h1:uNkH9roSXglNJqM+glJJi+TQXQUm0fXFWqCFmT8hs
 github.com/pmezard/go-difflib v1.0.0/go.mod h1:iKH77koFhYxTK1pcRnkKkqfTogsbg7gZNVY4sRDYZ/4=
 github.com/power-devops/perfstat v0.0.0-20260916203055-22a1a467d9f0 h1:XA01Vk/wv9YikCi1V51yRzIHPMT5of9+cMpZoZvDn/M=
 github.com/power-devops/perfstat v0.0.0-20260916203055-22a1a467d9f0/go.mod h1:OmDBASR4679mdNQnz2pUhc2G8CO2JrUAVFDRBDP/hJE=
+github.com/puzpuzpuz/xsync/v4 v4.5.1 h1:now61jd6fUQeohOXOb5+lXwyc8CXSCN4Y43RTITVq30=
+github.com/puzpuzpuz/xsync/v4 v4.5.1/go.mod h1:VJDmTCJMBt8igNxnkQd86r+8KUeN1quSfNKu5bLYFQo=
 github.com/puzpuzpuz/xsync/v4 v4.5.2 h1:VmAwXXAcQf7lm2JE1y8ErGxHAIiiMmrLkvogKaTpflc=
 github.com/puzpuzpuz/xsync/v4 v4.5.2/go.mod h1:VJDmTCJMBt8igNxnkQd86r+8KUeN1quSfNKu5bLYFQo=
 github.com/robfig/cron/v3 v3.0.1 h1:WdRxkvbJztn8LMz/QEvLN5sBU+xKpSqwwUO1Pjr4qDs=
@@ -179,6 +183,8 @@ github.com/xtaci/kcp-go/v5 v5.7.12 h1:IFpYMV50bC9ek7rMqhm6XCA/6Xb610CCEpsSe+LR/p
 github.com/xtaci/kcp-go/v5 v5.7.12/go.mod h1:NohtyW0xWfIfbsNHvBuBuwikF+GTUm5d0Z8P//Hzysc=
 github.com/xtaci/lossyconn v1.1.1 h1:VpQcz358ck3I51bmgmT6d8RO55yDJm4tj60YycbB0ew=
 github.com/xtaci/lossyconn v1.1.1/go.mod h1:HpMP7DB2CyokmAh4lp0EQnnWhmycP/TvwBGzvuie+H0=
+github.com/xtaci/xlib-go v1.0.6 h1:NOi1oiI9QTynkKDQ5V8fZ6ydhtUrkGBT+sa1guHKIHQ=
+github.com/xtaci/xlib-go v1.0.6/go.mod h1:5J4vrn7sMuGy9N/uhR1R4Ig0VhyVHss0pdnyzDIKGKo=
 github.com/xtaci/xlib-go v1.0.8 h1:wYz5li+wZemcqwKSlDgRTr2AQcyUSY1ViNTqMM0I0EQ=
 github.com/xtaci/xlib-go v1.0.8/go.mod h1:5J4vrn7sMuGy9N/uhR1R4Ig0VhyVHss0pdnyzDIKGKo=
 github.com/yusufpapurcu/wmi v1.2.4 h1:zFUKzehAFReQwLys1b/iSMl+JQGSCSjtVqQn9bBrPo0=

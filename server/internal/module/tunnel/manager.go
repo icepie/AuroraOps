@@ -40,23 +40,25 @@ type DeviceConn struct {
 // Manager coordinates connected devices (TCP :8099 & WebSocket agent channel),
 // telemetry ring buffers, and WebSocket terminal/desktop/file sessions.
 type Manager struct {
-	mu         sync.RWMutex
-	devices    map[uint64]*DeviceConn
-	agents     map[uint64]*AgentConn
-	sessions   map[string]*Session
-	pendingRPC map[string]*pendingRPC
-	streams    map[string]*streamSink
-	telemetry  *TelemetryStore
-	upgrader   websocket.Upgrader
+	mu             sync.RWMutex
+	devices        map[uint64]*DeviceConn
+	agents         map[uint64]*AgentConn
+	disconnectedAt map[uint64]time.Time
+	sessions       map[string]*Session
+	pendingRPC     map[string]*pendingRPC
+	streams        map[string]*streamSink
+	telemetry      *TelemetryStore
+	upgrader       websocket.Upgrader
 }
 
 func NewManager() *Manager {
 	m := &Manager{
-		devices:    make(map[uint64]*DeviceConn),
-		agents:     make(map[uint64]*AgentConn),
-		sessions:   make(map[string]*Session),
-		pendingRPC: make(map[string]*pendingRPC),
-		streams:    make(map[string]*streamSink),
+		devices:        make(map[uint64]*DeviceConn),
+		agents:         make(map[uint64]*AgentConn),
+		disconnectedAt: make(map[uint64]time.Time),
+		sessions:       make(map[string]*Session),
+		pendingRPC:     make(map[string]*pendingRPC),
+		streams:        make(map[string]*streamSink),
 		upgrader: websocket.Upgrader{
 			CheckOrigin: func(r *http.Request) bool { return true },
 		},

@@ -2,6 +2,7 @@ package ops
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
@@ -421,95 +422,296 @@ func (h *Handler) BatchPower(c *gin.Context) {
 		byID[d.ID] = d
 	}
 
-	results := make([]batchPowerItemResult, 0, len(uniqueIDs))
-	succeeded := 0
-	for _, id := range uniqueIDs {
+	results := make([]batchPowerItemResult, len(uniqueIDs))
+	const maxBatchConcurrency = 10
+	sem := make(chan struct{}, maxBatchConcurrency)
+	var wg sync.WaitGroup
+
+	for idx, id := range uniqueIDs {
 		d, exists := byID[id]
 		if !exists {
-			results = append(results, batchPowerItemResult{
+			results[idx] = batchPowerItemResult{
 				DeviceID: id,
 				OK:       false,
 				Code:     "not_found",
 				Message:  "设备不存在或不在当前账号权限范围内",
-			})
+			}
 			continue
 		}
-		switch action {
-		case "wol":
-			targets, err := SendWakeOnLAN(d.MacAddress, d.IP)
-			if err != nil {
-				results = append(results, batchPowerItemResult{
-					DeviceID:   d.ID,
-					DeviceName: d.Name,
-					OK:         false,
-					Code:       "wol_failed",
-					Message:    err.Error(),
+		wg.Add(1)
+		go func(pos int, dev OpsDevice) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+
+			switch action {
+			case "wol":
+				targets, err := SendWakeOnLAN(dev.MacAddress, dev.IP)
+				if err != nil {
+					results[pos] = batchPowerItemResult{
+						DeviceID:   dev.ID,
+						DeviceName: dev.Name,
+						OK:         false,
+						Code:       "wol_failed",
+						Message:    err.Error(),
+					}
+					return
+				}
+				results[pos] = batchPowerItemResult{
+					DeviceID:   dev.ID,
+					DeviceName: dev.Name,
+					OK:         true,
+					Code:       "sent",
+					Message:    "已发送网络唤醒魔术包",
+					Targets:    targets,
+				}
+			case "reboot", "shutdown":
+				if h.tunnel == nil || !h.tunnel.HasAgentChannel(dev.ID) {
+					results[pos] = batchPowerItemResult{
+						DeviceID:   dev.ID,
+						DeviceName: dev.Name,
+						OK:         false,
+						Code:       "offline",
+						Message:    "设备当前未建立在线控制通道，无法下发电源指令",
+					}
+					return
+				}
+				rpcCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+				resp, err := h.tunnel.SendRPC(rpcCtx, dev.ID, agentproto.Frame{
+					Type:   agentproto.FramePowerCommand,
+					Action: action,
 				})
-				continue
+				cancel()
+				if err != nil {
+					results[pos] = batchPowerItemResult{
+						DeviceID:   dev.ID,
+						DeviceName: dev.Name,
+						OK:         false,
+						Code:       "rpc_failed",
+						Message:    err.Error(),
+					}
+					return
+				}
+				if resp.Error != "" {
+					results[pos] = batchPowerItemResult{
+						DeviceID:   dev.ID,
+						DeviceName: dev.Name,
+						OK:         false,
+						Code:       "rejected",
+						Message:    resp.Error,
+					}
+					return
+				}
+				msg := "已下发重启指令"
+				if action == "shutdown" {
+					msg = "已下发关机指令"
+				}
+				results[pos] = batchPowerItemResult{
+					DeviceID:   dev.ID,
+					DeviceName: dev.Name,
+					OK:         true,
+					Code:       "accepted",
+					Message:    msg,
+				}
 			}
+		}(idx, d)
+	}
+	wg.Wait()
+
+	succeeded := 0
+	for _, r := range results {
+		if r.OK {
 			succeeded++
-			results = append(results, batchPowerItemResult{
-				DeviceID:   d.ID,
-				DeviceName: d.Name,
-				OK:         true,
-				Code:       "sent",
-				Message:    "已发送网络唤醒魔术包",
-				Targets:    targets,
-			})
-		case "reboot", "shutdown":
-			if h.tunnel == nil || !h.tunnel.HasAgentChannel(d.ID) {
-				results = append(results, batchPowerItemResult{
-					DeviceID:   d.ID,
-					DeviceName: d.Name,
-					OK:         false,
-					Code:       "offline",
-					Message:    "设备当前未建立在线控制通道，无法下发电源指令",
-				})
-				continue
-			}
-			rpcCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-			resp, err := h.tunnel.SendRPC(rpcCtx, d.ID, agentproto.Frame{
-				Type:   agentproto.FramePowerCommand,
-				Action: action,
-			})
-			cancel()
-			if err != nil {
-				results = append(results, batchPowerItemResult{
-					DeviceID:   d.ID,
-					DeviceName: d.Name,
-					OK:         false,
-					Code:       "rpc_failed",
-					Message:    err.Error(),
-				})
-				continue
-			}
-			if resp.Error != "" {
-				results = append(results, batchPowerItemResult{
-					DeviceID:   d.ID,
-					DeviceName: d.Name,
-					OK:         false,
-					Code:       "rejected",
-					Message:    resp.Error,
-				})
-				continue
-			}
-			succeeded++
-			msg := "已下发重启指令"
-			if action == "shutdown" {
-				msg = "已下发关机指令"
-			}
-			results = append(results, batchPowerItemResult{
-				DeviceID:   d.ID,
-				DeviceName: d.Name,
-				OK:         true,
-				Code:       "accepted",
-				Message:    msg,
-			})
 		}
 	}
 
 	response.OK(c, gin.H{
 		"action":    action,
+		"total":     len(results),
+		"succeeded": succeeded,
+		"failed":    len(results) - succeeded,
+		"results":   results,
+	})
+}
+
+type batchExecReq struct {
+	IDs        []uint64 `json:"ids"`
+	Command    string   `json:"command"`
+	TimeoutSec int      `json:"timeoutSec"`
+}
+
+type batchExecItemResult struct {
+	DeviceID   uint64 `json:"deviceId"`
+	DeviceName string `json:"deviceName"`
+	OK         bool   `json:"ok"`
+	Code       string `json:"code"`
+	Message    string `json:"message"`
+	ExitCode   int    `json:"exitCode"`
+	Stdout     string `json:"stdout,omitempty"`
+	Stderr     string `json:"stderr,omitempty"`
+	DurationMs int64  `json:"durationMs"`
+	Truncated  bool   `json:"truncated,omitempty"`
+}
+
+// BatchExec dispatches a non-interactive shell command concurrently to up to 100 enrolled devices.
+func (h *Handler) BatchExec(c *gin.Context) {
+	var req batchExecReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.Fail(c, response.CodeBadRequest, "请求参数格式无效")
+		return
+	}
+	command := strings.TrimSpace(req.Command)
+	if command == "" {
+		response.Fail(c, response.CodeBadRequest, "请输入要执行的命令")
+		return
+	}
+	timeoutSec := req.TimeoutSec
+	if timeoutSec <= 0 {
+		timeoutSec = 30
+	}
+	if timeoutSec > 120 {
+		timeoutSec = 120
+	}
+
+	seen := make(map[uint64]struct{}, len(req.IDs))
+	uniqueIDs := make([]uint64, 0, len(req.IDs))
+	for _, id := range req.IDs {
+		if id == 0 {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		uniqueIDs = append(uniqueIDs, id)
+	}
+	if len(uniqueIDs) == 0 {
+		response.Fail(c, response.CodeBadRequest, "请至少选择一台有效设备")
+		return
+	}
+	if len(uniqueIDs) > 100 {
+		response.Fail(c, response.CodeBadRequest, "单次批量命令最多支持 100 台设备")
+		return
+	}
+
+	ctx := c.Request.Context()
+	q := h.db.WithContext(ctx).Model(&OpsDevice{}).Where("id IN ?", uniqueIDs)
+	if deptIDs, ok := h.departmentFilter(c); !ok {
+		return
+	} else if deptIDs != nil {
+		q = q.Where("department_id IN ?", deptIDs)
+	}
+
+	var devices []OpsDevice
+	if err := q.Find(&devices).Error; err != nil {
+		response.Fail(c, response.CodeInternal, err.Error())
+		return
+	}
+	byID := make(map[uint64]OpsDevice, len(devices))
+	for _, d := range devices {
+		byID[d.ID] = d
+	}
+
+	payloadRaw, _ := json.Marshal(map[string]any{
+		"command":    command,
+		"timeoutSec": timeoutSec,
+	})
+
+	results := make([]batchExecItemResult, len(uniqueIDs))
+	sem := make(chan struct{}, 10)
+	var wg sync.WaitGroup
+
+	for idx, id := range uniqueIDs {
+		d, exists := byID[id]
+		if !exists {
+			results[idx] = batchExecItemResult{
+				DeviceID: id,
+				OK:       false,
+				Code:     "not_found",
+				Message:  "设备不存在或不在当前账号权限范围内",
+				ExitCode: -1,
+			}
+			continue
+		}
+		wg.Add(1)
+		go func(pos int, dev OpsDevice) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+
+			if h.tunnel == nil || !h.tunnel.HasAgentChannel(dev.ID) {
+				results[pos] = batchExecItemResult{
+					DeviceID:   dev.ID,
+					DeviceName: dev.Name,
+					OK:         false,
+					Code:       "offline",
+					Message:    "设备当前未建立在线控制通道",
+					ExitCode:   -1,
+				}
+				return
+			}
+			rpcCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutSec+5)*time.Second)
+			resp, err := h.tunnel.SendRPC(rpcCtx, dev.ID, agentproto.Frame{
+				Type:    agentproto.FrameExecCommand,
+				Payload: payloadRaw,
+			})
+			cancel()
+			if err != nil {
+				results[pos] = batchExecItemResult{
+					DeviceID:   dev.ID,
+					DeviceName: dev.Name,
+					OK:         false,
+					Code:       "rpc_failed",
+					Message:    err.Error(),
+					ExitCode:   -1,
+				}
+				return
+			}
+			var out struct {
+				ExitCode   int    `json:"exitCode"`
+				Stdout     string `json:"stdout"`
+				Stderr     string `json:"stderr"`
+				Truncated  bool   `json:"truncated"`
+				TimedOut   bool   `json:"timedOut"`
+				DurationMs int64  `json:"durationMs"`
+			}
+			_ = json.Unmarshal(resp.Payload, &out)
+			ok := resp.Error == "" && !out.TimedOut && out.ExitCode == 0
+			code := "ok"
+			msg := fmt.Sprintf("退出码 %d（耗时 %d ms）", out.ExitCode, out.DurationMs)
+			if out.TimedOut {
+				code = "timeout"
+				msg = "命令执行超时"
+			} else if resp.Error != "" {
+				code = "error"
+				msg = resp.Error
+			} else if out.ExitCode != 0 {
+				code = "nonzero"
+			}
+			results[pos] = batchExecItemResult{
+				DeviceID:   dev.ID,
+				DeviceName: dev.Name,
+				OK:         ok,
+				Code:       code,
+				Message:    msg,
+				ExitCode:   out.ExitCode,
+				Stdout:     out.Stdout,
+				Stderr:     out.Stderr,
+				DurationMs: out.DurationMs,
+				Truncated:  out.Truncated,
+			}
+		}(idx, d)
+	}
+	wg.Wait()
+
+	succeeded := 0
+	for _, r := range results {
+		if r.OK {
+			succeeded++
+		}
+	}
+	response.OK(c, gin.H{
+		"command":   command,
 		"total":     len(results),
 		"succeeded": succeeded,
 		"failed":    len(results) - succeeded,

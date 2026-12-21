@@ -23,15 +23,17 @@ type Config struct {
 }
 
 type ServerConfig struct {
-	ReleaseDir         string `yaml:"releaseDir"`
-	EnrollmentImageDir string `yaml:"enrollmentImageDir"`
-	Address            string `yaml:"address"`
-	TCPAddress         string `yaml:"tcpAddress"`
-	Mode               string `yaml:"mode"`
-	AdminPrefix        string `yaml:"adminPrefix"`
-	StaticAdminDir     string `yaml:"staticAdminDir"`
-	ReadTimeoutSec     int    `yaml:"readTimeoutSec"`
-	WriteTimeoutSec    int    `yaml:"writeTimeoutSec"`
+	ReleaseDir         string   `yaml:"releaseDir"`
+	EnrollmentImageDir string   `yaml:"enrollmentImageDir"`
+	Address            string   `yaml:"address"`
+	TCPAddress         string   `yaml:"tcpAddress"`
+	KCPAddress         string   `yaml:"kcpAddress"`
+	ChannelEndpoints   []string `yaml:"channelEndpoints"`
+	Mode               string   `yaml:"mode"`
+	AdminPrefix        string   `yaml:"adminPrefix"`
+	StaticAdminDir     string   `yaml:"staticAdminDir"`
+	ReadTimeoutSec     int      `yaml:"readTimeoutSec"`
+	WriteTimeoutSec    int      `yaml:"writeTimeoutSec"`
 }
 
 type DatabaseConfig struct {
@@ -77,6 +79,7 @@ func Default() *Config {
 		Server: ServerConfig{
 			Address:            ":8000",
 			TCPAddress:         ":8099",
+			KCPAddress:         ":8098",
 			Mode:               "release",
 			AdminPrefix:        "/admin",
 			ReleaseDir:         "storage/releases",

@@ -70,6 +70,7 @@ type PublicStatus struct {
 	BindingState        string         `json:"bindingState"`
 	Online              bool           `json:"online"`
 	ManagementConnected bool           `json:"managementConnected"`
+	Transport           string         `json:"transport,omitempty"`
 	UDPAvailable        bool           `json:"udpAvailable"`
 	DeviceID            uint64         `json:"deviceId"`
 	DeviceName          string         `json:"deviceName"`

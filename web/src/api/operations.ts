@@ -11,10 +11,10 @@ import type {
   Session,
 } from './contracts';
 
-const request = createApiClient(window.location.href);
+const request = () => createApiClient(window.location.href);
 
 export async function signIn(input: LoginInput): Promise<Session> {
-  const session = await request<Session>('/site/accountLogin', { method: 'POST', body: input });
+  const session = await request()<Session>('/site/accountLogin', { method: 'POST', body: input });
   if (!session?.token || !Number.isFinite(session.expires) || session.expires * 1000 <= Date.now()) {
     throw new ApiError(0, '服务未返回有效的登录会话。');
   }
@@ -22,20 +22,20 @@ export async function signIn(input: LoginInput): Promise<Session> {
 }
 
 export function signOut(token: string) {
-  return request<null>('/site/logout', { token, method: 'POST' });
+  return request()<null>('/site/logout', { token, method: 'POST' });
 }
 
 export function getMember(token: string, signal?: AbortSignal) {
-  return request<Member>('/member/info', { token, signal });
+  return request()<Member>('/member/info', { token, signal });
 }
 
 export function getDynamicRoutes(token: string, signal?: AbortSignal) {
-  return request<unknown>('/role/dynamic', { token, signal });
+  return request()<unknown>('/role/dynamic', { token, signal });
 }
 
 export function getDevices(token: string, filters: DeviceFilters, signal?: AbortSignal) {
   const { name, status, groupId, locationId, departmentId, page, pageSize } = filters;
-  return request<PageData<DeviceRow>>('/opsDevice/list', {
+  return request()<PageData<DeviceRow>>('/opsDevice/list', {
     token,
     signal,
     query: { name: name.trim(), status, groupId, locationId: locationId ?? '', departmentId: departmentId ?? '', page, pageSize },
@@ -43,23 +43,23 @@ export function getDevices(token: string, filters: DeviceFilters, signal?: Abort
 }
 
 export function getDevice(token: string, id: string, signal?: AbortSignal) {
-  return request<Device>('/opsDevice/view', { token, signal, query: { id } });
+  return request()<Device>('/opsDevice/view', { token, signal, query: { id } });
 }
 
 export function getDeviceGroups(token: string, signal?: AbortSignal) {
-  return request<Choice[]>('/opsDeviceGroup/option', { token, signal });
+  return request()<Choice[]>('/opsDeviceGroup/option', { token, signal });
 }
 
 export function getLocationOptions(token: string, signal?: AbortSignal) {
-  return request<{ list: LocationChoice[] | null }>('/opsLocation/option', { token, signal });
+  return request()<{ list: LocationChoice[] | null }>('/opsLocation/option', { token, signal });
 }
 
 export function saveDevice(token: string, device: Partial<Device> & { id: number; name: string }) {
-  return request<{ id: number }>('/opsDevice/edit', { token, method: 'POST', body: device });
+  return request()<{ id: number }>('/opsDevice/edit', { token, method: 'POST', body: device });
 }
 
 export function saveDeviceDepartment(token: string, id: number, departmentId: number) {
-  return request<unknown>('/opsDevice/edit', { token, method: 'POST', body: { id, departmentId, departmentOnly: true } });
+  return request()<unknown>('/opsDevice/edit', { token, method: 'POST', body: { id, departmentId, departmentOnly: true } });
 }
 
 export type BatchPowerAction = 'wol' | 'reboot' | 'shutdown';
@@ -82,9 +82,38 @@ export interface BatchPowerResponse {
 }
 
 export function batchDevicePower(token: string, action: BatchPowerAction, ids: number[]) {
-  return request<BatchPowerResponse>('/opsDevice/batchPower', {
+  return request()<BatchPowerResponse>('/opsDevice/batchPower', {
     token,
     method: 'POST',
     body: { action, ids },
+  });
+}
+
+export interface BatchExecItemResult {
+  deviceId: number;
+  deviceName: string;
+  ok: boolean;
+  code: string;
+  message: string;
+  exitCode: number;
+  stdout?: string;
+  stderr?: string;
+  durationMs: number;
+  truncated?: boolean;
+}
+
+export interface BatchExecResponse {
+  command: string;
+  total: number;
+  succeeded: number;
+  failed: number;
+  results: BatchExecItemResult[];
+}
+
+export function batchDeviceExec(token: string, command: string, ids: number[], timeoutSec = 30) {
+  return request()<BatchExecResponse>('/opsDevice/batchExec', {
+    token,
+    method: 'POST',
+    body: { command, ids, timeoutSec },
   });
 }

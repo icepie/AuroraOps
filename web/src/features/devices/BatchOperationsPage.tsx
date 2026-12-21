@@ -1,10 +1,13 @@
-/* Batch execution workspace (/ops/batch) accepting ?deviceIds=... from DevicesPage multi-select. */
+/* Batch execution workspace (/ops/batch) supporting concurrent batch power ops (WOL/reboot/shutdown) and batch command execution with live device online status. */
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
+  batchDeviceExec,
   batchDevicePower,
   getDevices,
+  type BatchExecItemResult,
+  type BatchExecResponse,
   type BatchPowerAction,
   type BatchPowerItemResult,
   type BatchPowerResponse,
@@ -18,6 +21,7 @@ import {
   CardHeader,
   CardTitle,
   Icon,
+  Input,
   SegmentedControl,
   appToast,
   cn,
@@ -33,6 +37,10 @@ import {
 import { useAccess } from '../../state/access';
 import { useSession } from '../../state/session';
 import { StatusDot } from './monitor-primitives';
+import { overlayDeviceStatuses } from './status-stream';
+import { useDeviceStatus } from './use-device-status';
+
+type BatchMode = 'power' | 'exec';
 
 function parseDeviceIds(raw: string | null): number[] {
   if (!raw) return [];
@@ -74,22 +82,49 @@ export function BatchOperationsPage() {
   const { can } = useAccess();
   const token = session?.token ?? '';
   const [params, setParams] = useSearchParams();
+  const [mode, setMode] = useState<BatchMode>('power');
   const [action, setAction] = useState<BatchPowerAction>('wol');
+  const [command, setCommand] = useState('');
+  const [timeoutSec, setTimeoutSec] = useState(30);
+  const [filterText, setFilterText] = useState('');
   const [confirmOpen, setConfirmOpen] = useState(false);
-  const [lastRun, setLastRun] = useState<BatchPowerResponse | null>(null);
+  const [lastPowerRun, setLastPowerRun] = useState<BatchPowerResponse | null>(null);
+  const [lastExecRun, setLastExecRun] = useState<BatchExecResponse | null>(null);
 
   const selectedIds = useMemo(() => parseDeviceIds(params.get('deviceIds')), [params]);
   const canBatchPower = can('/opsDevice/batchPower', 'POST');
+  const canBatchExec = can('/opsDevice/batchExec', 'POST');
 
   const devicesQ = useQuery({
     queryKey: ['batch-device-candidates', session?.id],
     enabled: Boolean(token),
     queryFn: ({ signal }) =>
-      getDevices(token, { name: '', status: '', groupId: '', page: 1, pageSize: 200 }, signal),
+      getDevices(token, { name: '', status: '', groupId: '', page: 1, pageSize: 500 }, signal),
   });
 
-  const allDevices = devicesQ.data?.list ?? [];
+  const baselineDevices = devicesQ.data?.list ?? [];
+  const liveStatuses = useDeviceStatus(
+    devicesQ.isError ? undefined : token || undefined,
+    'batch-ops',
+    baselineDevices.map((d) => d.id),
+  );
+  const allDevices = useMemo(
+    () => overlayDeviceStatuses(baselineDevices, liveStatuses),
+    [baselineDevices, liveStatuses],
+  );
   const byId = useMemo(() => new Map(allDevices.map((d) => [d.id, d])), [allDevices]);
+
+  const filteredDevices = useMemo(() => {
+    const q = filterText.trim().toLocaleLowerCase();
+    if (!q) return allDevices;
+    return allDevices.filter(
+      (d) =>
+        String(d.id).includes(q) ||
+        d.name.toLocaleLowerCase().includes(q) ||
+        (d.ip ?? '').toLocaleLowerCase().includes(q) ||
+        (d.hostname ?? '').toLocaleLowerCase().includes(q),
+    );
+  }, [allDevices, filterText]);
 
   function updateIds(next: number[]) {
     if (next.length === 0) {
@@ -109,11 +144,11 @@ export function BatchOperationsPage() {
     }
   }
 
-  const runMutation = useMutation({
+  const powerMutation = useMutation({
     mutationFn: () => batchDevicePower(token, action, selectedIds),
     onSuccess: (res) => {
       setConfirmOpen(false);
-      setLastRun(res);
+      setLastPowerRun(res);
       if (res.failed === 0) {
         appToast.success(`${ACTION_META[res.action].label}已完成，共成功 ${res.succeeded} 台。`);
       } else {
@@ -124,11 +159,28 @@ export function BatchOperationsPage() {
     },
     onError: (err) => {
       setConfirmOpen(false);
-      appToast.error(err instanceof Error ? err.message : '批量执行请求失败。');
+      appToast.error(err instanceof Error ? err.message : '批量电源请求失败。');
     },
   });
 
-  const resultColumns = useMemo<DataTableColumn<BatchPowerItemResult>[]>(
+  const execMutation = useMutation({
+    mutationFn: () => batchDeviceExec(token, command.trim(), selectedIds, timeoutSec),
+    onSuccess: (res) => {
+      setConfirmOpen(false);
+      setLastExecRun(res);
+      if (res.failed === 0) {
+        appToast.success(`批量命令执行完成，${res.succeeded} 台全部成功。`);
+      } else {
+        appToast.warning(`批量命令结束：成功 ${res.succeeded} 台，失败 ${res.failed} 台。`);
+      }
+    },
+    onError: (err) => {
+      setConfirmOpen(false);
+      appToast.error(err instanceof Error ? err.message : '批量命令请求失败。');
+    },
+  });
+
+  const powerColumns = useMemo<DataTableColumn<BatchPowerItemResult>[]>(
     () => [
       {
         id: 'device',
@@ -159,7 +211,7 @@ export function BatchOperationsPage() {
         cell: ({ row }) => (
           <span className="text-muted-foreground">
             {row.original.message}
-            {row.original.targets?.length ? ` (${row.original.targets.join(', ')})` : ''}
+            {row.original.targets?.length ? `（${row.original.targets.join(', ')}）` : ''}
           </span>
         ),
       },
@@ -167,18 +219,70 @@ export function BatchOperationsPage() {
     [],
   );
 
-  const meta = ACTION_META[action];
+  const execColumns = useMemo<DataTableColumn<BatchExecItemResult>[]>(
+    () => [
+      {
+        id: 'device',
+        accessorFn: (r) => r.deviceName || `#${r.deviceId}`,
+        header: '目标设备',
+        enableHiding: false,
+        cell: ({ row }) => (
+          <span className="font-medium text-foreground">
+            #{row.original.deviceId} {row.original.deviceName || ''}
+          </span>
+        ),
+      },
+      {
+        id: 'status',
+        accessorFn: (r) => (r.ok ? '成功' : r.code),
+        header: '退出状态',
+        size: 130,
+        cell: ({ row }) => (
+          <Badge dot tone={row.original.ok ? 'positive' : 'destructive'}>
+            {row.original.ok ? `退出码 0` : row.original.message || `退出码 ${row.original.exitCode}`}
+          </Badge>
+        ),
+      },
+      {
+        id: 'output',
+        accessorFn: (r) => r.stdout || r.stderr || r.message,
+        header: '输出摘要',
+        cell: ({ row }) => {
+          const out = row.original.stdout?.trim();
+          const err = row.original.stderr?.trim();
+          return (
+            <div className="space-y-1 font-mono text-[11px]">
+              {out && (
+                <pre className="max-h-40 overflow-auto rounded bg-surface-recessed p-2 whitespace-pre-wrap text-foreground">
+                  {out}
+                </pre>
+              )}
+              {err && (
+                <pre className="max-h-32 overflow-auto rounded bg-surface-destructive p-2 whitespace-pre-wrap text-destructive-text">
+                  {err}
+                </pre>
+              )}
+              {!out && !err && <span className="text-muted-foreground">{row.original.message || '（无输出）'}</span>}
+              {row.original.truncated && (
+                <span className="text-[10px] text-warning-text">输出超过 64 KiB，已截断</span>
+              )}
+            </div>
+          );
+        },
+      },
+    ],
+    [],
+  );
+
+  const running = powerMutation.isPending || execMutation.isPending;
 
   return (
     <PageShell>
       <PageHeader
         title="批量执行"
-        subtitle="对已选多台受管设备统一执行网络唤醒、重启或关机任务，并逐台返回真实执行状态。"
+        subtitle="并发向多台受管设备执行网络唤醒、远程重启、关机或 Shell 命令，并汇总逐台结果。"
         actions={
-          <Link
-            to="/devices"
-            className="button button--secondary button--standard inline-flex items-center gap-1.5 no-underline"
-          >
+          <Link to="/devices" className="button button--secondary button--standard no-underline">
             <Icon name="left" size={14} />
             返回设备管理
           </Link>
@@ -186,139 +290,218 @@ export function BatchOperationsPage() {
       />
 
       <PageContent size="wide" className="space-y-4">
-        <Card>
-          <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 space-y-0 border-b border-border-seam pb-3">
-            <CardTitle className="text-sm">
-              已选目标设备（{selectedIds.length} 台）
-            </CardTitle>
-            {selectedIds.length > 0 && (
-              <Button kind="quiet" onClick={() => updateIds([])}>
-                清空已选
-              </Button>
-            )}
-          </CardHeader>
-          <CardContent className="space-y-3 pt-3">
-            {selectedIds.length > 0 ? (
-              <div className="flex flex-wrap gap-1.5">
-                {selectedIds.map((id) => {
-                  const dev = byId.get(id);
+        <div className="grid gap-4 lg:grid-cols-[minmax(300px,380px)_minmax(0,1fr)]">
+          {/* Left: Target Devices Picker with live online status */}
+          <Card className="flex flex-col overflow-hidden">
+            <CardHeader className="flex-row items-center justify-between gap-2 border-b border-border-seam py-3">
+              <div className="flex items-center gap-2">
+                <CardTitle>目标设备</CardTitle>
+                <Badge pill tone={selectedIds.length > 0 ? 'info' : 'neutral'}>
+                  已选 {selectedIds.length} / 100
+                </Badge>
+              </div>
+              <div className="flex items-center gap-1">
+                <Button
+                  kind="quiet"
+                  onClick={() => updateIds(allDevices.filter((d) => d.online).slice(0, 100).map((d) => d.id))}
+                >
+                  选在线
+                </Button>
+                {selectedIds.length > 0 && (
+                  <Button kind="quiet" onClick={() => updateIds([])}>
+                    清空
+                  </Button>
+                )}
+              </div>
+            </CardHeader>
+            <CardContent className="space-y-2.5 p-3">
+              <Input
+                value={filterText}
+                onChange={(e) => setFilterText(e.target.value)}
+                placeholder="筛选设备名、主机名或 IP…"
+                aria-label="筛选目标设备"
+              />
+              <div className="max-h-[420px] space-y-1 overflow-y-auto pr-1">
+                {filteredDevices.map((d) => {
+                  const checked = selectedIds.includes(d.id);
                   return (
-                    <span
-                      key={id}
-                      className="inline-flex items-center gap-1.5 rounded-md border border-border-seam bg-surface-recessed px-2.5 py-1 text-xs text-foreground"
+                    <button
+                      key={d.id}
+                      type="button"
+                      onClick={() => toggleDevice(d.id)}
+                      className={cn(
+                        'flex w-full cursor-pointer items-center gap-2 rounded-md border px-2.5 py-2 text-left text-xs transition-colors',
+                        checked
+                          ? 'border-primary/50 bg-state-active text-foreground'
+                          : 'border-border-seam bg-card text-muted-foreground hover:bg-state-hover hover:text-foreground',
+                      )}
                     >
-                      <StatusDot online={Boolean(dev?.online)} className="size-1.5" />
-                      <span>{dev ? `${dev.name} (#${id})` : `设备 #${id}`}</span>
-                      <button
-                        type="button"
-                        aria-label={`移除设备 #${id}`}
-                        onClick={() => toggleDevice(id)}
-                        className="cursor-pointer text-muted-foreground hover:text-foreground"
-                      >
-                        <Icon name="close" size={11} />
-                      </button>
-                    </span>
+                      <StatusDot online={Boolean(d.online)} className="size-1.5 shrink-0" />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate font-medium text-foreground">{d.name}</span>
+                        <span className="block truncate font-mono text-[11px] text-muted-foreground">
+                          #{d.id} · {d.ip || d.hostname || '未上报 IP'}
+                        </span>
+                      </span>
+                      <Icon name={checked ? 'check' : 'plus'} size={13} className="shrink-0" />
+                    </button>
                   );
                 })}
+                {filteredDevices.length === 0 && !devicesQ.isPending && (
+                  <div className="py-8 text-center text-xs text-muted-foreground">暂无匹配设备</div>
+                )}
               </div>
-            ) : (
-              <div className="text-xs text-muted-foreground">
-                暂未选择设备，可从下方列表勾选或从设备管理页多选后跳转。
-              </div>
-            )}
+            </CardContent>
+          </Card>
 
-            {allDevices.length > 0 && (
-              <div className="space-y-1.5 border-t border-border-seam/70 pt-3">
-                <div className="text-xs font-medium text-muted-foreground">快速增减设备</div>
-                <div className="flex max-h-40 flex-wrap gap-1.5 overflow-y-auto">
-                  {allDevices.map((d) => {
-                    const checked = selectedIds.includes(d.id);
-                    return (
-                      <button
-                        key={d.id}
-                        type="button"
-                        onClick={() => toggleDevice(d.id)}
-                        className={cn(
-                          'inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2 py-1 text-xs transition-colors',
-                          checked
-                            ? 'border-primary/50 bg-state-active font-medium text-foreground'
-                            : 'border-border-seam bg-card text-muted-foreground hover:bg-state-hover hover:text-foreground',
-                        )}
+          {/* Right: Action Configuration & Execution Results */}
+          <div className="min-w-0 space-y-4">
+            <Card>
+              <CardHeader className="flex-row flex-wrap items-center justify-between gap-2 border-b border-border-seam py-3">
+                <CardTitle>执行任务</CardTitle>
+                <SegmentedControl<BatchMode>
+                  ariaLabel="批量执行类型"
+                  value={mode}
+                  onChange={setMode}
+                  options={[
+                    { value: 'power', label: '电源操作' },
+                    { value: 'exec', label: '批量命令' },
+                  ]}
+                />
+              </CardHeader>
+              <CardContent className="space-y-4 p-4">
+                {mode === 'power' ? (
+                  <>
+                    {!canBatchPower && (
+                      <AlertBanner tone="warning" icon={<Icon name="alert" size={14} />}>
+                        当前账号没有批量电源操作权限（POST:/opsDevice/batchPower）。
+                      </AlertBanner>
+                    )}
+                    <SegmentedControl<BatchPowerAction>
+                      ariaLabel="电源操作类型"
+                      value={action}
+                      onChange={setAction}
+                      options={[
+                        { value: 'wol', label: '网络唤醒 (WOL)' },
+                        { value: 'reboot', label: '批量重启' },
+                        { value: 'shutdown', label: '批量关机' },
+                      ]}
+                    />
+                    <p className="text-xs text-muted-foreground">{ACTION_META[action].description}</p>
+                    <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                      <span className="text-xs text-muted-foreground">
+                        当前目标：{selectedIds.length} 台设备（
+                        {selectedIds.filter((id) => byId.get(id)?.online).length} 台在线）
+                      </span>
+                      <Button
+                        kind={ACTION_META[action].destructive ? 'destructive' : 'primary'}
+                        disabled={!canBatchPower || selectedIds.length === 0 || running}
+                        onClick={() => setConfirmOpen(true)}
                       >
-                        <StatusDot online={Boolean(d.online)} className="size-1.5" />
-                        <span className="max-w-44 truncate">{d.name}</span>
-                        <Icon name={checked ? 'check' : 'plus'} size={11} />
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-          </CardContent>
-        </Card>
+                        {powerMutation.isPending ? '正在并发下发…' : `执行${ACTION_META[action].label}`}
+                      </Button>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    {!canBatchExec && (
+                      <AlertBanner tone="warning" icon={<Icon name="alert" size={14} />}>
+                        当前账号没有批量命令执行权限（POST:/opsDevice/batchExec）。
+                      </AlertBanner>
+                    )}
+                    <div className="space-y-2">
+                      <label htmlFor="batch-exec-cmd" className="block text-xs font-medium text-foreground">
+                        命令内容（Linux/macOS 使用 bash/sh，Windows 使用 PowerShell）
+                      </label>
+                      <textarea
+                        id="batch-exec-cmd"
+                        rows={4}
+                        value={command}
+                        onChange={(e) => setCommand(e.target.value)}
+                        placeholder="例如：uname -a && df -h"
+                        className="w-full rounded-md border border-border-seam bg-background p-2.5 font-mono text-xs text-foreground outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                      />
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <label className="inline-flex items-center gap-2 text-xs text-muted-foreground">
+                        <span>单机超时（秒）</span>
+                        <Input
+                          type="number"
+                          min={5}
+                          max={120}
+                          value={timeoutSec}
+                          onChange={(e) => setTimeoutSec(Math.min(120, Math.max(5, Number(e.target.value) || 30)))}
+                          className="h-7 w-20 text-xs tabular-nums"
+                        />
+                      </label>
+                      <Button
+                        kind="primary"
+                        disabled={!canBatchExec || selectedIds.length === 0 || !command.trim() || running}
+                        onClick={() => setConfirmOpen(true)}
+                      >
+                        {execMutation.isPending ? '正在并发执行…' : `在 ${selectedIds.length} 台设备上执行`}
+                      </Button>
+                    </div>
+                  </>
+                )}
+              </CardContent>
+            </Card>
 
-        <Card>
-          <CardContent className="flex flex-wrap items-center justify-between gap-4 p-4">
-            <div className="space-y-2">
-              <SegmentedControl<BatchPowerAction>
-                value={action}
-                onChange={setAction}
-                ariaLabel="批量电源操作类型"
-                options={[
-                  { value: 'wol', label: '批量唤醒 (WOL)' },
-                  { value: 'reboot', label: '批量重启' },
-                  { value: 'shutdown', label: '批量关机' },
-                ]}
+            {mode === 'power' && lastPowerRun && (
+              <DataTable
+                data={lastPowerRun.results}
+                columns={powerColumns}
+                getRowId={(r) => String(r.deviceId)}
+                ariaLabel="批量电源执行结果"
+                storageKey="batch-power-results"
+                searchable
+                searchPlaceholder="搜索设备或结果…"
+                toolbar={
+                  <div className="flex items-center gap-2 text-xs">
+                    <Badge tone="positive">成功 {lastPowerRun.succeeded}</Badge>
+                    {lastPowerRun.failed > 0 && <Badge tone="warning">未完成 {lastPowerRun.failed}</Badge>}
+                  </div>
+                }
               />
-              <p className="text-xs text-muted-foreground">{meta.description}</p>
-            </div>
+            )}
 
-            <Button
-              kind={meta.destructive ? 'destructive' : 'primary'}
-              disabled={!canBatchPower || selectedIds.length === 0 || runMutation.isPending}
-              onClick={() => setConfirmOpen(true)}
-            >
-              {runMutation.isPending ? '正在执行…' : `执行${meta.label}`}
-            </Button>
-          </CardContent>
-        </Card>
-
-        {!canBatchPower && (
-          <AlertBanner tone="warning" icon={<Icon name="alert" size={14} />}>
-            当前账号暂无批量电源操作权限（POST /opsDevice/batchPower）。
-          </AlertBanner>
-        )}
-
-        {lastRun && (
-          <div className="space-y-3">
-            <AlertBanner
-              tone={lastRun.failed === 0 ? 'success' : 'warning'}
-              icon={<Icon name={lastRun.failed === 0 ? 'check' : 'alert'} size={14} />}
-            >
-              最近一次执行：{ACTION_META[lastRun.action].label} · 共 {lastRun.total} 台，成功{' '}
-              {lastRun.succeeded} 台，未完成 {lastRun.failed} 台。
-            </AlertBanner>
-            <DataTable
-              data={lastRun.results}
-              columns={resultColumns}
-              getRowId={(r) => String(r.deviceId)}
-              ariaLabel="批量执行结果"
-              hideToolbar
-              empty={{ title: '暂无执行结果' }}
-            />
+            {mode === 'exec' && lastExecRun && (
+              <DataTable
+                data={lastExecRun.results}
+                columns={execColumns}
+                getRowId={(r) => String(r.deviceId)}
+                ariaLabel="批量命令执行结果"
+                storageKey="batch-exec-results"
+                searchable
+                searchPlaceholder="搜索设备或输出…"
+                toolbar={
+                  <div className="flex items-center gap-2 text-xs">
+                    <Badge tone="positive">成功 {lastExecRun.succeeded}</Badge>
+                    {lastExecRun.failed > 0 && <Badge tone="destructive">失败 {lastExecRun.failed}</Badge>}
+                  </div>
+                }
+              />
+            )}
           </div>
-        )}
+        </div>
       </PageContent>
 
       <ConfirmDialog
         open={confirmOpen}
-        title={`确认执行${meta.label}`}
-        description={`将对 ${selectedIds.length} 台已选设备执行「${meta.label}」。${meta.description}`}
-        confirmText={`确认${meta.label}`}
-        destructive={meta.destructive}
-        pending={runMutation.isPending}
+        title={mode === 'power' ? `确认执行${ACTION_META[action].label}` : '确认批量执行命令'}
+        description={
+          mode === 'power'
+            ? `将向 ${selectedIds.length} 台目标设备下发「${ACTION_META[action].label}」，是否继续？`
+            : `将在 ${selectedIds.length} 台目标设备上并发执行命令：${command.trim().slice(0, 120)}`
+        }
+        confirmText={mode === 'power' ? '确认下发' : '开始执行'}
+        destructive={mode === 'power' ? ACTION_META[action].destructive : false}
+        pending={running}
         onCancel={() => setConfirmOpen(false)}
-        onConfirm={() => runMutation.mutate()}
+        onConfirm={() => {
+          if (mode === 'power') powerMutation.mutate();
+          else execMutation.mutate();
+        }}
       />
     </PageShell>
   );

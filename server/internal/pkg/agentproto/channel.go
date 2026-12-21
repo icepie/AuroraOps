@@ -19,6 +19,8 @@ type Frame struct {
 }
 
 const (
+	FrameAuth                = "auth"
+	FrameAuthRes             = "auth_res"
 	FramePing                = "ping"
 	FramePong                = "pong"
 	FrameTelemetryProfile    = "telemetry_profile"
@@ -28,6 +30,8 @@ const (
 	FrameTelemetryInspectRes = "telemetry_inspect_res"
 	FramePowerCommand        = "power_command"
 	FramePowerCommandRes     = "power_command_res"
+	FrameExecCommand         = "exec_command"
+	FrameExecCommandRes      = "exec_command_res"
 
 	FrameTermOpen   = "term_open"
 	FrameTermInput  = "term_input"

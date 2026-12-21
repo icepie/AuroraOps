@@ -1,6 +1,8 @@
 server:
   address: ":8000"
   tcpAddress: ":8099"
+  kcpAddress: ":8098"
+  # channelEndpoints: ["tcp://ops.example.com:8099", "kcp://ops.example.com:8098", "wss://ops.example.com/api/v1/client/channel/ws"]
   mode: "release" # debug | release | test
   adminPrefix: "/admin"
   releaseDir: "storage/releases" # private; mount persistent storage, never a web root

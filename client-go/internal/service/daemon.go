@@ -108,6 +108,7 @@ func (d *Daemon) publicStatus() state.PublicStatus {
 	if st.Enrolled && d.channel != nil && d.channel.Connected() {
 		st.Online = true
 		st.ManagementConnected = true
+		st.Transport = d.channel.Transport()
 	}
 	return st
 }
@@ -175,6 +176,13 @@ func (d *Daemon) reportInventoryBackground(ctx context.Context, trigger string) 
 		ClientVersion: d.cfg.Version,
 	})
 	_, _ = cli.UploadInventory(reportCtx, st.DeviceUUID, st.DeviceCredential, snap)
+
+	// Silently flush pending offline diagnostics while connected.
+	if len(st.PendingDiagnostics) > 0 {
+		_, _ = flushDiagnosticBatches(st.PendingDiagnostics, func(batch []state.DiagnosticEvent) (*enrollclient.DiagnosticIngestResponse, error) {
+			return cli.UploadDiagnostics(reportCtx, st.DeviceUUID, st.DeviceCredential, batch)
+		}, d.store.AckDiagnostics)
+	}
 }
 
 type ProbeParams struct {

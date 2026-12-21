@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math/rand"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -17,10 +19,14 @@ import (
 	"time"
 
 	"auroraops-client/internal/agentproto"
+	"auroraops-client/internal/enrollclient"
 	"auroraops-client/internal/state"
 	"auroraops-client/internal/telemetry"
 	"github.com/gorilla/websocket"
+	kcp "github.com/xtaci/kcp-go/v5"
 )
+
+var errCredentialsRevoked = errors.New("device credentials rejected by server (revoked or invalid)")
 
 // ChannelConfig provides hooks for optional remote subsystems (terminal, files, desktop).
 type ChannelConfig struct {
@@ -31,49 +37,147 @@ type ChannelConfig struct {
 	OnDeskFrame func(ctx context.Context, send func(agentproto.Frame) error, frame agentproto.Frame)
 }
 
-// Channel maintains the persistent authenticated WebSocket connection from the enrolled client
-// to AuroraOps server (/api/v1/client/channel/ws).
+type clientTransport interface {
+	Kind() string
+	Endpoint() string
+	ReadFrame(timeout time.Duration) (agentproto.Frame, error)
+	WriteFrame(frame agentproto.Frame) error
+	Close() error
+}
+
+type wsClientTransport struct {
+	endpoint string
+	conn     *websocket.Conn
+	writeMu  sync.Mutex
+}
+
+func (t *wsClientTransport) Kind() string     { return "ws" }
+func (t *wsClientTransport) Endpoint() string { return t.endpoint }
+func (t *wsClientTransport) ReadFrame(timeout time.Duration) (agentproto.Frame, error) {
+	if timeout > 0 {
+		_ = t.conn.SetReadDeadline(time.Now().Add(timeout))
+	}
+	var f agentproto.Frame
+	err := t.conn.ReadJSON(&f)
+	return f, err
+}
+func (t *wsClientTransport) WriteFrame(frame agentproto.Frame) error {
+	t.writeMu.Lock()
+	defer t.writeMu.Unlock()
+	_ = t.conn.SetWriteDeadline(time.Now().Add(15 * time.Second))
+	return t.conn.WriteJSON(frame)
+}
+func (t *wsClientTransport) Close() error {
+	t.writeMu.Lock()
+	defer t.writeMu.Unlock()
+	return t.conn.Close()
+}
+
+type streamClientTransport struct {
+	kind     string // "tcp" | "kcp"
+	endpoint string
+	conn     net.Conn
+	writeMu  sync.Mutex
+}
+
+func (t *streamClientTransport) Kind() string     { return t.kind }
+func (t *streamClientTransport) Endpoint() string { return t.endpoint }
+func (t *streamClientTransport) ReadFrame(timeout time.Duration) (agentproto.Frame, error) {
+	for {
+		if timeout > 0 {
+			_ = t.conn.SetReadDeadline(time.Now().Add(timeout))
+		}
+		wf, err := agentproto.ReadWireFrame(t.conn)
+		if err != nil {
+			return agentproto.Frame{}, err
+		}
+		switch wf.Kind {
+		case agentproto.WireKindJSON:
+			var f agentproto.Frame
+			if err := json.Unmarshal(wf.Payload, &f); err != nil {
+				return agentproto.Frame{}, err
+			}
+			return f, nil
+		case agentproto.WireKindPing:
+			_ = t.writeRaw(agentproto.WireKindPong, wf.Payload)
+		case agentproto.WireKindPong:
+			return agentproto.Frame{Type: agentproto.FramePong}, nil
+		case agentproto.WireKindClose:
+			return agentproto.Frame{}, errors.New("server closed stream transport")
+		}
+	}
+}
+func (t *streamClientTransport) writeRaw(kind byte, payload []byte) error {
+	t.writeMu.Lock()
+	defer t.writeMu.Unlock()
+	_ = t.conn.SetWriteDeadline(time.Now().Add(15 * time.Second))
+	return agentproto.WriteWireFrame(t.conn, kind, payload)
+}
+func (t *streamClientTransport) WriteFrame(frame agentproto.Frame) error {
+	raw, err := json.Marshal(frame)
+	if err != nil {
+		return err
+	}
+	return t.writeRaw(agentproto.WireKindJSON, raw)
+}
+func (t *streamClientTransport) Close() error {
+	_ = t.writeRaw(agentproto.WireKindClose, nil)
+	return t.conn.Close()
+}
+
+// Channel maintains the persistent authenticated control connection from the
+// enrolled client to AuroraOps server, supporting TCP, KCP, and WebSocket with
+// automatic endpoint failover (aligned with RDev).
 type Channel struct {
 	cfg          ChannelConfig
 	collector    *telemetry.Collector
 	connected    atomic.Bool
+	transportVal atomic.Value // string: "tcp" | "kcp" | "ws" | ""
 	wakeCh       chan struct{}
 	activeMu     sync.Mutex
-	activeConn   *websocket.Conn
+	activeTr     clientTransport
 	activeCancel context.CancelFunc
 }
 
 func NewChannel(cfg ChannelConfig) *Channel {
-	return &Channel{
+	ch := &Channel{
 		cfg:       cfg,
 		collector: telemetry.NewCollector(),
 		wakeCh:    make(chan struct{}, 1),
 	}
+	ch.transportVal.Store("")
+	return ch
 }
 
 func (c *Channel) Connected() bool {
 	return c.connected.Load()
 }
 
-// Disconnect immediately tears down any active WebSocket session (e.g., on unregister).
+func (c *Channel) Transport() string {
+	v, _ := c.transportVal.Load().(string)
+	return v
+}
+
+// Disconnect immediately tears down any active transport session (e.g., on unregister).
 func (c *Channel) Disconnect() {
 	c.connected.Store(false)
+	c.transportVal.Store("")
 	c.activeMu.Lock()
 	cancel := c.activeCancel
-	conn := c.activeConn
+	tr := c.activeTr
 	c.activeCancel = nil
-	c.activeConn = nil
+	c.activeTr = nil
 	c.activeMu.Unlock()
 	if cancel != nil {
 		cancel()
 	}
-	if conn != nil {
-		_ = conn.Close()
+	if tr != nil {
+		_ = tr.Close()
 	}
 	c.NotifyStateChanged()
 }
 
-// NotifyStateChanged wakes the connection loop immediately (e.g., right after enrollment).
+// NotifyStateChanged wakes the channel loop promptly after enrollment or state changes.
 func (c *Channel) NotifyStateChanged() {
 	select {
 	case c.wakeCh <- struct{}{}:
@@ -81,16 +185,17 @@ func (c *Channel) NotifyStateChanged() {
 	}
 }
 
+// Run keeps the channel connected whenever the local device state is enrolled.
 func (c *Channel) Run(ctx context.Context) {
 	backoff := 2 * time.Second
 	for {
 		if ctx.Err() != nil {
-			c.connected.Store(false)
 			return
 		}
 		st := c.cfg.Store.Snapshot()
-		if !st.Enrolled || strings.TrimSpace(st.ServerURL) == "" || strings.TrimSpace(st.DeviceCredential) == "" || st.BindingState == "revoked" {
+		if !st.Enrolled || st.ServerURL == "" || st.DeviceUUID == "" || st.DeviceCredential == "" {
 			c.connected.Store(false)
+			c.transportVal.Store("")
 			select {
 			case <-ctx.Done():
 				return
@@ -101,36 +206,39 @@ func (c *Channel) Run(ctx context.Context) {
 			continue
 		}
 
-		wsURL, err := buildChannelWSURL(st.ServerURL)
-		if err != nil {
-			slog.Warn("invalid server URL for agent channel", "url", st.ServerURL, "error", err)
+		err := c.connectAndServe(ctx, st)
+		c.connected.Store(false)
+		c.transportVal.Store("")
+		if ctx.Err() != nil {
+			return
+		}
+		if errors.Is(err, errCredentialsRevoked) {
+			slog.Warn("agent channel credentials rejected; pausing reconnect until re-enrolled", "error", err)
+			_ = c.cfg.Store.RecordError(err.Error())
 			select {
 			case <-ctx.Done():
 				return
 			case <-c.wakeCh:
-			case <-time.After(10 * time.Second):
+				backoff = 2 * time.Second
+			case <-time.After(60 * time.Second):
 			}
 			continue
 		}
-
-		started := time.Now()
-		err = c.connectAndServe(ctx, wsURL, st)
-		c.connected.Store(false)
-		if ctx.Err() != nil {
-			return
-		}
-		if time.Since(started) > 20*time.Second {
-			backoff = 2 * time.Second
+		// Add ±20% jitter to avoid thundering herd on server restart.
+		jitter := time.Duration(rand.Int63n(int64(backoff/2)+1)) - backoff/4
+		wait := backoff + jitter
+		if wait < time.Second {
+			wait = time.Second
 		}
 		if err != nil {
-			slog.Info("agent channel disconnected, will reconnect", "error", err, "backoff", backoff)
+			slog.Info("agent channel disconnected, will reconnect", "error", err, "backoff", wait.Round(100*time.Millisecond))
 		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-c.wakeCh:
 			backoff = 2 * time.Second
-		case <-time.After(backoff):
+		case <-time.After(wait):
 			backoff *= 2
 			if backoff > 20*time.Second {
 				backoff = 20 * time.Second
@@ -139,8 +247,8 @@ func (c *Channel) Run(ctx context.Context) {
 	}
 }
 
-func buildChannelWSURL(serverURL string) (string, error) {
-	u, err := url.Parse(strings.TrimSpace(serverURL))
+func (c *Channel) buildWSURL(serverURL string) (string, error) {
+	u, err := url.Parse(strings.TrimRight(strings.TrimSpace(serverURL), "/"))
 	if err != nil {
 		return "", err
 	}
@@ -151,40 +259,208 @@ func buildChannelWSURL(serverURL string) (string, error) {
 		u.Scheme = "ws"
 	case "ws", "wss":
 	default:
-		return "", fmt.Errorf("unsupported scheme %q", u.Scheme)
+		return "", fmt.Errorf("unsupported server scheme %q", u.Scheme)
 	}
 	u.Path = strings.TrimRight(u.Path, "/") + "/api/v1/client/channel/ws"
 	u.RawQuery = ""
-	u.Fragment = ""
 	return u.String(), nil
 }
 
-func buildDialer(caCertPath string) (*websocket.Dialer, error) {
-	dialer := &websocket.Dialer{
-		HandshakeTimeout: 12 * time.Second,
-		Proxy:            http.ProxyFromEnvironment,
+func (c *Channel) buildTLSConfig(caCertPath string) (*tls.Config, error) {
+	tlsCfg := &tls.Config{
+		MinVersion:         tls.VersionTLS12,
+		InsecureSkipVerify: false,
 	}
 	if strings.TrimSpace(caCertPath) != "" {
-		pemBytes, err := os.ReadFile(strings.TrimSpace(caCertPath))
+		pemData, err := os.ReadFile(strings.TrimSpace(caCertPath))
 		if err != nil {
-			return nil, fmt.Errorf("read CA cert: %w", err)
+			return nil, err
 		}
 		pool, err := x509.SystemCertPool()
 		if err != nil || pool == nil {
 			pool = x509.NewCertPool()
 		}
-		if !pool.AppendCertsFromPEM(pemBytes) {
-			return nil, errors.New("failed to parse CA cert PEM")
+		if !pool.AppendCertsFromPEM(pemData) {
+			return nil, errors.New("invalid PEM certificate in CA bundle")
 		}
-		dialer.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+		tlsCfg.RootCAs = pool
 	}
-	return dialer, nil
+	return tlsCfg, nil
 }
 
-func (c *Channel) connectAndServe(ctx context.Context, wsURL string, st state.MachineState) error {
-	dialer, err := buildDialer(st.CACertPath)
+func (c *Channel) resolveEndpoints(ctx context.Context, st state.MachineState) []string {
+	var eps []string
+	seen := map[string]bool{}
+	add := func(ep string) {
+		ep = strings.TrimSpace(ep)
+		if ep == "" || seen[ep] {
+			return
+		}
+		seen[ep] = true
+		eps = append(eps, ep)
+	}
+
+	// Discover advertised TCP/KCP/WS endpoints from server-info (best-effort, 3s timeout).
+	if cli, err := enrollclient.New(st.ServerURL, st.CACertPath); err == nil {
+		probeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		if info, err := cli.ProbeServer(probeCtx); err == nil && info != nil {
+			for _, ep := range info.ChannelEndpoints {
+				add(ep)
+			}
+		}
+		cancel()
+	}
+
+	// Always include direct WebSocket endpoint derived from ServerURL as fallback.
+	if wsURL, err := c.buildWSURL(st.ServerURL); err == nil {
+		add(wsURL)
+	}
+	return eps
+}
+
+func (c *Channel) dialAny(ctx context.Context, st state.MachineState) (clientTransport, error) {
+	endpoints := c.resolveEndpoints(ctx, st)
+	if len(endpoints) == 0 {
+		return nil, errors.New("no valid channel endpoints")
+	}
+
+	var lastErr error
+	var wsRevokedErr error
+	for _, ep := range endpoints {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		lower := strings.ToLower(ep)
+		var (
+			tr  clientTransport
+			err error
+		)
+		isWS := false
+		switch {
+		case strings.HasPrefix(lower, "tcp://"):
+			tr, err = c.dialTCP(ctx, ep, st)
+		case strings.HasPrefix(lower, "kcp://"):
+			tr, err = c.dialKCP(ctx, ep, st)
+		case strings.HasPrefix(lower, "ws://"), strings.HasPrefix(lower, "wss://"):
+			isWS = true
+			tr, err = c.dialWS(ctx, ep, st)
+		default:
+			continue
+		}
+		if err == nil {
+			return tr, nil
+		}
+		if errors.Is(err, errCredentialsRevoked) {
+			if isWS {
+				wsRevokedErr = err
+				return nil, err
+			}
+			// A TCP/KCP port on the same host (e.g. a different local server behind a reverse tunnel)
+			// may reject credentials even though the enrolled HTTP/WS ServerURL accepts them.
+			// Keep trying remaining endpoints before deciding credentials are revoked.
+			slog.Warn("stream endpoint rejected device credentials, trying fallback endpoint", "endpoint", ep, "error", err)
+		}
+		lastErr = err
+	}
+	if wsRevokedErr != nil {
+		return nil, wsRevokedErr
+	}
+	if lastErr == nil {
+		lastErr = errors.New("all channel endpoints failed")
+	}
+	return nil, lastErr
+}
+
+func (c *Channel) dialTCP(ctx context.Context, endpoint string, st state.MachineState) (clientTransport, error) {
+	addr := strings.TrimPrefix(endpoint, "tcp://")
+	dialer := &net.Dialer{Timeout: 3 * time.Second, KeepAlive: 30 * time.Second}
+	conn, err := dialer.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return nil, err
+	}
+	if tc, ok := conn.(*net.TCPConn); ok {
+		_ = tc.SetNoDelay(true)
+	}
+	tr := &streamClientTransport{kind: "tcp", endpoint: endpoint, conn: conn}
+	if err := authenticateStream(tr, st); err != nil {
+		_ = tr.Close()
+		return nil, err
+	}
+	return tr, nil
+}
+
+func (c *Channel) dialKCP(ctx context.Context, endpoint string, st state.MachineState) (clientTransport, error) {
+	addr := strings.TrimPrefix(endpoint, "kcp://")
+	type kcpRes struct {
+		sess *kcp.UDPSession
+		err  error
+	}
+	ch := make(chan kcpRes, 1)
+	go func() {
+		sess, err := kcp.DialWithOptions(addr, nil, 0, 0)
+		ch <- kcpRes{sess: sess, err: err}
+	}()
+	dialCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	var sess *kcp.UDPSession
+	select {
+	case <-dialCtx.Done():
+		return nil, dialCtx.Err()
+	case r := <-ch:
+		if r.err != nil {
+			return nil, r.err
+		}
+		sess = r.sess
+	}
+	sess.SetStreamMode(true)
+	sess.SetWriteDelay(false)
+	sess.SetNoDelay(1, 10, 2, 1)
+	sess.SetWindowSize(128, 128)
+	sess.SetACKNoDelay(true)
+
+	tr := &streamClientTransport{kind: "kcp", endpoint: endpoint, conn: sess}
+	if err := authenticateStream(tr, st); err != nil {
+		_ = tr.Close()
+		return nil, err
+	}
+	return tr, nil
+}
+
+func authenticateStream(tr *streamClientTransport, st state.MachineState) error {
+	payload, _ := json.Marshal(map[string]string{
+		"deviceUuid":       st.DeviceUUID,
+		"deviceCredential": st.DeviceCredential,
+	})
+	if err := tr.WriteFrame(agentproto.Frame{
+		Type:    agentproto.FrameAuth,
+		Payload: payload,
+	}); err != nil {
+		return err
+	}
+	ack, err := tr.ReadFrame(4 * time.Second)
 	if err != nil {
 		return err
+	}
+	if ack.Type != agentproto.FrameAuthRes {
+		return fmt.Errorf("unexpected handshake frame %q", ack.Type)
+	}
+	if ack.Error != "" {
+		if strings.Contains(strings.ToLower(ack.Error), "invalid device credentials") {
+			return fmt.Errorf("%w: %s", errCredentialsRevoked, ack.Error)
+		}
+		return errors.New(ack.Error)
+	}
+	return nil
+}
+
+func (c *Channel) dialWS(ctx context.Context, wsURL string, st state.MachineState) (clientTransport, error) {
+	tlsCfg, err := c.buildTLSConfig(st.CACertPath)
+	if err != nil {
+		return nil, err
+	}
+	dialer := websocket.Dialer{
+		HandshakeTimeout: 8 * time.Second,
+		TLSClientConfig:  tlsCfg,
 	}
 	headers := http.Header{}
 	headers.Set("X-Device-UUID", st.DeviceUUID)
@@ -192,39 +468,45 @@ func (c *Channel) connectAndServe(ctx context.Context, wsURL string, st state.Ma
 
 	conn, resp, err := dialer.DialContext(ctx, wsURL, headers)
 	if err != nil {
-		if resp != nil {
-			return fmt.Errorf("dial %s: status %d: %w", wsURL, resp.StatusCode, err)
+		if resp != nil && (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) {
+			return nil, fmt.Errorf("%w (HTTP %d)", errCredentialsRevoked, resp.StatusCode)
 		}
-		return fmt.Errorf("dial %s: %w", wsURL, err)
+		return nil, err
 	}
 	conn.SetReadLimit(16 << 20)
-	defer conn.Close()
+	return &wsClientTransport{endpoint: wsURL, conn: conn}, nil
+}
+
+func (c *Channel) connectAndServe(ctx context.Context, st state.MachineState) error {
+	tr, err := c.dialAny(ctx, st)
+	if err != nil {
+		return err
+	}
 
 	c.connected.Store(true)
-	slog.Info("agent channel connected", "url", wsURL, "deviceId", st.DeviceID)
+	c.transportVal.Store(tr.Kind())
+	slog.Info("agent channel connected", "transport", tr.Kind(), "endpoint", tr.Endpoint(), "deviceId", st.DeviceID)
 
-	var writeMu sync.Mutex
 	send := func(frame agentproto.Frame) error {
-		writeMu.Lock()
-		defer writeMu.Unlock()
-		_ = conn.SetWriteDeadline(time.Now().Add(15 * time.Second))
-		return conn.WriteJSON(frame)
+		return tr.WriteFrame(frame)
 	}
 
 	connCtx, cancelConn := context.WithCancel(ctx)
 	c.activeMu.Lock()
-	c.activeConn = conn
+	c.activeTr = tr
 	c.activeCancel = cancelConn
 	c.activeMu.Unlock()
 	defer func() {
 		c.connected.Store(false)
+		c.transportVal.Store("")
 		c.activeMu.Lock()
-		if c.activeConn == conn {
-			c.activeConn = nil
+		if c.activeTr == tr {
+			c.activeTr = nil
 			c.activeCancel = nil
 		}
 		c.activeMu.Unlock()
 		cancelConn()
+		_ = tr.Close()
 	}()
 
 	// Send initial hardware profile and first telemetry snapshot right away.
@@ -257,21 +539,21 @@ func (c *Channel) connectAndServe(ctx context.Context, wsURL string, st state.Ma
 		defer timer.Stop()
 
 		resetTimer := func() {
-			ms := liveIntervalMs.Load()
-			dur := idleInterval
-			if ms > 0 {
-				dur = time.Duration(ms) * time.Millisecond
-				if dur < time.Second {
-					dur = time.Second
-				}
-			}
 			if !timer.Stop() {
 				select {
 				case <-timer.C:
 				default:
 				}
 			}
-			timer.Reset(dur)
+			ms := liveIntervalMs.Load()
+			if ms > 0 {
+				if ms < 500 {
+					ms = 500
+				}
+				timer.Reset(time.Duration(ms) * time.Millisecond)
+			} else {
+				timer.Reset(idleInterval)
+			}
 		}
 
 		for {
@@ -285,8 +567,7 @@ func (c *Channel) connectAndServe(ctx context.Context, wsURL string, st state.Ma
 				}
 			case <-cadenceNotify:
 				if liveIntervalMs.Load() > 0 {
-					// Send an immediate detailed sample when a viewer opens Monitor.
-					if m := c.collector.Collect(telemetry.LiveIntervalKey, true); m != nil {
+					if m := c.collector.Collect(telemetry.LiveIntervalKey, false); m != nil {
 						if raw, err := json.Marshal(m); err == nil {
 							_ = send(agentproto.Frame{Type: agentproto.FrameTelemetryMetrics, Payload: raw})
 						}
@@ -294,13 +575,11 @@ func (c *Channel) connectAndServe(ctx context.Context, wsURL string, st state.Ma
 				}
 				resetTimer()
 			case <-timer.C:
-				ms := liveIntervalMs.Load()
-				detail := ms > 0
 				key := telemetry.DefaultIntervalKey
-				if detail {
+				if liveIntervalMs.Load() > 0 {
 					key = telemetry.LiveIntervalKey
 				}
-				if m := c.collector.Collect(key, detail); m != nil {
+				if m := c.collector.Collect(key, false); m != nil {
 					if raw, err := json.Marshal(m); err == nil {
 						if err := send(agentproto.Frame{Type: agentproto.FrameTelemetryMetrics, Payload: raw}); err != nil {
 							cancelConn()
@@ -313,17 +592,16 @@ func (c *Channel) connectAndServe(ctx context.Context, wsURL string, st state.Ma
 		}
 	}()
 
-	// Close WebSocket promptly when context cancels.
+	// Close transport promptly when context cancels.
 	go func() {
 		<-connCtx.Done()
-		_ = conn.Close()
+		_ = tr.Close()
 	}()
 
 	// Read and dispatch loop.
 	for {
-		_ = conn.SetReadDeadline(time.Now().Add(90 * time.Second))
-		var frame agentproto.Frame
-		if err := conn.ReadJSON(&frame); err != nil {
+		frame, err := tr.ReadFrame(90 * time.Second)
+		if err != nil {
 			return err
 		}
 		switch frame.Type {
@@ -340,6 +618,8 @@ func (c *Channel) connectAndServe(ctx context.Context, wsURL string, st state.Ma
 			go c.handleInspect(connCtx, send, frame)
 		case agentproto.FramePowerCommand:
 			go c.handlePowerCommand(send, frame)
+		case agentproto.FrameExecCommand:
+			go handleExecCommand(connCtx, send, frame)
 		case agentproto.FrameTermOpen, agentproto.FrameTermInput, agentproto.FrameTermResize, agentproto.FrameTermClose:
 			if c.cfg.OnTermFrame != nil {
 				c.cfg.OnTermFrame(connCtx, send, frame)
@@ -410,16 +690,15 @@ func (c *Channel) handleInspect(ctx context.Context, send func(agentproto.Frame)
 }
 
 func (c *Channel) handlePowerCommand(send func(agentproto.Frame) error, req agentproto.Frame) {
-	if err := schedulePowerAction(req.Action); err != nil {
-		_ = send(agentproto.Frame{
-			Type:      agentproto.FramePowerCommandRes,
-			RequestID: req.RequestID,
-			Error:     err.Error(),
-		})
-		return
-	}
-	_ = send(agentproto.Frame{
+	res := agentproto.Frame{
 		Type:      agentproto.FramePowerCommandRes,
 		RequestID: req.RequestID,
-	})
+		Action:    req.Action,
+	}
+	if err := schedulePowerAction(req.Action); err != nil {
+		res.Error = err.Error()
+	} else {
+		res.Payload = json.RawMessage(`{"accepted":true}`)
+	}
+	_ = send(res)
 }

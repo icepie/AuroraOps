@@ -14,11 +14,74 @@ import (
 )
 
 type Handler struct {
-	svc *Service
+	svc              *Service
+	tcpAddress       string
+	kcpAddress       string
+	channelEndpoints []string
 }
 
 func NewHandler(svc *Service) *Handler {
 	return &Handler{svc: svc}
+}
+
+func (h *Handler) WithChannelConfig(tcpAddr, kcpAddr string, explicit []string) *Handler {
+	h.tcpAddress = strings.TrimSpace(tcpAddr)
+	h.kcpAddress = strings.TrimSpace(kcpAddr)
+	h.channelEndpoints = append([]string(nil), explicit...)
+	return h
+}
+
+func extractAdvertisablePort(addr string) string {
+	addr = strings.TrimSpace(addr)
+	if addr == "" {
+		return ""
+	}
+	i := strings.LastIndex(addr, ":")
+	if i < 0 || i+1 >= len(addr) {
+		return ""
+	}
+	host := strings.ToLower(strings.TrimSpace(addr[:i]))
+	if host == "127.0.0.1" || host == "localhost" || host == "[::1]" || strings.HasPrefix(host, "127.") {
+		// Loopback-bound listeners are container/local-only and should not be
+		// auto-advertised to remote clients unless explicitly listed in channelEndpoints.
+		return ""
+	}
+	return addr[i+1:]
+}
+
+func (h *Handler) advertiseEndpoints(c *gin.Context) []string {
+	if len(h.channelEndpoints) > 0 {
+		out := make([]string, 0, len(h.channelEndpoints))
+		for _, ep := range h.channelEndpoints {
+			if s := strings.TrimSpace(ep); s != "" {
+				out = append(out, s)
+			}
+		}
+		if len(out) > 0 {
+			return out
+		}
+	}
+	host := strings.TrimSpace(c.Request.Host)
+	if host == "" {
+		return nil
+	}
+	hostname := host
+	if i := strings.LastIndex(host, ":"); i >= 0 && !strings.HasSuffix(host, "]") {
+		hostname = host[:i]
+	}
+	var eps []string
+	if port := extractAdvertisablePort(h.tcpAddress); port != "" && hostname != "" {
+		eps = append(eps, "tcp://"+hostname+":"+port)
+	}
+	if port := extractAdvertisablePort(h.kcpAddress); port != "" && hostname != "" {
+		eps = append(eps, "kcp://"+hostname+":"+port)
+	}
+	wsScheme := "ws"
+	if c.Request.TLS != nil || strings.EqualFold(c.GetHeader("X-Forwarded-Proto"), "https") {
+		wsScheme = "wss"
+	}
+	eps = append(eps, wsScheme+"://"+host+"/api/v1/client/channel/ws")
+	return eps
 }
 
 func (h *Handler) Service() *Service { return h.svc }
@@ -47,6 +110,7 @@ func (h *Handler) ClientServerInfo(c *gin.Context) {
 		"enrollmentRequired":     true,
 		"accessPasswordRequired": accessRequired,
 		"udpDiscoverySupported":  false,
+		"channelEndpoints":       h.advertiseEndpoints(c),
 	})
 }
 

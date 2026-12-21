@@ -9,12 +9,10 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
-	"sync"
 	"time"
 
 	"auroraops/internal/pkg/agentproto"
 	"github.com/gin-gonic/gin"
-	"github.com/gorilla/websocket"
 )
 
 var (
@@ -22,27 +20,34 @@ var (
 	ErrRPCTimeout    = errors.New("device RPC timed out")
 )
 
-// AgentConn represents a live authenticated WebSocket channel from an enrolled device agent.
+// AgentConn represents a live authenticated channel (WS, TCP, or KCP) from an enrolled device agent.
 type AgentConn struct {
 	DeviceID    uint64
 	DeviceUUID  string
-	ws          *websocket.Conn
-	writeMu     sync.Mutex
+	transport   DeviceTransport
 	connectedAt time.Time
 	lastSeenAt  time.Time
 }
 
+func (a *AgentConn) TransportKind() string {
+	if a == nil || a.transport == nil {
+		return ""
+	}
+	return a.transport.Kind()
+}
+
 func (a *AgentConn) Send(frame agentproto.Frame) error {
-	a.writeMu.Lock()
-	defer a.writeMu.Unlock()
-	_ = a.ws.SetWriteDeadline(time.Now().Add(15 * time.Second))
-	return a.ws.WriteJSON(frame)
+	if a == nil || a.transport == nil {
+		return ErrDeviceOffline
+	}
+	return a.transport.WriteFrame(frame)
 }
 
 func (a *AgentConn) Close() error {
-	a.writeMu.Lock()
-	defer a.writeMu.Unlock()
-	return a.ws.Close()
+	if a == nil || a.transport == nil {
+		return nil
+	}
+	return a.transport.Close()
 }
 
 // DeviceAuthenticator validates an enrolled device UUID + credential and returns its numeric OpsDevice ID.
@@ -62,6 +67,9 @@ func (m *Manager) registerAgent(agent *AgentConn) {
 	if m.agents == nil {
 		m.agents = make(map[uint64]*AgentConn)
 	}
+	if m.disconnectedAt != nil {
+		delete(m.disconnectedAt, agent.DeviceID)
+	}
 	old := m.agents[agent.DeviceID]
 	m.agents[agent.DeviceID] = agent
 	m.mu.Unlock()
@@ -79,21 +87,49 @@ func (m *Manager) registerAgent(agent *AgentConn) {
 
 func (m *Manager) unregisterAgent(agent *AgentConn) {
 	m.mu.Lock()
+	wasActive := false
 	if m.agents != nil && m.agents[agent.DeviceID] == agent {
 		delete(m.agents, agent.DeviceID)
+		wasActive = true
+		if m.disconnectedAt == nil {
+			m.disconnectedAt = make(map[uint64]time.Time)
+		}
+		m.disconnectedAt[agent.DeviceID] = time.Now()
 	}
 	// Fail any pending RPCs for this agent immediately.
-	for reqID, pending := range m.pendingRPC {
-		if pending.deviceID == agent.DeviceID {
-			delete(m.pendingRPC, reqID)
-			close(pending.ch)
+	if wasActive {
+		for reqID, pending := range m.pendingRPC {
+			if pending.deviceID == agent.DeviceID {
+				delete(m.pendingRPC, reqID)
+				close(pending.ch)
+			}
 		}
 	}
 	m.mu.Unlock()
-	if m.telemetry != nil {
-		m.telemetry.BroadcastOffline(agent.DeviceID)
+	if wasActive {
+		if m.telemetry != nil {
+			m.telemetry.BroadcastOffline(agent.DeviceID)
+		}
+		m.notifyDeviceStreamsClosed(agent.DeviceID, "device disconnected")
 	}
-	m.notifyDeviceStreamsClosed(agent.DeviceID, "device disconnected")
+}
+
+// WasExplicitlyDisconnectedSince reports whether the device cleanly disconnected
+// after the recorded DB heartbeat, preventing a 90s false-online grace window.
+func (m *Manager) WasExplicitlyDisconnectedSince(deviceID uint64, heartbeat *time.Time) bool {
+	if m == nil {
+		return false
+	}
+	m.mu.RLock()
+	ts, ok := m.disconnectedAt[deviceID]
+	m.mu.RUnlock()
+	if !ok {
+		return false
+	}
+	if heartbeat == nil {
+		return true
+	}
+	return !ts.Before(*heartbeat)
 }
 
 func (m *Manager) getAgent(deviceID uint64) *AgentConn {
@@ -213,73 +249,81 @@ func (m *Manager) HandleDeviceChannelWS(authFn DeviceAuthenticator, onHeartbeat 
 			return
 		}
 		ws.SetReadLimit(16 << 20) // 16 MiB max frame (desktop frames / file chunks)
+		m.serveAgentConnection(c.Request.Context(), deviceID, deviceUUID, &wsTransport{ws: ws}, onHeartbeat)
+	}
+}
 
-		now := time.Now()
-		agent := &AgentConn{
-			DeviceID:    deviceID,
-			DeviceUUID:  deviceUUID,
-			ws:          ws,
-			connectedAt: now,
-			lastSeenAt:  now,
+func (m *Manager) serveAgentConnection(
+	ctx context.Context,
+	deviceID uint64,
+	deviceUUID string,
+	tr DeviceTransport,
+	onHeartbeat DeviceHeartbeatHook,
+) {
+	now := time.Now()
+	agent := &AgentConn{
+		DeviceID:    deviceID,
+		DeviceUUID:  deviceUUID,
+		transport:   tr,
+		connectedAt: now,
+		lastSeenAt:  now,
+	}
+	m.registerAgent(agent)
+	defer func() {
+		m.unregisterAgent(agent)
+		_ = agent.Close()
+	}()
+
+	if onHeartbeat != nil {
+		onHeartbeat(ctx, deviceID, nil)
+	}
+	slog.Info("device agent channel connected", "deviceId", deviceID, "uuid", deviceUUID, "transport", tr.Kind(), "remote", tr.RemoteAddr())
+
+	lastDBTouch := now
+	for {
+		frame, err := tr.ReadFrame(90 * time.Second)
+		if err != nil {
+			slog.Info("device agent channel disconnected", "deviceId", deviceID, "transport", tr.Kind(), "error", err)
+			return
 		}
-		m.registerAgent(agent)
-		defer func() {
-			m.unregisterAgent(agent)
-			_ = agent.Close()
-		}()
+		now = time.Now()
+		agent.lastSeenAt = now
 
-		if onHeartbeat != nil {
-			onHeartbeat(c.Request.Context(), deviceID, nil)
-		}
-		slog.Info("device agent channel connected", "deviceId", deviceID, "uuid", deviceUUID)
-
-		lastDBTouch := now
-		for {
-			_ = ws.SetReadDeadline(time.Now().Add(90 * time.Second))
-			var frame agentproto.Frame
-			if err := ws.ReadJSON(&frame); err != nil {
-				slog.Info("device agent channel disconnected", "deviceId", deviceID, "error", err)
-				return
+		switch frame.Type {
+		case agentproto.FramePing:
+			_ = agent.Send(agentproto.Frame{Type: agentproto.FramePong})
+			if onHeartbeat != nil && now.Sub(lastDBTouch) >= 20*time.Second {
+				lastDBTouch = now
+				onHeartbeat(context.Background(), deviceID, nil)
 			}
-			now = time.Now()
-			agent.lastSeenAt = now
-
-			switch frame.Type {
-			case agentproto.FramePing:
-				_ = agent.Send(agentproto.Frame{Type: agentproto.FramePong})
-				if onHeartbeat != nil && now.Sub(lastDBTouch) >= 20*time.Second {
+		case agentproto.FramePong:
+			// keepalive ack
+		case agentproto.FrameTelemetryProfile:
+			var prof agentproto.HostProfile
+			if len(frame.Payload) > 0 && json.Unmarshal(frame.Payload, &prof) == nil {
+				if m.telemetry != nil {
+					m.telemetry.UpdateProfile(deviceID, &prof)
+				}
+				if onHeartbeat != nil {
+					lastDBTouch = now
+					onHeartbeat(context.Background(), deviceID, &prof)
+				}
+			}
+		case agentproto.FrameTelemetryMetrics:
+			var met agentproto.HostMetrics
+			if len(frame.Payload) > 0 && json.Unmarshal(frame.Payload, &met) == nil {
+				if m.telemetry != nil {
+					m.telemetry.UpdateMetrics(deviceID, &met)
+				}
+				if onHeartbeat != nil && now.Sub(lastDBTouch) >= 15*time.Second {
 					lastDBTouch = now
 					onHeartbeat(context.Background(), deviceID, nil)
 				}
-			case agentproto.FramePong:
-				// keepalive ack
-			case agentproto.FrameTelemetryProfile:
-				var prof agentproto.HostProfile
-				if len(frame.Payload) > 0 && json.Unmarshal(frame.Payload, &prof) == nil {
-					if m.telemetry != nil {
-						m.telemetry.UpdateProfile(deviceID, &prof)
-					}
-					if onHeartbeat != nil {
-						lastDBTouch = now
-						onHeartbeat(context.Background(), deviceID, &prof)
-					}
-				}
-			case agentproto.FrameTelemetryMetrics:
-				var met agentproto.HostMetrics
-				if len(frame.Payload) > 0 && json.Unmarshal(frame.Payload, &met) == nil {
-					if m.telemetry != nil {
-						m.telemetry.UpdateMetrics(deviceID, &met)
-					}
-					if onHeartbeat != nil && now.Sub(lastDBTouch) >= 15*time.Second {
-						lastDBTouch = now
-						onHeartbeat(context.Background(), deviceID, nil)
-					}
-				}
-			case agentproto.FrameTelemetryInspectRes, agentproto.FramePowerCommandRes, agentproto.FrameFileRes:
-				m.resolveRPC(frame)
-			case agentproto.FrameTermOutput, agentproto.FrameTermExit, agentproto.FrameDesktopFrame, agentproto.FrameDesktopClosed, agentproto.FrameDesktopClipboard:
-				m.routeStreamFrame(frame)
 			}
+		case agentproto.FrameTelemetryInspectRes, agentproto.FramePowerCommandRes, agentproto.FrameFileRes, agentproto.FrameExecCommandRes:
+			m.resolveRPC(frame)
+		case agentproto.FrameTermOutput, agentproto.FrameTermExit, agentproto.FrameDesktopFrame, agentproto.FrameDesktopClosed, agentproto.FrameDesktopClipboard:
+			m.routeStreamFrame(frame)
 		}
 	}
 }

@@ -523,15 +523,13 @@ export function UserAdminPage() {
     setDraftFilters((prev) => ({ ...prev, [key]: value }));
   }
   function applyFilterNow<K extends keyof api.AccountFilters>(key: K, value: api.AccountFilters[K]) {
-    setDraftFilters((prev) => {
-      const next = { ...prev, [key]: value };
-      setFilters({
-        ...next,
-        username: next.username.trim(),
-        email: next.email?.trim(),
-        mobile: next.mobile?.trim(),
-      });
-      return next;
+    const next = { ...draftFilters, [key]: value };
+    setDraftFilters(next);
+    setFilters({
+      ...next,
+      username: next.username.trim(),
+      email: next.email?.trim(),
+      mobile: next.mobile?.trim(),
     });
     setPage(1);
   }
@@ -582,6 +580,112 @@ export function UserAdminPage() {
         </div>
       );
     });
+
+  const userColumns = useMemo<DataTableColumn<api.Account>[]>(() => {
+    const cols: DataTableColumn<api.Account>[] = [
+      {
+        id: 'user',
+        accessorFn: (r) => `${r.realName} ${r.username}`.trim(),
+        header: '用户',
+        enableHiding: false,
+        meta: {
+          label: '用户',
+          cellClassName: 'ao-account-profile',
+          exportValue: (r) => (r.realName ? `${r.realName} (${r.username})` : r.username),
+        },
+        cell: ({ row }) => {
+          const r = row.original;
+          return (
+            <div className="flex items-center gap-2.5">
+              <AccountAvatar memberID={r.id} avatar={r.avatar} />
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <span className="truncate font-medium text-foreground">
+                    {r.realName || r.username}
+                  </span>
+                  {r.id === session?.id && (
+                    <Badge pill tone="info">当前账号</Badge>
+                  )}
+                </div>
+                {r.realName && (
+                  <div className="truncate font-mono text-[11px] text-subtle-foreground">
+                    {r.username}
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        },
+      },
+      {
+        id: 'contact',
+        accessorFn: (r) => [r.email, r.mobile].filter(Boolean).join(' / '),
+        header: '联系方式',
+        meta: { label: '联系方式', cellClassName: 'ao-account-contact' },
+        cell: ({ row }) => {
+          const r = row.original;
+          return r.email || r.mobile ? (
+            <div className="space-y-0.5 text-xs">
+              {r.email && <div className="truncate text-foreground">{r.email}</div>}
+              {r.mobile && <div className="truncate font-mono text-[11px] text-muted-foreground">{r.mobile}</div>}
+            </div>
+          ) : (
+            <span className="text-muted-foreground">—</span>
+          );
+        },
+      },
+      {
+        id: 'role',
+        accessorFn: (r) => roleNames.get(r.roleId) ?? String(r.roleId || ''),
+        header: '角色',
+        meta: { label: '角色' },
+        cell: ({ row }) => {
+          const roleLabel = roleNames.get(row.original.roleId) ?? (row.original.roleId ? `#${row.original.roleId}` : '');
+          return roleLabel ? <Badge tone="neutral">{roleLabel}</Badge> : <span className="text-muted-foreground">—</span>;
+        },
+      },
+      {
+        id: 'dept',
+        accessorFn: (r) => deptNames.get(r.deptId) ?? String(r.deptId || ''),
+        header: '部门',
+        meta: { label: '部门' },
+        cell: ({ row }) => deptNames.get(row.original.deptId) ?? (row.original.deptId || '—'),
+      },
+      {
+        id: 'status',
+        accessorFn: (r) => r.status,
+        header: '状态',
+        meta: { label: '状态', exportValue: (r) => stateLabel(r.status) },
+        cell: ({ row }) => <Status status={row.original.status} />,
+      },
+    ];
+    if (hasActions) {
+      cols.push({
+        id: 'actions',
+        header: '操作',
+        enableSorting: false,
+        enableHiding: false,
+        meta: { label: '操作', align: 'right', pin: 'right', excludeFromExport: true },
+        cell: ({ row }) => {
+          const r = row.original;
+          return (
+            <div className="admin-actions justify-end">
+              {canEdit && <Button onClick={() => { setDeleting(null); setStatusTarget(null); setEditing(r); setNotice(''); }}>编辑</Button>}
+              {session && api.mayToggleAccountStatus(access, session.id, r) && (
+                <Button onClick={() => { setEditing(null); setDeleting(null); setStatusTarget(r); setNotice(''); }}>
+                  {r.status === 1 ? '停用' : '启用'}
+                </Button>
+              )}
+              {canDelete && r.id !== session?.id && (
+                <Button kind="destructive" onClick={() => { setEditing(null); setStatusTarget(null); setDeleting(r); setNotice(''); }}>删除</Button>
+              )}
+            </div>
+          );
+        },
+      });
+    }
+    return cols;
+  }, [access, canDelete, canEdit, deptNames, hasActions, roleNames, session]);
 
   return <Panel title="用户管理" subtitle="查看组织账户、状态和所属角色。"
     actions={allowed && canEdit && <Button kind="primary" onClick={() => { setDeleting(null); setStatusTarget(null); setEditing(newAccount); setNotice(''); }}><Icon name="plus" size={14} />新建用户</Button>}>
@@ -649,111 +753,7 @@ export function UserAdminPage() {
         <div className="min-w-0 flex-1">
       <DataTable
         data={rows}
-        columns={(() => {
-          const cols: DataTableColumn<api.Account>[] = [
-            {
-              id: 'user',
-              accessorFn: (r) => `${r.realName} ${r.username}`.trim(),
-              header: '用户',
-              enableHiding: false,
-              meta: {
-                label: '用户',
-                cellClassName: 'ao-account-profile',
-                exportValue: (r) => (r.realName ? `${r.realName} (${r.username})` : r.username),
-              },
-              cell: ({ row }) => {
-                const r = row.original;
-                return (
-                  <div className="flex items-center gap-2.5">
-                    <AccountAvatar memberID={r.id} avatar={r.avatar} />
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        <span className="truncate font-medium text-foreground">
-                          {r.realName || r.username}
-                        </span>
-                        {r.id === session?.id && (
-                          <Badge pill tone="info">当前账号</Badge>
-                        )}
-                      </div>
-                      {r.realName && (
-                        <div className="truncate font-mono text-[11px] text-subtle-foreground">
-                          {r.username}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                );
-              },
-            },
-            {
-              id: 'contact',
-              accessorFn: (r) => [r.email, r.mobile].filter(Boolean).join(' / '),
-              header: '联系方式',
-              meta: { label: '联系方式', cellClassName: 'ao-account-contact' },
-              cell: ({ row }) => {
-                const r = row.original;
-                return r.email || r.mobile ? (
-                  <div className="space-y-0.5 text-xs">
-                    {r.email && <div className="truncate text-foreground">{r.email}</div>}
-                    {r.mobile && <div className="truncate font-mono text-[11px] text-muted-foreground">{r.mobile}</div>}
-                  </div>
-                ) : (
-                  <span className="text-muted-foreground">—</span>
-                );
-              },
-            },
-            {
-              id: 'role',
-              accessorFn: (r) => roleNames.get(r.roleId) ?? String(r.roleId || ''),
-              header: '角色',
-              meta: { label: '角色' },
-              cell: ({ row }) => {
-                const roleLabel = roleNames.get(row.original.roleId) ?? (row.original.roleId ? `#${row.original.roleId}` : '');
-                return roleLabel ? <Badge tone="neutral">{roleLabel}</Badge> : <span className="text-muted-foreground">—</span>;
-              },
-            },
-            {
-              id: 'dept',
-              accessorFn: (r) => deptNames.get(r.deptId) ?? String(r.deptId || ''),
-              header: '部门',
-              meta: { label: '部门' },
-              cell: ({ row }) => deptNames.get(row.original.deptId) ?? (row.original.deptId || '—'),
-            },
-            {
-              id: 'status',
-              accessorFn: (r) => r.status,
-              header: '状态',
-              meta: { label: '状态', exportValue: (r) => stateLabel(r.status) },
-              cell: ({ row }) => <Status status={row.original.status} />,
-            },
-          ];
-          if (hasActions) {
-            cols.push({
-              id: 'actions',
-              header: '操作',
-              enableSorting: false,
-              enableHiding: false,
-              meta: { label: '操作', align: 'right', pin: 'right', excludeFromExport: true },
-              cell: ({ row }) => {
-                const r = row.original;
-                return (
-                  <div className="admin-actions justify-end">
-                    {canEdit && <Button onClick={() => { setDeleting(null); setStatusTarget(null); setEditing(r); setNotice(''); }}>编辑</Button>}
-                    {session && api.mayToggleAccountStatus(access, session.id, r) && (
-                      <Button onClick={() => { setEditing(null); setDeleting(null); setStatusTarget(r); setNotice(''); }}>
-                        {r.status === 1 ? '停用' : '启用'}
-                      </Button>
-                    )}
-                    {canDelete && r.id !== session?.id && (
-                      <Button kind="destructive" onClick={() => { setEditing(null); setStatusTarget(null); setDeleting(r); setNotice(''); }}>删除</Button>
-                    )}
-                  </div>
-                );
-              },
-            });
-          }
-          return cols;
-        })()}
+        columns={userColumns}
         getRowId={(r) => String(r.id)}
         ariaLabel="用户列表"
         storageKey="admin-users-table"

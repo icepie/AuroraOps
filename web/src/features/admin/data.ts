@@ -76,6 +76,7 @@ export const writeMenu = (token: string, draft: object) => write('/menu/edit', t
 export const removeMenu = (token: string, id: number) => write('/menu/delete', token, { id });
 export const departments = (o: Options) => read<{ list: Department[] | null }>('/dept/option', o);
 export const deleteRole = (token: string, id: number) => write('/role/delete', token, { id });
+export const deletePost = (token: string, id: number) => write('/post/delete', token, { id });
 export const setAccountStatus = (token: string, id: number, status: AccountStatus) => write('/member/status', token, { id, status });
 export const deleteAccount = (token: string, id: number) => write('/member/delete', token, { id });
 export const saveRole = (token: string, role: Role) => write('/role/edit', token, role);

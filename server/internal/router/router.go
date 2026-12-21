@@ -294,6 +294,7 @@ func New(deps Dependencies) *gin.Engine {
 				protected.GET("/opsDevice/option", deps.OpsH.DeviceOption)
 				protected.POST("/opsDevice/wake", deps.OpsH.DeviceWake)
 				protected.POST("/opsDevice/batchPower", deps.OpsH.BatchPower)
+				protected.POST("/opsDevice/batchExec", deps.OpsH.BatchExec)
 				if deps.Tunnel != nil {
 					protected.GET("/opsDevice/telemetry", deps.Tunnel.TelemetrySnapshotHandler)
 					protected.GET("/opsDevice/telemetry/summary", deps.Tunnel.TelemetrySummaryHandler)

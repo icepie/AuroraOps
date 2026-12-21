@@ -470,6 +470,7 @@ func publicStatusChanged(prev, next state.PublicStatus) bool {
 	return prev.Enrolled != next.Enrolled ||
 		prev.Online != next.Online ||
 		prev.ManagementConnected != next.ManagementConnected ||
+		prev.Transport != next.Transport ||
 		prev.BindingState != next.BindingState ||
 		prev.DeviceID != next.DeviceID ||
 		prev.DeviceName != next.DeviceName ||
@@ -699,7 +700,7 @@ func makeFailureFromIPCError(err error, serverURL string, duringSchema bool) *on
 		return &onboardingFailure{
 			Kind:      "token_invalid",
 			Title:     "接入密码不正确或未启用",
-			Summary:   "已连接到目标服务端，但接入密码不正确或服务端尚未启用接入密码。已为你保留当前服务端地址。",
+			Summary:   "已连接到目标服务端，但接入密码不正确。请核对 6–20 位设备接入密码后重试，当前服务端地址已保留。",
 			Detail:    msg,
 			TargetURL: serverURL,
 		}
@@ -707,7 +708,7 @@ func makeFailureFromIPCError(err error, serverURL string, duringSchema bool) *on
 		return &onboardingFailure{
 			Kind:      "connect_failed",
 			Title:     "无法连接到服务端",
-			Summary:   "请检查网络连通性、HTTPS 地址及端口是否正确。已保留当前输入内容，可直接重试或调整地址。",
+			Summary:   "请检查网络连通性、服务端地址（http:// 或 https://）及端口是否正确。已保留当前输入内容，可直接重试。",
 			Detail:    msg,
 			TargetURL: serverURL,
 		}
@@ -780,7 +781,7 @@ func (a *auroraApp) submitEnrollment() {
 		a.passwordConfirm = ""
 		a.wizardStep = 3
 		a.mu.Unlock()
-		a.toast("设备登记完成（管理连接尚未建立，不伪造在线状态）")
+		a.toast("设备注册完成，正在建立远程管理连接")
 		a.refreshFromService()
 	}()
 }
@@ -1230,7 +1231,7 @@ func (a *auroraApp) view(c *ui.Context) {
 			step, mode, showAdv, showOnbDiag, busy,
 			nearbyLoading, nearbyReason, candidates, selectedID, failCopy, fields, locations,
 		)
-		cryFeedback.Toaster(c, cryFeedback.ToasterOptions{Close: "关闭"})
+		cryFeedback.Toaster(c, cryFeedback.ToasterOptions{Close: "关闭"}).AlignItems(ui.Center)
 		return
 	}
 
@@ -1267,7 +1268,7 @@ func (a *auroraApp) view(c *ui.Context) {
 	})
 
 	a.renderPasswordConfirmModal(c, t, busy)
-	cryFeedback.Toaster(c, cryFeedback.ToasterOptions{Close: "关闭"})
+	cryFeedback.Toaster(c, cryFeedback.ToasterOptions{Close: "关闭"}).AlignItems(ui.Center)
 }
 
 func (a *auroraApp) renderBrandMark(c *ui.Context, size float32) {
@@ -1303,12 +1304,16 @@ func (a *auroraApp) renderThemeIconPicker(c *ui.Context, t *ui.Theme) {
 		trigger.Background(bg).Children(func() {
 			ui.Icon(c, cryIcon.Must(iconName)).Size(16, 16).TextColor(t.TextMuted)
 		})
+		a.mu.Lock()
+		menuOpen := a.themeMenuOpen
+		a.mu.Unlock()
 		if trigger.Clicked() {
+			menuOpen = !menuOpen
 			a.mu.Lock()
-			a.themeMenuOpen = !a.themeMenuOpen
+			a.themeMenuOpen = menuOpen
 			a.mu.Unlock()
 		}
-		ui.PopoverBase(c, trigger, &a.themeMenuOpen, func(panel ui.Element) {
+		ui.PopoverBase(c, trigger, &menuOpen, func(panel ui.Element) {
 			panel.Margin(6, 0, 0, 0).Padding(6).Width(148).Radius(10).
 				Background(t.Surface).Border(1, t.Border).Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, 0.14)).
 				Children(func() {
@@ -1339,11 +1344,15 @@ func (a *auroraApp) renderThemeIconPicker(c *ui.Context, t *ui.Theme) {
 							})
 							if item.Clicked() {
 								a.setThemeMode(opt.mode)
+								menuOpen = false
 							}
 						}
 					})
 				})
 		})
+		a.mu.Lock()
+		a.themeMenuOpen = menuOpen
+		a.mu.Unlock()
 	})
 }
 
@@ -1531,7 +1540,7 @@ func (a *auroraApp) renderNearbyAirDropView(
 			}
 			ui.Text(c, statusHint).FontSize(12).TextColor(t.TextMuted)
 		})
-		ui.Text(c, "选择附近的服务端，点击「连接」后输入 6–20 位设备接入密码。").
+		ui.Text(c, "选择附近的服务端，点击「连接」继续完成设备注册。").
 			FontSize(12).TextColor(t.TextMuted)
 	})
 
@@ -1670,7 +1679,7 @@ func (a *auroraApp) renderSelectedServerTokenView(c *ui.Context, t *ui.Theme, sh
 func (a *auroraApp) renderManualConnectView(c *ui.Context, t *ui.Theme, showAdv, busy bool) {
 	ui.Column(c).FillWidth().Gap(4).Children(func() {
 		ui.Text(c, "手动连接服务端").FontSize(18).Bold().TextColor(t.Text)
-		ui.Text(c, "填写服务端地址与 6–20 位设备接入密码完成连接。").FontSize(12).TextColor(t.TextMuted)
+		ui.Text(c, "填写服务端地址（若服务端开启接入密码请一并填写）完成连接。").FontSize(12).TextColor(t.TextMuted)
 	})
 
 	a.inputField(c, t, "服务端地址", "http:// 或 https:// 服务端地址", &a.serverInput, false)
@@ -1841,17 +1850,22 @@ func (a *auroraApp) renderFailureScreen(c *ui.Context, t *ui.Theme, f *onboardin
 
 func (a *auroraApp) renderRegisteredHeader(c *ui.Context, t *ui.Theme, svcOnline bool, st state.PublicStatus) {
 	a.renderWindowHeader(c, t, func() {
-		statusText := "已登记 · 待连接"
-		variant := cryDisplay.BadgeAccent
+		statusText := "已登记 · 等待连接"
+		dotColor := t.Warning
 		if !svcOnline {
-			statusText = "服务离线"
-			variant = cryDisplay.BadgeDanger
+			statusText = "后台服务未连接"
+			dotColor = t.Danger
 		} else if st.Online {
-			statusText = "在线"
-			variant = cryDisplay.BadgeSuccess
+			statusText = "已连接"
+			if st.Transport != "" {
+				statusText = fmt.Sprintf("已连接（%s）", strings.ToUpper(st.Transport))
+			}
+			dotColor = t.Success
 		}
-		ui.Box(c).Shrink(0).Center().Children(func() {
-			cryDisplay.Badge(c, statusText, cryDisplay.BadgeOptions{Variant: variant})
+		ui.Box(c).Size(28, 28).Shrink(0).Center().Role(ui.RoleStatus).Label(statusText).Tooltip(statusText).Children(func() {
+			ui.Box(c).Size(14, 14).Radius(999).Background(dotColor.Alpha(0.18)).Center().Children(func() {
+				ui.Box(c).Size(8, 8).Radius(999).Background(dotColor)
+			})
 		})
 	})
 }
@@ -1916,7 +1930,7 @@ func (a *auroraApp) navItem(c *ui.Context, t *ui.Theme, id, iconName, label, bad
 func (a *auroraApp) renderServiceOfflineCard(c *ui.Context, t *ui.Theme, svcErr string) {
 	ui.Column(c).FillWidth().Padding(14, 16).Gap(6).Radius(12).
 		Background(t.Surface).Border(1, ui.Hex("#ef4444")).Children(func() {
-		ui.Text(c, "后台服务未连接（界面不会私自拉起第二核心）").FontSize(13).Bold().TextColor(ui.Hex("#ef4444"))
+		ui.Text(c, "后台守护服务未连接，请确认 auroraops-client 服务正在运行").FontSize(13).Bold().TextColor(ui.Hex("#ef4444"))
 		ui.Text(c, svcErr).FontSize(12).TextColor(t.TextMuted)
 		if cryButton.Outline(c.Key("retry-ipc"), "重新检测服务").Height(32).Padding(0, 12).Clicked() {
 			go a.refreshFromService()
@@ -1934,7 +1948,15 @@ func (a *auroraApp) renderEnrolledHome(c *ui.Context, t *ui.Theme, st state.Publ
 		})
 
 		ui.Text(c, "服务端地址："+st.ServerURL).FontSize(12).TextColor(t.Text)
-		ui.Text(c, "登记状态："+st.BindingState+"  ·  管理连接："+boolLabel(st.ManagementConnected, "已建立", "未建立（不伪造在线）")+"  ·  认证 UDP："+boolLabel(st.UDPAvailable, "可达", "不可用")).
+		connDesc := "未连接"
+		if st.ManagementConnected {
+			if st.Transport != "" {
+				connDesc = "已连接（" + strings.ToUpper(st.Transport) + "）"
+			} else {
+				connDesc = "已连接"
+			}
+		}
+		ui.Text(c, "登记状态："+st.BindingState+"  ·  管理通道："+connDesc).
 			FontSize(12).TextColor(t.TextMuted)
 		if st.Location != "" {
 			ui.Text(c, "位置："+st.Location).FontSize(12).TextColor(t.TextMuted)

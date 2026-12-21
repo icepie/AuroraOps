@@ -40,5 +40,13 @@ func (h *Handler) DeviceStatusSnapshot(ctx context.Context, claims *jwtpkg.Claim
 }
 
 func (h *Handler) onlineStatus(id uint64, heartbeat *time.Time) bool {
-	return (h.tunnel != nil && h.tunnel.IsDeviceOnline(id)) || (heartbeat != nil && time.Since(*heartbeat) <= 90*time.Second)
+	if h.tunnel != nil {
+		if h.tunnel.IsDeviceOnline(id) {
+			return true
+		}
+		if h.tunnel.WasExplicitlyDisconnectedSince(id, heartbeat) {
+			return false
+		}
+	}
+	return heartbeat != nil && time.Since(*heartbeat) <= 90*time.Second
 }

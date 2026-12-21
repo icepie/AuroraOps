@@ -4,9 +4,11 @@ import (
 	"auroraops/internal/middleware"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"gorm.io/gorm"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"auroraops/internal/pkg/response"
 	"github.com/gin-gonic/gin"
@@ -328,13 +330,88 @@ func (h *Handler) DeptEdit(c *gin.Context) {
 	if req.Status == 0 {
 		req.Status = StatusEnabled
 	}
+	db := h.svc.db.WithContext(c.Request.Context())
+	var allDepts []AdminDept
+	if err := db.Find(&allDepts).Error; err != nil {
+		response.Fail(c, response.CodeInternal, err.Error())
+		return
+	}
+	byID := make(map[int64]AdminDept, len(allDepts))
+	for _, d := range allDepts {
+		byID[d.ID] = d
+	}
+	// Validate parent department & prevent cycles.
+	if req.Pid < 0 {
+		req.Pid = 0
+	}
+	if req.ID != 0 && req.Pid == req.ID {
+		response.Fail(c, response.CodeBadRequest, "不能将部门设置为自己的下级")
+		return
+	}
+	if req.Pid > 0 {
+		parent, ok := byID[req.Pid]
+		if !ok {
+			response.Fail(c, response.CodeBadRequest, "所选上级部门不存在")
+			return
+		}
+		// Walk ancestors to guard against cycles when moving an existing department.
+		if req.ID != 0 {
+			cur := parent.Pid
+			for cur > 0 {
+				if cur == req.ID {
+					response.Fail(c, response.CodeBadRequest, "不能将部门移动到其下级部门中")
+					return
+				}
+				p, exists := byID[cur]
+				if !exists {
+					break
+				}
+				cur = p.Pid
+			}
+		}
+		req.Level = parent.Level + 1
+		req.Tree = strings.TrimSpace(fmt.Sprintf("%s tr_%d", strings.TrimSpace(parent.Tree), parent.ID)) + " "
+	} else {
+		req.Level = 1
+		req.Tree = ""
+	}
+
 	if req.ID == 0 {
-		if err := h.svc.db.WithContext(c.Request.Context()).Create(&req).Error; err != nil {
+		if err := db.Create(&req).Error; err != nil {
 			response.Fail(c, response.CodeBadRequest, err.Error())
 			return
 		}
 	} else {
-		if err := h.svc.db.WithContext(c.Request.Context()).Save(&req).Error; err != nil {
+		if err := db.Save(&req).Error; err != nil {
+			response.Fail(c, response.CodeInternal, err.Error())
+			return
+		}
+		// Cascade recompute level and tree for descendants.
+		childrenByPID := make(map[int64][]AdminDept)
+		for _, d := range allDepts {
+			if d.ID == req.ID {
+				continue
+			}
+			childrenByPID[d.Pid] = append(childrenByPID[d.Pid], d)
+		}
+		var updateChildren func(parent AdminDept) error
+		updateChildren = func(parent AdminDept) error {
+			for _, ch := range childrenByPID[parent.ID] {
+				ch.Level = parent.Level + 1
+				ch.Tree = strings.TrimSpace(fmt.Sprintf("%s tr_%d", strings.TrimSpace(parent.Tree), parent.ID)) + " "
+				if err := db.Model(&AdminDept{}).Where("id = ?", ch.ID).Updates(map[string]any{
+					"level": ch.Level,
+					"tree":  ch.Tree,
+				}).Error; err != nil {
+					return err
+				}
+				if err := updateChildren(ch); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+		if err := updateChildren(req); err != nil {
 			response.Fail(c, response.CodeInternal, err.Error())
 			return
 		}

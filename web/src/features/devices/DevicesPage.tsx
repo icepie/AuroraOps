@@ -677,13 +677,15 @@ export function DevicesPage() {
               </Button>
             </>
           )}
-          <Button
-            kind="primary"
-            onClick={() => navigate(`/ops/batch?deviceIds=${selectedIds.join(',')}`)}
-          >
-            <Icon name="rows" size={14} />
-            批量执行
-          </Button>
+          {(canBatchPower || can('/opsDevice/batchExec', 'POST')) && (
+            <Button
+              kind="primary"
+              onClick={() => navigate(`/ops/batch?deviceIds=${selectedIds.join(',')}`)}
+            >
+              <Icon name="rows" size={14} />
+              批量执行
+            </Button>
+          )}
         </div>
       </CardContent>
     </Card>

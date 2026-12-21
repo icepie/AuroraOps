@@ -504,6 +504,14 @@ export function WorkspaceShell() {
                   <span aria-current="page">个人设置</span>
                 </>
               )}
+              {location.pathname === '/ops/batch' && (
+                <>
+                  <Icon name="next" size={11} />
+                  <Link to="/devices">设备管理</Link>
+                  <Icon name="next" size={11} />
+                  <span aria-current="page">批量执行</span>
+                </>
+              )}
               {currentLink && (
                 <>
                   <Icon name="next" size={11} />

@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import {
   AlertBanner,
+  appToast,
   Badge,
   Button,
   Card,
@@ -27,6 +28,7 @@ import {
   FilterDropdown,
   FormField,
   SearchField,
+  SingleSelect,
   type DataTableColumn,
 } from '../../components/patterns';
 import { StatusDot } from '../devices/monitor-primitives';
@@ -176,6 +178,9 @@ export function DeptAdminPage() {
       void query.invalidateQueries({ queryKey: ['device-department-options'] });
       void records.refetch();
     },
+    onError: () => {
+      setDeleting(null);
+    },
   });
   useExpired(deleteMutation.error);
 
@@ -237,7 +242,7 @@ export function DeptAdminPage() {
         cell: ({ row }) => <Status status={row.original.row.status} />,
       },
     ];
-    if (edit) {
+    if (edit || canDelete) {
       base.push({
         id: 'actions',
         header: '操作',
@@ -248,12 +253,23 @@ export function DeptAdminPage() {
           const { row: dept, depth, orphan } = row.original;
           return (
             <div className="admin-actions justify-end">
-              <Button onClick={() => { setNotice(''); setEditing(dept); }}>编辑</Button>
-              {!orphan && dept.status === 1 && depth < 10 && (
+              {edit && <Button onClick={() => { setNotice(''); setEditing(dept); }}>编辑</Button>}
+              {edit && !orphan && dept.status === 1 && depth < 10 && (
                 <Button onClick={() => {
                   setNotice('');
                   setEditing({ ...newDept, pid: dept.id, tree: `${dept.tree}tr_${dept.id} `, level: dept.level + 1 });
                 }}>新增子部门</Button>
+              )}
+              {canDelete && (
+                <Button
+                  kind="destructive"
+                  onClick={() => {
+                    const node = findDeptNode(tree, dept.id);
+                    if (node) setDeleting(node);
+                  }}
+                >
+                  删除
+                </Button>
               )}
             </div>
           );
@@ -261,7 +277,7 @@ export function DeptAdminPage() {
       });
     }
     return base;
-  }, [edit]);
+  }, [edit, canDelete, tree]);
 
   function renderDeptTree(nodes: DeptTreeNode[]) {
     return nodes.map((node) => {
@@ -402,6 +418,7 @@ export function DeptAdminPage() {
             <DeptEditor
               key={editing.id + ':' + editing.pid}
               value={editing}
+              allDepts={rawList}
               token={token}
               cancel={() => setEditing(null)}
               done={() => {
@@ -679,12 +696,51 @@ export function DeptAdminPage() {
   );
 }
 
-export function DeptEditor({ value, token, cancel, done }: { value: api.DeptRecord; token: string; cancel(): void; done(): void }) {
+export function DeptEditor({
+  value,
+  allDepts = [],
+  token,
+  cancel,
+  done,
+}: {
+  value: api.DeptRecord;
+  allDepts?: api.DeptRecord[];
+  token: string;
+  cancel(): void;
+  done(): void;
+}) {
   const formId = useId();
   const [draft, setDraft] = useState(value);
   const [validation, setValidation] = useState('');
   const action = useMutation({ mutationFn: () => api.saveDept(token, { ...draft, name: draft.name.trim(), code: draft.code.trim() }), onSuccess: done });
   useExpired(action.error);
+
+  const parentOptions = useMemo(() => {
+    const excluded = new Set<number>();
+    if (value.id > 0) {
+      excluded.add(value.id);
+      // Exclude descendants to prevent cycle selection.
+      let added = true;
+      while (added) {
+        added = false;
+        for (const d of allDepts) {
+          if (!excluded.has(d.id) && excluded.has(d.pid)) {
+            excluded.add(d.id);
+            added = true;
+          }
+        }
+      }
+    }
+    const ordered = api.departmentRows(allDepts).filter(({ row }) => !excluded.has(row.id));
+    return [
+      { value: 0, label: '作为根部门（无上级）' },
+      ...ordered.map(({ row, depth }) => ({
+        value: row.id,
+        label: `${'　'.repeat(depth)}${row.name}`,
+      })),
+    ];
+  }, [allDepts, value.id]);
+
   return (
     <AdminDialog title={draft.id ? '编辑部门' : draft.pid ? '新增子部门' : '新建根部门'} onClose={cancel} pending={action.isPending} dirty={areDraftsDifferent(value, draft)}>
       <form className="admin-editor" onSubmit={(event) => {
@@ -701,6 +757,15 @@ export function DeptEditor({ value, token, cancel, done }: { value: api.DeptReco
         )}
         {action.error && <Failed error={action.error} />}
         <fieldset className="ao-form-grid" disabled={action.isPending}>
+          {allDepts.length > 0 && (
+            <SingleSelect
+              id={`${formId}-pid`}
+              label="上级部门"
+              value={draft.pid}
+              options={parentOptions}
+              onValueChange={(pid) => setDraft({ ...draft, pid })}
+            />
+          )}
           <FormField label="部门名称" htmlFor={`${formId}-name`} required>
             <Input
               id={`${formId}-name`}
@@ -778,7 +843,9 @@ export function PostAdminPage() {
   const { can } = useAccess();
   const allowed = can('/post/list');
   const edit = allowed && can('/post/edit', 'POST');
+  const remove = allowed && can('/post/delete', 'POST');
   const [editing, setEditing] = useState<api.PostRecord | null>(null);
+  const [deleting, setDeleting] = useState<api.PostRecord | null>(null);
   const [page, setPage] = useState(1);
   const [saved, setSaved] = useState(false);
   const token = session?.token;
@@ -788,6 +855,17 @@ export function PostAdminPage() {
     queryFn: ({ signal }) => api.postRecords({ token: token!, signal }, page),
   });
   useExpired(records.error);
+  const deleteMut = useMutation({
+    mutationFn: (id: number) => api.deletePost(token!, id),
+    onSuccess: () => {
+      setDeleting(null);
+      appToast.success('岗位已删除');
+      void records.refetch();
+    },
+    onError: (err) => {
+      appToast.error(api.message(err, '删除岗位失败'));
+    },
+  });
   const rows = records.data?.list ?? [];
 
   const columns = useMemo<DataTableColumn<api.PostRecord>[]>(() => {
@@ -810,7 +888,7 @@ export function PostAdminPage() {
         cell: ({ row }) => row.original.remark || '—',
       },
     ];
-    if (edit) {
+    if (edit || remove) {
       base.push({
         id: 'actions',
         header: '操作',
@@ -819,13 +897,14 @@ export function PostAdminPage() {
         meta: { label: '操作', align: 'right', pin: 'right', excludeFromExport: true },
         cell: ({ row }) => (
           <div className="admin-actions justify-end">
-            <Button onClick={() => { setSaved(false); setEditing(row.original); }}>编辑</Button>
+            {edit && <Button onClick={() => { setSaved(false); setEditing(row.original); }}>编辑</Button>}
+            {remove && <Button kind="destructive" onClick={() => setDeleting(row.original)}>删除</Button>}
           </div>
         ),
       });
     }
     return base;
-  }, [edit]);
+  }, [edit, remove]);
 
   return (
     <Panel
@@ -847,6 +926,16 @@ export function PostAdminPage() {
               done={() => { setEditing(null); setSaved(true); void records.refetch(); }}
             />
           )}
+          <ConfirmDialog
+            open={Boolean(deleting)}
+            title="删除岗位"
+            description={deleting ? `确定删除岗位「${deleting.name}」吗？该操作不可撤销。` : ''}
+            confirmText="确认删除"
+            destructive
+            pending={deleteMut.isPending}
+            onCancel={() => setDeleting(null)}
+            onConfirm={() => deleting && deleteMut.mutate(deleting.id)}
+          />
           <DataTable
             data={rows}
             columns={columns}
