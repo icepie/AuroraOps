@@ -62,13 +62,34 @@ enum Commands {
 }
 
 fn default_state_dir() -> PathBuf {
-    if let Ok(home) = std::env::var("HOME") {
-        return PathBuf::from(home)
-            .join(".config")
-            .join("auroraops")
-            .join("service-state");
+    #[cfg(windows)]
+    {
+        if let Ok(local) = std::env::var("LOCALAPPDATA") {
+            if !local.trim().is_empty() {
+                return PathBuf::from(local)
+                    .join("AuroraOps")
+                    .join("service-state");
+            }
+        }
+        if let Ok(profile) = std::env::var("USERPROFILE") {
+            if !profile.trim().is_empty() {
+                return PathBuf::from(profile)
+                    .join(".auroraops")
+                    .join("service-state");
+            }
+        }
+        return PathBuf::from(r"C:\ProgramData\AuroraOps\state");
     }
-    PathBuf::from("/var/lib/auroraops/state")
+    #[cfg(not(windows))]
+    {
+        if let Ok(home) = std::env::var("HOME") {
+            return PathBuf::from(home)
+                .join(".config")
+                .join("auroraops")
+                .join("service-state");
+        }
+        PathBuf::from("/var/lib/auroraops/state")
+    }
 }
 
 fn main() -> Result<()> {

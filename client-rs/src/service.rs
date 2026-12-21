@@ -819,9 +819,93 @@ impl Daemon {
 
     #[cfg(windows)]
     pub async fn serve(self: Arc<Self>) -> Result<()> {
-        anyhow::bail!(
-            "Windows Named Pipe server binding requires Windows SCM verification (see docs/客户端开发指南.md)"
-        )
+        use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+        use tokio::net::windows::named_pipe::ServerOptions;
+
+        let addr = self.cfg.ipc_addr.clone();
+        let mut server = ServerOptions::new()
+            .first_pipe_instance(true)
+            .create(&addr)
+            .with_context(|| format!("create Windows Named Pipe {addr}"))?;
+
+        if !self.cfg.disable_discovery {
+            let channel = Arc::clone(&self.channel);
+            tokio::spawn(async move {
+                channel.run().await;
+            });
+
+            let store = Arc::clone(&self.store);
+            let version = self.cfg.version.clone();
+            tokio::spawn(async move {
+                crate::discovery::serve_client_responder(
+                    crate::discovery::DEFAULT_CLIENT_PORT,
+                    move || {
+                        let st = store.snapshot();
+                        crate::discovery::ClientMeta {
+                            device_uuid: st.device_uuid,
+                            device_name: st.device_name,
+                            enrolled: st.enrolled,
+                            server_url: st.server_url,
+                            client_version: version.clone(),
+                        }
+                    },
+                )
+                .await;
+            });
+        }
+
+        let slots = Arc::new(tokio::sync::Semaphore::new(32));
+        loop {
+            server.connect().await?;
+            let connected = server;
+            server = ServerOptions::new()
+                .create(&addr)
+                .with_context(|| format!("create next Windows Named Pipe instance {addr}"))?;
+
+            let Ok(slot) = Arc::clone(&slots).try_acquire_owned() else {
+                continue;
+            };
+            let daemon = Arc::clone(&self);
+            tokio::spawn(async move {
+                let _slot = slot;
+                let (read_half, mut write_half) = tokio::io::split(connected);
+                const FRAME: u64 = 1 << 20;
+                let mut reader = BufReader::new(read_half.take(FRAME + 1));
+                let mut line = Vec::new();
+                let deadline = std::time::Duration::from_secs(15);
+                if !matches!(
+                    tokio::time::timeout(deadline, reader.read_until(b'\n', &mut line)).await,
+                    Ok(Ok(_))
+                ) || line.len() as u64 > FRAME
+                    || !line.ends_with(b"\n")
+                {
+                    return;
+                }
+                let resp = match serde_json::from_slice::<Request>(&line) {
+                    Ok(req) => {
+                        if req.version != ipc::PROTOCOL_VERSION {
+                            ipc::err_response(
+                                req.id,
+                                "unsupported_version",
+                                format!("unsupported IPC version {}", req.version),
+                            )
+                        } else {
+                            daemon.handle_request(req).await
+                        }
+                    }
+                    Err(_) => ipc::err_response(
+                        String::new(),
+                        "invalid_request",
+                        "malformed IPC request JSON",
+                    ),
+                };
+                if let Ok(mut b) = serde_json::to_vec(&resp) {
+                    b.push(b'\n');
+                    let _ = tokio::time::timeout(deadline, write_half.write_all(&b)).await;
+                    let _ = tokio::time::timeout(deadline, write_half.flush()).await;
+                }
+            });
+        }
     }
 }
 

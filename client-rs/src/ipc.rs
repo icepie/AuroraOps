@@ -187,11 +187,33 @@ pub fn call_sync<P: Serialize, R: DeserializeOwned>(
     use std::fs::OpenOptions;
     use std::io::{BufRead, BufReader, Write};
 
-    let mut pipe = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(addr)
-        .with_context(|| format!("open Windows Named Pipe {addr}"))?;
+    let mut pipe = {
+        let mut last_err = None;
+        let mut opened = None;
+        for _ in 0..20 {
+            match OpenOptions::new().read(true).write(true).open(addr) {
+                Ok(f) => {
+                    opened = Some(f);
+                    break;
+                }
+                Err(e) if e.raw_os_error() == Some(231) => {
+                    last_err = Some(e);
+                    std::thread::sleep(std::time::Duration::from_millis(25));
+                }
+                Err(e) => {
+                    last_err = Some(e);
+                    break;
+                }
+            }
+        }
+        match opened {
+            Some(f) => f,
+            None => {
+                let err = last_err.unwrap_or_else(|| std::io::Error::other("pipe unavailable"));
+                return Err(anyhow!(err)).with_context(|| format!("open Windows Named Pipe {addr}"));
+            }
+        }
+    };
     let req = Request {
         version: PROTOCOL_VERSION,
         id: format!("req-{}", uuid::Uuid::new_v4()),
