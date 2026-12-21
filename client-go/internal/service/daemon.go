@@ -101,7 +101,7 @@ func (d *Daemon) IPCAddr() string     { return d.cfg.IPCAddr }
 
 func (d *Daemon) publicStatus() state.PublicStatus {
 	st := d.store.PublicStatus(d.cfg.CoreName, d.cfg.GUIName)
-	if d.channel != nil && d.channel.Connected() {
+	if st.Enrolled && d.channel != nil && d.channel.Connected() {
 		st.Online = true
 		st.ManagementConnected = true
 	}
@@ -415,7 +415,7 @@ func (d *Daemon) handleIPC(ctx context.Context, _ ipc.CallerIdentity, req ipc.Re
 			return ipc.ErrResponse("state_save_failed", err.Error())
 		}
 		if d.channel != nil {
-			d.channel.NotifyStateChanged()
+			d.channel.Disconnect()
 		}
 		return ipc.OKResult(d.publicStatus())
 

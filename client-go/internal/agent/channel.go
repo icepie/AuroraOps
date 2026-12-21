@@ -33,10 +33,13 @@ type ChannelConfig struct {
 // Channel maintains the persistent authenticated WebSocket connection from the enrolled client
 // to AuroraOps server (/api/v1/client/channel/ws).
 type Channel struct {
-	cfg       ChannelConfig
-	collector *telemetry.Collector
-	connected atomic.Bool
-	wakeCh    chan struct{}
+	cfg          ChannelConfig
+	collector    *telemetry.Collector
+	connected    atomic.Bool
+	wakeCh       chan struct{}
+	activeMu     sync.Mutex
+	activeConn   *websocket.Conn
+	activeCancel context.CancelFunc
 }
 
 func NewChannel(cfg ChannelConfig) *Channel {
@@ -49,6 +52,24 @@ func NewChannel(cfg ChannelConfig) *Channel {
 
 func (c *Channel) Connected() bool {
 	return c.connected.Load()
+}
+
+// Disconnect immediately tears down any active WebSocket session (e.g., on unregister).
+func (c *Channel) Disconnect() {
+	c.connected.Store(false)
+	c.activeMu.Lock()
+	cancel := c.activeCancel
+	conn := c.activeConn
+	c.activeCancel = nil
+	c.activeConn = nil
+	c.activeMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	if conn != nil {
+		_ = conn.Close()
+	}
+	c.NotifyStateChanged()
 }
 
 // NotifyStateChanged wakes the connection loop immediately (e.g., right after enrollment).
@@ -190,7 +211,20 @@ func (c *Channel) connectAndServe(ctx context.Context, wsURL string, st state.Ma
 	}
 
 	connCtx, cancelConn := context.WithCancel(ctx)
-	defer cancelConn()
+	c.activeMu.Lock()
+	c.activeConn = conn
+	c.activeCancel = cancelConn
+	c.activeMu.Unlock()
+	defer func() {
+		c.connected.Store(false)
+		c.activeMu.Lock()
+		if c.activeConn == conn {
+			c.activeConn = nil
+			c.activeCancel = nil
+		}
+		c.activeMu.Unlock()
+		cancelConn()
+	}()
 
 	// Send initial hardware profile and first telemetry snapshot right away.
 	if prof := c.collector.Profile(); prof != nil {
