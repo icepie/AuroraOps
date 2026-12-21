@@ -1,26 +1,55 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ENROLLMENT_IMAGE_ID_PATTERN,
   fetchEnrollmentImageBlob,
-  issueEnrollmentToken,
+  getAccessPassword,
   listEnrolledDevices,
   listEnrollmentAudits,
-  listEnrollmentTokens,
   listProfileFields,
   revokeEnrolledDevice,
-  revokeEnrollmentToken,
+  saveAccessPassword,
   saveProfileField,
+  type EnrolledDeviceItem,
+  type EnrollmentAuditItem,
   type ProfileFieldItem,
 } from '../../api/enrollment';
 import { getLocationOptions } from '../../api/operations';
 import { flattenLocationChoices } from '../locations/data';
-import { PageContent, PageHeader, PageShell, SingleSelect } from '../../components/patterns';
-import { Button, Feedback, Input } from '../../components/ui';
+import {
+  DataTable,
+  FormField,
+  PageContent,
+  PageHeader,
+  PageShell,
+  SingleSelect,
+  type DataTableColumn,
+} from '../../components/patterns';
+import {
+  AlertBanner,
+  appToast,
+  Badge,
+  Button,
+  Card,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+  Checkbox,
+  Feedback,
+  Input,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+} from '../../components/ui';
 import { useAccess } from '../../state/access';
 import { useSession } from '../../state/session';
 
 const MAX_ALLOWED_LOCATIONS = 16;
+const MIN_ACCESS_PASSWORD_LENGTH = 6;
+const MAX_ACCESS_PASSWORD_LENGTH = 20;
 
 const FIELD_TYPES: Array<{ value: ProfileFieldItem['fieldType']; label: string }> = [
   { value: 'short_text', label: '短文本' },
@@ -38,13 +67,17 @@ const FIELD_TYPE_LABELS: Record<string, string> = Object.fromEntries(
   FIELD_TYPES.map(({ value, label }) => [value, label]),
 );
 
-const BINDING_STATE_LABELS: Record<string, string> = {
-  enrolled: '已绑定',
-  conflict: '标识冲突',
-  revoked: '已撤销',
+const BINDING_STATE_META: Record<
+  string,
+  { label: string; tone: 'positive' | 'warning' | 'destructive' | 'neutral' }
+> = {
+  enrolled: { label: '已绑定', tone: 'positive' },
+  conflict: { label: '标识冲突', tone: 'warning' },
+  revoked: { label: '已撤销', tone: 'neutral' },
 };
 
 const AUDIT_ACTION_LABELS: Record<string, string> = {
+  'access_password.update': '更新接入密码',
   'token.issue': '签发登记码',
   'token.revoke': '撤销登记码',
   'schema.update': '更新登记字段',
@@ -60,8 +93,19 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
 const ACTOR_TYPE_LABELS: Record<string, string> = {
   admin: '管理员',
   device: '设备',
-  token: '登记码',
+  token: '接入凭据',
 };
+
+function generateAccessPassword(length = 12): string {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+  const bytes = new Uint8Array(length);
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < length; i++) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join('');
+}
 
 function extractProfileImageIds(profileValues: Record<string, unknown> | undefined): string[] {
   if (!profileValues) return [];
@@ -85,16 +129,25 @@ export function EnrollmentSettingsPage() {
   const access = useAccess();
   const token = session?.token ?? '';
   const queryClient = useQueryClient();
-  const canWriteTokens = access.can('/enrollment/tokens', 'POST');
-  const canScopeLocations = canWriteTokens && access.can('/opsLocation/option') && access.can('/opsDevice/edit', 'POST');
+  const canWriteAccessPassword =
+    access.can('/enrollment/access-password', 'POST') || access.can('/enrollment/tokens', 'POST');
+  const canScopeLocations =
+    canWriteAccessPassword &&
+    access.can('/opsLocation/option') &&
+    access.can('/opsDevice/edit', 'POST');
+  const canWriteFields = access.can('/enrollment/fields/save', 'POST');
+  const canViewImages = access.can('/enrollment/images/view');
+  const canRevokeDevices = access.can('/enrollment/devices/revoke', 'POST');
 
-  const [tab, setTab] = useState<'tokens' | 'fields' | 'devices' | 'audits'>('tokens');
-  const [label, setLabel] = useState('');
+  const [tab, setTab] = useState<'access' | 'fields' | 'devices' | 'audits'>('access');
+  const [accessEnabled, setAccessEnabled] = useState(true);
+  const [accessPassword, setAccessPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [locationHint, setLocationHint] = useState('');
   const [allowedLocations, setAllowedLocations] = useState<{ id: number; label: string }[]>([]);
   const [locationSearch, setLocationSearch] = useState('');
-  const [ttlMinutes, setTtlMinutes] = useState('30');
-  const [issuedPlaintext, setIssuedPlaintext] = useState<string | null>(null);
+  const [accessDirty, setAccessDirty] = useState(false);
+  const [passwordError, setPasswordError] = useState<string | null>(null);
 
   const [fieldKey, setFieldKey] = useState('');
   const [fieldLabel, setFieldLabel] = useState('');
@@ -118,7 +171,7 @@ export function EnrollmentSettingsPage() {
   }, [imagePreview?.url]);
 
   async function openScopedImage(deviceId: number, fileId: string) {
-    if (!token || !access.can('/enrollment/images/view')) return;
+    if (!token || !canViewImages) return;
     setImagePreview((prev) => {
       if (prev?.url) URL.revokeObjectURL(prev.url);
       return { deviceId, fileId, url: null, loading: true, error: null };
@@ -138,9 +191,9 @@ export function EnrollmentSettingsPage() {
     }
   }
 
-  const tokensQ = useQuery({
-    queryKey: ['enrollment-tokens'],
-    queryFn: ({ signal }) => listEnrollmentTokens(token, signal),
+  const accessQ = useQuery({
+    queryKey: ['enrollment-access-password'],
+    queryFn: ({ signal }) => getAccessPassword(token, signal),
     enabled: Boolean(token),
   });
   const fieldsQ = useQuery({
@@ -162,42 +215,78 @@ export function EnrollmentSettingsPage() {
   const choicesQ = useQuery({
     queryKey: ['enrollment-location-options', session?.id],
     queryFn: ({ signal }) => getLocationOptions(token, signal),
-    enabled: Boolean(token && tab === 'tokens' && canScopeLocations),
+    enabled: Boolean(token && tab === 'access' && canScopeLocations),
   });
-  const choices = canScopeLocations
-    ? flattenLocationChoices(choicesQ.data?.list).map(({ item }) => ({ id: item.id, label: item.path || item.name }))
-    : [];
+  const choices = useMemo(
+    () =>
+      canScopeLocations
+        ? flattenLocationChoices(choicesQ.data?.list).map(({ item }) => ({
+            id: item.id,
+            label: item.path || item.name,
+          }))
+        : [],
+    [canScopeLocations, choicesQ.data?.list],
+  );
+
+  useEffect(() => {
+    if (!accessQ.data || accessDirty) return;
+    setAccessEnabled(accessQ.data.configured ? accessQ.data.enabled : true);
+    setLocationHint(accessQ.data.locationHint ?? '');
+    if (accessQ.data.allowedLocationIds?.length && choices.length > 0) {
+      const byId = new Map(choices.map((c) => [c.id, c]));
+      setAllowedLocations(
+        accessQ.data.allowedLocationIds
+          .map((id) => byId.get(id) ?? { id, label: `位置 #${id}` })
+          .slice(0, MAX_ALLOWED_LOCATIONS),
+      );
+    } else if (!accessQ.data.allowedLocationIds?.length) {
+      setAllowedLocations([]);
+    }
+  }, [accessQ.data, accessDirty, choices]);
+
   const chosenID = new Set(allowedLocations.map(({ id }) => id));
   const currentChoices = new Set(choices.map(({ id }) => id));
-  const staleChoice = allowedLocations.length > 0 &&
-    (!canScopeLocations || choicesQ.isError || allowedLocations.some(({ id }) => !currentChoices.has(id)));
+  const staleChoice =
+    allowedLocations.length > 0 &&
+    (!canScopeLocations ||
+      choicesQ.isError ||
+      (choices.length > 0 && allowedLocations.some(({ id }) => !currentChoices.has(id))));
   const queryText = locationSearch.trim().toLocaleLowerCase();
-  const visibleChoices = choices.filter(({ id, label }) =>
-    !chosenID.has(id) && (!queryText || label.toLocaleLowerCase().includes(queryText)));
+  const visibleChoices = choices.filter(
+    ({ id, label: itemLabel }) =>
+      !chosenID.has(id) && (!queryText || itemLabel.toLocaleLowerCase().includes(queryText)),
+  );
+
   function chooseLocation(id: number) {
     const choice = choices.find((item) => item.id === id);
     if (canScopeLocations && choice) {
-      setAllowedLocations((selected) => selected.length < MAX_ALLOWED_LOCATIONS &&
-        !selected.some((item) => item.id === id) ? [...selected, choice] : selected);
+      setAccessDirty(true);
+      setAllowedLocations((selected) =>
+        selected.length < MAX_ALLOWED_LOCATIONS && !selected.some((item) => item.id === id)
+          ? [...selected, choice]
+          : selected,
+      );
     }
   }
 
-  const issueMut = useMutation({
+  const saveAccessMut = useMutation({
     mutationFn: () =>
-      issueEnrollmentToken(token, {
-        label: label.trim() || '设备登记码',
+      saveAccessPassword(token, {
+        enabled: accessEnabled,
+        ...(accessPassword ? { password: accessPassword } : {}),
         locationHint: locationHint.trim(),
-        ttlMinutes: Math.max(5, Number(ttlMinutes) || 30),
-        ...(allowedLocations.length > 0 ? { allowedLocationIds: allowedLocations.map(({ id }) => id) } : {}),
+        allowedLocationIds: allowedLocations.map(({ id }) => id),
       }),
     onSuccess: (res) => {
-      setIssuedPlaintext(res.enrollmentToken);
-      setLabel('');
-      setLocationHint('');
-      setAllowedLocations([]);
-      setLocationSearch('');
-      setNotice(`登记码 ${res.token.tokenId} 已签发。请立即复制下方内容并交给待接入设备，关闭页面后无法再次查看。`);
-      void queryClient.invalidateQueries({ queryKey: ['enrollment-tokens'] });
+      setAccessPassword('');
+      setAccessDirty(false);
+      setPasswordError(null);
+      const msg = res.enabled
+        ? '设备接入密码已保存生效，客户端使用新密码即可注册接入。'
+        : '设备接入密码已停用，新设备暂时无法通过接入密码注册。';
+      setNotice(msg);
+      appToast.success(res.enabled ? '接入密码已保存' : '接入密码已停用');
+      void queryClient.invalidateQueries({ queryKey: ['enrollment-access-password'] });
       void queryClient.invalidateQueries({ queryKey: ['enrollment-audits'] });
     },
     onError: () => {
@@ -205,14 +294,27 @@ export function EnrollmentSettingsPage() {
     },
   });
 
-  const revokeTokMut = useMutation({
-    mutationFn: (tokenId: string) => revokeEnrollmentToken(token, tokenId, '管理员撤销'),
-    onSuccess: () => {
-      setNotice('登记码已撤销，无法再用于设备登记。');
-      void queryClient.invalidateQueries({ queryKey: ['enrollment-tokens'] });
-      void queryClient.invalidateQueries({ queryKey: ['enrollment-audits'] });
-    },
-  });
+  function handleSaveAccessPassword() {
+    setPasswordError(null);
+    const configured = Boolean(accessQ.data?.configured);
+    if (accessPassword !== '') {
+      if (accessPassword !== accessPassword.trim()) {
+        setPasswordError('设备接入密码首尾不能包含空白字符。');
+        return;
+      }
+      const len = Array.from(accessPassword).length;
+      if (len < MIN_ACCESS_PASSWORD_LENGTH || len > MAX_ACCESS_PASSWORD_LENGTH) {
+        setPasswordError(`设备接入密码长度需为 ${MIN_ACCESS_PASSWORD_LENGTH} 至 ${MAX_ACCESS_PASSWORD_LENGTH} 位。`);
+        return;
+      }
+    } else if (accessEnabled && !configured) {
+      setPasswordError(`请设置 ${MIN_ACCESS_PASSWORD_LENGTH} 至 ${MAX_ACCESS_PASSWORD_LENGTH} 位设备接入密码。`);
+      return;
+    }
+    if (!staleChoice) {
+      saveAccessMut.mutate();
+    }
+  }
 
   const saveFieldMut = useMutation({
     mutationFn: () =>
@@ -229,289 +331,647 @@ export function EnrollmentSettingsPage() {
       setFieldKey('');
       setFieldLabel('');
       setNotice('登记字段已保存，新接入设备将按更新后的模板填写。');
+      appToast.success('登记字段已保存');
       void queryClient.invalidateQueries({ queryKey: ['enrollment-fields'] });
       void queryClient.invalidateQueries({ queryKey: ['enrollment-audits'] });
     },
   });
 
   const revokeDevMut = useMutation({
-    mutationFn: (deviceId: number) => revokeEnrolledDevice(token, deviceId, '管理员撤销设备绑定'),
+    mutationFn: (deviceId: number) =>
+      revokeEnrolledDevice(token, deviceId, '管理员撤销设备绑定'),
     onSuccess: () => {
-      setNotice('已撤销设备绑定。如需重新接入，请签发新的登记码。');
+      setNotice('已撤销设备绑定。如需重新接入，请让终端使用当前接入密码重新注册。');
+      appToast.success('已撤销设备绑定');
       void queryClient.invalidateQueries({ queryKey: ['enrollment-devices'] });
       void queryClient.invalidateQueries({ queryKey: ['enrollment-audits'] });
     },
   });
 
-  const canWriteFields = access.can('/enrollment/fields/save', 'POST');
-  const canViewImages = access.can('/enrollment/images/view');
+  const fieldColumns = useMemo<DataTableColumn<ProfileFieldItem>[]>(
+    () => [
+      {
+        id: 'fieldKey',
+        accessorKey: 'fieldKey',
+        header: '字段标识',
+        enableHiding: false,
+        meta: { label: '字段标识', mono: true },
+        cell: ({ row }) => (
+          <code className="font-mono text-xs text-foreground">{row.original.fieldKey}</code>
+        ),
+      },
+      {
+        id: 'label',
+        accessorKey: 'label',
+        header: '显示名称',
+        meta: { label: '显示名称' },
+        cell: ({ row }) => (
+          <span className="font-medium text-foreground">{row.original.label}</span>
+        ),
+      },
+      {
+        id: 'fieldType',
+        accessorKey: 'fieldType',
+        header: '类型',
+        meta: { label: '类型' },
+        cell: ({ row }) => (
+          <Badge pill tone="neutral">
+            {FIELD_TYPE_LABELS[row.original.fieldType] ?? row.original.fieldType}
+          </Badge>
+        ),
+      },
+      {
+        id: 'required',
+        accessorKey: 'required',
+        header: '必填',
+        meta: { label: '必填' },
+        cell: ({ row }) => (
+          <Badge pill tone={row.original.required ? 'warning' : 'neutral'}>
+            {row.original.required ? '是' : '否'}
+          </Badge>
+        ),
+      },
+      {
+        id: 'enabled',
+        accessorKey: 'enabled',
+        header: '状态',
+        meta: { label: '状态' },
+        cell: ({ row }) => (
+          <Badge pill dot tone={row.original.enabled ? 'positive' : 'neutral'}>
+            {row.original.enabled ? '已启用' : '已停用'}
+          </Badge>
+        ),
+      },
+      {
+        id: 'templateVersion',
+        accessorFn: (item) => item.templateVersion ?? 1,
+        header: '版本',
+        meta: { label: '版本', tabular: true },
+        cell: ({ row }) => (
+          <span className="text-xs tabular-nums text-muted-foreground">
+            v{row.original.templateVersion ?? 1}
+          </span>
+        ),
+      },
+    ],
+    [],
+  );
+
+  const deviceColumns = useMemo<DataTableColumn<EnrolledDeviceItem>[]>(
+    () => [
+      {
+        id: 'deviceName',
+        accessorFn: (item) => `#${item.deviceId} ${item.deviceName}`,
+        header: '设备',
+        enableHiding: false,
+        meta: { label: '设备' },
+        cell: ({ row }) => (
+          <span className="font-medium text-foreground">
+            #{row.original.deviceId} · {row.original.deviceName}
+          </span>
+        ),
+      },
+      {
+        id: 'deviceUuid',
+        accessorKey: 'deviceUuid',
+        header: '安装标识',
+        meta: { label: '安装标识', mono: true },
+        cell: ({ row }) => (
+          <code className="font-mono text-xs text-muted-foreground">
+            {row.original.deviceUuid}
+          </code>
+        ),
+      },
+      {
+        id: 'clientVersion',
+        accessorFn: (item) => `${item.clientCore || '-'} / ${item.clientGui || '-'}`,
+        header: '客户端版本',
+        meta: { label: '客户端版本' },
+        cell: ({ row }) => (
+          <span className="text-xs text-muted-foreground">
+            {row.original.clientCore || '-'} / {row.original.clientGui || '-'}
+          </span>
+        ),
+      },
+      {
+        id: 'bindingState',
+        accessorKey: 'bindingState',
+        header: '绑定状态',
+        meta: { label: '绑定状态' },
+        cell: ({ row }) => {
+          const meta = BINDING_STATE_META[row.original.bindingState] ?? {
+            label: row.original.bindingState,
+            tone: 'neutral' as const,
+          };
+          return (
+            <Badge pill tone={meta.tone}>
+              {meta.label}
+            </Badge>
+          );
+        },
+      },
+      {
+        id: 'online',
+        accessorKey: 'online',
+        header: '在线状态',
+        meta: { label: '在线状态' },
+        cell: ({ row }) => (
+          <Badge pill dot tone={row.original.online ? 'positive' : 'neutral'}>
+            {row.original.online ? '在线' : '离线'}
+          </Badge>
+        ),
+      },
+      {
+        id: 'images',
+        header: '登记图片',
+        enableSorting: false,
+        meta: { label: '登记图片', excludeFromExport: true },
+        cell: ({ row }) => {
+          const d = row.original;
+          const imageIds = extractProfileImageIds(d.profileValues);
+          if (imageIds.length === 0) {
+            return <span className="text-xs text-subtle-foreground">—</span>;
+          }
+          if (!canViewImages) {
+            return <span className="text-xs text-muted-foreground">无查看权限</span>;
+          }
+          return (
+            <div className="flex flex-wrap gap-1.5">
+              {imageIds.map((fid, idx) => (
+                <Button
+                  key={fid}
+                  kind="secondary"
+                  onClick={() => void openScopedImage(d.deviceId, fid)}
+                >
+                  查看图片 {idx + 1}
+                </Button>
+              ))}
+            </div>
+          );
+        },
+      },
+      {
+        id: 'actions',
+        header: '操作',
+        enableSorting: false,
+        enableHiding: false,
+        meta: { label: '操作', align: 'right', pin: 'right', excludeFromExport: true },
+        cell: ({ row }) => {
+          const d = row.original;
+          if (d.bindingState === 'revoked' || !canRevokeDevices) {
+            return <span className="text-xs text-subtle-foreground">—</span>;
+          }
+          return (
+            <Button
+              kind="quiet"
+              disabled={revokeDevMut.isPending}
+              onClick={() => revokeDevMut.mutate(d.deviceId)}
+            >
+              撤销绑定
+            </Button>
+          );
+        },
+      },
+    ],
+    [canRevokeDevices, canViewImages, revokeDevMut],
+  );
+
+  const auditColumns = useMemo<DataTableColumn<EnrollmentAuditItem>[]>(
+    () => [
+      {
+        id: 'createdAt',
+        accessorKey: 'createdAt',
+        header: '时间',
+        enableHiding: false,
+        meta: { label: '时间', tabular: true },
+        cell: ({ row }) => (
+          <span className="text-xs tabular-nums text-muted-foreground">
+            {row.original.createdAt}
+          </span>
+        ),
+      },
+      {
+        id: 'action',
+        accessorKey: 'action',
+        header: '操作',
+        meta: { label: '操作' },
+        cell: ({ row }) => (
+          <Badge pill tone="neutral">
+            {AUDIT_ACTION_LABELS[row.original.action] ?? row.original.action}
+          </Badge>
+        ),
+      },
+      {
+        id: 'actor',
+        accessorFn: (item) =>
+          `${ACTOR_TYPE_LABELS[item.actorType] ?? item.actorType} · ${item.actorId}`,
+        header: '操作者',
+        meta: { label: '操作者' },
+        cell: ({ row }) => (
+          <span className="text-xs text-foreground">
+            {ACTOR_TYPE_LABELS[row.original.actorType] ?? row.original.actorType} ·{' '}
+            {row.original.actorId}
+          </span>
+        ),
+      },
+      {
+        id: 'summary',
+        accessorKey: 'summary',
+        header: '详情',
+        meta: { label: '详情' },
+        cell: ({ row }) => (
+          <span className="text-xs text-muted-foreground">{row.original.summary}</span>
+        ),
+      },
+    ],
+    [],
+  );
+
+  const accessConfigured = Boolean(accessQ.data?.configured);
+  const accessBadge = !accessConfigured
+    ? { label: '未设置', tone: 'warning' as const }
+    : accessQ.data?.enabled
+      ? { label: '已启用', tone: 'positive' as const }
+      : { label: '已停用', tone: 'neutral' as const };
 
   return (
     <PageShell>
       <PageHeader
         title="设备注册信息"
-        subtitle="签发设备登记码，配置登记字段，查看已登记设备与操作记录。"
+        subtitle="配置设备接入密码与登记字段，管理已登记终端及操作记录。"
       />
       <PageContent>
-        <div className="mb-4 flex flex-wrap gap-2">
-          {([
-            ['tokens', '登记码签发'],
-            ['fields', `登记字段（v${fieldsQ.data?.templateVersion ?? 1}）`],
-            ['devices', `已登记设备（${devicesQ.data?.list.length ?? 0}）`],
-            ['audits', '操作记录'],
-          ] as const).map(([key, text]) => (
-            <Button
-              key={key}
-              kind={tab === key ? 'primary' : 'secondary'}
-              onClick={() => setTab(key)}
-            >
-              {text}
-            </Button>
-          ))}
-        </div>
+        <Tabs
+          value={tab}
+          onValueChange={(next) =>
+            setTab(next as 'access' | 'fields' | 'devices' | 'audits')
+          }
+          variant="segmented"
+          className="space-y-4"
+        >
+          <TabsList aria-label="设备注册功能分区">
+            <TabsTrigger value="access">接入密码设置</TabsTrigger>
+            <TabsTrigger value="fields">
+              登记字段（v{fieldsQ.data?.templateVersion ?? 1}）
+            </TabsTrigger>
+            <TabsTrigger value="devices">
+              已登记设备（{devicesQ.data?.list.length ?? 0}）
+            </TabsTrigger>
+            <TabsTrigger value="audits">操作记录</TabsTrigger>
+          </TabsList>
 
-        {notice && (
-          <div className="mb-4">
-            <Feedback tone="info" title={notice} />
-          </div>
-        )}
+          {notice && <AlertBanner tone="info">{notice}</AlertBanner>}
 
-        {issuedPlaintext && (
-          <div className="mb-4 rounded-lg border border-[var(--accent)] bg-[var(--surface)] p-4">
-            <div className="text-xs font-semibold text-[var(--ink)]">
-              登记码已生成（仅显示一次，请立即复制并在客户端输入）
-            </div>
-            <code className="mt-1 block break-all rounded bg-[var(--bg)] p-2 text-xs">
-              {issuedPlaintext}
-            </code>
-          </div>
-        )}
+          <TabsContent value="access" className="space-y-4">
+            <Card>
+              <CardHeader className="flex-row items-start justify-between gap-4 space-y-0">
+                <div className="space-y-1">
+                  <CardTitle>设备接入密码</CardTitle>
+                  <CardDescription>
+                    设置 6 至 20 位设备接入密码。客户端首次连接服务端时输入该密码即可完成注册，无需逐台签发临时登记码。
+                  </CardDescription>
+                </div>
+                <Badge pill dot tone={accessBadge.tone}>
+                  {accessBadge.label}
+                </Badge>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                {accessQ.error && (
+                  <Feedback title="无法加载接入密码状态" retry={() => void accessQ.refetch()}>
+                    请稍后重试。
+                  </Feedback>
+                )}
 
-        {tab === 'tokens' && (
-          <div className="space-y-4">
-            {canWriteTokens && (
-              <div className="grid gap-3 rounded-lg border border-[var(--line)] bg-[var(--surface)] p-4 md:grid-cols-4">
-                <Input
-                  value={label}
-                  onChange={(e) => setLabel(e.target.value)}
-                  placeholder="用途说明（如：华东机房新机接入）"
-                />
-                <Input
-                  value={locationHint}
-                  onChange={(e) => setLocationHint(e.target.value)}
-                  placeholder="位置提示（选填，如：A区 01 机柜）"
-                  aria-label="位置提示（选填）"
-                />
-                <Input
-                  value={ttlMinutes}
-                  onChange={(e) => setTtlMinutes(e.target.value)}
-                  placeholder="有效期（分钟，默认 30）"
-                />
+                <div className="grid gap-3 md:grid-cols-2">
+                  <FormField
+                    label="设备接入密码（6–20 位）"
+                    htmlFor="enrollment-access-password"
+                    required={!accessConfigured}
+                    error={passwordError ?? undefined}
+                    hint={
+                      accessConfigured
+                        ? '密码已安全加密保存。留空表示保持当前密码不变，输入新密码保存后立即替换。'
+                        : '请输入 6 至 20 位字母、数字或常用符号，首尾不含空格。'
+                    }
+                  >
+                    <div className="flex items-center gap-2">
+                      <Input
+                        id="enrollment-access-password"
+                        type={showPassword ? 'text' : 'password'}
+                        minLength={MIN_ACCESS_PASSWORD_LENGTH}
+                        maxLength={MAX_ACCESS_PASSWORD_LENGTH}
+                        autoComplete="new-password"
+                        disabled={!canWriteAccessPassword || saveAccessMut.isPending}
+                        value={accessPassword}
+                        onChange={(e) => {
+                          setAccessDirty(true);
+                          setPasswordError(null);
+                          setAccessPassword(e.target.value);
+                        }}
+                        placeholder={
+                          accessConfigured
+                            ? '留空保持原密码，或输入 6–20 位新密码'
+                            : '请输入 6–20 位设备接入密码'
+                        }
+                      />
+                      <Button
+                        kind="secondary"
+                        type="button"
+                        disabled={!canWriteAccessPassword}
+                        onClick={() => setShowPassword((v) => !v)}
+                      >
+                        {showPassword ? '隐藏' : '显示'}
+                      </Button>
+                      <Button
+                        kind="secondary"
+                        type="button"
+                        disabled={!canWriteAccessPassword || saveAccessMut.isPending}
+                        onClick={() => {
+                          const next = generateAccessPassword(12);
+                          setAccessDirty(true);
+                          setPasswordError(null);
+                          setAccessPassword(next);
+                          setShowPassword(true);
+                        }}
+                      >
+                        随机生成
+                      </Button>
+                      {accessPassword && (
+                        <Button
+                          kind="quiet"
+                          type="button"
+                          onClick={() => {
+                            void navigator.clipboard?.writeText(accessPassword).then(() => {
+                              appToast.success('已复制接入密码');
+                            });
+                          }}
+                        >
+                          复制
+                        </Button>
+                      )}
+                    </div>
+                  </FormField>
+
+                  <FormField
+                    label="位置提示（选填）"
+                    htmlFor="enrollment-location-hint"
+                    hint="将在客户端登记界面作为填写参考显示。"
+                  >
+                    <Input
+                      id="enrollment-location-hint"
+                      disabled={!canWriteAccessPassword || saveAccessMut.isPending}
+                      value={locationHint}
+                      onChange={(e) => {
+                        setAccessDirty(true);
+                        setLocationHint(e.target.value);
+                      }}
+                      placeholder="如：华东机房 A 区"
+                      aria-label="位置提示（选填）"
+                    />
+                  </FormField>
+                </div>
+
+                <label
+                  htmlFor="enrollment-access-enabled"
+                  className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-foreground"
+                >
+                  <Checkbox
+                    id="enrollment-access-enabled"
+                    checked={accessEnabled}
+                    disabled={!canWriteAccessPassword || saveAccessMut.isPending}
+                    onCheckedChange={(checked) => {
+                      setAccessDirty(true);
+                      setAccessEnabled(checked);
+                    }}
+                  />
+                  <span>启用设备接入密码（允许新终端凭此密码注册）</span>
+                </label>
+
                 {(canScopeLocations || allowedLocations.length > 0) && (
-                  <fieldset className="grid min-w-0 gap-2 border-0 md:col-span-4" disabled={issueMut.isPending}>
-                    <legend className="mb-1 text-xs font-semibold">限定可选位置（选填）</legend>
-                    <p className="text-xs text-muted-foreground">
-                      仅允许设备选择已添加的位置，不含下级位置。留空时，设备登记仅填写文字备注。
-                    </p>
+                  <fieldset
+                    className="grid min-w-0 gap-3 border-0 border-t border-border-seam pt-4"
+                    disabled={!canWriteAccessPassword || saveAccessMut.isPending}
+                  >
+                    <div className="space-y-1">
+                      <legend className="text-xs font-medium text-foreground">
+                        限定可选位置（选填）
+                      </legend>
+                      <p className="text-xs text-muted-foreground">
+                        仅允许新接入终端选择已添加的位置，不含下级位置。留空时，终端仅填写文字位置备注。
+                      </p>
+                    </div>
                     {canScopeLocations && (
-                      <div className="grid items-end gap-2 sm:grid-cols-2">
-                        <Input value={locationSearch} onChange={(event) => setLocationSearch(event.target.value)}
-                          aria-label="搜索位置" placeholder="搜索位置" />
+                      <div className="grid items-end gap-3 sm:grid-cols-2">
+                        <FormField label="搜索位置" htmlFor="enrollment-location-search">
+                          <Input
+                            id="enrollment-location-search"
+                            value={locationSearch}
+                            onChange={(event) => setLocationSearch(event.target.value)}
+                            aria-label="搜索位置"
+                            placeholder="按位置名称或路径筛选"
+                          />
+                        </FormField>
                         <SingleSelect
                           id="enrollment-allowed-location"
                           label="添加位置"
-                          placeholder={visibleChoices.length ? '选择位置' : choicesQ.isPending ? '正在加载位置…' : '暂无可选位置'}
+                          placeholder={
+                            visibleChoices.length
+                              ? '选择位置'
+                              : choicesQ.isPending
+                                ? '正在加载位置…'
+                                : '暂无可选位置'
+                          }
                           value={null}
-                          options={visibleChoices.map(({ id, label }) => ({ value: id, label }))}
+                          options={visibleChoices.map(({ id, label: optLabel }) => ({
+                            value: id,
+                            label: optLabel,
+                          }))}
                           onValueChange={chooseLocation}
-                          disabled={issueMut.isPending || choicesQ.isError || visibleChoices.length === 0 || allowedLocations.length >= MAX_ALLOWED_LOCATIONS}
+                          disabled={
+                            saveAccessMut.isPending ||
+                            choicesQ.isError ||
+                            visibleChoices.length === 0 ||
+                            allowedLocations.length >= MAX_ALLOWED_LOCATIONS
+                          }
                         />
                       </div>
                     )}
                     {choicesQ.isError && canScopeLocations && (
                       <Feedback title="无法加载可选位置" retry={() => void choicesQ.refetch()}>
-                        请点击重试；若无需限定位置，可直接签发登记码。
+                        请点击重试；若无需限定位置，可直接保存接入密码。
                       </Feedback>
                     )}
                     {!!allowedLocations.length && (
                       <ul aria-label="已选登记位置" className="flex flex-wrap gap-2">
-                        {allowedLocations.map(({ id, label }) => (
+                        {allowedLocations.map(({ id, label: chipLabel }) => (
                           <li key={id}>
-                            <Button kind="secondary" aria-label={`移除允许的位置：${label}`}
-                              onClick={() => setAllowedLocations((selected) => selected.filter((item) => item.id !== id))}>
-                              {label} ×
+                            <Button
+                              kind="secondary"
+                              aria-label={`移除允许的位置：${chipLabel}`}
+                              onClick={() => {
+                                setAccessDirty(true);
+                                setAllowedLocations((selected) =>
+                                  selected.filter((item) => item.id !== id),
+                                );
+                              }}
+                            >
+                              {chipLabel} ×
                             </Button>
                           </li>
                         ))}
                       </ul>
                     )}
-                    {allowedLocations.length === MAX_ALLOWED_LOCATIONS && <p className="text-xs">最多可选 16 个位置，如需替换请先移除已有项。</p>}
+                    {allowedLocations.length === MAX_ALLOWED_LOCATIONS && (
+                      <p className="text-xs text-muted-foreground">
+                        最多可选 16 个位置，如需替换请先移除已有项。
+                      </p>
+                    )}
                     {staleChoice && (
-                      <Feedback title="部分已选位置已失效">请刷新位置列表或移除失效项后再签发，系统不会自动更改范围。</Feedback>
+                      <Feedback title="部分已选位置已失效">
+                        请刷新位置列表或移除失效项后再保存。
+                      </Feedback>
                     )}
                   </fieldset>
                 )}
-                {issueMut.error && (
-                  <div className="md:col-span-4">
-                    <Feedback title="签发失败">{issueMut.error.message}</Feedback>
-                  </div>
+
+                {saveAccessMut.error && (
+                  <Feedback title="保存失败">{saveAccessMut.error.message}</Feedback>
                 )}
-                <Button
-                  kind="primary"
-                  className="md:col-span-4 md:justify-self-end"
-                  disabled={issueMut.isPending || staleChoice || (allowedLocations.length > 0 && choicesQ.isFetching)}
-                  onClick={() => {
-                    if (!staleChoice) {
-                      setIssuedPlaintext(null);
-                      issueMut.mutate();
+              </CardContent>
+              <CardFooter className="flex-wrap items-center justify-between gap-2">
+                <span className="text-xs text-muted-foreground">
+                  {accessQ.data?.updatedAt
+                    ? `最近更新：${accessQ.data.updatedByUsername || '管理员'} · ${accessQ.data.updatedAt}`
+                    : '尚未配置设备接入密码'}
+                </span>
+                {canWriteAccessPassword && (
+                  <Button
+                    kind="primary"
+                    disabled={
+                      saveAccessMut.isPending ||
+                      staleChoice ||
+                      (allowedLocations.length > 0 && choicesQ.isFetching)
                     }
-                  }}
-                >
-                  {issueMut.isPending ? '正在签发…' : '签发登记码'}
-                </Button>
-              </div>
-            )}
+                    onClick={handleSaveAccessPassword}
+                  >
+                    {saveAccessMut.isPending ? '正在保存…' : '保存接入密码'}
+                  </Button>
+                )}
+              </CardFooter>
+            </Card>
+          </TabsContent>
 
-            <div className="overflow-x-auto rounded-lg border border-[var(--line)] bg-[var(--surface)]">
-              <table className="w-full text-left text-sm">
-                <thead>
-                  <tr className="border-b border-[var(--line)] text-xs text-[var(--muted)]">
-                    <th className="p-3">编号</th>
-                    <th className="p-3">用途说明</th>
-                    <th className="p-3">签发人</th>
-                    <th className="p-3">状态</th>
-                    <th className="p-3">过期时间</th>
-                    <th className="p-3">操作</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {(tokensQ.data?.list ?? []).map((item) => {
-                    const state = item.revokedAt
-                      ? '已撤销'
-                      : item.usedAt
-                        ? `已使用（设备 #${item.usedByDeviceId}）`
-                        : '未使用';
-                    return (
-                      <tr key={item.tokenId} className="border-b border-[var(--line)]">
-                        <td className="p-3 font-mono text-xs">{item.tokenId}</td>
-                        <td className="p-3">{item.label || '-'}</td>
-                        <td className="p-3">{item.createdByUsername}</td>
-                        <td className="p-3">{state}</td>
-                        <td className="p-3 text-xs text-[var(--muted)]">{item.expiresAt}</td>
-                        <td className="p-3">
-                          {canWriteTokens && !item.usedAt && !item.revokedAt && (
-                            <Button
-                              kind="secondary"
-                              onClick={() => revokeTokMut.mutate(item.tokenId)}
-                            >
-                              撤销
-                            </Button>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                  {(tokensQ.data?.list.length ?? 0) === 0 && (
-                    <tr>
-                      <td className="p-4 text-center text-xs text-[var(--muted)]" colSpan={6}>
-                        {canWriteTokens ? '暂无登记码。填写上方信息即可签发。' : '暂无登记码，请联系有权限的管理员签发。'}
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        )}
-
-        {tab === 'fields' && (
-          <div className="space-y-4">
+          <TabsContent value="fields" className="space-y-4">
             {canWriteFields && (
-              <div className="grid gap-3 rounded-lg border border-[var(--line)] bg-[var(--surface)] p-4 md:grid-cols-3">
-                <Input
-                  value={fieldKey}
-                  onChange={(e) => setFieldKey(e.target.value)}
-                  placeholder="字段标识（如 asset_code）"
-                />
-                <Input
-                  value={fieldLabel}
-                  onChange={(e) => setFieldLabel(e.target.value)}
-                  placeholder="显示名称（如 资产编号）"
-                />
-                <SingleSelect
-                  id="enrollment-field-type"
-                  label="字段类型"
-                  value={fieldType}
-                  options={FIELD_TYPES}
-                  onValueChange={setFieldType}
-                />
-                <Input
-                  value={fieldConfigJson}
-                  onChange={(e) => setFieldConfigJson(e.target.value)}
-                  placeholder='规则设置（选填，如 {"minValue":1,"maxValue":42}）'
-                />
-                <label className="flex items-center gap-2 text-sm">
-                  <input
-                    type="checkbox"
-                    checked={fieldRequired}
-                    onChange={(e) => setFieldRequired(e.target.checked)}
-                  />
-                  登记时必填
-                </label>
-                <Button
-                  kind="primary"
-                  disabled={saveFieldMut.isPending}
-                  onClick={() => saveFieldMut.mutate()}
-                >
-                  {saveFieldMut.isPending ? '正在保存…' : '保存字段'}
-                </Button>
-              </div>
+              <Card>
+                <CardHeader>
+                  <CardTitle>新增登记字段</CardTitle>
+                  <CardDescription>
+                    定义设备接入时需要填写的自定义资料字段与校验规则。
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  <div className="grid gap-3 md:grid-cols-3">
+                    <FormField label="字段标识" htmlFor="enrollment-field-key" required>
+                      <Input
+                        id="enrollment-field-key"
+                        value={fieldKey}
+                        onChange={(e) => setFieldKey(e.target.value)}
+                        placeholder="如：asset_code"
+                      />
+                    </FormField>
+                    <FormField label="显示名称" htmlFor="enrollment-field-label" required>
+                      <Input
+                        id="enrollment-field-label"
+                        value={fieldLabel}
+                        onChange={(e) => setFieldLabel(e.target.value)}
+                        placeholder="如：资产编号"
+                      />
+                    </FormField>
+                    <SingleSelect
+                      id="enrollment-field-type"
+                      label="字段类型"
+                      value={fieldType}
+                      options={FIELD_TYPES}
+                      onValueChange={setFieldType}
+                    />
+                  </div>
+
+                  <div className="grid items-end gap-3 md:grid-cols-3">
+                    <FormField
+                      label="高级规则（选填）"
+                      htmlFor="enrollment-field-config"
+                      hint="可配置数值范围或候选选项，留空使用默认校验。"
+                      className="md:col-span-2"
+                    >
+                      <Input
+                        id="enrollment-field-config"
+                        value={fieldConfigJson}
+                        onChange={(e) => setFieldConfigJson(e.target.value)}
+                        placeholder='如：{"minValue": 1, "maxValue": 42}'
+                      />
+                    </FormField>
+                    <label
+                      htmlFor="enrollment-field-required"
+                      className="inline-flex h-8 cursor-pointer items-center gap-2 text-xs font-medium text-foreground"
+                    >
+                      <Checkbox
+                        id="enrollment-field-required"
+                        checked={fieldRequired}
+                        onCheckedChange={setFieldRequired}
+                      />
+                      <span>登记时必填</span>
+                    </label>
+                  </div>
+
+                  {saveFieldMut.error && (
+                    <Feedback title="保存字段失败">{saveFieldMut.error.message}</Feedback>
+                  )}
+                </CardContent>
+                <CardFooter className="justify-end">
+                  <Button
+                    kind="primary"
+                    disabled={saveFieldMut.isPending}
+                    onClick={() => saveFieldMut.mutate()}
+                  >
+                    {saveFieldMut.isPending ? '正在保存…' : '保存字段'}
+                  </Button>
+                </CardFooter>
+              </Card>
             )}
 
-            <div className="overflow-x-auto rounded-lg border border-[var(--line)] bg-[var(--surface)]">
-              <table className="w-full text-left text-sm">
-                <thead>
-                  <tr className="border-b border-[var(--line)] text-xs text-[var(--muted)]">
-                    <th className="p-3">字段标识</th>
-                    <th className="p-3">显示名称</th>
-                    <th className="p-3">类型</th>
-                    <th className="p-3">必填</th>
-                    <th className="p-3">状态</th>
-                    <th className="p-3">版本</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {(fieldsQ.data?.list ?? []).map((f) => (
-                    <tr key={f.fieldKey} className="border-b border-[var(--line)]">
-                      <td className="p-3 font-mono text-xs">{f.fieldKey}</td>
-                      <td className="p-3">{f.label}</td>
-                      <td className="p-3 text-xs">{FIELD_TYPE_LABELS[f.fieldType] ?? f.fieldType}</td>
-                      <td className="p-3">{f.required ? '是' : '否'}</td>
-                      <td className="p-3">{f.enabled ? '已启用' : '已停用（保留历史记录）'}</td>
-                      <td className="p-3 text-xs">v{f.templateVersion ?? 1}</td>
-                    </tr>
-                  ))}
-                  {(fieldsQ.data?.list.length ?? 0) === 0 && (
-                    <tr>
-                      <td className="p-4 text-center text-xs text-[var(--muted)]" colSpan={6}>
-                        {canWriteFields ? '暂无登记字段。填写上方表单可新增设备登记时需填写的项目。' : '暂无登记字段。'}
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        )}
+            <DataTable
+              data={fieldsQ.data?.list ?? []}
+              columns={fieldColumns}
+              getRowId={(item) => item.fieldKey}
+              loading={fieldsQ.isPending}
+              error={
+                fieldsQ.error ? (
+                  <Feedback title="无法加载登记字段列表" retry={() => void fieldsQ.refetch()}>
+                    请稍后重试。
+                  </Feedback>
+                ) : null
+              }
+              onRefresh={() => void fieldsQ.refetch()}
+              refreshing={fieldsQ.isFetching}
+              storageKey="enrollment-fields"
+              ariaLabel="登记字段列表"
+              empty={{
+                title: '暂无登记字段',
+                description: canWriteFields
+                  ? '填写上方表单可新增设备登记时需填写的项目。'
+                  : '当前未配置自定义登记字段。',
+              }}
+            />
+          </TabsContent>
 
-        {tab === 'devices' && (
-          <div className="space-y-4">
+          <TabsContent value="devices" className="space-y-4">
             {imagePreview && (
-              <div className="rounded-lg border border-[var(--line)] bg-[var(--surface)] p-4">
-                <div className="mb-2 flex items-center justify-between gap-2">
-                  <div className="text-xs font-medium text-[var(--ink)]">
+              <Card>
+                <CardHeader className="flex-row items-center justify-between space-y-0 pb-3">
+                  <CardTitle className="text-xs">
                     设备 #{imagePreview.deviceId} 登记图片
-                  </div>
+                  </CardTitle>
                   <Button
                     kind="quiet"
                     onClick={() => {
@@ -521,124 +981,72 @@ export function EnrollmentSettingsPage() {
                   >
                     关闭
                   </Button>
-                </div>
-                {imagePreview.loading ? (
-                  <Feedback tone="info" title="正在加载图片…" />
-                ) : imagePreview.error ? (
-                  <Feedback tone="warning" title="图片加载失败">
-                    {imagePreview.error}
-                  </Feedback>
-                ) : imagePreview.url ? (
-                  <img
-                    src={imagePreview.url}
-                    alt={`设备 #${imagePreview.deviceId} 登记图片`}
-                    className="max-h-72 rounded border border-[var(--line)] object-contain"
-                  />
-                ) : null}
-              </div>
+                </CardHeader>
+                <CardContent className="pt-0">
+                  {imagePreview.loading ? (
+                    <Feedback tone="info" title="正在加载图片…" />
+                  ) : imagePreview.error ? (
+                    <Feedback tone="warning" title="图片加载失败">
+                      {imagePreview.error}
+                    </Feedback>
+                  ) : imagePreview.url ? (
+                    <img
+                      src={imagePreview.url}
+                      alt={`设备 #${imagePreview.deviceId} 登记图片`}
+                      className="max-h-72 rounded-md border border-border-seam object-contain"
+                    />
+                  ) : null}
+                </CardContent>
+              </Card>
             )}
-            <div className="overflow-x-auto rounded-lg border border-[var(--line)] bg-[var(--surface)]">
-              <table className="w-full text-left text-sm">
-                <thead>
-                  <tr className="border-b border-[var(--line)] text-xs text-[var(--muted)]">
-                    <th className="p-3">设备</th>
-                    <th className="p-3">安装标识</th>
-                    <th className="p-3">客户端版本</th>
-                    <th className="p-3">绑定状态</th>
-                    <th className="p-3">在线状态</th>
-                    <th className="p-3">登记图片</th>
-                    <th className="p-3">操作</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {(devicesQ.data?.list ?? []).map((d) => {
-                    const imageIds = extractProfileImageIds(d.profileValues);
-                    return (
-                      <tr key={d.deviceId} className="border-b border-[var(--line)]">
-                        <td className="p-3">
-                          #{d.deviceId} · {d.deviceName}
-                        </td>
-                        <td className="p-3 font-mono text-xs">{d.deviceUuid}</td>
-                        <td className="p-3 text-xs">
-                          {d.clientCore || '-'} / {d.clientGui || '-'}
-                        </td>
-                        <td className="p-3">{BINDING_STATE_LABELS[d.bindingState] ?? d.bindingState}</td>
-                        <td className="p-3">{d.online ? '在线' : '离线'}</td>
-                        <td className="p-3">
-                          {imageIds.length === 0 ? (
-                            <span className="text-xs text-[var(--muted)]">—</span>
-                          ) : canViewImages ? (
-                            <div className="flex flex-wrap gap-1.5">
-                              {imageIds.map((fid, idx) => (
-                                <Button
-                                  key={fid}
-                                  kind="secondary"
-                                  onClick={() => void openScopedImage(d.deviceId, fid)}
-                                >
-                                  查看图片 {idx + 1}
-                                </Button>
-                              ))}
-                            </div>
-                          ) : (
-                            <span className="text-xs text-[var(--muted)]">无查看权限</span>
-                          )}
-                        </td>
-                        <td className="p-3">
-                          {d.bindingState !== 'revoked' && access.can('/enrollment/devices/revoke', 'POST') && (
-                            <Button kind="secondary" onClick={() => revokeDevMut.mutate(d.deviceId)}>
-                              撤销绑定
-                            </Button>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                  {(devicesQ.data?.list.length ?? 0) === 0 && (
-                    <tr>
-                      <td className="p-4 text-center text-xs text-[var(--muted)]" colSpan={7}>
-                        暂无已登记设备。请先签发登记码，再在客户端完成接入。
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        )}
 
-        {tab === 'audits' && (
-          <div className="overflow-x-auto rounded-lg border border-[var(--line)] bg-[var(--surface)]">
-            <table className="w-full text-left text-sm">
-              <thead>
-                <tr className="border-b border-[var(--line)] text-xs text-[var(--muted)]">
-                  <th className="p-3">时间</th>
-                  <th className="p-3">操作</th>
-                  <th className="p-3">操作者</th>
-                  <th className="p-3">详情</th>
-                </tr>
-              </thead>
-              <tbody>
-                {(auditsQ.data?.list ?? []).map((a) => (
-                  <tr key={a.id} className="border-b border-[var(--line)]">
-                    <td className="p-3 text-xs text-[var(--muted)]">{a.createdAt}</td>
-                    <td className="p-3 font-mono text-xs">{AUDIT_ACTION_LABELS[a.action] ?? a.action}</td>
-                    <td className="p-3 text-xs">
-                      {ACTOR_TYPE_LABELS[a.actorType] ?? a.actorType} · {a.actorId}
-                    </td>
-                    <td className="p-3 text-xs">{a.summary}</td>
-                  </tr>
-                ))}
-                {(auditsQ.data?.list.length ?? 0) === 0 && (
-                  <tr>
-                    <td className="p-4 text-center text-xs text-[var(--muted)]" colSpan={4}>
-                      暂无操作记录。签发登记码、修改字段或设备接入后将自动记录。
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        )}
+            <DataTable
+              data={devicesQ.data?.list ?? []}
+              columns={deviceColumns}
+              getRowId={(item) => String(item.deviceId)}
+              loading={devicesQ.isPending}
+              error={
+                devicesQ.error ? (
+                  <Feedback title="无法加载已登记设备" retry={() => void devicesQ.refetch()}>
+                    请稍后重试。
+                  </Feedback>
+                ) : null
+              }
+              onRefresh={() => void devicesQ.refetch()}
+              refreshing={devicesQ.isFetching}
+              storageKey="enrollment-devices"
+              ariaLabel="已登记设备列表"
+              empty={{
+                title: '暂无已登记设备',
+                description: '请先配置设备接入密码，再在客户端完成注册接入。',
+              }}
+            />
+          </TabsContent>
+
+          <TabsContent value="audits" className="space-y-4">
+            <DataTable
+              data={auditsQ.data?.list ?? []}
+              columns={auditColumns}
+              getRowId={(item) => String(item.id)}
+              loading={auditsQ.isPending}
+              error={
+                auditsQ.error ? (
+                  <Feedback title="无法加载操作记录" retry={() => void auditsQ.refetch()}>
+                    请稍后重试。
+                  </Feedback>
+                ) : null
+              }
+              onRefresh={() => void auditsQ.refetch()}
+              refreshing={auditsQ.isFetching}
+              storageKey="enrollment-audits"
+              ariaLabel="登记操作记录列表"
+              empty={{
+                title: '暂无操作记录',
+                description: '更新接入密码、修改字段或设备接入后将自动记录。',
+              }}
+            />
+          </TabsContent>
+        </Tabs>
       </PageContent>
     </PageShell>
   );

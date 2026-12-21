@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -30,7 +31,35 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-const productEditionLabel = "稳定版"
+const (
+	productEditionLabel     = "稳定版"
+	workspaceTitleBarHeight = 48
+)
+
+func workspaceHeaderHeight(bar ui.TitleBar) float32 {
+	return max(workspaceTitleBarHeight, bar.Height, bar.Bottom)
+}
+
+func mainWindowOptions() mygo.WindowOptions {
+	return mainWindowOptionsForOS(runtime.GOOS)
+}
+
+func mainWindowOptionsForOS(goos string) mygo.WindowOptions {
+	opts := mygo.WindowOptions{
+		Title:          "AuroraOps",
+		Width:          920,
+		Height:         640,
+		MinWidth:       540,
+		MinHeight:      480,
+		TitleBarStyle:  mygo.TitleBarHidden,
+		TitleBarHeight: workspaceTitleBarHeight,
+	}
+	if goos == "darwin" {
+		opts.TitleBarStyle = mygo.TitleBarHiddenInset
+		opts.TrafficLightPosition = &mygo.Point{X: 14, Y: 17}
+	}
+	return opts
+}
 
 type Options struct {
 	IPCAddr     string
@@ -173,7 +202,7 @@ func Run(opts Options) error {
 		page:             initialPage,
 		onboardingMode:   initialMode,
 		wizardStep:       1,
-		themeMode:        "light",
+		themeMode:        "system",
 		trayStyle:        TrayStyleColor,
 		textFieldInputs:  map[string]*string{},
 		multiFieldInputs: map[string]map[string]bool{},
@@ -186,21 +215,16 @@ func Run(opts Options) error {
 		}
 	})
 
-	mygo.Theme.SetSource(mygo.ThemeLight)
+	mygo.Theme.SetSource(mygo.ThemeSystem)
 
 	mygo.App.OnSecondInstance(func(_ []string, _ string) {
 		app.showWindow()
 	})
 
 	mygo.App.WhenReady(func() {
-		win := mygo.NewWindow(mygo.WindowOptions{
-			Title:     "AuroraOps",
-			Width:     920,
-			Height:    640,
-			MinWidth:  540,
-			MinHeight: 480,
-			Content:   ui.View(app.view),
-		})
+		winOpts := mainWindowOptions()
+		winOpts.Content = ui.View(app.view)
+		win := mygo.NewWindow(winOpts)
 		app.window = win
 		_ = win.SetIcon(BrandMarkPNG(64))
 		app.setupTray()
@@ -491,7 +515,7 @@ func (a *auroraApp) probeAndFetchSchema() {
 	}
 	if token == "" {
 		a.mu.Unlock()
-		a.toast("请输入管理员签发的一次性登记码")
+		a.toast("请输入 6 至 20 位设备接入密码")
 		return
 	}
 	a.busy = true
@@ -527,7 +551,7 @@ func (a *auroraApp) probeAndFetchSchema() {
 			CACertPath:      caPath,
 			EnrollmentToken: token,
 		}, &schema); err != nil {
-			a.logs.Append("ERROR", "登记码校验失败: "+err.Error())
+			a.logs.Append("ERROR", "接入密码校验失败: "+err.Error())
 			a.mu.Lock()
 			a.serverInfo = &info
 			a.failure = makeFailureFromIPCError(err, serverURL, true)
@@ -549,7 +573,7 @@ func (a *auroraApp) probeAndFetchSchema() {
 		a.failure = nil
 		a.wizardStep = 2
 		a.mu.Unlock()
-		a.toast("证书与登记码校验通过，请完善设备资料")
+		a.toast("接入密码校验通过，请完善设备资料")
 	}()
 }
 
@@ -568,8 +592,8 @@ func makeFailureFromIPCError(err error, serverURL string, duringSchema bool) *on
 	case strings.HasPrefix(lower, "token_invalid:") || (duringSchema && (strings.Contains(lower, "token") || strings.Contains(lower, "401") || strings.Contains(lower, "409"))):
 		return &onboardingFailure{
 			Kind:      "token_invalid",
-			Title:     "登记码无效或已失效",
-			Summary:   "已验证目标服务端，但该一次性登记码不正确、已过期、已被撤销或已被使用。已为你保留当前服务端地址。",
+			Title:     "接入密码不正确或未启用",
+			Summary:   "已连接到目标服务端，但接入密码不正确或服务端尚未启用接入密码。已为你保留当前服务端地址。",
 			Detail:    msg,
 			TargetURL: serverURL,
 		}
@@ -1073,8 +1097,18 @@ func (a *auroraApp) renderThemeIconPicker(c *ui.Context, t *ui.Theme) {
 	}
 
 	ui.Box(c).Shrink(0).Children(func() {
-		trigger := cryButton.IconButton(c.Key("theme-icon-trigger"), tip, iconName).
-			Size(34, 34).Radius(8)
+		trigger := ui.ButtonBase(c.Key("theme-icon-trigger")).Label(tip).Tooltip(tip).
+			Size(34, 34).MinWidth(34).MinHeight(34).Radius(8).
+			AlignItems(ui.Center).Justify(ui.Center)
+		bg := ui.Transparent
+		if trigger.Pressed() {
+			bg = t.SurfacePressed
+		} else if trigger.Hovered() || a.themeMenuOpen {
+			bg = t.SurfaceHover
+		}
+		trigger.Background(bg).Children(func() {
+			ui.Icon(c, cryIcon.Must(iconName)).Size(16, 16).TextColor(t.TextMuted)
+		})
 		if trigger.Clicked() {
 			a.mu.Lock()
 			a.themeMenuOpen = !a.themeMenuOpen
@@ -1119,6 +1153,39 @@ func (a *auroraApp) renderThemeIconPicker(c *ui.Context, t *ui.Theme) {
 	})
 }
 
+// renderWindowHeader draws a single native-integrated title bar under the OS
+// window controls, reserving c.TitleBar() insets (handles Windows, macOS,
+// GTK/UKUI left or right button layouts, and fullscreen). Interactive buttons
+// such as the theme switcher sit right next to the window controls while empty
+// space retains native drag and double-click maximize behavior.
+func (a *auroraApp) renderWindowHeader(c *ui.Context, t *ui.Theme, extraActions func()) {
+	bar := c.TitleBar()
+	width, _ := c.Size()
+	left, right := bar.Left+8, bar.Right+8
+	available := width - left - right
+	showBrand := available >= 220
+
+	ui.Row(c).Label("窗口顶部栏").FillWidth().Height(workspaceHeaderHeight(bar)).Shrink(0).
+		Gap(8).Padding(0, right, 0, left).AlignItems(ui.Center).DragWindow().
+		Background(t.Surface).Children(func() {
+		if showBrand {
+			ui.Row(c).Label("窗口标题").Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
+				a.renderBrandMark(c, 24)
+				if available >= 320 {
+					ui.Text(c, "AuroraOps").FontSize(13).Bold().TextColor(t.Text).SingleLine().Shrink(0)
+				}
+			})
+		}
+		ui.Box(c).Label("窗口拖动区域").Grow(1).MinWidth(24).Height(34)
+		ui.Row(c).Label("顶部操作").Gap(4).Shrink(0).AlignItems(ui.Center).Children(func() {
+			if extraActions != nil {
+				extraActions()
+			}
+			a.renderThemeIconPicker(c, t)
+		})
+	})
+}
+
 func (a *auroraApp) renderUnregisteredShell(
 	c *ui.Context,
 	t *ui.Theme,
@@ -1140,12 +1207,7 @@ func (a *auroraApp) renderUnregisteredShell(
 	locations []enrollclient.EnrollmentLocation,
 ) {
 	ui.Column(c).Fill().Background(t.Background).AlignItems(ui.Stretch).Justify(ui.Start).Children(func() {
-		// Top bar: ONLY ONE official AuroraOps mark + concise title + right-aligned icon theme picker.
-		ui.Row(c).FillWidth().Height(54).Shrink(0).Padding(0, 24).Gap(10).AlignItems(ui.Center).
-			Background(t.Surface).BorderWidth(0, 0, 1, 0).BorderColor(t.Border).Children(func() {
-			a.renderBrandMark(c, 24)
-			ui.Text(c, "AuroraOps").FontSize(15).Bold().TextColor(t.Text).SingleLine().Shrink(0)
-			ui.Box(c).Grow(1)
+		a.renderWindowHeader(c, t, func() {
 			if showOnbDiag {
 				if cryButton.TextButton(c.Key("onb-back-connect"), "返回连接").FontSize(12).Clicked() {
 					a.mu.Lock()
@@ -1153,7 +1215,6 @@ func (a *auroraApp) renderUnregisteredShell(
 					a.mu.Unlock()
 				}
 			}
-			a.renderThemeIconPicker(c, t)
 		})
 
 		// Centered single-column workspace (no sidebar, no bottom UUID/IPC card, no duplicate logo)
@@ -1278,7 +1339,7 @@ func (a *auroraApp) renderNearbyAirDropView(
 			}
 			ui.Text(c, statusHint).FontSize(12).TextColor(t.TextMuted)
 		})
-		ui.Text(c, "选择已验证身份的组织服务端，点击「连接」后输入一次性登记码。").
+		ui.Text(c, "选择附近的服务端，点击「连接」后输入 6–20 位设备接入密码。").
 			FontSize(12).TextColor(t.TextMuted)
 	})
 
@@ -1394,11 +1455,11 @@ func (a *auroraApp) renderSelectedServerTokenView(c *ui.Context, t *ui.Theme, sh
 		serverName = sel.Name + " (" + sel.ServerURL + ")"
 	}
 	ui.Column(c).FillWidth().Gap(4).Children(func() {
-		ui.Text(c, "输入登记码").FontSize(18).Bold().TextColor(t.Text)
+		ui.Text(c, "输入接入密码").FontSize(18).Bold().TextColor(t.Text)
 		ui.Text(c, "目标服务端："+serverName).FontSize(12).TextColor(t.TextMuted)
 	})
 
-	a.inputField(c, t, "登记码", "输入管理员签发的一次性登记码", &a.tokenInput, true)
+	a.inputField(c, t, "接入密码（6–20 位）", "输入管理员设置的 6–20 位设备接入密码", &a.tokenInput, true)
 
 	btnLabel := "连接"
 	if busy {
@@ -1417,11 +1478,11 @@ func (a *auroraApp) renderSelectedServerTokenView(c *ui.Context, t *ui.Theme, sh
 func (a *auroraApp) renderManualConnectView(c *ui.Context, t *ui.Theme, showAdv, busy bool) {
 	ui.Column(c).FillWidth().Gap(4).Children(func() {
 		ui.Text(c, "手动连接服务端").FontSize(18).Bold().TextColor(t.Text)
-		ui.Text(c, "填写服务端 HTTPS 地址与一次性登记码，始终执行证书校验。").FontSize(12).TextColor(t.TextMuted)
+		ui.Text(c, "填写服务端地址与 6–20 位设备接入密码完成连接。").FontSize(12).TextColor(t.TextMuted)
 	})
 
 	a.inputField(c, t, "服务端地址", "https://ops.example.com", &a.serverInput, false)
-	a.inputField(c, t, "登记码", "输入管理员签发的一次性登记码", &a.tokenInput, true)
+	a.inputField(c, t, "接入密码（6–20 位）", "输入管理员设置的 6–20 位设备接入密码", &a.tokenInput, true)
 
 	btnLabel := "连接"
 	if busy {
@@ -1541,7 +1602,7 @@ func (a *auroraApp) renderFailureScreen(c *ui.Context, t *ui.Theme, f *onboardin
 				}
 
 			case "token_invalid":
-				if cryButton.Solid(c.Key("fail-tok-reenter"), "重新输入登记码").Height(38).Padding(0, 18).Clicked() {
+				if cryButton.Solid(c.Key("fail-tok-reenter"), "重新输入密码").Height(38).Padding(0, 18).Clicked() {
 					a.mu.Lock()
 					a.failure = nil
 					a.tokenInput = ""
@@ -1587,12 +1648,7 @@ func (a *auroraApp) renderFailureScreen(c *ui.Context, t *ui.Theme, f *onboardin
 }
 
 func (a *auroraApp) renderRegisteredHeader(c *ui.Context, t *ui.Theme, svcOnline bool, st state.PublicStatus) {
-	ui.Row(c).FillWidth().Height(52).Shrink(0).Padding(0, 20).Gap(10).AlignItems(ui.Center).
-		Background(t.Surface).BorderWidth(0, 0, 1, 0).BorderColor(t.Border).Children(func() {
-		a.renderBrandMark(c, 24)
-		ui.Text(c, "AuroraOps").FontSize(14).Bold().SingleLine().Shrink(0)
-		ui.Box(c).Grow(1)
-
+	a.renderWindowHeader(c, t, func() {
 		statusText := "已登记 · 待连接"
 		variant := cryDisplay.BadgeAccent
 		if !svcOnline {
@@ -1605,7 +1661,6 @@ func (a *auroraApp) renderRegisteredHeader(c *ui.Context, t *ui.Theme, svcOnline
 		ui.Box(c).Shrink(0).Center().Children(func() {
 			cryDisplay.Badge(c, statusText, cryDisplay.BadgeOptions{Variant: variant})
 		})
-		a.renderThemeIconPicker(c, t)
 	})
 }
 

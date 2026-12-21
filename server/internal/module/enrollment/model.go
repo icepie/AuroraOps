@@ -143,8 +143,25 @@ type EnrollmentAuditLog struct {
 
 func (EnrollmentAuditLog) TableName() string { return "aurora_enrollment_audit" }
 
+// EnrollmentAccessConfig stores the reusable 6–20 character device access password
+// configured by administrators for enrolling new clients without one-time tokens.
+// Only the bcrypt hash is persisted; plaintext is never stored or logged.
+type EnrollmentAccessConfig struct {
+	ID                 uint64    `json:"id" gorm:"primaryKey;column:id"`
+	Enabled            bool      `json:"enabled" gorm:"column:enabled;not null;default:false"`
+	PasswordHash       string    `json:"-" gorm:"column:password_hash;size:255;not null;default:''"`
+	LocationHint       string    `json:"locationHint" gorm:"column:location_hint;size:128;not null;default:''"`
+	AllowedLocationIDs []uint64  `json:"allowedLocationIds,omitempty" gorm:"column:allowed_location_ids;type:text;serializer:json"`
+	UpdatedByUserID    uint64    `json:"updatedByUserId" gorm:"column:updated_by_user_id;default:0"`
+	UpdatedByUsername  string    `json:"updatedByUsername" gorm:"column:updated_by_username;size:64;not null;default:''"`
+	UpdatedAt          time.Time `json:"updatedAt" gorm:"column:updated_at"`
+}
+
+func (EnrollmentAccessConfig) TableName() string { return "aurora_enrollment_access_config" }
+
 func AutoMigrate(db *gorm.DB) error {
 	return db.AutoMigrate(
+		&EnrollmentAccessConfig{},
 		&EnrollmentToken{},
 		&ProfileFieldDefinition{},
 		&DeviceEnrollment{},

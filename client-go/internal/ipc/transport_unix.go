@@ -9,8 +9,8 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
-	"syscall"
 )
 
 const TransportName = "unix-domain-socket"
@@ -18,6 +18,9 @@ const TransportName = "unix-domain-socket"
 func DefaultAddress() string {
 	if run := os.Getenv("XDG_RUNTIME_DIR"); run != "" {
 		return filepath.Join(run, "auroraops", "service.sock")
+	}
+	if runtime.GOOS == "darwin" {
+		return filepath.Join(os.TempDir(), "auroraops", "service.sock")
 	}
 	return "/run/auroraops/service.sock"
 }
@@ -56,17 +59,16 @@ func inspectPeer(conn net.Conn, policy AccessPolicy) (CallerIdentity, error) {
 	if err != nil {
 		return CallerIdentity{}, err
 	}
-	var cred *syscall.Ucred
+	var peerUID, peerGID, peerPID int
 	var sockErr error
 	if err := rawConn.Control(func(fd uintptr) {
-		cred, sockErr = syscall.GetsockoptUcred(int(fd), syscall.SOL_SOCKET, syscall.SO_PEERCRED)
+		peerUID, peerGID, peerPID, sockErr = readPeerCred(fd)
 	}); err != nil {
 		return CallerIdentity{}, err
 	}
 	if sockErr != nil {
-		return CallerIdentity{}, fmt.Errorf("read SO_PEERCRED: %w", sockErr)
+		return CallerIdentity{}, sockErr
 	}
-	peerUID := int(cred.Uid)
 	selfUID := os.Geteuid()
 
 	readAllowed := peerUID == 0 || peerUID == selfUID || slices.Contains(policy.AllowedReadUIDs, peerUID)
@@ -84,8 +86,8 @@ func inspectPeer(conn net.Conn, policy AccessPolicy) (CallerIdentity, error) {
 
 	return CallerIdentity{
 		UID:      peerUID,
-		GID:      int(cred.Gid),
-		PID:      int(cred.Pid),
+		GID:      peerGID,
+		PID:      peerPID,
 		IsWriter: writeAllowed,
 	}, nil
 }

@@ -35,7 +35,7 @@ func EnsureDeviceAndEnrollmentMenus(ctx context.Context, db *gorm.DB) error {
 				Title:       "设备注册信息",
 				Name:        "settings_enrollment",
 				Path:        "enrollment",
-				Permissions: "GET:/enrollment/tokens,POST:/enrollment/tokens,POST:/enrollment/tokens/revoke,GET:/enrollment/fields,POST:/enrollment/fields/save,GET:/enrollment/devices,POST:/enrollment/devices/profile,POST:/enrollment/devices/revoke,POST:/enrollment/devices/rebind,GET:/enrollment/audits",
+				Permissions: "GET:/enrollment/access-password,POST:/enrollment/access-password,GET:/enrollment/tokens,POST:/enrollment/tokens,POST:/enrollment/tokens/revoke,GET:/enrollment/fields,POST:/enrollment/fields/save,GET:/enrollment/devices,POST:/enrollment/devices/profile,POST:/enrollment/devices/revoke,POST:/enrollment/devices/rebind,GET:/enrollment/audits",
 				Sort:        10,
 			},
 		}); err != nil {
@@ -50,16 +50,31 @@ func EnsureDeviceAndEnrollmentMenus(ctx context.Context, db *gorm.DB) error {
 		}
 		const readDiagnostics = "GET:/enrollment/diagnostics"
 		perms := strings.FieldsFunc(registration.Permissions, func(r rune) bool { return r == ',' || r == ';' || r == '\n' })
-		remaining := make([]string, 0, len(perms))
-		removed := false
+		remaining := make([]string, 0, len(perms)+2)
+		hasPerm := make(map[string]bool, len(perms)+2)
+		changed := false
 		for _, permission := range perms {
-			if strings.TrimSpace(permission) == readDiagnostics {
-				removed = true
+			trimmed := strings.TrimSpace(permission)
+			if trimmed == "" {
 				continue
 			}
-			remaining = append(remaining, permission)
+			if trimmed == readDiagnostics {
+				changed = true
+				continue
+			}
+			if !hasPerm[trimmed] {
+				hasPerm[trimmed] = true
+				remaining = append(remaining, trimmed)
+			}
 		}
-		if removed {
+		for _, needed := range []string{"GET:/enrollment/access-password", "POST:/enrollment/access-password"} {
+			if !hasPerm[needed] {
+				hasPerm[needed] = true
+				remaining = append(remaining, needed)
+				changed = true
+			}
+		}
+		if changed {
 			if err := tx.Model(&registration).Update("permissions", strings.Join(remaining, ",")).Error; err != nil {
 				return err
 			}

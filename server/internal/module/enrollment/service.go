@@ -260,6 +260,11 @@ func (s *Service) verifyUsableToken(tx *gorm.DB, plaintext string) (*EnrollmentT
 	if plaintext == "" {
 		return nil, ErrTokenInvalid
 	}
+	if accessTok, matched, err := s.matchAccessPassword(tx, plaintext); err != nil {
+		return nil, err
+	} else if matched {
+		return accessTok, nil
+	}
 	var tok EnrollmentToken
 	err := tx.Where("token_hash = ?", hashSecret(plaintext)).First(&tok).Error
 	if err != nil {
@@ -690,15 +695,17 @@ func (s *Service) RegisterDevice(ctx context.Context, in RegisterDeviceInput) (*
 			return fmt.Errorf("%w: %v", ErrValidation, err)
 		}
 
-		// Consume the one-time token atomically (prevents concurrent double-use).
-		res := tx.Model(&EnrollmentToken{}).
-			Where("id = ? AND used_at IS NULL AND revoked_at IS NULL", tok.ID).
-			Update("used_at", &now)
-		if res.Error != nil {
-			return res.Error
-		}
-		if res.RowsAffected != 1 {
-			return ErrTokenUsed
+		// Consume one-time token atomically; reusable access passwords have tok.ID == 0.
+		if tok.ID > 0 {
+			res := tx.Model(&EnrollmentToken{}).
+				Where("id = ? AND used_at IS NULL AND revoked_at IS NULL", tok.ID).
+				Update("used_at", &now)
+			if res.Error != nil {
+				return res.Error
+			}
+			if res.RowsAffected != 1 {
+				return ErrTokenUsed
+			}
 		}
 
 		// Create OpsDevice with HeartbeatAt = nil (never forge online status!).
@@ -743,11 +750,13 @@ func (s *Service) RegisterDevice(ctx context.Context, in RegisterDeviceInput) (*
 			return err
 		}
 
-		if err := tx.Model(&EnrollmentToken{}).Where("id = ?", tok.ID).Updates(map[string]any{
-			"used_by_device_id":   dev.ID,
-			"used_by_device_uuid": cleanUUID,
-		}).Error; err != nil {
-			return err
+		if tok.ID > 0 {
+			if err := tx.Model(&EnrollmentToken{}).Where("id = ?", tok.ID).Updates(map[string]any{
+				"used_by_device_id":   dev.ID,
+				"used_by_device_uuid": cleanUUID,
+			}).Error; err != nil {
+				return err
+			}
 		}
 
 		for _, fid := range imageIDs {

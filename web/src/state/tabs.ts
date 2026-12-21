@@ -13,8 +13,11 @@ export interface TabsState {
   history: string[];
   openTab(tab: WorkspaceTab): void;
   closeTab(key: string): string | null;
+  closeLeft(key: string): string | null;
   closeOthers(key: string): string | null;
   closeRight(key: string): string | null;
+  closeAll(): string;
+  reorderTab(fromKey: string, toKey: string, position?: 'before' | 'after'): void;
   reset(homeTab: WorkspaceTab): void;
 }
 
@@ -75,6 +78,23 @@ export const useWorkspaceTabs = create<TabsState>((set, get) => ({
     return navigateTo;
   },
 
+  closeLeft(key) {
+    const state = get();
+    const idx = state.tabs.findIndex((t) => t.key === key);
+    if (idx < 0) return null;
+    const kept = state.tabs.filter((t, i) => i >= idx || t.pinned);
+    const stillActive = kept.some((t) => t.key === state.activeKey);
+    const active = stillActive
+      ? kept.find((t) => t.key === state.activeKey)!
+      : kept.find((t) => t.key === key) ?? kept[kept.length - 1] ?? defaultHomeTab;
+    set({
+      tabs: kept,
+      activeKey: active.key,
+      history: state.history.filter((k) => kept.some((t) => t.key === k)),
+    });
+    return stillActive ? null : active.path;
+  },
+
   closeOthers(key) {
     const state = get();
     const kept = state.tabs.filter((t) => t.pinned || t.key === key);
@@ -102,6 +122,42 @@ export const useWorkspaceTabs = create<TabsState>((set, get) => ({
       history: state.history.filter((k) => kept.some((t) => t.key === k)),
     });
     return stillActive ? null : active.path;
+  },
+
+  closeAll() {
+    const state = get();
+    const kept = state.tabs.filter((t) => t.pinned);
+    const nextTabs = kept.length > 0 ? kept : [defaultHomeTab];
+    const active = nextTabs[0] ?? defaultHomeTab;
+    set({
+      tabs: nextTabs,
+      activeKey: active.key,
+      history: [active.key],
+    });
+    return active.path;
+  },
+
+  reorderTab(fromKey, toKey, position = 'before') {
+    if (!fromKey || !toKey || fromKey === toKey) return;
+    set((state) => {
+      const fromIdx = state.tabs.findIndex((t) => t.key === fromKey);
+      const toIdx = state.tabs.findIndex((t) => t.key === toKey);
+      if (fromIdx < 0 || toIdx < 0) return state;
+      const moving = state.tabs[fromIdx];
+      const target = state.tabs[toIdx];
+      if (!moving || !target || moving.pinned || target.pinned) return state;
+
+      const without = state.tabs.filter((_, i) => i !== fromIdx);
+      const targetIdxAfterRemove = without.findIndex((t) => t.key === toKey);
+      if (targetIdxAfterRemove < 0) return state;
+      const pinnedCount = without.filter((t) => t.pinned).length;
+      const rawInsertIdx =
+        position === 'after' ? targetIdxAfterRemove + 1 : targetIdxAfterRemove;
+      const insertIdx = Math.max(pinnedCount, Math.min(without.length, rawInsertIdx));
+      const next = [...without];
+      next.splice(insertIdx, 0, moving);
+      return { tabs: next };
+    });
   },
 
   reset(homeTab) {

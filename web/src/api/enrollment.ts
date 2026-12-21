@@ -125,6 +125,35 @@ export interface EnrollmentAuditItem {
   createdAt: string;
 }
 
+export interface AccessPasswordStatus {
+  configured: boolean;
+  enabled: boolean;
+  locationHint: string;
+  allowedLocationIds: number[];
+  updatedByUsername: string;
+  updatedAt?: string;
+}
+
+export function getAccessPassword(token: string, signal?: AbortSignal) {
+  return request<AccessPasswordStatus>('/enrollment/access-password', { token, signal });
+}
+
+export function saveAccessPassword(
+  token: string,
+  payload: {
+    enabled: boolean;
+    password?: string;
+    locationHint?: string;
+    allowedLocationIds?: number[];
+  },
+) {
+  return request<AccessPasswordStatus>('/enrollment/access-password', {
+    method: 'POST',
+    token,
+    body: payload,
+  });
+}
+
 export function listEnrollmentTokens(token: string, signal?: AbortSignal) {
   return request<{ list: EnrollmentTokenItem[] }>('/enrollment/tokens', { token, signal });
 }

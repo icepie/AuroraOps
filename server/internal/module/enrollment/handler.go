@@ -185,6 +185,60 @@ func (h *Handler) ClientIngestDiagnostics(c *gin.Context) {
 
 // ---------- Admin RBAC Endpoints ----------
 
+func (h *Handler) AdminGetAccessPassword(c *gin.Context) {
+	status, err := h.svc.GetAccessPasswordStatus(c.Request.Context())
+	if err != nil {
+		response.Fail(c, response.CodeInternal, err.Error())
+		return
+	}
+	response.OK(c, status)
+}
+
+func (h *Handler) AdminSaveAccessPassword(canScopeLocations func(roleKey string) (bool, error)) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var req struct {
+			Enabled            bool     `json:"enabled"`
+			Password           string   `json:"password"`
+			LocationHint       string   `json:"locationHint"`
+			AllowedLocationIDs []uint64 `json:"allowedLocationIds"`
+		}
+		if err := c.ShouldBindJSON(&req); err != nil {
+			response.Fail(c, response.CodeBadRequest, "无效的请求参数")
+			return
+		}
+		if len(req.AllowedLocationIDs) > 0 {
+			claims, ok := middleware.CurrentClaims(c)
+			if !ok || canScopeLocations == nil {
+				response.Fail(c, response.CodeForbidden, "没有分配登记位置的权限")
+				return
+			}
+			allowed, err := canScopeLocations(claims.RoleKey)
+			if err != nil {
+				response.Fail(c, response.CodeInternal, "权限校验失败")
+				return
+			}
+			if !allowed {
+				response.Fail(c, response.CodeForbidden, "没有分配登记位置的权限")
+				return
+			}
+		}
+		uid, username := currentActor(c)
+		res, err := h.svc.SaveAccessPassword(c.Request.Context(), SaveAccessPasswordInput{
+			Enabled:            req.Enabled,
+			Password:           req.Password,
+			LocationHint:       req.LocationHint,
+			AllowedLocationIDs: req.AllowedLocationIDs,
+			ActorUserID:        uid,
+			ActorUsername:      username,
+		})
+		if err != nil {
+			h.writeError(c, err)
+			return
+		}
+		response.OK(c, res)
+	}
+}
+
 func (h *Handler) AdminListTokens(c *gin.Context) {
 	list, err := h.svc.ListTokens(c.Request.Context())
 	if err != nil {

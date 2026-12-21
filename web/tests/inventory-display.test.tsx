@@ -569,8 +569,11 @@ it('migrates newly introduced device context and enrollment selectors to SingleS
   );
   expect(enrollSource).toContain('SingleSelect');
   expect(enrollSource).not.toContain('<select');
+  expect(enrollSource).not.toContain('<table');
+  expect(enrollSource).not.toMatch(/var\(--(line|surface|muted|ink|bg|accent)\)/);
   expect(ctxSource).toContain('SingleSelect');
   expect(ctxSource).not.toContain('<select');
+  expect(ctxSource).not.toMatch(/var\(--(line|surface|muted|ink|bg|accent)\)/);
 });
 
 it('fetches enrollment images strictly scoped by deviceId via Authorization header (never URL token) and fails closed', async () => {

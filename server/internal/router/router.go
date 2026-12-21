@@ -298,8 +298,7 @@ func New(deps Dependencies) *gin.Engine {
 
 			// Device enrollment, registration schema, conflict/revocation & diagnostics (RBAC)
 			if deps.EnrollH != nil {
-				protected.GET("/enrollment/tokens", deps.EnrollH.AdminListTokens)
-				protected.POST("/enrollment/tokens", deps.EnrollH.AdminIssueToken(func(roleKey string) (bool, error) {
+				canScopeEnrollmentLocations := func(roleKey string) (bool, error) {
 					if deps.Enforcer == nil || deps.OpsH == nil {
 						return false, nil
 					}
@@ -308,7 +307,11 @@ func New(deps Dependencies) *gin.Engine {
 						return ok, err
 					}
 					return deps.Enforcer.Enforce(roleKey, "/opsDevice/edit", http.MethodPost)
-				}))
+				}
+				protected.GET("/enrollment/access-password", deps.EnrollH.AdminGetAccessPassword)
+				protected.POST("/enrollment/access-password", deps.EnrollH.AdminSaveAccessPassword(canScopeEnrollmentLocations))
+				protected.GET("/enrollment/tokens", deps.EnrollH.AdminListTokens)
+				protected.POST("/enrollment/tokens", deps.EnrollH.AdminIssueToken(canScopeEnrollmentLocations))
 				protected.POST("/enrollment/tokens/revoke", deps.EnrollH.AdminRevokeToken)
 				protected.GET("/enrollment/fields", deps.EnrollH.AdminListFields)
 				protected.POST("/enrollment/fields/save", deps.EnrollH.AdminSaveField)

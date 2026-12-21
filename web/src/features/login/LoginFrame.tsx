@@ -119,8 +119,8 @@ const VIGNETTE_ITEMS = [
   {
     icon: 'shieldCheck' as const,
     name: '权限与运行观测',
-    meta: '主机指标流 · 细粒度菜单授权 · 会话吊销',
-    status: 'RBAC',
+    meta: '运行指标监控 · 角色权限分级 · 会话管理',
+    status: '分级授权',
     tone: 'neutral' as const,
   },
 ];

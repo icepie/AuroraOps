@@ -8,15 +8,20 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type DragEvent,
+  type MouseEvent as ReactMouseEvent,
   type RefObject,
 } from 'react';
+import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   BBButton,
   Icon,
   MenuContent,
   MenuItem,
   MenuRoot,
+  MenuSeparator,
   MenuTrigger,
   OverflowFade,
   cn,
@@ -105,13 +110,28 @@ function TabStripScrollButton({
   );
 }
 
+interface ContextMenuState {
+  tabKey: string;
+  x: number;
+  y: number;
+}
+
+interface DropIndicatorState {
+  targetKey: string;
+  position: 'before' | 'after';
+}
+
 export function AppTabs() {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const tabs = useWorkspaceTabs((s) => s.tabs);
   const activeKey = useWorkspaceTabs((s) => s.activeKey);
   const closeTab = useWorkspaceTabs((s) => s.closeTab);
+  const closeLeft = useWorkspaceTabs((s) => s.closeLeft);
   const closeOthers = useWorkspaceTabs((s) => s.closeOthers);
   const closeRight = useWorkspaceTabs((s) => s.closeRight);
+  const closeAll = useWorkspaceTabs((s) => s.closeAll);
+  const reorderTab = useWorkspaceTabs((s) => s.reorderTab);
 
   const stripRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -119,8 +139,12 @@ export function AppTabs() {
   const activeTabRef = useRef<HTMLDivElement>(null);
   const leftScrollButtonRef = useRef<HTMLButtonElement>(null);
   const rightScrollButtonRef = useRef<HTMLButtonElement>(null);
+  const contextMenuRef = useRef<HTMLDivElement>(null);
 
   const [overflow, setOverflow] = useState<TabStripOverflowState>(INITIAL_OVERFLOW_STATE);
+  const [draggingKey, setDraggingKey] = useState<string | null>(null);
+  const [dropIndicator, setDropIndicator] = useState<DropIndicatorState | null>(null);
+  const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const maxScrollLeftRef = useRef(0);
   const stripWidthRef = useRef(0);
   const hasOverflowRef = useRef(false);
@@ -262,7 +286,133 @@ export function AppTabs() {
     });
   }, []);
 
+  useEffect(() => {
+    if (!contextMenu) return;
+    const handlePointerDown = (event: PointerEvent | MouseEvent) => {
+      if (contextMenuRef.current?.contains(event.target as Node)) return;
+      setContextMenu(null);
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setContextMenu(null);
+      }
+    };
+    const handleDismiss = () => setContextMenu(null);
+
+    document.addEventListener('pointerdown', handlePointerDown, true);
+    document.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('resize', handleDismiss);
+    window.addEventListener('scroll', handleDismiss, true);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown, true);
+      document.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('resize', handleDismiss);
+      window.removeEventListener('scroll', handleDismiss, true);
+    };
+  }, [contextMenu]);
+
+  const handleOpenContextMenu = useCallback(
+    (event: ReactMouseEvent<HTMLDivElement>, tabKey: string) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const menuWidth = 176;
+      const menuHeight = 228;
+      const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+      const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+      const x = Math.max(8, Math.min(event.clientX, vw - menuWidth - 8));
+      const y = Math.max(8, Math.min(event.clientY, vh - menuHeight - 8));
+      setContextMenu({ tabKey, x, y });
+    },
+    [],
+  );
+
+  const handleDragStart = useCallback(
+    (event: DragEvent<HTMLDivElement>, tabKey: string, pinned?: boolean) => {
+      if (pinned) {
+        event.preventDefault();
+        return;
+      }
+      setContextMenu(null);
+      setDraggingKey(tabKey);
+      if (event.dataTransfer) {
+        event.dataTransfer.effectAllowed = 'move';
+        event.dataTransfer.setData('text/plain', tabKey);
+      }
+    },
+    [],
+  );
+
+  const handleDragOver = useCallback(
+    (event: DragEvent<HTMLDivElement>, targetKey: string, targetPinned?: boolean) => {
+      if (targetPinned) return;
+      const sourceKey = draggingKey || event.dataTransfer?.getData('text/plain') || '';
+      if (!sourceKey || sourceKey === targetKey) return;
+      event.preventDefault();
+      if (event.dataTransfer) {
+        event.dataTransfer.dropEffect = 'move';
+      }
+      const rect = event.currentTarget.getBoundingClientRect();
+      const position: 'before' | 'after' =
+        event.clientX < rect.left + rect.width / 2 ? 'before' : 'after';
+      setDropIndicator((prev) =>
+        prev?.targetKey === targetKey && prev.position === position
+          ? prev
+          : { targetKey, position },
+      );
+    },
+    [draggingKey],
+  );
+
+  const handleDrop = useCallback(
+    (event: DragEvent<HTMLDivElement>, targetKey: string, targetPinned?: boolean) => {
+      event.preventDefault();
+      if (!targetPinned) {
+        const sourceKey = draggingKey || event.dataTransfer?.getData('text/plain') || '';
+        const position =
+          dropIndicator?.targetKey === targetKey ? dropIndicator.position : 'before';
+        if (sourceKey && sourceKey !== targetKey) {
+          reorderTab(sourceKey, targetKey, position);
+        }
+      }
+      setDraggingKey(null);
+      setDropIndicator(null);
+    },
+    [draggingKey, dropIndicator, reorderTab],
+  );
+
+  const handleDragEnd = useCallback(() => {
+    setDraggingKey(null);
+    setDropIndicator(null);
+  }, []);
+
+  const refreshTab = useCallback(
+    (tabPath: string) => {
+      navigate(tabPath);
+      void queryClient.invalidateQueries();
+    },
+    [navigate, queryClient],
+  );
+
   if (tabs.length === 0) return null;
+
+  const activeIdx = tabs.findIndex((t) => t.key === activeKey);
+  const activeTabObj = activeIdx >= 0 ? tabs[activeIdx] : undefined;
+  const activeHasLeftClosable =
+    activeIdx > 0 && tabs.slice(0, activeIdx).some((t) => !t.pinned);
+  const activeHasRightClosable =
+    activeIdx >= 0 && tabs.slice(activeIdx + 1).some((t) => !t.pinned);
+  const activeHasOtherClosable = tabs.some((t) => !t.pinned && t.key !== activeKey);
+  const hasAnyClosable = tabs.some((t) => !t.pinned);
+
+  const ctxIdx = contextMenu ? tabs.findIndex((t) => t.key === contextMenu.tabKey) : -1;
+  const ctxTab = ctxIdx >= 0 ? tabs[ctxIdx] : undefined;
+  const ctxHasLeftClosable =
+    ctxIdx > 0 && tabs.slice(0, ctxIdx).some((t) => !t.pinned);
+  const ctxHasRightClosable =
+    ctxIdx >= 0 && tabs.slice(ctxIdx + 1).some((t) => !t.pinned);
+  const ctxHasOtherClosable = Boolean(
+    ctxTab && tabs.some((t) => !t.pinned && t.key !== ctxTab.key),
+  );
 
   return (
     <div
@@ -311,6 +461,11 @@ export function AppTabs() {
             >
               {tabs.map((tab, index) => {
                 const active = tab.key === activeKey;
+                const isDragging = draggingKey === tab.key;
+                const dropBefore =
+                  dropIndicator?.targetKey === tab.key && dropIndicator.position === 'before';
+                const dropAfter =
+                  dropIndicator?.targetKey === tab.key && dropIndicator.position === 'after';
                 const showPinnedDivider =
                   index > 0 && Boolean(tabs[index - 1]?.pinned) && !tab.pinned;
                 return (
@@ -325,16 +480,47 @@ export function AppTabs() {
                     <div
                       ref={active ? activeTabRef : undefined}
                       role="presentation"
+                      draggable={!tab.pinned}
                       data-tab-pill=""
+                      data-tab-key={tab.key}
                       data-state={active ? 'active' : 'inactive'}
                       data-pinned={tab.pinned ? 'true' : undefined}
+                      data-dragging={isDragging ? 'true' : undefined}
+                      onContextMenu={(event) => handleOpenContextMenu(event, tab.key)}
+                      onAuxClick={(event) => {
+                        if (event.button === 1 && !tab.pinned) {
+                          event.preventDefault();
+                          const next = closeTab(tab.key);
+                          if (next) navigate(next);
+                        }
+                      }}
+                      onDragStart={(event) => handleDragStart(event, tab.key, tab.pinned)}
+                      onDragOver={(event) => handleDragOver(event, tab.key, tab.pinned)}
+                      onDrop={(event) => handleDrop(event, tab.key, tab.pinned)}
+                      onDragEnd={handleDragEnd}
                       className={cn(
                         `group/tab-pill relative inline-flex h-7 shrink-0 items-center rounded-md text-xs ${LIST_HOVER_TRANSITION} max-md:pointer-coarse:h-9 max-md:pointer-coarse:text-sm`,
                         active
                           ? 'bg-state-active font-medium text-foreground'
                           : 'bg-transparent text-muted-foreground hover:bg-state-hover hover:text-foreground',
+                        !tab.pinned && 'cursor-grab active:cursor-grabbing',
+                        isDragging && 'opacity-45',
                       )}
                     >
+                      {dropBefore && (
+                        <span
+                          aria-hidden="true"
+                          data-tab-drop-indicator="before"
+                          className="pointer-events-none absolute -left-0.5 top-1 bottom-1 w-0.5 rounded-full bg-foreground"
+                        />
+                      )}
+                      {dropAfter && (
+                        <span
+                          aria-hidden="true"
+                          data-tab-drop-indicator="after"
+                          className="pointer-events-none absolute -right-0.5 top-1 bottom-1 w-0.5 rounded-full bg-foreground"
+                        />
+                      )}
                       <button
                         type="button"
                         role="tab"
@@ -419,6 +605,16 @@ export function AppTabs() {
           </MenuTrigger>
           <MenuContent align="end">
             <MenuItem
+              disabled={!activeTabObj}
+              onSelect={() => {
+                if (activeTabObj) refreshTab(activeTabObj.path);
+              }}
+            >
+              重新加载当前页
+            </MenuItem>
+            <MenuSeparator />
+            <MenuItem
+              disabled={!activeTabObj || Boolean(activeTabObj.pinned)}
               onSelect={() => {
                 const next = closeTab(activeKey);
                 if (next) navigate(next);
@@ -427,14 +623,16 @@ export function AppTabs() {
               关闭当前标签
             </MenuItem>
             <MenuItem
+              disabled={!activeHasLeftClosable}
               onSelect={() => {
-                const next = closeOthers(activeKey);
+                const next = closeLeft(activeKey);
                 if (next) navigate(next);
               }}
             >
-              关闭其他标签
+              关闭左侧标签
             </MenuItem>
             <MenuItem
+              disabled={!activeHasRightClosable}
               onSelect={() => {
                 const next = closeRight(activeKey);
                 if (next) navigate(next);
@@ -442,9 +640,127 @@ export function AppTabs() {
             >
               关闭右侧标签
             </MenuItem>
+            <MenuItem
+              disabled={!activeHasOtherClosable}
+              onSelect={() => {
+                const next = closeOthers(activeKey);
+                if (next) navigate(next);
+              }}
+            >
+              关闭其他标签
+            </MenuItem>
+            <MenuSeparator />
+            <MenuItem
+              disabled={!hasAnyClosable}
+              onSelect={() => {
+                navigate(closeAll());
+              }}
+            >
+              关闭全部标签
+            </MenuItem>
           </MenuContent>
         </MenuRoot>
       </div>
+
+      {contextMenu &&
+        ctxTab &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            ref={contextMenuRef}
+            role="menu"
+            aria-label={`标签 ${ctxTab.title} 菜单`}
+            data-tab-context-menu=""
+            style={{ left: contextMenu.x, top: contextMenu.y }}
+            className="fixed z-50 min-w-[168px] rounded-lg border border-border bg-popover p-1 text-xs text-popover-foreground shadow-lg"
+            onContextMenu={(event) => event.preventDefault()}
+          >
+            <button
+              type="button"
+              role="menuitem"
+              className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-foreground hover:bg-state-hover focus-visible:bg-state-hover focus-visible:outline-none"
+              onClick={() => {
+                setContextMenu(null);
+                refreshTab(ctxTab.path);
+              }}
+            >
+              <Icon name="refresh" size={13} className="text-muted-foreground" />
+              <span>重新加载</span>
+            </button>
+            <div className="my-1 h-px bg-border-seam" role="separator" />
+            <button
+              type="button"
+              role="menuitem"
+              disabled={Boolean(ctxTab.pinned)}
+              className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-foreground hover:bg-state-hover focus-visible:bg-state-hover focus-visible:outline-none disabled:pointer-events-none disabled:opacity-45"
+              onClick={() => {
+                setContextMenu(null);
+                const next = closeTab(ctxTab.key);
+                if (next) navigate(next);
+              }}
+            >
+              <Icon name="close" size={13} className="text-muted-foreground" />
+              <span>关闭当前标签</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              disabled={!ctxHasLeftClosable}
+              className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-foreground hover:bg-state-hover focus-visible:bg-state-hover focus-visible:outline-none disabled:pointer-events-none disabled:opacity-45"
+              onClick={() => {
+                setContextMenu(null);
+                const next = closeLeft(ctxTab.key);
+                if (next) navigate(next);
+              }}
+            >
+              <Icon name="left" size={13} className="text-muted-foreground" />
+              <span>关闭左侧标签</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              disabled={!ctxHasRightClosable}
+              className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-foreground hover:bg-state-hover focus-visible:bg-state-hover focus-visible:outline-none disabled:pointer-events-none disabled:opacity-45"
+              onClick={() => {
+                setContextMenu(null);
+                const next = closeRight(ctxTab.key);
+                if (next) navigate(next);
+              }}
+            >
+              <Icon name="right" size={13} className="text-muted-foreground" />
+              <span>关闭右侧标签</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              disabled={!ctxHasOtherClosable}
+              className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-foreground hover:bg-state-hover focus-visible:bg-state-hover focus-visible:outline-none disabled:pointer-events-none disabled:opacity-45"
+              onClick={() => {
+                setContextMenu(null);
+                const next = closeOthers(ctxTab.key);
+                if (next) navigate(next);
+              }}
+            >
+              <span className="inline-block size-3.5" aria-hidden="true" />
+              <span>关闭其他标签</span>
+            </button>
+            <div className="my-1 h-px bg-border-seam" role="separator" />
+            <button
+              type="button"
+              role="menuitem"
+              disabled={!hasAnyClosable}
+              className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-destructive-text hover:bg-surface-destructive focus-visible:bg-surface-destructive focus-visible:outline-none disabled:pointer-events-none disabled:opacity-45"
+              onClick={() => {
+                setContextMenu(null);
+                navigate(closeAll());
+              }}
+            >
+              <span className="inline-block size-3.5" aria-hidden="true" />
+              <span>关闭全部标签</span>
+            </button>
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }

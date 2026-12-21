@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppTabs } from '../src/components/AppTabs';
@@ -58,12 +59,15 @@ describe('AppTabs GetBB-aligned visuals, accessibility, overflow, and preserved 
   });
 
   function renderTabs(initialEntry = '/ops/terminal?deviceId=1024') {
+    const queryClient = new QueryClient();
     act(() => {
       root.render(
-        <MemoryRouter initialEntries={[initialEntry]}>
-          <AppTabs />
-          <LocationProbe />
-        </MemoryRouter>,
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter initialEntries={[initialEntry]}>
+            <AppTabs />
+            <LocationProbe />
+          </MemoryRouter>
+        </QueryClientProvider>,
       );
     });
   }
@@ -238,5 +242,88 @@ describe('AppTabs GetBB-aligned visuals, accessibility, overflow, and preserved 
     expect(rightBtn.getAttribute('aria-hidden')).toBe('true');
     expect(leftBtn.getAttribute('aria-hidden')).toBe('false');
     expect(document.activeElement).toBe(leftBtn);
+  });
+
+  it('supports drag-and-drop reordering of unpinned tabs while keeping pinned tabs locked', () => {
+    renderTabs();
+
+    const pills = Array.from(container.querySelectorAll<HTMLDivElement>('[data-tab-pill]'));
+    expect(pills[0]?.getAttribute('draggable')).toBe('false');
+    expect(pills[1]?.getAttribute('draggable')).toBe('true');
+    expect(pills[3]?.getAttribute('draggable')).toBe('true');
+
+    // Reorder store: move /ops/hardware before /devices
+    act(() => {
+      useWorkspaceTabs.getState().reorderTab('/ops/hardware', '/devices', 'before');
+    });
+    expect(useWorkspaceTabs.getState().tabs.map((t) => t.key)).toEqual([
+      '/dashboard',
+      '/ops/hardware',
+      '/devices',
+      '/ops/terminal?deviceId=1024',
+    ]);
+
+    // Pinned tab cannot be moved or displaced
+    act(() => {
+      useWorkspaceTabs.getState().reorderTab('/dashboard', '/devices', 'after');
+      useWorkspaceTabs.getState().reorderTab('/devices', '/dashboard', 'before');
+    });
+    expect(useWorkspaceTabs.getState().tabs[0]?.key).toBe('/dashboard');
+  });
+
+  it('opens a custom right-click context menu on tabs with close-left, close-right, close-others, close-all, and Escape dismissal', () => {
+    renderTabs();
+
+    const targetPill = container.querySelector<HTMLDivElement>(
+      '[data-tab-key="/ops/terminal?deviceId=1024"]',
+    )!;
+    const ctxEvent = new MouseEvent('contextmenu', {
+      bubbles: true,
+      cancelable: true,
+      clientX: 240,
+      clientY: 48,
+    });
+    act(() => {
+      targetPill.dispatchEvent(ctxEvent);
+    });
+    expect(ctxEvent.defaultPrevented).toBe(true);
+
+    const menu = document.body.querySelector<HTMLDivElement>('[data-tab-context-menu]');
+    expect(menu).not.toBeNull();
+    expect(menu?.textContent).toContain('重新加载');
+    expect(menu?.textContent).toContain('关闭左侧标签');
+    expect(menu?.textContent).toContain('关闭右侧标签');
+    expect(menu?.textContent).toContain('关闭全部标签');
+
+    // Close tabs to the left of terminal (closes /devices, keeps pinned /dashboard)
+    const closeLeftBtn = Array.from(menu!.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')).find(
+      (b) => b.textContent?.includes('关闭左侧标签'),
+    )!;
+    act(() => {
+      closeLeftBtn.click();
+    });
+    expect(document.body.querySelector('[data-tab-context-menu]')).toBeNull();
+    expect(useWorkspaceTabs.getState().tabs.map((t) => t.key)).toEqual([
+      '/dashboard',
+      '/ops/terminal?deviceId=1024',
+      '/ops/hardware',
+    ]);
+
+    // Re-open on /dashboard (pinned) and verify Escape dismisses menu
+    const homePill = container.querySelector<HTMLDivElement>('[data-tab-key="/dashboard"]')!;
+    act(() => {
+      homePill.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    });
+    const homeMenu = document.body.querySelector<HTMLDivElement>('[data-tab-context-menu]');
+    expect(homeMenu).not.toBeNull();
+    const closeCurrent = Array.from(homeMenu!.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')).find(
+      (b) => b.textContent?.includes('关闭当前标签'),
+    )!;
+    expect(closeCurrent.disabled).toBe(true);
+
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    });
+    expect(document.body.querySelector('[data-tab-context-menu]')).toBeNull();
   });
 });

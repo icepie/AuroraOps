@@ -26,6 +26,22 @@ mod native {
     use crate::tray::{self, TrayIconStyle};
 
     const PRODUCT_EDITION_LABEL: &str = "性能版";
+    const WORKSPACE_TITLE_BAR_HEIGHT: f32 = 48.0;
+
+    fn main_window_options() -> Options {
+        Options::new("AuroraOps")
+            .size(920, 640)
+            .min_size(540, 480)
+            .centered()
+            .integrated_title_bar(true)
+    }
+
+    fn window_header_metrics(insets: cpui::TitleBarInsets) -> (f32, f32, f32) {
+        let height = WORKSPACE_TITLE_BAR_HEIGHT.max(insets.height);
+        let left = insets.left + 8.0;
+        let right = insets.right + 8.0;
+        (height, left, right)
+    }
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     enum Page {
@@ -128,7 +144,7 @@ mod native {
                 failure: None,
                 show_advanced: false,
                 show_onboarding_diag: false,
-                theme_mode: ThemeMode::Light,
+                theme_mode: ThemeMode::System,
                 tray_style: TrayIconStyle::Color,
                 tray_available: tray::desktop_tray_available(),
                 brand_bitmap,
@@ -262,7 +278,7 @@ mod native {
                 return;
             }
             if token.is_empty() {
-                self.toast("请输入管理员签发的一次性登记码");
+                self.toast("请输入 6 至 20 位设备接入密码");
                 return;
             }
             self.failure = None;
@@ -297,7 +313,7 @@ mod native {
                     self.location_choice = 0;
                     self.wizard_step = 2;
                     self.failure = None;
-                    self.toast("证书与登记码校验通过，请完善设备资料");
+                    self.toast("接入密码校验通过，请完善设备资料");
                 }
                 Err(e) => {
                     self.failure = Some(classify_failure(&e.to_string(), &server_url, true));
@@ -488,6 +504,33 @@ mod native {
             }
         }
 
+        /// Unified window header bar aligned with native title-bar insets and
+        /// drag-window behavior across macOS, Windows, and Linux.
+        fn render_window_header(&mut self, ui: &mut Ui<'_>, show_back_to_connect: bool) {
+            let theme = ui.theme();
+            let (height, left, right) = window_header_metrics(ui.title_bar_insets());
+            ui.container(
+                Style::row()
+                    .w_fill()
+                    .h(height)
+                    .pl(left)
+                    .pr(right)
+                    .gap(8)
+                    .items_center()
+                    .bg(theme.surface),
+            )
+            .drag_window()
+            .children(|ui| {
+                self.render_brand_mark(ui, 24.0);
+                ui.heading("AuroraOps").text_size(13);
+                ui.spacer();
+                if show_back_to_connect && ui.button("返回连接").ghost().small().clicked() {
+                    self.show_onboarding_diag = false;
+                }
+                self.render_theme_icon_picker(ui);
+            });
+        }
+
         /// Icon-only theme picker using CPUI built-in IconName + icon_only + tooltip + dropdown_menu.
         fn render_theme_icon_picker(&mut self, ui: &mut Ui<'_>) {
             let (icon, tip) = match self.theme_mode {
@@ -540,8 +583,8 @@ mod native {
         {
             OnboardingFailure {
                 kind: "token_invalid",
-                title: "登记码无效或已失效".into(),
-                summary: "已验证目标服务端，但该一次性登记码不正确、已过期、已被撤销或已被使用。已为你保留当前服务端地址。".into(),
+                title: "接入密码不正确或未启用".into(),
+                summary: "已连接到目标服务端，但接入密码不正确或服务端尚未启用接入密码。已为你保留当前服务端地址。".into(),
                 target_url: server_url.to_string(),
             }
         } else {
@@ -572,26 +615,7 @@ mod native {
                     .h_fill()
                     .bg(theme.background)
                     .children(|ui| {
-                        // Top bar: ONE official AuroraOps mark + title + icon-only theme picker
-                        ui.row()
-                            .w_fill()
-                            .h(54)
-                            .px(24)
-                            .gap(10)
-                            .items_center()
-                            .bg(theme.surface)
-                            .border(1, theme.border)
-                            .children(|ui| {
-                                self.render_brand_mark(ui, 24.0);
-                                ui.heading("AuroraOps").text_size(15);
-                                ui.spacer();
-                                if self.show_onboarding_diag
-                                    && ui.button("返回连接").ghost().small().clicked()
-                                {
-                                    self.show_onboarding_diag = false;
-                                }
-                                self.render_theme_icon_picker(ui);
-                            });
+                        self.render_window_header(ui, self.show_onboarding_diag);
 
                         // Centered single-column onboarding card (no duplicate logo, unified left baseline)
                         ui.column()
@@ -749,7 +773,7 @@ mod native {
                                                 }
                                                 "token_invalid" => {
                                                     if ui
-                                                        .button("重新输入登记码")
+                                                        .button("重新输入密码")
                                                         .primary()
                                                         .clicked()
                                                     {
@@ -819,7 +843,7 @@ mod native {
                                                         .text_sm()
                                                         .text_color(theme.muted_foreground);
                                                 });
-                                                ui.text("选择已验证身份的组织服务端，点击「连接」后输入一次性登记码。")
+                                                ui.text("选择附近的服务端，点击「连接」后输入 6–20 位设备接入密码。")
                                                     .text_sm()
                                                     .text_color(theme.muted_foreground);
 
@@ -1009,16 +1033,16 @@ mod native {
                                                 });
                                             }
                                             OnboardingMode::Token => {
-                                                ui.heading("输入登记码").text_size(18);
+                                                ui.heading("输入接入密码").text_size(18);
                                                 ui.text(format!(
                                                     "目标服务端：{}",
                                                     self.server_input
                                                 ))
                                                 .text_sm()
                                                 .text_color(theme.muted_foreground);
-                                                ui.text("登记码").text_sm();
+                                                ui.text("接入密码（6–20 位）").text_sm();
                                                 ui.text_input(&mut self.token_input)
-                                                    .placeholder("输入管理员签发的一次性登记码")
+                                                    .placeholder("输入管理员设置的 6–20 位设备接入密码")
                                                     .w_fill();
                                                 if ui.button("连接").primary().w_fill().clicked() {
                                                     self.probe_and_fetch_schema();
@@ -1071,16 +1095,16 @@ mod native {
                                             }
                                             OnboardingMode::Manual => {
                                                 ui.heading("手动连接服务端").text_size(18);
-                                                ui.text("填写服务端 HTTPS 地址与一次性登记码，始终执行证书校验。")
+                                                ui.text("填写服务端地址与 6–20 位设备接入密码完成连接。")
                                                     .text_sm()
                                                     .text_color(theme.muted_foreground);
                                                 ui.text("服务端地址").text_sm();
                                                 ui.text_input(&mut self.server_input)
                                                     .placeholder("https://ops.example.com")
                                                     .w_fill();
-                                                ui.text("登记码").text_sm();
+                                                ui.text("接入密码（6–20 位）").text_sm();
                                                 ui.text_input(&mut self.token_input)
-                                                    .placeholder("输入管理员签发的一次性登记码")
+                                                    .placeholder("输入管理员设置的 6–20 位设备接入密码")
                                                     .w_fill();
                                                 if ui.button("连接").primary().w_fill().clicked() {
                                                     self.probe_and_fetch_schema();
@@ -1199,20 +1223,7 @@ mod native {
                 .h_fill()
                 .bg(theme.background)
                 .children(|ui| {
-                    ui.row()
-                        .w_fill()
-                        .h(52)
-                        .px(20)
-                        .gap(10)
-                        .items_center()
-                        .bg(theme.surface)
-                        .border(1, theme.border)
-                        .children(|ui| {
-                            self.render_brand_mark(ui, 24.0);
-                            ui.heading("AuroraOps").text_size(14);
-                            ui.spacer();
-                            self.render_theme_icon_picker(ui);
-                        });
+                    self.render_window_header(ui, false);
 
                     ui.row().w_fill().h_fill().children(|ui| {
                         ui.column()
@@ -1463,11 +1474,40 @@ mod native {
             }
         }
         let app = AuroraCpuiApp::new(ipc_addr, version, &initial_page, &initial_mode);
-        let options = Options::new("AuroraOps")
-            .size(920, 640)
-            .min_size(540, 480)
-            .centered();
+        let options = main_window_options();
         cpui::run(options, app).map_err(|e| anyhow::anyhow!("cpui run failed: {e}"))
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn main_window_enables_integrated_title_bar_with_decorations() {
+            let opts = main_window_options();
+            assert!(opts.decorations);
+            assert!(opts.integrated_title_bar);
+        }
+
+        #[test]
+        fn window_header_metrics_reserve_native_control_insets() {
+            let (h_zero, l_zero, r_zero) = window_header_metrics(cpui::TitleBarInsets::default());
+            assert_eq!(h_zero, WORKSPACE_TITLE_BAR_HEIGHT);
+            assert_eq!(l_zero, 8.0);
+            assert_eq!(r_zero, 8.0);
+
+            let (h_mac, l_mac, r_mac) =
+                window_header_metrics(cpui::TitleBarInsets::new(84.0, 0.0, 38.0));
+            assert_eq!(h_mac, WORKSPACE_TITLE_BAR_HEIGHT);
+            assert_eq!(l_mac, 92.0);
+            assert_eq!(r_mac, 8.0);
+
+            let (h_win, l_win, r_win) =
+                window_header_metrics(cpui::TitleBarInsets::new(0.0, 138.0, 52.0));
+            assert_eq!(h_win, 52.0);
+            assert_eq!(l_win, 8.0);
+            assert_eq!(r_win, 146.0);
+        }
     }
 }
 
