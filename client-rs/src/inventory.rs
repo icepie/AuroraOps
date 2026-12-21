@@ -47,6 +47,187 @@ pub struct Sections {
     pub cpu: Section<CpuInfo>,
     pub memory: Section<MemoryInfo>,
     pub disks: Section<Vec<DiskInfo>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gpus: Option<Section<Vec<GpuInfo>>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub motherboard: Option<Section<MotherboardInfo>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nics: Option<Section<Vec<NicInfo>>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub monitors: Option<Section<Vec<MonitorInfo>>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub optical_drives: Option<Section<Vec<OpticalDriveInfo>>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub printers: Option<Section<Vec<PrinterInfo>>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usb_devices: Option<Section<Vec<UsbDeviceInfo>>>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MotherboardInfo {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub board_vendor: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub board_name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub board_version: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub board_serial: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub bios_vendor: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub bios_version: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub bios_date: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub system_vendor: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub system_model: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub system_serial: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub system_uuid: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GpuInfo {
+    pub gpu_key: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub vendor: String,
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub memory_bytes: u64,
+    #[serde(default, skip_serializing_if = "is_zero_usize")]
+    pub cores: usize,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub driver_version: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub bus_type: String,
+    pub source: String,
+    pub quality: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NicInfo {
+    pub nic_key: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub mac_address: String,
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub speed_mbps: u64,
+    pub link_up: bool,
+    pub is_virtual: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ipv4_addrs: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ipv6_addrs: Vec<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub driver: String,
+    pub source: String,
+    pub quality: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MonitorInfo {
+    pub monitor_key: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub manufacturer: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub model: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub serial_no: String,
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub width_px: u32,
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub height_px: u32,
+    #[serde(default, skip_serializing_if = "is_zero_f64")]
+    pub diagonal_inches: f64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub interface_type: String,
+    pub source: String,
+    pub quality: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpticalDriveInfo {
+    pub drive_key: String,
+    pub device_name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub vendor: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub model: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub firmware_rev: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub bus_type: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub media_types: Vec<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub serial_no: String,
+    pub source: String,
+    pub quality: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PrinterInfo {
+    pub printer_key: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub driver_name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub port_name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub connection_type: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub location: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub share_name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub state: String,
+    pub is_default: bool,
+    pub is_virtual: bool,
+    pub source: String,
+    pub quality: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsbDeviceInfo {
+    pub usb_key: String,
+    pub sub_category: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub manufacturer: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub product: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub vendor_id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub product_id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub serial_no: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub bus_path: String,
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub speed_mbps: u32,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub usb_class: String,
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub capacity_bytes: u64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub block_device: String,
+    pub is_removable: bool,
+    pub source: String,
+    pub quality: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -181,6 +362,14 @@ fn is_zero_u32(v: &u32) -> bool {
     *v == 0
 }
 
+fn is_zero_usize(v: &usize) -> bool {
+    *v == 0
+}
+
+fn is_zero_f64(v: &f64) -> bool {
+    *v == 0.0
+}
+
 pub fn sanitize_firmware_string(raw: &str) -> String {
     let s = raw.replace('\0', "").trim().to_string();
     if s.is_empty() {
@@ -225,11 +414,23 @@ pub fn sanitize_firmware_string(raw: &str) -> String {
 
 #[derive(Default)]
 pub struct SmbiosInfo {
+    pub bios_vendor: String,
+    pub bios_version: String,
+    pub bios_date: String,
     pub system_vendor: String,
     pub system_model: String,
+    pub system_serial: String,
+    pub system_uuid: String,
+    pub board_vendor: String,
+    pub board_name: String,
+    pub board_version: String,
+    pub board_serial: String,
     pub cpu_model: String,
     pub cpu_vendor: String,
     pub cpu_max_mhz: u64,
+    pub cpu_cores: usize,
+    pub cpu_threads: usize,
+    pub cpu_sockets: usize,
     pub modules: Vec<MemoryModule>,
 }
 
@@ -251,6 +452,20 @@ pub fn parse_smbios_table(raw: &[u8], source: &str, include_serials: bool) -> Sm
         }
 
         match rec_type {
+            0 if rec_len >= 0x09 => {
+                let bv = sanitize_firmware_string(smbios_str(&strs, formatted[4]));
+                if !bv.is_empty() && out.bios_vendor.is_empty() {
+                    out.bios_vendor = bv;
+                }
+                let ver = sanitize_firmware_string(smbios_str(&strs, formatted[5]));
+                if !ver.is_empty() && out.bios_version.is_empty() {
+                    out.bios_version = ver;
+                }
+                let dt = sanitize_firmware_string(smbios_str(&strs, formatted[8]));
+                if !dt.is_empty() && out.bios_date.is_empty() {
+                    out.bios_date = dt;
+                }
+            }
             1 if rec_len >= 6 => {
                 let v = sanitize_firmware_string(smbios_str(&strs, formatted[4]));
                 if !v.is_empty() && out.system_vendor.is_empty() {
@@ -260,19 +475,79 @@ pub fn parse_smbios_table(raw: &[u8], source: &str, include_serials: bool) -> Sm
                 if !m.is_empty() && out.system_model.is_empty() {
                     out.system_model = m;
                 }
+                if include_serials && rec_len >= 8 {
+                    let sn = sanitize_firmware_string(smbios_str(&strs, formatted[7]));
+                    if !sn.is_empty() && out.system_serial.is_empty() {
+                        out.system_serial = sn;
+                    }
+                }
+                if include_serials && rec_len >= 0x18 && out.system_uuid.is_empty() {
+                    let u = &formatted[8..24];
+                    let all_zero = u.iter().all(|&b| b == 0);
+                    let all_ff = u.iter().all(|&b| b == 0xFF);
+                    if !all_zero && !all_ff {
+                        out.system_uuid = format!(
+                            "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+                            u[3], u[2], u[1], u[0],
+                            u[5], u[4],
+                            u[7], u[6],
+                            u[8], u[9],
+                            u[10], u[11], u[12], u[13], u[14], u[15]
+                        );
+                    }
+                }
+            }
+            2 if rec_len >= 8 => {
+                let v = sanitize_firmware_string(smbios_str(&strs, formatted[4]));
+                if !v.is_empty() && out.board_vendor.is_empty() {
+                    out.board_vendor = v;
+                }
+                let p = sanitize_firmware_string(smbios_str(&strs, formatted[5]));
+                if !p.is_empty() && out.board_name.is_empty() {
+                    out.board_name = p;
+                }
+                let ver = sanitize_firmware_string(smbios_str(&strs, formatted[6]));
+                if !ver.is_empty() && out.board_version.is_empty() {
+                    out.board_version = ver;
+                }
+                if include_serials {
+                    let sn = sanitize_firmware_string(smbios_str(&strs, formatted[7]));
+                    if !sn.is_empty() && out.board_serial.is_empty() {
+                        out.board_serial = sn;
+                    }
+                }
             }
             4 if rec_len >= 0x18 => {
-                let v = sanitize_firmware_string(smbios_str(&strs, formatted[0x07]));
-                if !v.is_empty() && out.cpu_vendor.is_empty() {
-                    out.cpu_vendor = v;
-                }
-                let m = sanitize_firmware_string(smbios_str(&strs, formatted[0x10]));
-                if !m.is_empty() && out.cpu_model.is_empty() {
-                    out.cpu_model = m;
-                }
-                let max_mhz = u16::from_le_bytes([formatted[0x14], formatted[0x15]]) as u64;
-                if max_mhz > 0 && out.cpu_max_mhz == 0 {
-                    out.cpu_max_mhz = max_mhz;
+                // Only count populated processor sockets (status byte 0x18 bit 6 if present)
+                let populated = rec_len <= 0x18 || (formatted[0x18] & 0x40) != 0;
+                if populated {
+                    out.cpu_sockets += 1;
+                    let v = sanitize_firmware_string(smbios_str(&strs, formatted[0x07]));
+                    if !v.is_empty() && out.cpu_vendor.is_empty() {
+                        out.cpu_vendor = v;
+                    }
+                    let m = sanitize_firmware_string(smbios_str(&strs, formatted[0x10]));
+                    if !m.is_empty() && out.cpu_model.is_empty() {
+                        out.cpu_model = m;
+                    }
+                    let max_mhz = u16::from_le_bytes([formatted[0x14], formatted[0x15]]) as u64;
+                    if max_mhz > 0 && out.cpu_max_mhz == 0 {
+                        out.cpu_max_mhz = max_mhz;
+                    }
+                    if rec_len >= 0x26 {
+                        let core_count = if formatted[0x23] == 0xFF && rec_len >= 0x2C {
+                            u16::from_le_bytes([formatted[0x2A], formatted[0x2B]]) as usize
+                        } else {
+                            formatted[0x23] as usize
+                        };
+                        let thread_count = if formatted[0x25] == 0xFF && rec_len >= 0x30 {
+                            u16::from_le_bytes([formatted[0x2E], formatted[0x2F]]) as usize
+                        } else {
+                            formatted[0x25] as usize
+                        };
+                        out.cpu_cores += core_count;
+                        out.cpu_threads += thread_count;
+                    }
                 }
             }
             17 => {
@@ -455,7 +730,11 @@ pub fn collect(opts: CollectOptions) -> Snapshot {
     {
         windows::collect(opts)
     }
-    #[cfg(not(any(target_os = "linux", windows)))]
+    #[cfg(target_os = "macos")]
+    {
+        macos::collect(opts)
+    }
+    #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
     {
         collect_fallback(opts)
     }
@@ -514,6 +793,13 @@ fn collect_fallback(opts: CollectOptions) -> Snapshot {
             error: "native non-linux rust collector pending target OS verification".into(),
             value: None,
         },
+        gpus: None,
+        motherboard: None,
+        nics: None,
+        monitors: None,
+        optical_drives: None,
+        printers: None,
+        usb_devices: None,
     };
     let completeness = compute_completeness(&sections);
     Snapshot {
@@ -549,6 +835,13 @@ pub fn collect_linux_from_root(root: &Path, opts: CollectOptions) -> Snapshot {
         cpu: collect_linux_cpu(root, &now),
         memory: collect_linux_memory(root, &now, opts.include_serials),
         disks: collect_linux_disks(root, &now, opts.include_serials),
+        gpus: Some(extras::collect_linux_gpus(root, &now)),
+        motherboard: Some(extras::collect_linux_motherboard(root, &now, opts.include_serials)),
+        nics: Some(extras::collect_linux_nics(root, &now)),
+        monitors: Some(extras::collect_linux_monitors(root, &now, opts.include_serials)),
+        optical_drives: Some(extras::collect_linux_optical_drives(root, &now)),
+        printers: Some(extras::collect_linux_printers(root, &now)),
+        usb_devices: Some(extras::collect_linux_usb_devices(root, &now, opts.include_serials)),
     };
     let completeness = compute_completeness(&sections);
     Snapshot {
@@ -1477,5 +1770,8 @@ mod tests {
     }
 }
 
+mod extras;
+#[cfg(target_os = "macos")]
+mod macos;
 #[cfg(any(windows, test))]
 mod windows;

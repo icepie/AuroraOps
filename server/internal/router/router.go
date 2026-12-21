@@ -338,11 +338,20 @@ func New(deps Dependencies) *gin.Engine {
 				protected.POST("/opsAsset/status", deps.OpsH.AssetStatus)
 
 				if deps.InventoryH != nil {
+					if superRoleKey != "" {
+						deps.InventoryH.WithSuperRoleKey(superRoleKey)
+					}
 					protected.GET("/opsAsset/deviceInventory", deps.InventoryH.AdminDeviceInventory)
 					protected.GET("/opsAsset/changes", deps.InventoryH.AdminDeviceChanges)
+					protected.POST("/opsAsset/changes/ack", deps.InventoryH.AdminAckChanges)
+					protected.GET("/opsAsset/items", deps.InventoryH.AdminObservedItems)
+					protected.GET("/opsAsset/snapshots", deps.InventoryH.AdminDeviceSnapshots)
+					protected.GET("/opsAsset/snapshotDiff", deps.InventoryH.AdminSnapshotDiff)
 				}
+				protected.POST("/opsAsset/collect", deps.OpsH.BatchCollectInventory)
 
 				protected.GET("/opsHardware/overview", deps.OpsH.HardwareOverview)
+				protected.GET("/opsHardware/summary", deps.OpsH.HardwareSummary)
 
 				protected.GET("/opsLocation/list", deps.OpsH.LocationList)
 				protected.GET("/opsLocation/view", deps.OpsH.LocationView)

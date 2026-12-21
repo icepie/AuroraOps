@@ -18,6 +18,7 @@ import (
 
 var (
 	ErrInvalidSnapshot = errors.New("invalid inventory snapshot payload")
+	ErrSnapshotNotFound = errors.New("inventory snapshot not found")
 )
 
 type DeviceAuthenticator interface {
@@ -31,6 +32,19 @@ type Service struct {
 
 func NewService(db *gorm.DB, auth DeviceAuthenticator) *Service {
 	return &Service{db: db, auth: auth}
+}
+
+func (s *Service) DB() *gorm.DB { return s.db }
+
+var removableObservedCategories = map[string]bool{
+	"disk":          true,
+	"gpu":           true,
+	"nic":           true,
+	"monitor":       true,
+	"optical_drive": true,
+	"printer":       true,
+	"usb_storage":   true,
+	"usb_device":    true,
 }
 
 func (s *Service) IngestSnapshot(
@@ -98,7 +112,7 @@ func (s *Service) IngestSnapshot(
 			}
 		}
 
-		// Load current active observed items (separate from manual OpsAsset ledger!)
+		// Load current observed items (strictly separate from manual OpsAsset ledger!)
 		var existingItems []InventoryObservedItem
 		if err := tx.Where("device_id = ?", binding.DeviceID).Find(&existingItems).Error; err != nil {
 			return err
@@ -138,10 +152,10 @@ func (s *Service) IngestSnapshot(
 			}
 		}
 
-		// Mark confirmed disk removals ONLY when disks section was observed cleanly (not partial/failed).
-		if !isBaseline && completeness != CompletenessFailed && observedCategories["disk"] {
+		// Mark confirmed removals ONLY for multi-item categories whose section was observed cleanly.
+		if !isBaseline && completeness != CompletenessFailed {
 			for k, prev := range existingByKey {
-				if prev.Category != "disk" || prev.State != ItemStateActive {
+				if prev.State != ItemStateActive || !removableObservedCategories[prev.Category] || !observedCategories[prev.Category] {
 					continue
 				}
 				if _, stillPresent := incomingByKey[k]; !stillPresent {
@@ -177,6 +191,12 @@ func (s *Service) IngestSnapshot(
 			summary = "首次采集建立资产基线"
 		} else if len(summaryParts) > 0 {
 			summary = strings.Join(summaryParts, "，")
+		}
+		if len(summary) > 500 {
+			runes := []rune(summary)
+			if len(runes) > 160 {
+				summary = string(runes[:160]) + "…"
+			}
 		}
 
 		rawJSON, _ := json.Marshal(payload)
@@ -265,10 +285,12 @@ func (s *Service) ListChangeBatches(ctx context.Context, deviceID uint64, limit 
 }
 
 type ChangeBatchScope struct {
-	DeviceID     uint64
-	LocationID   uint64
-	DepartmentID int64
-	Keyword      string
+	DeviceID           uint64
+	LocationID         uint64
+	DepartmentID       int64
+	Keyword            string
+	AckStatus          string // "" | "unacked" | "acked"
+	AllowedDepartments []int64
 }
 
 func (s *Service) ListScopedChangeBatches(ctx context.Context, scope ChangeBatchScope, limit int) ([]ChangeBatchDTO, error) {
@@ -280,8 +302,14 @@ func (s *Service) ListScopedChangeBatches(ctx context.Context, scope ChangeBatch
 		q = q.Where("device_id = ?", scope.DeviceID)
 	}
 	keyword := strings.TrimSpace(scope.Keyword)
-	if scope.LocationID > 0 || scope.DepartmentID > 0 || keyword != "" {
+	if scope.LocationID > 0 || scope.DepartmentID > 0 || keyword != "" || scope.AllowedDepartments != nil {
 		devices := s.db.WithContext(ctx).Model(&ops.OpsDevice{}).Select("id")
+		if scope.AllowedDepartments != nil {
+			if len(scope.AllowedDepartments) == 0 {
+				return []ChangeBatchDTO{}, nil
+			}
+			devices = devices.Where("department_id IN ?", scope.AllowedDepartments)
+		}
 		if scope.LocationID > 0 {
 			locationIDs, err := ops.LocationSubtreeIDs(ctx, s.db, scope.LocationID)
 			if err != nil {
@@ -318,19 +346,39 @@ func (s *Service) ListScopedChangeBatches(ctx context.Context, scope ChangeBatch
 		snapshotID string
 	}
 	snapIDs := make([]string, 0, len(snaps))
+	deviceIDSet := make(map[uint64]struct{}, len(snaps))
 	deviceIDs := make([]uint64, 0, len(snaps))
 	bySnap := make(map[snapshotKey][]InventoryChangeEvent, len(snaps))
 	for _, sn := range snaps {
 		snapIDs = append(snapIDs, sn.SnapshotID)
-		deviceIDs = append(deviceIDs, sn.DeviceID)
+		if _, seen := deviceIDSet[sn.DeviceID]; !seen {
+			deviceIDSet[sn.DeviceID] = struct{}{}
+			deviceIDs = append(deviceIDs, sn.DeviceID)
+		}
 		bySnap[snapshotKey{sn.DeviceID, sn.SnapshotID}] = nil
 	}
+
+	devNames := make(map[uint64]string, len(deviceIDs))
+	var devs []ops.OpsDevice
+	if err := s.db.WithContext(ctx).Select("id, name, hostname").Where("id IN ?", deviceIDs).Find(&devs).Error; err == nil {
+		for _, d := range devs {
+			devNames[d.ID] = fallbackString(d.Name, d.Hostname)
+		}
+	}
+
 	var events []InventoryChangeEvent
 	if err := s.db.WithContext(ctx).Where("device_id IN ? AND snapshot_id IN ?", deviceIDs, snapIDs).
 		Order("id ASC").Find(&events).Error; err != nil {
 		return nil, err
 	}
+	ackFilter := strings.TrimSpace(scope.AckStatus)
 	for _, ev := range events {
+		if strings.TrimSpace(ev.AckStatus) == "" {
+			ev.AckStatus = AckStatusUnacked
+		}
+		if ackFilter != "" && ev.AckStatus != ackFilter {
+			continue
+		}
 		key := snapshotKey{ev.DeviceID, ev.SnapshotID}
 		if _, selected := bySnap[key]; selected {
 			bySnap[key] = append(bySnap[key], ev)
@@ -340,11 +388,21 @@ func (s *Service) ListScopedChangeBatches(ctx context.Context, scope ChangeBatch
 	out := make([]ChangeBatchDTO, 0, len(snaps))
 	for _, sn := range snaps {
 		evs := bySnap[snapshotKey{sn.DeviceID, sn.SnapshotID}]
+		if ackFilter != "" && len(evs) == 0 {
+			continue
+		}
 		if evs == nil {
 			evs = []InventoryChangeEvent{}
 		}
+		unacked := 0
+		for _, ev := range evs {
+			if ev.AckStatus != AckStatusAcked {
+				unacked++
+			}
+		}
 		out = append(out, ChangeBatchDTO{
 			DeviceID:      sn.DeviceID,
+			DeviceName:    devNames[sn.DeviceID],
 			SnapshotID:    sn.SnapshotID,
 			CollectedAt:   sn.CollectedAt,
 			ReceivedAt:    sn.ReceivedAt,
@@ -354,10 +412,298 @@ func (s *Service) ListScopedChangeBatches(ctx context.Context, scope ChangeBatch
 			AddedCount:    sn.AddedCount,
 			RemovedCount:  sn.RemovedCount,
 			ModifiedCount: sn.ModifiedCount,
+			UnackedCount:  unacked,
 			Events:        evs,
 		})
 	}
 	return out, nil
+}
+
+type ItemFilter struct {
+	DeviceID           uint64
+	LocationID         uint64
+	DepartmentID       int64
+	Category           string
+	SubCategory        string
+	Quality            string
+	Keyword            string
+	IncludeVirtual     bool
+	Page               int
+	PageSize           int
+	AllowedDepartments []int64
+}
+
+func (s *Service) ListObservedItems(ctx context.Context, f ItemFilter) ([]ObservedItemRow, int64, error) {
+	if f.Page <= 0 {
+		f.Page = 1
+	}
+	if f.PageSize <= 0 || f.PageSize > 200 {
+		f.PageSize = 20
+	}
+
+	devQ := s.db.WithContext(ctx).Model(&ops.OpsDevice{})
+	if f.AllowedDepartments != nil {
+		if len(f.AllowedDepartments) == 0 {
+			return []ObservedItemRow{}, 0, nil
+		}
+		devQ = devQ.Where("department_id IN ?", f.AllowedDepartments)
+	}
+	if f.DeviceID > 0 {
+		devQ = devQ.Where("id = ?", f.DeviceID)
+	}
+	if f.LocationID > 0 {
+		locIDs, err := ops.LocationSubtreeIDs(ctx, s.db, f.LocationID)
+		if err != nil {
+			return nil, 0, err
+		}
+		devQ = devQ.Where("location_id IN ?", locIDs)
+	}
+	if f.DepartmentID > 0 {
+		deptIDs, err := system.DeviceDepartmentIDs(ctx, s.db, f.DepartmentID)
+		if err != nil {
+			return nil, 0, err
+		}
+		if len(deptIDs) == 0 {
+			return []ObservedItemRow{}, 0, nil
+		}
+		devQ = devQ.Where("department_id IN ?", deptIDs)
+	}
+
+	var devices []ops.OpsDevice
+	if err := devQ.Find(&devices).Error; err != nil {
+		return nil, 0, err
+	}
+	if len(devices) == 0 {
+		return []ObservedItemRow{}, 0, nil
+	}
+	devMap := make(map[uint64]ops.OpsDevice, len(devices))
+	devIDs := make([]uint64, 0, len(devices))
+	for _, d := range devices {
+		devMap[d.ID] = d
+		devIDs = append(devIDs, d.ID)
+	}
+
+	itemQ := s.db.WithContext(ctx).Model(&InventoryObservedItem{}).
+		Where("device_id IN ? AND state = ?", devIDs, ItemStateActive)
+
+	switch strings.TrimSpace(f.Category) {
+	case "", "all":
+	case "peripherals":
+		itemQ = itemQ.Where("category IN ?", []string{"usb_storage", "printer", "optical_drive", "usb_device"})
+	case "memory":
+		itemQ = itemQ.Where("category IN ?", []string{"memory_physical", "memory_os", "memory_module"})
+	default:
+		itemQ = itemQ.Where("category = ?", strings.TrimSpace(f.Category))
+	}
+	if q := strings.TrimSpace(f.Quality); q != "" && q != "all" {
+		itemQ = itemQ.Where("quality = ?", q)
+	}
+
+	var allItems []InventoryObservedItem
+	if err := itemQ.Order("category ASC, device_id DESC, id ASC").Find(&allItems).Error; err != nil {
+		return nil, 0, err
+	}
+
+	locPaths := loadLocationPathMap(ctx, s.db)
+	kw := strings.ToLower(strings.TrimSpace(f.Keyword))
+	subFilter := strings.ToLower(strings.TrimSpace(f.SubCategory))
+
+	filtered := make([]ObservedItemRow, 0, len(allItems))
+	for _, it := range allItems {
+		subCat, serialNo, isVirt := extractItemMetadata(it.AttributesJSON)
+		if !f.IncludeVirtual && isVirt && (it.Category == "printer" || it.Category == "nic") {
+			continue
+		}
+		if subFilter != "" && subFilter != "all" && strings.ToLower(subCat) != subFilter {
+			continue
+		}
+		d := devMap[it.DeviceID]
+		if kw != "" {
+			haystack := strings.ToLower(strings.Join([]string{
+				d.Name, d.Hostname, d.IP,
+				it.DisplayName, it.SpecSummary, it.ItemKey, it.Source, it.AttributesJSON,
+				serialNo, subCat,
+			}, " "))
+			if !strings.Contains(haystack, kw) {
+				continue
+			}
+		}
+		filtered = append(filtered, ObservedItemRow{
+			InventoryObservedItem: it,
+			DeviceName:            fallbackString(d.Name, d.Hostname),
+			Hostname:              d.Hostname,
+			IP:                    d.IP,
+			LocationID:            d.LocationID,
+			LocationPath:          locPaths[d.LocationID],
+			DepartmentID:          d.DepartmentID,
+			SubCategory:           subCat,
+			SerialNo:              serialNo,
+			IsVirtual:             isVirt,
+		})
+	}
+
+	total := int64(len(filtered))
+	start := (f.Page - 1) * f.PageSize
+	if start >= len(filtered) {
+		return []ObservedItemRow{}, total, nil
+	}
+	end := start + f.PageSize
+	if end > len(filtered) {
+		end = len(filtered)
+	}
+	return filtered[start:end], total, nil
+}
+
+type AckChangesInput struct {
+	EventIDs           []uint64
+	DeviceID           uint64
+	SnapshotID         string
+	ActorUsername      string
+	Note               string
+	AllowedDepartments []int64
+}
+
+func (s *Service) AckChangeEvents(ctx context.Context, in AckChangesInput) (int64, error) {
+	q := s.db.WithContext(ctx).Model(&InventoryChangeEvent{})
+	if len(in.EventIDs) > 0 {
+		q = q.Where("id IN ?", in.EventIDs)
+	} else if in.DeviceID > 0 && strings.TrimSpace(in.SnapshotID) != "" {
+		q = q.Where("device_id = ? AND snapshot_id = ?", in.DeviceID, strings.TrimSpace(in.SnapshotID))
+	} else {
+		return 0, fmt.Errorf("%w: must provide eventIds or (deviceId, snapshotId)", ErrInvalidSnapshot)
+	}
+	if in.AllowedDepartments != nil {
+		if len(in.AllowedDepartments) == 0 {
+			return 0, nil
+		}
+		scopedDevs := s.db.WithContext(ctx).Model(&ops.OpsDevice{}).Select("id").Where("department_id IN ?", in.AllowedDepartments)
+		q = q.Where("device_id IN (?)", scopedDevs)
+	}
+	now := time.Now().UTC()
+	note := strings.TrimSpace(in.Note)
+	if len([]rune(note)) > 240 {
+		note = string([]rune(note)[:240])
+	}
+	res := q.Updates(map[string]any{
+		"ack_status": AckStatusAcked,
+		"acked_by":   strings.TrimSpace(in.ActorUsername),
+		"acked_at":   now,
+		"ack_note":   note,
+	})
+	return res.RowsAffected, res.Error
+}
+
+func (s *Service) ListDeviceSnapshots(ctx context.Context, deviceID uint64, limit int) ([]InventorySnapshot, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 30
+	}
+	var snaps []InventorySnapshot
+	if err := s.db.WithContext(ctx).
+		Where("device_id = ?", deviceID).
+		Order("id DESC").
+		Limit(limit).
+		Find(&snaps).Error; err != nil {
+		return nil, err
+	}
+	return snaps, nil
+}
+
+func (s *Service) DiffSnapshots(ctx context.Context, deviceID uint64, fromSnapID, toSnapID string) (*SnapshotDiffResult, error) {
+	var fromSnap, toSnap InventorySnapshot
+	if err := s.db.WithContext(ctx).Where("device_id = ? AND snapshot_id = ?", deviceID, strings.TrimSpace(fromSnapID)).First(&fromSnap).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrSnapshotNotFound
+		}
+		return nil, err
+	}
+	if err := s.db.WithContext(ctx).Where("device_id = ? AND snapshot_id = ?", deviceID, strings.TrimSpace(toSnapID)).First(&toSnap).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrSnapshotNotFound
+		}
+		return nil, err
+	}
+
+	var fromPayload, toPayload SnapshotPayload
+	if err := json.Unmarshal([]byte(fromSnap.PayloadJSON), &fromPayload); err != nil {
+		return nil, fmt.Errorf("parse from snapshot payload: %w", err)
+	}
+	if err := json.Unmarshal([]byte(toSnap.PayloadJSON), &toPayload); err != nil {
+		return nil, fmt.Errorf("parse to snapshot payload: %w", err)
+	}
+
+	fromItems, _ := buildNormalizedItems(deviceID, fromSnap.SnapshotID, fromSnap.CollectedAt, fromSnap.ReceivedAt, fromPayload)
+	toItems, _ := buildNormalizedItems(deviceID, toSnap.SnapshotID, toSnap.CollectedAt, toSnap.ReceivedAt, toPayload)
+
+	allKeysSet := make(map[string]struct{}, len(fromItems)+len(toItems))
+	for k := range fromItems {
+		allKeysSet[k] = struct{}{}
+	}
+	for k := range toItems {
+		allKeysSet[k] = struct{}{}
+	}
+	allKeys := make([]string, 0, len(allKeysSet))
+	for k := range allKeysSet {
+		allKeys = append(allKeys, k)
+	}
+	sort.Strings(allKeys)
+
+	res := &SnapshotDiffResult{
+		DeviceID:     deviceID,
+		FromSnapshot: fromSnap,
+		ToSnapshot:   toSnap,
+		Items:        make([]SnapshotDiffItem, 0, len(allKeys)),
+	}
+	for _, k := range allKeys {
+		before, hasBefore := fromItems[k]
+		after, hasAfter := toItems[k]
+		switch {
+		case !hasBefore && hasAfter:
+			res.AddedCount++
+			res.Items = append(res.Items, SnapshotDiffItem{
+				Category:    after.Category,
+				ItemKey:     after.ItemKey,
+				DisplayName: after.DisplayName,
+				DiffType:    ChangeAdded,
+				BeforeValue: "",
+				AfterValue:  after.SpecSummary,
+				Source:      after.Source,
+			})
+		case hasBefore && !hasAfter:
+			res.RemovedCount++
+			res.Items = append(res.Items, SnapshotDiffItem{
+				Category:    before.Category,
+				ItemKey:     before.ItemKey,
+				DisplayName: before.DisplayName,
+				DiffType:    ChangeRemoved,
+				BeforeValue: before.SpecSummary,
+				AfterValue:  "",
+				Source:      before.Source,
+			})
+		case before.SpecSummary != after.SpecSummary:
+			res.ModifiedCount++
+			res.Items = append(res.Items, SnapshotDiffItem{
+				Category:    after.Category,
+				ItemKey:     after.ItemKey,
+				DisplayName: after.DisplayName,
+				DiffType:    ChangeModified,
+				BeforeValue: before.SpecSummary,
+				AfterValue:  after.SpecSummary,
+				Source:      after.Source,
+			})
+		default:
+			res.UnchangedCount++
+			res.Items = append(res.Items, SnapshotDiffItem{
+				Category:    after.Category,
+				ItemKey:     after.ItemKey,
+				DisplayName: after.DisplayName,
+				DiffType:    "unchanged",
+				BeforeValue: before.SpecSummary,
+				AfterValue:  after.SpecSummary,
+				Source:      after.Source,
+			})
+		}
+	}
+	return res, nil
 }
 
 func normalizeCompleteness(c string) string {
@@ -400,7 +746,42 @@ func buildNormalizedItems(
 		}
 	}
 
-	// 2. CPU
+	// 2. Motherboard & BIOS (optional)
+	if payload.Sections.Motherboard != nil && payload.Sections.Motherboard.Quality == QualityObserved && payload.Sections.Motherboard.Value != nil {
+		mb := payload.Sections.Motherboard.Value
+		boardLabel := strings.TrimSpace(strings.Join(nonEmpty(mb.BoardVendor, mb.BoardName), " "))
+		if boardLabel == "" {
+			boardLabel = strings.TrimSpace(strings.Join(nonEmpty(mb.SystemVendor, mb.SystemModel), " "))
+		}
+		biosLabel := ""
+		if strings.TrimSpace(mb.BIOSVersion) != "" {
+			biosLabel = "BIOS " + strings.TrimSpace(mb.BIOSVersion)
+			if strings.TrimSpace(mb.BIOSDate) != "" {
+				biosLabel += " (" + strings.TrimSpace(mb.BIOSDate) + ")"
+			}
+		}
+		spec := strings.Join(nonEmpty(boardLabel, biosLabel), " · ")
+		if spec != "" {
+			attrs, _ := json.Marshal(mb)
+			observedCats["motherboard"] = true
+			items["motherboard::motherboard"] = InventoryObservedItem{
+				DeviceID:       deviceID,
+				Category:       "motherboard",
+				ItemKey:        "motherboard",
+				DisplayName:    "主板与 BIOS",
+				SpecSummary:    spec,
+				AttributesJSON: string(attrs),
+				Source:         fallbackString(payload.Sections.Motherboard.Source, "unknown"),
+				Quality:        QualityObserved,
+				State:          ItemStateActive,
+				LastSnapshotID: snapID,
+				ObservedAt:     collectedAt,
+				UpdatedAt:      now,
+			}
+		}
+	}
+
+	// 3. CPU
 	if payload.Sections.CPU.Quality == QualityObserved && payload.Sections.CPU.Value != nil {
 		v := payload.Sections.CPU.Value
 		spec := formatCPUSpec(*v)
@@ -422,7 +803,7 @@ func buildNormalizedItems(
 		}
 	}
 
-	// 3. Memory: strictly keep OS-visible capacity and Physical installed capacity separate!
+	// 4. Memory: keep OS-visible, Physical installed, and per-DIMM modules cleanly separated
 	if payload.Sections.Memory.Value != nil {
 		m := payload.Sections.Memory.Value
 		if m.OSVisibleQuality == QualityObserved && m.OSVisibleBytes != nil && *m.OSVisibleBytes > 0 {
@@ -474,7 +855,7 @@ func buildNormalizedItems(
 		}
 	}
 
-	// 4. Physical Disks (whole disks only; partitions never mixed in)
+	// 5. Physical Disks (whole disks only; partitions never mixed in)
 	if payload.Sections.Disks.Quality == QualityObserved && payload.Sections.Disks.Value != nil {
 		observedCats["disk"] = true
 		for _, d := range *payload.Sections.Disks.Value {
@@ -512,7 +893,7 @@ func buildNormalizedItems(
 		}
 	}
 
-	// 5. GPUs (optional section; omitted by older clients)
+	// 6. GPUs
 	if payload.Sections.GPUs.Quality == QualityObserved && payload.Sections.GPUs.Value != nil {
 		observedCats["gpu"] = true
 		for i, g := range *payload.Sections.GPUs.Value {
@@ -532,6 +913,9 @@ func buildNormalizedItems(
 			if g.Cores > 0 {
 				parts = append(parts, fmt.Sprintf("%d 核", g.Cores))
 			}
+			if strings.TrimSpace(g.BusType) != "" {
+				parts = append(parts, strings.TrimSpace(g.BusType))
+			}
 			key := "gpu::" + gpuKey
 			items[key] = InventoryObservedItem{
 				DeviceID:       deviceID,
@@ -541,6 +925,224 @@ func buildNormalizedItems(
 				SpecSummary:    strings.Join(parts, " · "),
 				AttributesJSON: string(attrs),
 				Source:         fallbackString(g.Source, payload.Sections.GPUs.Source),
+				Quality:        QualityObserved,
+				State:          ItemStateActive,
+				LastSnapshotID: snapID,
+				ObservedAt:     collectedAt,
+				UpdatedAt:      now,
+			}
+		}
+	}
+
+	// 7. Network Adapters (NICs)
+	if payload.Sections.NICs != nil && payload.Sections.NICs.Quality == QualityObserved && payload.Sections.NICs.Value != nil {
+		observedCats["nic"] = true
+		for i, n := range *payload.Sections.NICs.Value {
+			name := strings.TrimSpace(n.Name)
+			if name == "" {
+				name = strings.TrimSpace(n.Description)
+			}
+			if name == "" {
+				continue
+			}
+			nicKey := strings.TrimSpace(n.NICKey)
+			if nicKey == "" {
+				nicKey = fallbackString(n.MacAddress, fmt.Sprintf("nic:%d", i))
+			}
+			attrs, _ := json.Marshal(n)
+			speedStr := ""
+			if n.SpeedMbps >= 1000 {
+				speedStr = fmt.Sprintf("%.1f Gbps", float64(n.SpeedMbps)/1000.0)
+			} else if n.SpeedMbps > 0 {
+				speedStr = fmt.Sprintf("%d Mbps", n.SpeedMbps)
+			}
+			ipStr := ""
+			if len(n.IPv4Addrs) > 0 {
+				ipStr = n.IPv4Addrs[0]
+			}
+			title := name
+			if n.IsVirtual {
+				title += " [虚拟]"
+			}
+			spec := strings.Join(nonEmpty(n.Description, n.MacAddress, speedStr, ipStr), " · ")
+			key := "nic::" + nicKey
+			items[key] = InventoryObservedItem{
+				DeviceID:       deviceID,
+				Category:       "nic",
+				ItemKey:        nicKey,
+				DisplayName:    "网卡 " + title,
+				SpecSummary:    spec,
+				AttributesJSON: string(attrs),
+				Source:         fallbackString(n.Source, payload.Sections.NICs.Source),
+				Quality:        QualityObserved,
+				State:          ItemStateActive,
+				LastSnapshotID: snapID,
+				ObservedAt:     collectedAt,
+				UpdatedAt:      now,
+			}
+		}
+	}
+
+	// 8. Monitors / Displays
+	if payload.Sections.Monitors != nil && payload.Sections.Monitors.Quality == QualityObserved && payload.Sections.Monitors.Value != nil {
+		observedCats["monitor"] = true
+		for i, m := range *payload.Sections.Monitors.Value {
+			monKey := strings.TrimSpace(m.MonitorKey)
+			if monKey == "" {
+				monKey = fmt.Sprintf("monitor:%d", i)
+			}
+			title := fallbackString(strings.TrimSpace(strings.Join(nonEmpty(m.Manufacturer, m.Model), " ")), m.Name)
+			if title == "" {
+				title = monKey
+			}
+			resStr := ""
+			if m.WidthPx > 0 && m.HeightPx > 0 {
+				resStr = fmt.Sprintf("%dx%d", m.WidthPx, m.HeightPx)
+			}
+			diagStr := ""
+			if m.DiagonalInches > 0 {
+				diagStr = fmt.Sprintf("%.1f\"", m.DiagonalInches)
+			}
+			spec := strings.Join(nonEmpty(resStr, diagStr, m.InterfaceType, m.SerialNo), " · ")
+			attrs, _ := json.Marshal(m)
+			key := "monitor::" + monKey
+			items[key] = InventoryObservedItem{
+				DeviceID:       deviceID,
+				Category:       "monitor",
+				ItemKey:        monKey,
+				DisplayName:    "显示器 " + title,
+				SpecSummary:    spec,
+				AttributesJSON: string(attrs),
+				Source:         fallbackString(m.Source, payload.Sections.Monitors.Source),
+				Quality:        QualityObserved,
+				State:          ItemStateActive,
+				LastSnapshotID: snapID,
+				ObservedAt:     collectedAt,
+				UpdatedAt:      now,
+			}
+		}
+	}
+
+	// 9. Optical Drives (CD / DVD / BD)
+	if payload.Sections.OpticalDrives != nil && payload.Sections.OpticalDrives.Quality == QualityObserved && payload.Sections.OpticalDrives.Value != nil {
+		observedCats["optical_drive"] = true
+		for i, od := range *payload.Sections.OpticalDrives.Value {
+			driveKey := strings.TrimSpace(od.DriveKey)
+			if driveKey == "" {
+				driveKey = fallbackString(od.DeviceName, fmt.Sprintf("optical:%d", i))
+			}
+			title := fallbackString(strings.TrimSpace(strings.Join(nonEmpty(od.Vendor, od.Model), " ")), od.DeviceName)
+			if title == "" {
+				title = driveKey
+			}
+			mediaStr := ""
+			if len(od.MediaTypes) > 0 {
+				mediaStr = strings.Join(od.MediaTypes, "/")
+			}
+			spec := strings.Join(nonEmpty(od.DeviceName, od.BusType, mediaStr, od.FirmwareRev), " · ")
+			attrs, _ := json.Marshal(od)
+			key := "optical_drive::" + driveKey
+			items[key] = InventoryObservedItem{
+				DeviceID:       deviceID,
+				Category:       "optical_drive",
+				ItemKey:        driveKey,
+				DisplayName:    "光驱 " + title,
+				SpecSummary:    spec,
+				AttributesJSON: string(attrs),
+				Source:         fallbackString(od.Source, payload.Sections.OpticalDrives.Source),
+				Quality:        QualityObserved,
+				State:          ItemStateActive,
+				LastSnapshotID: snapID,
+				ObservedAt:     collectedAt,
+				UpdatedAt:      now,
+			}
+		}
+	}
+
+	// 10. Printers (Physical USB/Network/CUPS + tagged virtual printers)
+	if payload.Sections.Printers != nil && payload.Sections.Printers.Quality == QualityObserved && payload.Sections.Printers.Value != nil {
+		observedCats["printer"] = true
+		for i, p := range *payload.Sections.Printers.Value {
+			name := strings.TrimSpace(p.Name)
+			if name == "" {
+				continue
+			}
+			pKey := strings.TrimSpace(p.PrinterKey)
+			if pKey == "" {
+				pKey = fmt.Sprintf("printer:%d", i)
+			}
+			title := name
+			if p.IsVirtual {
+				title += " [虚拟]"
+			}
+			connLabel := printerConnectionLabel(p.ConnectionType, p.IsVirtual)
+			spec := strings.Join(nonEmpty(connLabel, p.DriverName, p.PortName), " · ")
+			attrs, _ := json.Marshal(p)
+			key := "printer::" + pKey
+			items[key] = InventoryObservedItem{
+				DeviceID:       deviceID,
+				Category:       "printer",
+				ItemKey:        pKey,
+				DisplayName:    "打印机 " + title,
+				SpecSummary:    spec,
+				AttributesJSON: string(attrs),
+				Source:         fallbackString(p.Source, payload.Sections.Printers.Source),
+				Quality:        QualityObserved,
+				State:          ItemStateActive,
+				LastSnapshotID: snapID,
+				ObservedAt:     collectedAt,
+				UpdatedAt:      now,
+			}
+		}
+	}
+
+	// 11. USB Devices & Removable Storage (U盘/移动硬盘 separated into usb_storage for instant lookup & hotplug audit)
+	if payload.Sections.USBDevices != nil && payload.Sections.USBDevices.Quality == QualityObserved && payload.Sections.USBDevices.Value != nil {
+		observedCats["usb_storage"] = true
+		observedCats["usb_device"] = true
+		for i, u := range *payload.Sections.USBDevices.Value {
+			uKey := strings.TrimSpace(u.USBKey)
+			if uKey == "" {
+				uKey = fmt.Sprintf("usb:%d", i)
+			}
+			subCat := strings.ToLower(strings.TrimSpace(u.SubCategory))
+			if subCat == "" {
+				subCat = "other"
+			}
+			cat := "usb_device"
+			prefix := usbSubCategoryLabel(subCat)
+			if subCat == "usb_storage" {
+				cat = "usb_storage"
+				prefix = "移动存储"
+			}
+			title := fallbackString(strings.TrimSpace(u.Name), strings.TrimSpace(strings.Join(nonEmpty(u.Manufacturer, u.Product), " ")))
+			if title == "" {
+				if u.VendorID != "" && u.ProductID != "" {
+					title = fmt.Sprintf("USB %s:%s", u.VendorID, u.ProductID)
+				} else {
+					title = uKey
+				}
+			}
+			vidPid := ""
+			if u.VendorID != "" && u.ProductID != "" {
+				vidPid = fmt.Sprintf("%s:%s", u.VendorID, u.ProductID)
+			}
+			capStr := ""
+			if u.CapacityBytes > 0 {
+				capStr = formatCapacityBytes(u.CapacityBytes)
+			}
+			speedStr := formatUSBSpeed(u.SpeedMbps)
+			spec := strings.Join(nonEmpty(capStr, speedStr, vidPid, u.SerialNo), " · ")
+			attrs, _ := json.Marshal(u)
+			key := cat + "::" + uKey
+			items[key] = InventoryObservedItem{
+				DeviceID:       deviceID,
+				Category:       cat,
+				ItemKey:        uKey,
+				DisplayName:    prefix + " " + title,
+				SpecSummary:    spec,
+				AttributesJSON: string(attrs),
+				Source:         fallbackString(u.Source, payload.Sections.USBDevices.Source),
 				Quality:        QualityObserved,
 				State:          ItemStateActive,
 				LastSnapshotID: snapID,
@@ -565,15 +1167,14 @@ func diffObservedItems(
 	var events []InventoryChangeEvent
 	var summaryParts []string
 
-	// Sort keys for deterministic diff ordering
 	incomingKeys := make([]string, 0, len(incomingByKey))
 	for k := range incomingByKey {
 		incomingKeys = append(incomingKeys, k)
 	}
 	sort.Strings(incomingKeys)
 
-	addedDisks := 0
-	removedDisks := 0
+	addedCounts := map[string]int{}
+	removedCounts := map[string]int{}
 
 	for _, k := range incomingKeys {
 		next := incomingByKey[k]
@@ -597,9 +1198,10 @@ func diffObservedItems(
 				AfterState:     ValueStateValue,
 				Source:         next.Source,
 				OccurredAt:     occurredAt,
+				AckStatus:      AckStatusUnacked,
 			})
-			if next.Category == "disk" {
-				addedDisks++
+			if removableObservedCategories[next.Category] {
+				addedCounts[next.Category]++
 			} else {
 				summaryParts = append(summaryParts, fmt.Sprintf("新增%s（%s）", next.DisplayName, next.SpecSummary))
 			}
@@ -621,13 +1223,14 @@ func diffObservedItems(
 				AfterState:     ValueStateValue,
 				Source:         next.Source,
 				OccurredAt:     occurredAt,
+				AckStatus:      AckStatusUnacked,
 			})
 			summaryParts = append(summaryParts, fmt.Sprintf("%s %s → %s", next.DisplayName, prev.SpecSummary, next.SpecSummary))
 		}
 	}
 
-	// Only evaluate disk removals if disk collection succeeded AND snapshot did NOT fail!
-	if completeness != CompletenessFailed && observedCategories["disk"] {
+	// Only evaluate removals for categories whose section succeeded AND snapshot did NOT fail!
+	if completeness != CompletenessFailed {
 		existingKeys := make([]string, 0, len(existingByKey))
 		for k := range existingByKey {
 			existingKeys = append(existingKeys, k)
@@ -635,7 +1238,7 @@ func diffObservedItems(
 		sort.Strings(existingKeys)
 		for _, k := range existingKeys {
 			prev := existingByKey[k]
-			if prev.Category != "disk" || prev.State != ItemStateActive {
+			if prev.State != ItemStateActive || !removableObservedCategories[prev.Category] || !observedCategories[prev.Category] {
 				continue
 			}
 			if _, present := incomingByKey[k]; !present {
@@ -653,19 +1256,146 @@ func diffObservedItems(
 					AfterState:     ValueStateRemoved,
 					Source:         prev.Source,
 					OccurredAt:     occurredAt,
+					AckStatus:      AckStatusUnacked,
 				})
-				removedDisks++
+				removedCounts[prev.Category]++
 			}
 		}
 	}
 
-	if addedDisks > 0 {
-		summaryParts = append(summaryParts, fmt.Sprintf("新增 %d 块物理磁盘", addedDisks))
+	summaryOrder := []struct {
+		cat  string
+		unit string
+	}{
+		{"disk", "块物理磁盘"},
+		{"gpu", "张显卡"},
+		{"memory_module", "根内存条"},
+		{"nic", "块网卡"},
+		{"monitor", "台显示器"},
+		{"optical_drive", "台光驱"},
+		{"printer", "台打印机"},
+		{"usb_storage", "个移动存储"},
+		{"usb_device", "个 USB 外设"},
 	}
-	if removedDisks > 0 {
-		summaryParts = append(summaryParts, fmt.Sprintf("移除 %d 块物理磁盘", removedDisks))
+	for _, s := range summaryOrder {
+		if n := addedCounts[s.cat]; n > 0 {
+			summaryParts = append(summaryParts, fmt.Sprintf("新增 %d %s", n, s.unit))
+		}
+		if n := removedCounts[s.cat]; n > 0 {
+			summaryParts = append(summaryParts, fmt.Sprintf("移除 %d %s", n, s.unit))
+		}
 	}
 	return events, summaryParts
+}
+
+func extractItemMetadata(attrsJSON string) (subCategory, serialNo string, isVirtual bool) {
+	if strings.TrimSpace(attrsJSON) == "" {
+		return "", "", false
+	}
+	var m map[string]any
+	if err := json.Unmarshal([]byte(attrsJSON), &m); err != nil {
+		return "", "", false
+	}
+	if v, ok := m["subCategory"].(string); ok {
+		subCategory = v
+	}
+	for _, key := range []string{"serialNo", "boardSerial", "systemSerial", "wwn", "macAddress"} {
+		if v, ok := m[key].(string); ok && strings.TrimSpace(v) != "" {
+			serialNo = strings.TrimSpace(v)
+			break
+		}
+	}
+	if v, ok := m["isVirtual"].(bool); ok {
+		isVirtual = v
+	}
+	return subCategory, serialNo, isVirtual
+}
+
+func loadLocationPathMap(ctx context.Context, db *gorm.DB) map[uint64]string {
+	var locs []ops.OpsLocation
+	if err := db.WithContext(ctx).Find(&locs).Error; err != nil {
+		return map[uint64]string{}
+	}
+	byID := make(map[uint64]ops.OpsLocation, len(locs))
+	for _, l := range locs {
+		byID[l.ID] = l
+	}
+	paths := make(map[uint64]string, len(locs))
+	for _, l := range locs {
+		parts := []string{}
+		cur := l
+		seen := map[uint64]bool{}
+		for cur.ID != 0 && !seen[cur.ID] {
+			seen[cur.ID] = true
+			parts = append([]string{cur.Name}, parts...)
+			if cur.Pid == 0 {
+				break
+			}
+			parent, ok := byID[cur.Pid]
+			if !ok {
+				break
+			}
+			cur = parent
+		}
+		paths[l.ID] = strings.Join(parts, " / ")
+	}
+	return paths
+}
+
+func printerConnectionLabel(conn string, isVirtual bool) string {
+	if isVirtual || strings.EqualFold(conn, "virtual") {
+		return "虚拟打印"
+	}
+	switch strings.ToLower(strings.TrimSpace(conn)) {
+	case "usb":
+		return "USB"
+	case "network":
+		return "网络"
+	case "local":
+		return "本地"
+	default:
+		return conn
+	}
+}
+
+func usbSubCategoryLabel(sub string) string {
+	switch strings.ToLower(strings.TrimSpace(sub)) {
+	case "usb_storage":
+		return "移动存储"
+	case "printer":
+		return "USB 打印机"
+	case "optical":
+		return "USB 光驱"
+	case "smartcard":
+		return "智能卡/UKey"
+	case "camera":
+		return "摄像头"
+	case "audio":
+		return "音频设备"
+	case "hid":
+		return "键鼠/HID"
+	case "hub":
+		return "USB 集线器"
+	case "wireless":
+		return "无线/蓝牙"
+	default:
+		return "USB 外设"
+	}
+}
+
+func formatUSBSpeed(mbps uint32) string {
+	switch {
+	case mbps >= 10000:
+		return fmt.Sprintf("USB 3.2 (%d Gbps)", mbps/1000)
+	case mbps >= 5000:
+		return "USB 3.0 (5 Gbps)"
+	case mbps >= 480:
+		return "USB 2.0"
+	case mbps > 0:
+		return fmt.Sprintf("USB (%d Mbps)", mbps)
+	default:
+		return ""
+	}
 }
 
 func formatCPUSpec(c CPUInfo) string {
@@ -689,8 +1419,6 @@ func formatCPUSpec(c CPUInfo) string {
 	return strings.Join(parts, " · ")
 }
 
-// FormatCapacityBytes formats bytes in a stable human-readable binary unit
-// (e.g. "16 GB", "32 GB", "512 GB", "15.7 GiB") for diff comparison & summaries.
 func formatCapacityBytes(b uint64) string {
 	const (
 		kib = 1024.0

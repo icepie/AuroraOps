@@ -42,7 +42,9 @@ const DeptAdminPage = lazy(() =>
   import('../features/admin/related').then((m) => ({ default: m.DeptAdminPage })),
 );
 const HardwarePage = lazy(() =>
-  import('../features/admin/related').then((m) => ({ default: m.HardwarePage })),
+  import('../features/inventory/HardwareAssetsPage').then((m) => ({
+    default: m.HardwareAssetsPage,
+  })),
 );
 const PostAdminPage = lazy(() =>
   import('../features/admin/related').then((m) => ({ default: m.PostAdminPage })),

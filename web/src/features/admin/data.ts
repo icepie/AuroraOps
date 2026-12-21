@@ -18,8 +18,13 @@ export type DeptRecord = { id: number; pid: number; name: string; code: string; 
 export type PostRecord = { id: number; name: string; code: string; remark: string; sort: number; status: number };
 export type HardwareRecord = {
   deviceId: number; deviceName: string; hostname: string; ip: string;
+  online?: boolean;
   departmentId?: number; locationId?: number; locationName?: string; locationPath?: string;
   osName: string; architecture: string; cpu: string; gpu: string; memory: string; disk: string;
+  motherboard?: string; nic?: string; monitor?: string;
+  peripheralsSummary?: string; peripheralCount?: number;
+  completeness?: string; lastCollectedAt?: string | null;
+  unackedChangeCount?: number; manualAssetCount?: number;
 };
 export type Department = { value: number; label: string; children?: Department[] | null };
 type Options = { token: string; signal?: AbortSignal };

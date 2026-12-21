@@ -912,6 +912,12 @@ func (h *Handler) GroupOption(c *gin.Context) {
 
 // ---------- OpsAsset ----------
 
+type assetListItem struct {
+	OpsAsset
+	DeviceName   string `json:"deviceName"`
+	LocationPath string `json:"locationPath"`
+}
+
 func (h *Handler) AssetList(c *gin.Context) {
 	page, pageSize := parsePage(c)
 	ctx := c.Request.Context()
@@ -920,7 +926,7 @@ func (h *Handler) AssetList(c *gin.Context) {
 		return
 	} else if ids != nil {
 		devices := h.db.WithContext(ctx).Model(&OpsDevice{}).Select("id").Where("department_id IN ?", ids)
-		q = q.Where("device_id IN (?)", devices)
+		q = q.Where("department_id IN ? OR device_id IN (?)", ids, devices)
 	}
 	if did := strings.TrimSpace(c.Query("deviceId")); did != "" && did != "0" {
 		q = q.Where("device_id = ?", did)
@@ -947,11 +953,28 @@ func (h *Handler) AssetList(c *gin.Context) {
 			q = q.Where("location_id IN ?", ids)
 		}
 	}
-	if at := strings.TrimSpace(c.Query("assetType")); at != "" {
+	if at := strings.TrimSpace(c.Query("assetType")); at != "" && at != "all" {
 		q = q.Where("asset_type = ?", at)
 	}
-	if kw := strings.TrimSpace(c.Query("assetName")); kw != "" {
-		q = q.Where("asset_name LIKE ? OR model LIKE ? OR serial_no LIKE ?", "%"+kw+"%", "%"+kw+"%", "%"+kw+"%")
+	kw := strings.TrimSpace(c.Query("assetName"))
+	if kw == "" {
+		kw = strings.TrimSpace(c.Query("keyword"))
+	}
+	if kw != "" {
+		like := "%" + kw + "%"
+		q = q.Where("asset_name LIKE ? OR asset_code LIKE ? OR brand LIKE ? OR model LIKE ? OR serial_no LIKE ? OR custodian LIKE ?", like, like, like, like, like, like)
+	}
+	switch strings.TrimSpace(c.Query("warrantyStatus")) {
+	case "expired":
+		today := time.Now().Format("2006-01-02")
+		q = q.Where("warranty_expire_at <> '' AND warranty_expire_at < ?", today)
+	case "expiring_30d":
+		today := time.Now().Format("2006-01-02")
+		soon := time.Now().AddDate(0, 0, 30).Format("2006-01-02")
+		q = q.Where("warranty_expire_at >= ? AND warranty_expire_at <= ?", today, soon)
+	case "valid":
+		soon := time.Now().AddDate(0, 0, 30).Format("2006-01-02")
+		q = q.Where("warranty_expire_at > ?", soon)
 	}
 
 	var total int64
@@ -964,7 +987,35 @@ func (h *Handler) AssetList(c *gin.Context) {
 		response.Fail(c, response.CodeInternal, err.Error())
 		return
 	}
-	response.OK(c, response.NewPageData(list, page, pageSize, total))
+	devIDs := make([]uint64, 0, len(list))
+	for _, a := range list {
+		if a.DeviceID > 0 {
+			devIDs = append(devIDs, a.DeviceID)
+		}
+	}
+	devNames := map[uint64]string{}
+	if len(devIDs) > 0 {
+		var devs []OpsDevice
+		if err := h.db.WithContext(ctx).Select("id, name, hostname").Where("id IN ?", devIDs).Find(&devs).Error; err == nil {
+			for _, d := range devs {
+				if strings.TrimSpace(d.Name) != "" {
+					devNames[d.ID] = d.Name
+				} else {
+					devNames[d.ID] = d.Hostname
+				}
+			}
+		}
+	}
+	locMeta := h.loadLocationMeta(ctx)
+	items := make([]assetListItem, 0, len(list))
+	for _, a := range list {
+		items = append(items, assetListItem{
+			OpsAsset:     a,
+			DeviceName:   devNames[a.DeviceID],
+			LocationPath: locMeta[a.LocationID].Path,
+		})
+	}
+	response.OK(c, response.NewPageData(items, page, pageSize, total))
 }
 
 func (h *Handler) AssetView(c *gin.Context) {
@@ -987,12 +1038,25 @@ func (h *Handler) AssetEdit(c *gin.Context) {
 		response.Fail(c, response.CodeBadRequest, err.Error())
 		return
 	}
-	if strings.TrimSpace(req.AssetName) == "" {
+	req.AssetName = strings.TrimSpace(req.AssetName)
+	req.AssetCode = strings.TrimSpace(req.AssetCode)
+	req.AssetType = strings.TrimSpace(req.AssetType)
+	req.Brand = strings.TrimSpace(req.Brand)
+	req.Model = strings.TrimSpace(req.Model)
+	req.SerialNo = strings.TrimSpace(req.SerialNo)
+	req.Custodian = strings.TrimSpace(req.Custodian)
+	req.PurchaseDate = strings.TrimSpace(req.PurchaseDate)
+	req.WarrantyExpireAt = strings.TrimSpace(req.WarrantyExpireAt)
+	req.Remark = strings.TrimSpace(req.Remark)
+	if req.AssetName == "" {
 		response.Fail(c, response.CodeBadRequest, "资产名称不能为空")
 		return
 	}
 	if req.Status == 0 {
 		req.Status = StatusEnabled
+	}
+	if strings.TrimSpace(req.Source) == "" {
+		req.Source = "manual"
 	}
 	ctx := c.Request.Context()
 	if req.LocationID > 0 {
@@ -1014,7 +1078,31 @@ func (h *Handler) AssetEdit(c *gin.Context) {
 			return
 		}
 	} else {
-		if err := h.db.WithContext(ctx).Save(&req).Error; err != nil {
+		var existing OpsAsset
+		if err := h.db.WithContext(ctx).First(&existing, req.ID).Error; err != nil {
+			response.Fail(c, response.CodeNotFound, "资产不存在")
+			return
+		}
+		updates := map[string]any{
+			"device_id":          req.DeviceID,
+			"department_id":      req.DepartmentID,
+			"location_id":        req.LocationID,
+			"asset_code":         req.AssetCode,
+			"asset_type":         req.AssetType,
+			"unique_key":         req.UniqueKey,
+			"asset_name":         req.AssetName,
+			"brand":              req.Brand,
+			"model":              req.Model,
+			"serial_no":          req.SerialNo,
+			"specification":      req.Specification,
+			"custodian":          req.Custodian,
+			"purchase_date":      req.PurchaseDate,
+			"warranty_expire_at": req.WarrantyExpireAt,
+			"sort":               req.Sort,
+			"remark":             req.Remark,
+			"status":             req.Status,
+		}
+		if err := h.db.WithContext(ctx).Model(&OpsAsset{}).Where("id = ?", req.ID).Updates(updates).Error; err != nil {
 			response.Fail(c, response.CodeInternal, err.Error())
 			return
 		}
@@ -1057,21 +1145,31 @@ func (h *Handler) AssetStatus(c *gin.Context) {
 // ---------- OpsHardware Overview ----------
 
 type hardwareOverviewRow struct {
-	DepartmentID int64      `json:"departmentId"`
-	DeviceID     uint64     `json:"deviceId"`
-	DeviceName   string     `json:"deviceName"`
-	Hostname     string     `json:"hostname"`
-	IP           string     `json:"ip"`
-	LocationID   uint64     `json:"locationId"`
-	LocationName string     `json:"locationName"`
-	LocationPath string     `json:"locationPath"`
-	OsName       string     `json:"osName"`
-	Architecture string     `json:"architecture"`
-	CPU          string     `json:"cpu"`
-	GPU          string     `json:"gpu"`
-	Memory       string     `json:"memory"`
-	Disk         string     `json:"disk"`
-	Assets       []OpsAsset `json:"assets"`
+	DepartmentID       int64      `json:"departmentId"`
+	DeviceID           uint64     `json:"deviceId"`
+	DeviceName         string     `json:"deviceName"`
+	Hostname           string     `json:"hostname"`
+	IP                 string     `json:"ip"`
+	Online             bool       `json:"online"`
+	LocationID         uint64     `json:"locationId"`
+	LocationName       string     `json:"locationName"`
+	LocationPath       string     `json:"locationPath"`
+	OsName             string     `json:"osName"`
+	Architecture       string     `json:"architecture"`
+	CPU                string     `json:"cpu"`
+	GPU                string     `json:"gpu"`
+	Memory             string     `json:"memory"`
+	Disk               string     `json:"disk"`
+	Motherboard        string     `json:"motherboard"`
+	NIC                string     `json:"nic"`
+	Monitor            string     `json:"monitor"`
+	PeripheralsSummary string     `json:"peripheralsSummary"`
+	PeripheralCount    int        `json:"peripheralCount"`
+	Completeness       string     `json:"completeness"`
+	LastCollectedAt    *time.Time `json:"lastCollectedAt"`
+	UnackedChangeCount int64      `json:"unackedChangeCount"`
+	ManualAssetCount   int        `json:"manualAssetCount"`
+	Assets             []OpsAsset `json:"assets"`
 }
 
 func (h *Handler) HardwareOverview(c *gin.Context) {
@@ -1125,12 +1223,24 @@ func (h *Handler) HardwareOverview(c *gin.Context) {
 	}
 	assetsByDevice := make(map[uint64][]OpsAsset)
 	type observedRow struct {
-		DeviceID    uint64 `gorm:"column:device_id"`
-		Category    string `gorm:"column:category"`
-		DisplayName string `gorm:"column:display_name"`
-		SpecSummary string `gorm:"column:spec_summary"`
+		DeviceID       uint64 `gorm:"column:device_id"`
+		Category       string `gorm:"column:category"`
+		DisplayName    string `gorm:"column:display_name"`
+		SpecSummary    string `gorm:"column:spec_summary"`
+		AttributesJSON string `gorm:"column:attributes_json"`
+	}
+	type latestSnapRow struct {
+		DeviceID     uint64    `gorm:"column:device_id"`
+		Completeness string    `gorm:"column:completeness"`
+		CollectedAt  time.Time `gorm:"column:collected_at"`
+	}
+	type unackedRow struct {
+		DeviceID uint64 `gorm:"column:device_id"`
+		Cnt      int64  `gorm:"column:cnt"`
 	}
 	observedByDevice := make(map[uint64][]observedRow)
+	latestSnapByDevice := make(map[uint64]latestSnapRow)
+	unackedByDevice := make(map[uint64]int64)
 	if len(deviceIDs) > 0 {
 		var assets []OpsAsset
 		h.db.WithContext(ctx).
@@ -1140,15 +1250,40 @@ func (h *Handler) HardwareOverview(c *gin.Context) {
 		for _, a := range assets {
 			assetsByDevice[a.DeviceID] = append(assetsByDevice[a.DeviceID], a)
 		}
-		var obs []observedRow
-		_ = h.db.WithContext(ctx).
-			Table("aurora_inventory_item").
-			Select("device_id, category, display_name, spec_summary").
-			Where("device_id IN ? AND state = ?", deviceIDs, "active").
-			Order("category ASC, id ASC").
-			Find(&obs).Error
-		for _, item := range obs {
-			observedByDevice[item.DeviceID] = append(observedByDevice[item.DeviceID], item)
+		if h.db.WithContext(ctx).Migrator().HasTable("aurora_inventory_item") {
+			var obs []observedRow
+			_ = h.db.WithContext(ctx).
+				Table("aurora_inventory_item").
+				Select("device_id, category, display_name, spec_summary, attributes_json").
+				Where("device_id IN ? AND state = ?", deviceIDs, "active").
+				Order("category ASC, id ASC").
+				Find(&obs).Error
+			for _, item := range obs {
+				observedByDevice[item.DeviceID] = append(observedByDevice[item.DeviceID], item)
+			}
+		}
+		if h.db.WithContext(ctx).Migrator().HasTable("aurora_inventory_snapshot") {
+			var snaps []latestSnapRow
+			_ = h.db.WithContext(ctx).
+				Table("aurora_inventory_snapshot").
+				Select("device_id, completeness, collected_at").
+				Where("id IN (SELECT MAX(id) FROM aurora_inventory_snapshot WHERE device_id IN ? GROUP BY device_id)", deviceIDs).
+				Find(&snaps).Error
+			for _, sn := range snaps {
+				latestSnapByDevice[sn.DeviceID] = sn
+			}
+		}
+		if h.db.WithContext(ctx).Migrator().HasTable("aurora_inventory_change") {
+			var unacked []unackedRow
+			_ = h.db.WithContext(ctx).
+				Table("aurora_inventory_change").
+				Select("device_id, COUNT(*) AS cnt").
+				Where("device_id IN ? AND (ack_status = '' OR ack_status = 'unacked')", deviceIDs).
+				Group("device_id").
+				Find(&unacked).Error
+			for _, u := range unacked {
+				unackedByDevice[u.DeviceID] = u.Cnt
+			}
 		}
 	}
 
@@ -1157,17 +1292,25 @@ func (h *Handler) HardwareOverview(c *gin.Context) {
 	for _, d := range devices {
 		lm := locMeta[d.LocationID]
 		row := hardwareOverviewRow{
-			DeviceID:     d.ID,
-			DepartmentID: d.DepartmentID,
-			DeviceName:   d.Name,
-			Hostname:     d.Hostname,
-			IP:           d.IP,
-			LocationID:   d.LocationID,
-			LocationName: lm.Name,
-			LocationPath: lm.Path,
-			OsName:       d.OsName,
-			Architecture: d.Architecture,
-			Assets:       assetsByDevice[d.ID],
+			DeviceID:           d.ID,
+			DepartmentID:       d.DepartmentID,
+			DeviceName:         d.Name,
+			Hostname:           d.Hostname,
+			IP:                 d.IP,
+			Online:             h.onlineStatus(d.ID, d.HeartbeatAt),
+			LocationID:         d.LocationID,
+			LocationName:       lm.Name,
+			LocationPath:       lm.Path,
+			OsName:             d.OsName,
+			Architecture:       d.Architecture,
+			UnackedChangeCount: unackedByDevice[d.ID],
+			ManualAssetCount:   len(assetsByDevice[d.ID]),
+			Assets:             assetsByDevice[d.ID],
+		}
+		if sn, ok := latestSnapByDevice[d.ID]; ok {
+			row.Completeness = sn.Completeness
+			ts := sn.CollectedAt
+			row.LastCollectedAt = &ts
 		}
 		for _, a := range row.Assets {
 			label := strings.TrimSpace(a.Model)
@@ -1187,7 +1330,8 @@ func (h *Handler) HardwareOverview(c *gin.Context) {
 		}
 
 		// Merge automatic observed inventory items for any category without manual ledger override.
-		var obsCPU, obsGPU, obsMemPhys, obsMemOS, obsDisk string
+		var obsCPU, obsGPU, obsMemPhys, obsMemOS, obsDisk, obsBoard, obsNIC, obsMon string
+		var cntOptical, cntPrinter, cntUSBStorage, cntUSBOther int
 		for _, item := range observedByDevice[d.ID] {
 			spec := strings.TrimSpace(item.SpecSummary)
 			if spec == "" {
@@ -1202,6 +1346,24 @@ func (h *Handler) HardwareOverview(c *gin.Context) {
 				obsMemPhys = appendSummary(obsMemPhys, spec)
 			case "memory_os":
 				obsMemOS = appendSummary(obsMemOS, spec)
+			case "motherboard":
+				obsBoard = appendSummary(obsBoard, spec)
+			case "nic":
+				if !strings.Contains(item.AttributesJSON, `"isVirtual":true`) {
+					obsNIC = appendSummary(obsNIC, strings.TrimPrefix(strings.TrimSpace(item.DisplayName), "网卡 "))
+				}
+			case "monitor":
+				obsMon = appendSummary(obsMon, strings.TrimPrefix(strings.TrimSpace(item.DisplayName), "显示器 "))
+			case "optical_drive":
+				cntOptical++
+			case "printer":
+				if !strings.Contains(item.AttributesJSON, `"isVirtual":true`) {
+					cntPrinter++
+				}
+			case "usb_storage":
+				cntUSBStorage++
+			case "usb_device":
+				cntUSBOther++
 			case "disk":
 				name := strings.TrimPrefix(strings.TrimSpace(item.DisplayName), "磁盘 ")
 				if name != "" && spec != "" && !strings.Contains(spec, name) {
@@ -1227,6 +1389,10 @@ func (h *Handler) HardwareOverview(c *gin.Context) {
 		if row.Disk == "" {
 			row.Disk = obsDisk
 		}
+		row.Motherboard = obsBoard
+		row.NIC = obsNIC
+		row.Monitor = obsMon
+		row.PeripheralsSummary, row.PeripheralCount = formatPeripheralsSummary(cntOptical, cntPrinter, cntUSBStorage, cntUSBOther)
 
 		// Live telemetry host profile fallback when inventory snapshot hasn't arrived yet.
 		if h.tunnel != nil && (row.CPU == "" || row.GPU == "" || row.Memory == "" || row.Disk == "") {

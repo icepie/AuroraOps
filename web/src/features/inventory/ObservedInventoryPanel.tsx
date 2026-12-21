@@ -1,16 +1,20 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { ApiError } from '../../api/client';
 import {
+  INVENTORY_CATEGORY_LABELS,
+  ackInventoryChanges,
   getDeviceInventory,
   listInventoryChanges,
+  triggerInventoryCollect,
   type InventoryChangeBatch,
   type InventoryChangeEvent,
 } from '../../api/inventory';
 import {
   AlertBanner,
   Badge,
+  Button,
   Card,
   CardHeader,
   CardTitle,
@@ -20,20 +24,14 @@ import {
   Icon,
   IconButton,
   PendingRows,
+  appToast,
   cn,
 } from '../../components/ui';
 import { useAccess } from '../../state/access';
 import { useSession } from '../../state/session';
 import { timeLabel } from '../devices/device-model';
 
-const CATEGORY_LABELS: Record<string, string> = {
-  os: '操作系统',
-  cpu: '处理器',
-  gpu: '显卡',
-  memory_os: 'OS 可见内存',
-  memory_physical: '物理安装内存',
-  disk: '物理磁盘',
-};
+const CATEGORY_LABELS: Record<string, string> = INVENTORY_CATEGORY_LABELS;
 
 function completenessMeta(value: string): { label: string; tone: 'positive' | 'warning' | 'destructive' | 'neutral' } {
   switch (value) {
@@ -138,6 +136,15 @@ function ChangeEventList({ events }: { events: InventoryChangeEvent[] }) {
                 {afterText}
               </span>
             </span>
+            {ev.ackStatus === 'acked' ? (
+              <Badge pill tone="positive">
+                已核查{ev.ackedBy ? ` · ${ev.ackedBy}` : ''}
+              </Badge>
+            ) : (
+              <Badge pill tone="warning">
+                待核查
+              </Badge>
+            )}
             {ev.source && <span className="ml-auto font-mono text-[11px] text-muted-foreground">{ev.source}</span>}
           </li>
         );
@@ -149,17 +156,25 @@ function ChangeEventList({ events }: { events: InventoryChangeEvent[] }) {
 function ChangeBatchList({
   batches,
   showDeviceLink,
+  onAckBatch,
+  ackingKey,
 }: {
   batches: InventoryChangeBatch[];
   showDeviceLink: boolean;
+  onAckBatch?: (batch: InventoryChangeBatch) => void;
+  ackingKey?: string | null;
 }) {
   return (
     <div className="divide-y divide-border-seam">
       {batches.map((batch) => {
         const comp = completenessMeta(batch.completeness);
         const targetDeviceId = batch.deviceId || batch.events[0]?.deviceId || 0;
+        const batchKey = `${targetDeviceId}-${batch.snapshotId}`;
+        const unacked =
+          batch.unackedCount ??
+          (batch.events ?? []).filter((e) => e.ackStatus !== 'acked').length;
         return (
-          <div key={`${targetDeviceId}-${batch.snapshotId}`} className="px-4 py-3">
+          <div key={batchKey} className="px-4 py-3">
             <div className="flex flex-wrap items-center gap-2">
               <Badge pill tone={comp.tone}>
                 {comp.label}
@@ -169,15 +184,28 @@ function ChangeBatchList({
                   to={`/devices/${targetDeviceId}`}
                   className="text-xs font-medium text-foreground hover:underline"
                 >
-                  设备 #{targetDeviceId}
+                  {batch.deviceName ? `${batch.deviceName} (#${targetDeviceId})` : `设备 #${targetDeviceId}`}
                 </Link>
               ) : targetDeviceId > 0 ? (
-                <span className="text-xs font-medium text-foreground">设备 #{targetDeviceId}</span>
+                <span className="text-xs font-medium text-foreground">
+                  {batch.deviceName ? `${batch.deviceName} (#${targetDeviceId})` : `设备 #${targetDeviceId}`}
+                </span>
               ) : null}
               <code className="text-xs text-muted-foreground">{batch.snapshotId}</code>
               <span className="text-xs text-muted-foreground">
                 +{batch.addedCount} / ~{batch.modifiedCount} / -{batch.removedCount}
               </span>
+              {unacked > 0 && onAckBatch && (
+                <Button
+                  type="button"
+                  kind="secondary"
+                  disabled={ackingKey === batchKey}
+                  onClick={() => onAckBatch(batch)}
+                >
+                  <Icon name="check" size={13} />
+                  <span>{ackingKey === batchKey ? '核查中…' : `标记已核查 (${unacked})`}</span>
+                </Button>
+              )}
               <span className="ml-auto text-xs text-muted-foreground">{timeLabel(batch.collectedAt)}</span>
             </div>
             {batch.changeSummary && (
@@ -194,13 +222,51 @@ function ChangeBatchList({
 export function DeviceObservedInventorySection({ deviceId }: { deviceId: string }) {
   const { session, invalidate } = useSession();
   const { can } = useAccess();
+  const queryClient = useQueryClient();
   const allowed = can('/opsAsset/deviceInventory');
+  const canCollect = can('/opsAsset/collect', 'POST');
+  const canAck = can('/opsAsset/changes/ack', 'POST');
+  const [ackingKey, setAckingKey] = useState<string | null>(null);
 
   const query = useQuery({
     queryKey: ['device-observed-inventory', session?.id, deviceId],
     queryFn: ({ signal }) => getDeviceInventory(session!.token, deviceId, signal),
     enabled: Boolean(session && allowed && deviceId),
     retry: false,
+  });
+
+  const collectMutation = useMutation({
+    mutationFn: () => triggerInventoryCollect(session!.token, [Number(deviceId)]),
+    onSuccess: (res) => {
+      const first = res.results?.[0];
+      if (first?.ok) {
+        appToast.success(first.message || '已完成硬件与外设采集');
+      } else {
+        appToast.error(first?.message || '采集未能完成');
+      }
+      void query.refetch();
+      void queryClient.invalidateQueries({ queryKey: ['admin-hardware'] });
+      void queryClient.invalidateQueries({ queryKey: ['hardware-summary'] });
+      void queryClient.invalidateQueries({ queryKey: ['hardware-observed-changes'] });
+    },
+    onError: (err) => {
+      appToast.error(err instanceof Error ? err.message : '触发采集失败');
+    },
+  });
+
+  const ackMutation = useMutation({
+    mutationFn: (batch: InventoryChangeBatch) => {
+      const tid = batch.deviceId || Number(deviceId);
+      setAckingKey(`${tid}-${batch.snapshotId}`);
+      return ackInventoryChanges(session!.token, { deviceId: tid, snapshotId: batch.snapshotId });
+    },
+    onSuccess: () => {
+      appToast.success('已标记该批次硬件变更为已核查');
+      void query.refetch();
+      void queryClient.invalidateQueries({ queryKey: ['hardware-summary'] });
+      void queryClient.invalidateQueries({ queryKey: ['hardware-observed-changes'] });
+    },
+    onSettled: () => setAckingKey(null),
   });
 
   useEffect(() => {
@@ -237,13 +303,26 @@ export function DeviceObservedInventorySection({ deviceId }: { deviceId: string 
           )}
         </div>
         {allowed && (
-          <IconButton
-            icon="refresh"
-            label="刷新硬件观测快照"
-            onClick={() => void query.refetch()}
-            disabled={query.isFetching}
-            spinning={query.isFetching}
-          />
+          <div className="flex items-center gap-1.5">
+            {canCollect && (
+              <Button
+                type="button"
+                kind="secondary"
+                disabled={collectMutation.isPending}
+                onClick={() => collectMutation.mutate()}
+              >
+                <Icon name="refresh" size={13} />
+                <span>{collectMutation.isPending ? '采集中…' : '立即采集'}</span>
+              </Button>
+            )}
+            <IconButton
+              icon="refresh"
+              label="刷新硬件观测快照"
+              onClick={() => void query.refetch()}
+              disabled={query.isFetching}
+              spinning={query.isFetching}
+            />
+          </div>
         )}
       </CardHeader>
 
@@ -352,7 +431,12 @@ export function DeviceObservedInventorySection({ deviceId }: { deviceId: string 
                 </Feedback>
               </div>
             ) : (
-              <ChangeBatchList batches={changeBatches} showDeviceLink={false} />
+              <ChangeBatchList
+                batches={changeBatches}
+                showDeviceLink={false}
+                onAckBatch={canAck ? (batch) => ackMutation.mutate(batch) : undefined}
+                ackingKey={ackingKey}
+              />
             )}
           </div>
         </div>

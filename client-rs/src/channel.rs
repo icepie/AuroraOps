@@ -174,7 +174,7 @@ impl AgentChannel {
             server_url, device_uuid
         );
 
-        // Background hardware inventory upload on connect.
+        // Background hardware & peripheral inventory upload on connect.
         {
             let srv = server_url.to_string();
             let ca = ca_cert_path.to_string();
@@ -190,15 +190,20 @@ impl AgentChannel {
                     Some(ca.as_str())
                 };
                 if let Ok(cli) = EnrollClient::new(&srv, ca_opt) {
-                    let snap = inventory::collect(inventory::CollectOptions {
-                        snapshot_id: String::new(),
-                        trigger: "connect".into(),
-                        client_core: core_name,
-                        client_gui: gui_name,
-                        client_version: version,
-                        include_serials: false,
-                    });
-                    let _ = cli.upload_inventory(&du, &dc, &snap).await;
+                    let snap = tokio::task::spawn_blocking(move || {
+                        inventory::collect(inventory::CollectOptions {
+                            snapshot_id: String::new(),
+                            trigger: "connect".into(),
+                            client_core: core_name,
+                            client_gui: gui_name,
+                            client_version: version,
+                            include_serials: true,
+                        })
+                    })
+                    .await;
+                    if let Ok(snap) = snap {
+                        let _ = cli.upload_inventory(&du, &dc, &snap).await;
+                    }
                 }
             });
         }
@@ -224,6 +229,9 @@ impl AgentChannel {
 
         let mut ping_tick = tokio::time::interval(Duration::from_secs(20));
         ping_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut inventory_tick = tokio::time::interval(Duration::from_secs(6 * 3600));
+        inventory_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        inventory_tick.tick().await; // skip immediate first tick (connect already uploaded)
 
         let result: anyhow::Result<()> = loop {
             tokio::select! {
@@ -231,6 +239,32 @@ impl AgentChannel {
                     if tx.send(AgentFrame { frame_type: "ping".into(), ..Default::default() }).await.is_err() {
                         break Ok(());
                     }
+                }
+                _ = inventory_tick.tick() => {
+                    let srv = server_url.to_string();
+                    let ca = ca_cert_path.to_string();
+                    let du = device_uuid.to_string();
+                    let dc = device_credential.to_string();
+                    let core_name = self.core_name.clone();
+                    let gui_name = self.gui_name.clone();
+                    let version = self.version.clone();
+                    tokio::spawn(async move {
+                        let ca_opt = if ca.trim().is_empty() { None } else { Some(ca.as_str()) };
+                        if let Ok(cli) = EnrollClient::new(&srv, ca_opt) {
+                            if let Ok(snap) = tokio::task::spawn_blocking(move || {
+                                inventory::collect(inventory::CollectOptions {
+                                    snapshot_id: String::new(),
+                                    trigger: "scheduled".into(),
+                                    client_core: core_name,
+                                    client_gui: gui_name,
+                                    client_version: version,
+                                    include_serials: true,
+                                })
+                            }).await {
+                                let _ = cli.upload_inventory(&du, &dc, &snap).await;
+                            }
+                        }
+                    });
                 }
                 msg = read.next() => {
                     match msg {
@@ -262,6 +296,72 @@ impl AgentChannel {
                                         let tx_clone = tx.clone();
                                         tokio::spawn(async move {
                                             let res = handle_power_command(frame);
+                                            let _ = tx_clone.send(res).await;
+                                        });
+                                    }
+                                    "collect_inventory" => {
+                                        let tx_clone = tx.clone();
+                                        let srv = server_url.to_string();
+                                        let ca = ca_cert_path.to_string();
+                                        let du = device_uuid.to_string();
+                                        let dc = device_credential.to_string();
+                                        let core_name = self.core_name.clone();
+                                        let gui_name = self.gui_name.clone();
+                                        let version = self.version.clone();
+                                        tokio::spawn(async move {
+                                            let trigger = frame
+                                                .action
+                                                .clone()
+                                                .filter(|s| !s.trim().is_empty())
+                                                .unwrap_or_else(|| "admin_refresh".into());
+                                            let mut res = AgentFrame {
+                                                frame_type: "collect_inventory_res".into(),
+                                                request_id: frame.request_id,
+                                                ..Default::default()
+                                            };
+                                            let ca_opt = if ca.trim().is_empty() { None } else { Some(ca.as_str()) };
+                                            match EnrollClient::new(&srv, ca_opt) {
+                                                Err(e) => {
+                                                    res.error = Some(format!("init client: {e}"));
+                                                }
+                                                Ok(cli) => {
+                                                    let snap_res = tokio::task::spawn_blocking(move || {
+                                                        inventory::collect(inventory::CollectOptions {
+                                                            snapshot_id: String::new(),
+                                                            trigger,
+                                                            client_core: core_name,
+                                                            client_gui: gui_name,
+                                                            client_version: version,
+                                                            include_serials: true,
+                                                        })
+                                                    })
+                                                    .await;
+                                                    match snap_res {
+                                                        Err(e) => {
+                                                            res.error = Some(format!("collect task failed: {e}"));
+                                                        }
+                                                        Ok(snap) => {
+                                                            let completeness = snap.completeness.clone();
+                                                            match cli.upload_inventory(&du, &dc, &snap).await {
+                                                                Ok(ing) => {
+                                                                    res.payload = Some(json!({
+                                                                        "snapshotId": ing.snapshot_id,
+                                                                        "completeness": completeness,
+                                                                        "hasChanges": ing.has_changes,
+                                                                        "changeSummary": ing.change_summary,
+                                                                        "addedCount": ing.added_count,
+                                                                        "removedCount": ing.removed_count,
+                                                                        "modifiedCount": ing.modified_count,
+                                                                    }));
+                                                                }
+                                                                Err(e) => {
+                                                                    res.error = Some(format!("upload inventory: {e}"));
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
                                             let _ = tx_clone.send(res).await;
                                         });
                                     }

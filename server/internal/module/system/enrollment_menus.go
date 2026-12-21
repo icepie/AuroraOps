@@ -131,8 +131,15 @@ func EnsureDeviceAndEnrollmentMenus(ctx context.Context, db *gorm.DB) error {
 		}); err != nil {
 			return err
 		}
-		return ensureMenuButtonPermissions(tx, "opsDeviceTelemetry", []AdminMenu{
+		if err := ensureMenuButtonPermissions(tx, "opsDeviceTelemetry", []AdminMenu{
 			{Title: "查询主机性能遥测", Name: "opsDeviceTelemetry_read", Permissions: "GET:/opsDevice/telemetry,GET:/opsDevice/telemetry/summary,GET:/opsDevice/telemetry/processes,GET:/opsDevice/telemetry/processDetail,POST:/opsDevice/telemetry/refresh", Sort: 10},
+		}); err != nil {
+			return err
+		}
+		return ensureMenuButtonPermissions(tx, "opsHardware", []AdminMenu{
+			{Title: "查询硬件资产与部件", Name: "opsHardware_read", Permissions: "GET:/opsHardware/overview,GET:/opsHardware/summary,GET:/opsAsset/deviceInventory,GET:/opsAsset/items,GET:/opsAsset/changes,GET:/opsAsset/snapshots,GET:/opsAsset/snapshotDiff,GET:/opsAsset/list,GET:/opsAsset/view", Sort: 10},
+			{Title: "触发硬件采集与核查", Name: "opsHardware_operate", Permissions: "POST:/opsAsset/collect,POST:/opsAsset/changes/ack", Sort: 11},
+			{Title: "维护手工资产台账", Name: "opsHardware_manual", Permissions: "POST:/opsAsset/edit,POST:/opsAsset/delete,POST:/opsAsset/status", Sort: 12},
 		})
 	})
 }

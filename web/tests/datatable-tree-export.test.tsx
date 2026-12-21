@@ -480,7 +480,18 @@ describe('DataTable interactive tree expansion/collapse & Excel/CSV export', () 
     expect(downloads[1].filename).toBe('auroraops-hardware.xlsx');
     const [hardwareSheet] = await readXlsxFile(await downloads[1].blob.arrayBuffer());
     expect(hardwareSheet.sheet).toBe('硬件资产表格');
-    expect(hardwareSheet.data[0]).toEqual(['设备', 'IP 地址', '位置', '平台', 'CPU', 'GPU', '内存', '磁盘']);
+    expect(hardwareSheet.data[0]).toEqual([
+      '设备',
+      'IP 地址',
+      '位置',
+      '平台',
+      'CPU',
+      'GPU',
+      '内存',
+      '磁盘',
+      '外设 (USB/打印机/光驱)',
+      '采集状态',
+    ]);
     expect(hardwareSheet.data[1]).toEqual([
       '网关主机-01',
       '10.0.0.10',
@@ -490,6 +501,8 @@ describe('DataTable interactive tree expansion/collapse & Excel/CSV export', () 
       null,
       '64 GB',
       '2 TB NVMe',
+      null,
+      '未采集',
     ]);
   });
 });

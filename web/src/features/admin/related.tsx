@@ -1,4 +1,3 @@
-import { DeviceDepartmentFilter, useDeviceDepartments } from '../devices/DeviceDepartment';
 import { useEffect, useId, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
@@ -24,24 +23,18 @@ import {
 import {
   ConfirmDialog,
   DataTable,
-  FilterBar,
-  FilterDropdown,
   FormField,
   SearchField,
   SingleSelect,
   type DataTableColumn,
 } from '../../components/patterns';
 import { StatusDot } from '../devices/monitor-primitives';
-import { getLocationOptions } from '../../api/operations';
 import { useAccess } from '../../state/access';
 import { useSession } from '../../state/session';
-import { deviceId } from '../devices/device-model';
-import { flattenLocationChoices } from '../locations/data';
-import { AssetScopeTree } from '../inventory/AssetScopeTree';
-import { HardwareObservedChangesSection } from '../inventory/ObservedInventoryPanel';
 import { AdminDialog, areDraftsDifferent, FormActions } from './AdminDialog';
 import * as api from './data';
 import { Failed, Panel, StateField, Status, Unavailable, useExpired } from './index';
+export { HardwareAssetsPage as HardwarePage } from '../inventory/HardwareAssetsPage';
 
 const newDept: api.DeptRecord = { id: 0, pid: 0, name: '', code: '', type: '', leader: '', phone: '', email: '', level: 1, tree: '', sort: 10, status: 1 };
 const newPost: api.PostRecord = { id: 0, name: '', code: '', remark: '', sort: 10, status: 1 };
@@ -1042,205 +1035,3 @@ export function PostEditor({ value, token, cancel, done }: { value: api.PostReco
   );
 }
 
-export function HardwarePage() {
-  const { session } = useSession();
-  const { can, canDeviceDetail } = useAccess();
-  const [name, setName] = useState('');
-  const [keyword, setKeyword] = useState('');
-  const [locationId, setLocationId] = useState('');
-  const [departmentId, setDepartmentId] = useState('');
-  const [selectedDevice, setSelectedDevice] = useState<{id: number; label: string} | null>(null);
-  const [treeOpen, setTreeOpen] = useState(true);
-  const exactId = selectedDevice?.id ?? 0;
-  const effectiveDepartmentId = can('/dept/option') ? Number(departmentId) : 0;
-  const [page, setPage] = useState(1);
-  const allowed = can('/opsHardware/overview');
-  const canFilterLocation = can('/opsLocation/option');
-  const effectiveLocationId = canFilterLocation && locationId ? Number(locationId) : 0;
-  const records = useQuery({
-    queryKey: ['admin-hardware', session?.id, page, keyword, effectiveLocationId, effectiveDepartmentId, exactId],
-    enabled: Boolean(session && allowed),
-    queryFn: ({ signal }) => api.hardwareRecords({ token: session!.token, signal }, page, keyword, effectiveLocationId, effectiveDepartmentId, exactId),
-  });
-  const locations = useQuery({
-    queryKey: ['ops-location-options', session?.id],
-    enabled: Boolean(session && allowed && canFilterLocation),
-    queryFn: ({ signal }) => getLocationOptions(session!.token, signal),
-    staleTime: 90_000,
-  });
-  const departments = useDeviceDepartments(allowed);
-  useExpired(records.error);
-  const rows = records.data?.list ?? [];
-  const canDetail = canDeviceDetail();
-  const locationOptions = [
-    { label: '全部位置', value: '' },
-    ...flattenLocationChoices(locations.data?.list).map(({ item, depth }) => ({
-      label: `${'　'.repeat(depth)}${item.label}`,
-      value: String(item.value),
-    })),
-  ];
-
-  const columns = useMemo<DataTableColumn<api.HardwareRecord>[]>(
-    () => [
-      {
-        id: 'device',
-        accessorFn: (r) => r.deviceName || r.hostname || `#${r.deviceId}`,
-        header: '设备',
-        size: 180,
-        enableHiding: false,
-        meta: { label: '设备', cellClassName: 'font-medium text-foreground' },
-        cell: ({ row }) => {
-          const r = row.original;
-          const id = deviceId(String(r.deviceId));
-          const title = r.deviceName || r.hostname || `#${r.deviceId}`;
-          return id && canDetail ? <Link to={`/devices/${id}`} className="hover:underline">{title}</Link> : title;
-        },
-      },
-      {
-        id: 'ip',
-        accessorFn: (r) => r.ip || '',
-        header: 'IP',
-        size: 130,
-        meta: { label: 'IP 地址', mono: true },
-        cell: ({ row }) => <code>{row.original.ip || '—'}</code>,
-      },
-      {
-        id: 'location',
-        accessorFn: (r) => r.locationPath || r.locationName || '',
-        header: '位置',
-        size: 170,
-        meta: { label: '位置' },
-        cell: ({ row }) => row.original.locationPath || row.original.locationName || '—',
-      },
-      {
-        id: 'platform',
-        accessorFn: (r) => [r.osName, r.architecture].filter(Boolean).join(' · ') || '—',
-        header: '平台',
-        size: 150,
-        meta: { label: '平台' },
-      },
-      {
-        id: 'cpu',
-        accessorFn: (r) => r.cpu || '',
-        header: 'CPU',
-        size: 200,
-        meta: { label: 'CPU', cellClassName: 'admin-long' },
-        cell: ({ row }) => row.original.cpu || '—',
-      },
-      {
-        id: 'gpu',
-        accessorFn: (r) => r.gpu || '',
-        header: 'GPU',
-        size: 180,
-        meta: { label: 'GPU', cellClassName: 'admin-long' },
-        cell: ({ row }) => row.original.gpu || '—',
-      },
-      {
-        id: 'memory',
-        accessorFn: (r) => r.memory || '',
-        header: '内存',
-        size: 150,
-        meta: { label: '内存', cellClassName: 'admin-long' },
-        cell: ({ row }) => row.original.memory || '—',
-      },
-      {
-        id: 'disk',
-        accessorFn: (r) => r.disk || '',
-        header: '磁盘',
-        size: 180,
-        meta: { label: '磁盘', cellClassName: 'admin-long' },
-        cell: ({ row }) => row.original.disk || '—',
-      },
-    ],
-    [canDetail],
-  );
-
-  const showScopeTree = canFilterLocation || departments.allowed || Boolean(selectedDevice);
-  const activeScopeFilters =
-    (effectiveLocationId > 0 ? 1 : 0) +
-    (effectiveDepartmentId > 0 ? 1 : 0) +
-    (exactId > 0 ? 1 : 0);
-
-  return (
-    <Panel title="硬件管理" subtitle="查看服务端已登记的硬件信息。">
-      {!allowed ? (
-        <Unavailable />
-      ) : (
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
-          {showScopeTree && treeOpen && <AssetScopeTree
-            open={treeOpen}
-            onOpenChange={setTreeOpen}
-            scopes={{
-              location: { allowed: canFilterLocation, tree: locations.data?.list, selected: effectiveLocationId, set: (id) => { setLocationId(id ? String(id) : ''); setPage(1); }, failed: locations.isError, loading: locations.isPending, retry: () => void locations.refetch() },
-              department: { allowed: departments.allowed, tree: departments.query.data?.list, selected: effectiveDepartmentId, set: (id) => { setDepartmentId(id ? String(id) : ''); setPage(1); }, failed: departments.query.isError, loading: departments.query.isPending, retry: () => void departments.query.refetch() },
-            }}
-            rows={rows} page={page} pageCount={records.data?.pageCount} waiting={records.isPending} failed={records.isError}
-            device={selectedDevice} selectDevice={(value) => { setSelectedDevice(value); setPage(1); }}
-          />}
-          <div className="min-w-0 flex-1 space-y-4">
-            <DataTable
-              data={rows}
-              columns={columns}
-              getRowId={(r) => String(r.deviceId)}
-              ariaLabel="硬件资产表格"
-              storageKey="admin-hardware-table"
-              enableColumnResizing
-              exportFileName="auroraops-hardware"
-              minWidthClassName="min-w-[820px]"
-              loading={records.isPending}
-              refreshing={records.isFetching}
-              onRefresh={() => void records.refetch()}
-              error={records.error ? <Failed error={records.error} retry={() => void records.refetch()} /> : undefined}
-              empty={{ title: '暂无匹配设备', filtered: Boolean(keyword || effectiveLocationId || effectiveDepartmentId || exactId) }}
-              toolbar={
-                <FilterBar onSubmit={(e) => { e.preventDefault(); setPage(1); setKeyword(name.trim()); }}>
-                  {showScopeTree && !treeOpen && (
-                    <Button
-                      type="button"
-                      kind="secondary"
-                      onClick={() => setTreeOpen(true)}
-                      aria-expanded={false}
-                      aria-label="展开设备范围"
-                    >
-                      <Icon name="filter" size={14} />
-                      <span>设备范围</span>
-                      {activeScopeFilters > 0 && (
-                        <Badge pill tone="info">
-                          {activeScopeFilters}
-                        </Badge>
-                      )}
-                    </Button>
-                  )}
-                  <SearchField
-                    value={name}
-                    onChange={setName}
-                    onClear={() => { setName(''); setKeyword(''); setPage(1); }}
-                    placeholder="按设备名、主机名或 IP 查找…"
-                    ariaLabel="按设备名、主机名或 IP 查找"
-                  />
-                  {canFilterLocation && locationOptions.length > 1 && (
-                    <FilterDropdown
-                      label="设备位置"
-                      value={locationId}
-                      options={locationOptions}
-                      onSelect={(value) => { setLocationId(value); setPage(1); }}
-                    />
-                  )}
-                  <DeviceDepartmentFilter value={departmentId} onSelect={(value) => { setDepartmentId(value); setPage(1); }} />
-                  <Button type="submit">查询</Button>
-                  {(keyword || effectiveLocationId > 0 || effectiveDepartmentId > 0 || exactId > 0) && (
-                    <Button kind="quiet" onClick={() => { setName(''); setKeyword(''); setLocationId(''); setDepartmentId(''); setSelectedDevice(null); setPage(1); }}>
-                      清除筛选
-                    </Button>
-                  )}
-                </FilterBar>
-              }
-              pagination={records.data ? { page, pageCount: records.data.pageCount, totalCount: records.data.totalCount, onPageChange: setPage } : undefined}
-            />
-            <HardwareObservedChangesSection locationId={effectiveLocationId} departmentId={effectiveDepartmentId} deviceId={exactId} keyword={keyword} />
-          </div>
-        </div>
-      )}
-    </Panel>
-  );
-}

@@ -24,6 +24,9 @@ const (
 	ChangeRemoved  = "removed"
 	ChangeModified = "modified"
 
+	AckStatusUnacked = "unacked"
+	AckStatusAcked   = "acked"
+
 	ValueStateValue        = "value"
 	ValueStateNotCollected = "not_collected"
 	ValueStateNone         = "none"
@@ -48,21 +51,119 @@ type SnapshotPayload struct {
 }
 
 type SnapshotSections struct {
-	OS     SectionPayload[OSInfo]     `json:"os"`
-	CPU    SectionPayload[CPUInfo]    `json:"cpu"`
-	Memory SectionPayload[MemoryInfo] `json:"memory"`
-	Disks  SectionPayload[[]DiskInfo] `json:"disks"`
-	GPUs   SectionPayload[[]GPUInfo]  `json:"gpus,omitempty"`
+	OS            SectionPayload[OSInfo]             `json:"os"`
+	CPU           SectionPayload[CPUInfo]            `json:"cpu"`
+	Memory        SectionPayload[MemoryInfo]         `json:"memory"`
+	Disks         SectionPayload[[]DiskInfo]         `json:"disks"`
+	GPUs          SectionPayload[[]GPUInfo]          `json:"gpus,omitempty"`
+	Motherboard   *SectionPayload[MotherboardInfo]   `json:"motherboard,omitempty"`
+	NICs          *SectionPayload[[]NICInfo]         `json:"nics,omitempty"`
+	Monitors      *SectionPayload[[]MonitorInfo]     `json:"monitors,omitempty"`
+	OpticalDrives *SectionPayload[[]OpticalDriveInfo] `json:"opticalDrives,omitempty"`
+	Printers      *SectionPayload[[]PrinterInfo]     `json:"printers,omitempty"`
+	USBDevices    *SectionPayload[[]USBDeviceInfo]   `json:"usbDevices,omitempty"`
+}
+
+type MotherboardInfo struct {
+	BoardVendor  string `json:"boardVendor,omitempty"`
+	BoardName    string `json:"boardName,omitempty"`
+	BoardVersion string `json:"boardVersion,omitempty"`
+	BoardSerial  string `json:"boardSerial,omitempty"`
+	BIOSVendor   string `json:"biosVendor,omitempty"`
+	BIOSVersion  string `json:"biosVersion,omitempty"`
+	BIOSDate     string `json:"biosDate,omitempty"`
+	SystemVendor string `json:"systemVendor,omitempty"`
+	SystemModel  string `json:"systemModel,omitempty"`
+	SystemSerial string `json:"systemSerial,omitempty"`
+	SystemUUID   string `json:"systemUuid,omitempty"`
 }
 
 type GPUInfo struct {
-	GPUKey      string `json:"gpuKey"`
-	Name        string `json:"name"`
-	Vendor      string `json:"vendor,omitempty"`
-	MemoryBytes uint64 `json:"memoryBytes,omitempty"`
-	Cores       int    `json:"cores,omitempty"`
-	Source      string `json:"source"`
-	Quality     string `json:"quality"`
+	GPUKey        string `json:"gpuKey"`
+	Name          string `json:"name"`
+	Vendor        string `json:"vendor,omitempty"`
+	MemoryBytes   uint64 `json:"memoryBytes,omitempty"`
+	Cores         int    `json:"cores,omitempty"`
+	DriverVersion string `json:"driverVersion,omitempty"`
+	BusType       string `json:"busType,omitempty"`
+	Source        string `json:"source"`
+	Quality       string `json:"quality"`
+}
+
+type NICInfo struct {
+	NICKey      string   `json:"nicKey"`
+	Name        string   `json:"name"`
+	Description string   `json:"description,omitempty"`
+	MacAddress  string   `json:"macAddress,omitempty"`
+	SpeedMbps   uint64   `json:"speedMbps,omitempty"`
+	LinkUp      bool     `json:"linkUp"`
+	IsVirtual   bool     `json:"isVirtual"`
+	IPv4Addrs   []string `json:"ipv4Addrs,omitempty"`
+	IPv6Addrs   []string `json:"ipv6Addrs,omitempty"`
+	Driver      string   `json:"driver,omitempty"`
+	Source      string   `json:"source"`
+	Quality     string   `json:"quality"`
+}
+
+type MonitorInfo struct {
+	MonitorKey     string  `json:"monitorKey"`
+	Name           string  `json:"name"`
+	Manufacturer   string  `json:"manufacturer,omitempty"`
+	Model          string  `json:"model,omitempty"`
+	SerialNo       string  `json:"serialNo,omitempty"`
+	WidthPx        int     `json:"widthPx,omitempty"`
+	HeightPx       int     `json:"heightPx,omitempty"`
+	DiagonalInches float64 `json:"diagonalInches,omitempty"`
+	InterfaceType  string  `json:"interfaceType,omitempty"`
+	Source         string  `json:"source"`
+	Quality        string  `json:"quality"`
+}
+
+type OpticalDriveInfo struct {
+	DriveKey    string   `json:"driveKey"`
+	DeviceName  string   `json:"deviceName"`
+	Vendor      string   `json:"vendor,omitempty"`
+	Model       string   `json:"model,omitempty"`
+	FirmwareRev string   `json:"firmwareRev,omitempty"`
+	BusType     string   `json:"busType,omitempty"`
+	MediaTypes  []string `json:"mediaTypes,omitempty"`
+	SerialNo    string   `json:"serialNo,omitempty"`
+	Source      string   `json:"source"`
+	Quality     string   `json:"quality"`
+}
+
+type PrinterInfo struct {
+	PrinterKey     string `json:"printerKey"`
+	Name           string `json:"name"`
+	DriverName     string `json:"driverName,omitempty"`
+	PortName       string `json:"portName,omitempty"`
+	ConnectionType string `json:"connectionType,omitempty"` // usb | network | local | virtual
+	Location       string `json:"location,omitempty"`
+	ShareName      string `json:"shareName,omitempty"`
+	State          string `json:"state,omitempty"` // idle | printing | paused | offline | error
+	IsDefault      bool   `json:"isDefault"`
+	IsVirtual      bool   `json:"isVirtual"`
+	Source         string `json:"source"`
+	Quality        string `json:"quality"`
+}
+
+type USBDeviceInfo struct {
+	USBKey        string `json:"usbKey"`
+	SubCategory   string `json:"subCategory"` // usb_storage | printer | optical | smartcard | camera | audio | hid | hub | wireless | other
+	Name          string `json:"name"`
+	Manufacturer  string `json:"manufacturer,omitempty"`
+	Product       string `json:"product,omitempty"`
+	VendorID      string `json:"vendorId,omitempty"`
+	ProductID     string `json:"productId,omitempty"`
+	SerialNo      string `json:"serialNo,omitempty"`
+	BusPath       string `json:"busPath,omitempty"`
+	SpeedMbps     uint32 `json:"speedMbps,omitempty"`
+	USBClass      string `json:"usbClass,omitempty"`
+	CapacityBytes uint64 `json:"capacityBytes,omitempty"`
+	BlockDevice   string `json:"blockDevice,omitempty"`
+	IsRemovable   bool   `json:"isRemovable"`
+	Source        string `json:"source"`
+	Quality       string `json:"quality"`
 }
 
 type SectionPayload[T any] struct {
@@ -179,20 +280,24 @@ type InventoryObservedItem struct {
 func (InventoryObservedItem) TableName() string { return "aurora_inventory_item" }
 
 type InventoryChangeEvent struct {
-	ID             uint64    `json:"id" gorm:"primaryKey;autoIncrement"`
-	DeviceID       uint64    `json:"deviceId" gorm:"column:device_id;index;not null"`
-	SnapshotID     string    `json:"snapshotId" gorm:"column:snapshot_id;size:128;index;not null"`
-	PrevSnapshotID string    `json:"prevSnapshotId" gorm:"column:prev_snapshot_id;size:128;default:''"`
-	Category       string    `json:"category" gorm:"column:category;size:32;not null"`
-	ItemKey        string    `json:"itemKey" gorm:"column:item_key;size:191;not null"`
-	ChangeType     string    `json:"changeType" gorm:"column:change_type;size:16;not null"`
-	FieldLabel     string    `json:"fieldLabel" gorm:"column:field_label;size:128;not null"`
-	BeforeValue    string    `json:"beforeValue" gorm:"column:before_value;size:255;default:''"`
-	AfterValue     string    `json:"afterValue" gorm:"column:after_value;size:255;default:''"`
-	BeforeState    string    `json:"beforeState" gorm:"column:before_state;size:32;not null"`
-	AfterState     string    `json:"afterState" gorm:"column:after_state;size:32;not null"`
-	Source         string    `json:"source" gorm:"column:source;size:128;not null"`
-	OccurredAt     time.Time `json:"occurredAt" gorm:"column:occurred_at;not null"`
+	ID             uint64     `json:"id" gorm:"primaryKey;autoIncrement"`
+	DeviceID       uint64     `json:"deviceId" gorm:"column:device_id;index;not null"`
+	SnapshotID     string     `json:"snapshotId" gorm:"column:snapshot_id;size:128;index;not null"`
+	PrevSnapshotID string     `json:"prevSnapshotId" gorm:"column:prev_snapshot_id;size:128;default:''"`
+	Category       string     `json:"category" gorm:"column:category;size:32;not null"`
+	ItemKey        string     `json:"itemKey" gorm:"column:item_key;size:191;not null"`
+	ChangeType     string     `json:"changeType" gorm:"column:change_type;size:16;not null"`
+	FieldLabel     string     `json:"fieldLabel" gorm:"column:field_label;size:128;not null"`
+	BeforeValue    string     `json:"beforeValue" gorm:"column:before_value;size:255;default:''"`
+	AfterValue     string     `json:"afterValue" gorm:"column:after_value;size:255;default:''"`
+	BeforeState    string     `json:"beforeState" gorm:"column:before_state;size:32;not null"`
+	AfterState     string     `json:"afterState" gorm:"column:after_state;size:32;not null"`
+	Source         string     `json:"source" gorm:"column:source;size:128;not null"`
+	OccurredAt     time.Time  `json:"occurredAt" gorm:"column:occurred_at;not null"`
+	AckStatus      string     `json:"ackStatus" gorm:"column:ack_status;size:16;index;not null;default:'unacked'"`
+	AckedBy        string     `json:"ackedBy" gorm:"column:acked_by;size:64;default:''"`
+	AckedAt        *time.Time `json:"ackedAt" gorm:"column:acked_at"`
+	AckNote        string     `json:"ackNote" gorm:"column:ack_note;size:255;default:''"`
 }
 
 func (InventoryChangeEvent) TableName() string { return "aurora_inventory_change" }
@@ -212,6 +317,7 @@ type IngestResult struct {
 
 type ChangeBatchDTO struct {
 	DeviceID      uint64                 `json:"deviceId,omitempty"`
+	DeviceName    string                 `json:"deviceName,omitempty"`
 	SnapshotID    string                 `json:"snapshotId"`
 	CollectedAt   time.Time              `json:"collectedAt"`
 	ReceivedAt    time.Time              `json:"receivedAt"`
@@ -221,7 +327,42 @@ type ChangeBatchDTO struct {
 	AddedCount    int                    `json:"addedCount"`
 	RemovedCount  int                    `json:"removedCount"`
 	ModifiedCount int                    `json:"modifiedCount"`
+	UnackedCount  int                    `json:"unackedCount"`
 	Events        []InventoryChangeEvent `json:"events"`
+}
+
+type ObservedItemRow struct {
+	InventoryObservedItem
+	DeviceName   string `json:"deviceName"`
+	Hostname     string `json:"hostname"`
+	IP           string `json:"ip"`
+	LocationID   uint64 `json:"locationId"`
+	LocationPath string `json:"locationPath"`
+	DepartmentID int64  `json:"departmentId"`
+	SubCategory  string `json:"subCategory,omitempty"`
+	SerialNo     string `json:"serialNo,omitempty"`
+	IsVirtual    bool   `json:"isVirtual,omitempty"`
+}
+
+type SnapshotDiffItem struct {
+	Category    string `json:"category"`
+	ItemKey     string `json:"itemKey"`
+	DisplayName string `json:"displayName"`
+	DiffType    string `json:"diffType"` // added | removed | modified | unchanged
+	BeforeValue string `json:"beforeValue"`
+	AfterValue  string `json:"afterValue"`
+	Source      string `json:"source"`
+}
+
+type SnapshotDiffResult struct {
+	DeviceID      uint64             `json:"deviceId"`
+	FromSnapshot  InventorySnapshot  `json:"fromSnapshot"`
+	ToSnapshot    InventorySnapshot  `json:"toSnapshot"`
+	AddedCount    int                `json:"addedCount"`
+	RemovedCount  int                `json:"removedCount"`
+	ModifiedCount int                `json:"modifiedCount"`
+	UnchangedCount int               `json:"unchangedCount"`
+	Items         []SnapshotDiffItem `json:"items"`
 }
 
 type DeviceInventoryView struct {

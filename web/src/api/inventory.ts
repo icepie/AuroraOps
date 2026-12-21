@@ -1,4 +1,5 @@
 import { createApiClient } from './client';
+import type { PageData } from './contracts';
 
 export interface InventorySnapshot {
   id: number;
@@ -37,14 +38,42 @@ export interface InventoryObservedItem {
   updatedAt: string;
 }
 
+export interface ObservedItemRow extends InventoryObservedItem {
+  deviceName: string;
+  hostname: string;
+  ip: string;
+  locationId: number;
+  locationPath: string;
+  departmentId: number;
+  subCategory?: string;
+  serialNo?: string;
+  isVirtual?: boolean;
+}
+
 export interface InventoryManualAsset {
   id: number;
   deviceId: number;
+  departmentId?: number;
+  locationId?: number;
+  assetCode?: string;
   assetType: string;
   uniqueKey?: string;
   assetName: string;
+  brand?: string;
   model?: string;
+  serialNo?: string;
+  specification?: string;
+  custodian?: string;
+  purchaseDate?: string;
+  warrantyExpireAt?: string;
+  source?: string;
+  sort?: number;
   remark?: string;
+  status?: number;
+  createdAt?: string;
+  updatedAt?: string;
+  deviceName?: string;
+  locationPath?: string;
 }
 
 export interface InventoryChangeEvent {
@@ -62,10 +91,15 @@ export interface InventoryChangeEvent {
   afterState: 'value' | 'not_collected' | 'none' | 'removed' | string;
   source: string;
   occurredAt: string;
+  ackStatus?: 'unacked' | 'acked' | string;
+  ackedBy?: string;
+  ackedAt?: string | null;
+  ackNote?: string;
 }
 
 export interface InventoryChangeBatch {
   deviceId?: number;
+  deviceName?: string;
   snapshotId: string;
   collectedAt: string;
   receivedAt: string;
@@ -75,6 +109,7 @@ export interface InventoryChangeBatch {
   addedCount: number;
   removedCount: number;
   modifiedCount: number;
+  unackedCount?: number;
   events: InventoryChangeEvent[];
 }
 
@@ -84,6 +119,133 @@ export interface DeviceInventoryView {
   observedItems: InventoryObservedItem[];
   manualAssets: InventoryManualAsset[];
   changeBatches: InventoryChangeBatch[];
+}
+
+export interface HardwareSummary {
+  deviceTotal: number;
+  onlineCount: number;
+  collectedCount: number;
+  completeCount: number;
+  partialCount: number;
+  uncollectedCount: number;
+  totalPhysicalCores: number;
+  totalLogicalCores: number;
+  totalMemoryBytes: number;
+  totalDiskBytes: number;
+  totalGpuCount: number;
+  usbStorageCount: number;
+  printerCount: number;
+  opticalDriveCount: number;
+  usbDeviceCount: number;
+  unackedChangeCount: number;
+  manualAssetCount: number;
+  expiringWarrantyCount: number;
+  expiredWarrantyCount: number;
+  archDistribution: Record<string, number>;
+}
+
+export interface BatchCollectItemResult {
+  deviceId: number;
+  deviceName: string;
+  ok: boolean;
+  code: string;
+  message: string;
+  snapshotId?: string;
+  completeness?: string;
+  hasChanges?: boolean;
+  changeSummary?: string;
+}
+
+export interface BatchCollectResponse {
+  total: number;
+  succeeded: number;
+  failed: number;
+  results: BatchCollectItemResult[];
+}
+
+export interface SnapshotDiffItem {
+  category: string;
+  itemKey: string;
+  displayName: string;
+  diffType: 'added' | 'removed' | 'modified' | 'unchanged' | string;
+  beforeValue: string;
+  afterValue: string;
+  source: string;
+}
+
+export interface SnapshotDiffResult {
+  deviceId: number;
+  fromSnapshot: InventorySnapshot;
+  toSnapshot: InventorySnapshot;
+  addedCount: number;
+  removedCount: number;
+  modifiedCount: number;
+  unchangedCount: number;
+  items: SnapshotDiffItem[];
+}
+
+export const INVENTORY_CATEGORY_LABELS: Record<string, string> = {
+  os: '操作系统',
+  motherboard: '主板与 BIOS',
+  cpu: '处理器',
+  gpu: '显卡',
+  memory_os: 'OS 可见内存',
+  memory_physical: '物理安装内存',
+  disk: '物理磁盘',
+  nic: '网络适配器',
+  monitor: '显示器',
+  optical_drive: '光驱 (CD/DVD)',
+  printer: '打印机',
+  usb_storage: 'U 盘 / 移动存储',
+  usb_device: 'USB 外设',
+};
+
+export const USB_SUBCATEGORY_LABELS: Record<string, string> = {
+  usb_storage: 'U 盘 / 移动存储',
+  printer: 'USB 打印机',
+  optical: 'USB 光驱',
+  smartcard: '智能卡 / UKey',
+  camera: '摄像头 / 影像',
+  audio: '音频 / 耳麦',
+  hid: '键鼠 / HID',
+  hub: 'USB 集线器',
+  wireless: '无线 / 蓝牙',
+  other: '其他 USB 外设',
+};
+
+export const MANUAL_ASSET_TYPES = [
+  { value: 'host', label: '主机 / 整机' },
+  { value: 'monitor', label: '显示器' },
+  { value: 'printer', label: '打印机 / 复合机' },
+  { value: 'optical_drive', label: '光驱 / 刻录机' },
+  { value: 'usb_storage', label: 'U 盘 / 移动硬盘' },
+  { value: 'peripheral', label: '外设 / UKey / 扫描仪' },
+  { value: 'network', label: '网络设备' },
+  { value: 'other', label: '其他资产' },
+] as const;
+
+export function formatCapacityBytes(bytes: number | undefined | null): string {
+  if (!bytes || bytes <= 0) return '0 B';
+  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'];
+  let idx = 0;
+  let val = bytes;
+  while (val >= 1024 && idx < units.length - 1) {
+    val /= 1024;
+    idx++;
+  }
+  const formatted = val >= 100 || idx === 0 ? val.toFixed(0) : val >= 10 ? val.toFixed(1) : val.toFixed(2);
+  return `${formatted.replace(/\.0+$/, '')} ${units[idx]}`;
+}
+
+export function warrantyState(expireAt?: string): 'none' | 'expired' | 'expiring' | 'valid' {
+  const s = (expireAt ?? '').trim().slice(0, 10);
+  if (s.length < 10) return 'none';
+  const now = new Date();
+  const today = now.toISOString().slice(0, 10);
+  const soon = new Date(now.getTime() + 30 * 86400_000).toISOString().slice(0, 10);
+  if (s < today) return 'expired';
+  if (s <= soon) return 'expiring';
+  return 'valid';
 }
 
 function client() {
@@ -100,7 +262,14 @@ export function getDeviceInventory(token: string, deviceId: string | number, sig
 
 export function listInventoryChanges(
   token: string,
-  opts: { deviceId?: string | number; locationId?: number; departmentId?: number; keyword?: string; limit?: number } = {},
+  opts: {
+    deviceId?: string | number;
+    locationId?: number;
+    departmentId?: number;
+    keyword?: string;
+    ackStatus?: string;
+    limit?: number;
+  } = {},
   signal?: AbortSignal,
 ) {
   return client()<{ list: InventoryChangeBatch[] }>('/opsAsset/changes', {
@@ -111,7 +280,154 @@ export function listInventoryChanges(
       locationId: opts.locationId || undefined,
       departmentId: opts.departmentId || undefined,
       name: opts.keyword?.trim() || undefined,
+      ackStatus: opts.ackStatus || undefined,
       limit: opts.limit,
     },
+  });
+}
+
+export function getHardwareSummary(
+  token: string,
+  opts: { locationId?: number; departmentId?: number; deviceId?: number; keyword?: string } = {},
+  signal?: AbortSignal,
+) {
+  return client()<HardwareSummary>('/opsHardware/summary', {
+    token,
+    signal,
+    query: {
+      locationId: opts.locationId || undefined,
+      departmentId: opts.departmentId || undefined,
+      deviceId: opts.deviceId || undefined,
+      name: opts.keyword?.trim() || undefined,
+    },
+  });
+}
+
+export function listHardwareItems(
+  token: string,
+  opts: {
+    category?: string;
+    subCategory?: string;
+    quality?: string;
+    keyword?: string;
+    includeVirtual?: boolean;
+    locationId?: number;
+    departmentId?: number;
+    deviceId?: number;
+    page?: number;
+    pageSize?: number;
+  } = {},
+  signal?: AbortSignal,
+) {
+  return client()<PageData<ObservedItemRow>>('/opsAsset/items', {
+    token,
+    signal,
+    query: {
+      category: opts.category || undefined,
+      subCategory: opts.subCategory || undefined,
+      quality: opts.quality || undefined,
+      keyword: opts.keyword?.trim() || undefined,
+      includeVirtual: opts.includeVirtual ? '1' : undefined,
+      locationId: opts.locationId || undefined,
+      departmentId: opts.departmentId || undefined,
+      deviceId: opts.deviceId || undefined,
+      page: opts.page ?? 1,
+      pageSize: opts.pageSize ?? 20,
+    },
+  });
+}
+
+export function triggerInventoryCollect(token: string, ids: number[]) {
+  return client()<BatchCollectResponse>('/opsAsset/collect', {
+    token,
+    method: 'POST',
+    body: { ids },
+  });
+}
+
+export function ackInventoryChanges(
+  token: string,
+  payload: { eventIds?: number[]; deviceId?: number; snapshotId?: string; note?: string },
+) {
+  return client()<{ updated: number }>('/opsAsset/changes/ack', {
+    token,
+    method: 'POST',
+    body: payload,
+  });
+}
+
+export function listDeviceSnapshots(token: string, deviceId: number, limit = 30, signal?: AbortSignal) {
+  return client()<{ list: InventorySnapshot[] }>('/opsAsset/snapshots', {
+    token,
+    signal,
+    query: { deviceId: String(deviceId), limit },
+  });
+}
+
+export function diffDeviceSnapshots(
+  token: string,
+  deviceId: number,
+  from: string,
+  to: string,
+  signal?: AbortSignal,
+) {
+  return client()<SnapshotDiffResult>('/opsAsset/snapshotDiff', {
+    token,
+    signal,
+    query: { deviceId: String(deviceId), from, to },
+  });
+}
+
+export function listManualAssets(
+  token: string,
+  opts: {
+    locationId?: number;
+    departmentId?: number;
+    deviceId?: number;
+    assetType?: string;
+    warrantyStatus?: string;
+    keyword?: string;
+    page?: number;
+    pageSize?: number;
+  } = {},
+  signal?: AbortSignal,
+) {
+  return client()<PageData<InventoryManualAsset>>('/opsAsset/list', {
+    token,
+    signal,
+    query: {
+      locationId: opts.locationId || undefined,
+      departmentId: opts.departmentId || undefined,
+      deviceId: opts.deviceId || undefined,
+      assetType: opts.assetType && opts.assetType !== 'all' ? opts.assetType : undefined,
+      warrantyStatus: opts.warrantyStatus && opts.warrantyStatus !== 'all' ? opts.warrantyStatus : undefined,
+      keyword: opts.keyword?.trim() || undefined,
+      page: opts.page ?? 1,
+      pageSize: opts.pageSize ?? 20,
+    },
+  });
+}
+
+export function saveManualAsset(token: string, asset: Partial<InventoryManualAsset> & { assetName: string }) {
+  return client()<{ id: number }>('/opsAsset/edit', {
+    token,
+    method: 'POST',
+    body: asset,
+  });
+}
+
+export function deleteManualAsset(token: string, id: number) {
+  return client()<null>('/opsAsset/delete', {
+    token,
+    method: 'POST',
+    body: { id },
+  });
+}
+
+export function setManualAssetStatus(token: string, id: number, status: 1 | 2) {
+  return client()<null>('/opsAsset/status', {
+    token,
+    method: 'POST',
+    body: { id, status },
   });
 }

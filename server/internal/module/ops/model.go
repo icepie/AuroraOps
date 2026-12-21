@@ -70,25 +70,30 @@ type OpsDeviceGroup struct {
 
 // OpsAsset maps to <prefix>ops_asset.
 type OpsAsset struct {
-	ID            uint64         `json:"id" gorm:"primaryKey;autoIncrement;column:id"`
-	DeviceID      uint64         `json:"deviceId" gorm:"column:device_id;index;default:0"`
-	LocationID    uint64         `json:"locationId" gorm:"column:location_id;index;default:0"`
-	AssetType     string         `json:"assetType" gorm:"column:asset_type;size:64;index;default:''"`
-	UniqueKey     string         `json:"uniqueKey" gorm:"column:unique_key;size:191;index;default:''"`
-	AssetName     string         `json:"assetName" gorm:"column:asset_name;size:191;default:''"`
-	Brand         string         `json:"brand" gorm:"column:brand;size:128;default:''"`
-	Model         string         `json:"model" gorm:"column:model;size:191;default:''"`
-	SerialNo      string         `json:"serialNo" gorm:"column:serial_no;size:191;default:''"`
-	Specification string         `json:"specification" gorm:"column:specification;type:text"`
-	Source        string         `json:"source" gorm:"column:source;size:64;default:'manual'"`
-	SyncHash      string         `json:"syncHash" gorm:"column:sync_hash;size:64;default:''"`
-	LastSeenAt    *time.Time     `json:"lastSeenAt" gorm:"column:last_seen_at"`
-	Sort          int            `json:"sort" gorm:"column:sort;default:10"`
-	Remark        string         `json:"remark" gorm:"column:remark;size:255;default:''"`
-	Status        int            `json:"status" gorm:"column:status;default:1"`
-	CreatedAt     time.Time      `json:"createdAt" gorm:"column:created_at"`
-	UpdatedAt     time.Time      `json:"updatedAt" gorm:"column:updated_at"`
-	DeletedAt     gorm.DeletedAt `json:"-" gorm:"column:deleted_at;index"`
+	ID               uint64         `json:"id" gorm:"primaryKey;autoIncrement;column:id"`
+	DeviceID         uint64         `json:"deviceId" gorm:"column:device_id;index;default:0"`
+	DepartmentID     int64          `json:"departmentId" gorm:"column:department_id;index;not null;default:0"`
+	LocationID       uint64         `json:"locationId" gorm:"column:location_id;index;default:0"`
+	AssetCode        string         `json:"assetCode" gorm:"column:asset_code;size:64;index;default:''"`
+	AssetType        string         `json:"assetType" gorm:"column:asset_type;size:64;index;default:''"`
+	UniqueKey        string         `json:"uniqueKey" gorm:"column:unique_key;size:191;index;default:''"`
+	AssetName        string         `json:"assetName" gorm:"column:asset_name;size:191;default:''"`
+	Brand            string         `json:"brand" gorm:"column:brand;size:128;default:''"`
+	Model            string         `json:"model" gorm:"column:model;size:191;default:''"`
+	SerialNo         string         `json:"serialNo" gorm:"column:serial_no;size:191;default:''"`
+	Specification    string         `json:"specification" gorm:"column:specification;type:text"`
+	Custodian        string         `json:"custodian" gorm:"column:custodian;size:64;default:''"`
+	PurchaseDate     string         `json:"purchaseDate" gorm:"column:purchase_date;size:32;default:''"`
+	WarrantyExpireAt string         `json:"warrantyExpireAt" gorm:"column:warranty_expire_at;size:32;index;default:''"`
+	Source           string         `json:"source" gorm:"column:source;size:64;default:'manual'"`
+	SyncHash         string         `json:"syncHash" gorm:"column:sync_hash;size:64;default:''"`
+	LastSeenAt       *time.Time     `json:"lastSeenAt" gorm:"column:last_seen_at"`
+	Sort             int            `json:"sort" gorm:"column:sort;default:10"`
+	Remark           string         `json:"remark" gorm:"column:remark;size:255;default:''"`
+	Status           int            `json:"status" gorm:"column:status;default:1"`
+	CreatedAt        time.Time      `json:"createdAt" gorm:"column:created_at"`
+	UpdatedAt        time.Time      `json:"updatedAt" gorm:"column:updated_at"`
+	DeletedAt        gorm.DeletedAt `json:"-" gorm:"column:deleted_at;index"`
 }
 
 func AutoMigrate(db *gorm.DB) error {
