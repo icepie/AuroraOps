@@ -203,7 +203,11 @@ impl DesktopManager {
             .spawn(move || {
                 #[cfg(target_os = "linux")]
                 linux_x11::run_session(sid.clone(), opts, stop, cmd_rx, tx);
-                #[cfg(not(target_os = "linux"))]
+                #[cfg(target_os = "windows")]
+                windows_gdi::run_session(sid.clone(), opts, stop, cmd_rx, tx);
+                #[cfg(target_os = "macos")]
+                macos_cg::run_session(sid.clone(), opts, stop, cmd_rx, tx);
+                #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
                 {
                     let _ = (opts, stop, cmd_rx);
                     let _ = tx.blocking_send(AgentFrame {
@@ -990,5 +994,648 @@ mod linux_x11 {
                 }
             }
         }
+    }
+}
+
+#[cfg(target_os = "windows")]
+mod windows_gdi {
+    use super::*;
+    use windows_sys::Win32::Graphics::Gdi::{
+        BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC,
+        GetDIBits, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
+        SRCCOPY,
+    };
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_KEYUP,
+        MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_HWHEEL, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
+        MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN,
+        MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL, MOUSEINPUT,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
+        SM_YVIRTUALSCREEN,
+    };
+
+    fn virtual_rect() -> (i32, i32, i32, i32) {
+        unsafe {
+            let x = GetSystemMetrics(SM_XVIRTUALSCREEN);
+            let y = GetSystemMetrics(SM_YVIRTUALSCREEN);
+            let w = GetSystemMetrics(SM_CXVIRTUALSCREEN).max(1);
+            let h = GetSystemMetrics(SM_CYVIRTUALSCREEN).max(1);
+            (x, y, w, h)
+        }
+    }
+
+    fn capture_gdi_rgb(x: i32, y: i32, w: i32, h: i32) -> anyhow::Result<RgbImage> {
+        if w <= 0 || h <= 0 {
+            anyhow::bail!("invalid GDI capture size");
+        }
+        unsafe {
+            let hdc_screen = GetDC(std::ptr::null_mut());
+            if hdc_screen.is_null() {
+                anyhow::bail!("GetDC failed");
+            }
+            let hdc_mem = CreateCompatibleDC(hdc_screen);
+            let hbm = CreateCompatibleBitmap(hdc_screen, w, h);
+            let old = SelectObject(hdc_mem, hbm);
+            let ok = BitBlt(hdc_mem, 0, 0, w, h, hdc_screen, x, y, SRCCOPY) != 0;
+            let mut bi: BITMAPINFO = std::mem::zeroed();
+            bi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+            bi.bmiHeader.biWidth = w;
+            bi.bmiHeader.biHeight = -h; // top-down
+            bi.bmiHeader.biPlanes = 1;
+            bi.bmiHeader.biBitCount = 32;
+            bi.bmiHeader.biCompression = BI_RGB;
+            let mut bgra = vec![0u8; (w as usize) * (h as usize) * 4];
+            let rows = if ok {
+                GetDIBits(
+                    hdc_mem,
+                    hbm,
+                    0,
+                    h as u32,
+                    bgra.as_mut_ptr() as *mut _,
+                    &mut bi,
+                    DIB_RGB_COLORS,
+                )
+            } else {
+                0
+            };
+            SelectObject(hdc_mem, old);
+            DeleteObject(hbm);
+            DeleteDC(hdc_mem);
+            ReleaseDC(std::ptr::null_mut(), hdc_screen);
+            if rows <= 0 {
+                anyhow::bail!("BitBlt/GetDIBits failed");
+            }
+            let pixels = (w as usize) * (h as usize);
+            let mut rgb = vec![0u8; pixels * 3];
+            for i in 0..pixels {
+                rgb[i * 3] = bgra[i * 4 + 2];
+                rgb[i * 3 + 1] = bgra[i * 4 + 1];
+                rgb[i * 3 + 2] = bgra[i * 4];
+            }
+            RgbImage::from_raw(w as u32, h as u32, rgb)
+                .ok_or_else(|| anyhow::anyhow!("failed to construct RGB image"))
+        }
+    }
+
+    fn apply_win_input(vx: i32, vy: i32, vw: i32, vh: i32, ev: &DesktopInputEvent) {
+        let norm_x = (((ev.x as i64) * 65535) / (vw.max(2) as i64 - 1)).clamp(0, 65535) as i32;
+        let norm_y = (((ev.y as i64) * 65535) / (vh.max(2) as i64 - 1)).clamp(0, 65535) as i32;
+        let _ = (vx, vy);
+        let send_mouse = |flags: u32, mouse_data: u32| {
+            let input = INPUT {
+                r#type: INPUT_MOUSE,
+                Anonymous: INPUT_0 {
+                    mi: MOUSEINPUT {
+                        dx: norm_x,
+                        dy: norm_y,
+                        mouseData: mouse_data,
+                        dwFlags: flags | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
+                        time: 0,
+                        dwExtraInfo: 0,
+                    },
+                },
+            };
+            unsafe {
+                SendInput(1, &input, std::mem::size_of::<INPUT>() as i32);
+            }
+        };
+        match ev.ev_type.as_str() {
+            "mouse_move" => send_mouse(MOUSEEVENTF_MOVE, 0),
+            "mouse_down" => {
+                let flag = match ev.button {
+                    1 => MOUSEEVENTF_MIDDLEDOWN,
+                    2 => MOUSEEVENTF_RIGHTDOWN,
+                    _ => MOUSEEVENTF_LEFTDOWN,
+                };
+                send_mouse(MOUSEEVENTF_MOVE | flag, 0);
+            }
+            "mouse_up" => {
+                let flag = match ev.button {
+                    1 => MOUSEEVENTF_MIDDLEUP,
+                    2 => MOUSEEVENTF_RIGHTUP,
+                    _ => MOUSEEVENTF_LEFTUP,
+                };
+                send_mouse(MOUSEEVENTF_MOVE | flag, 0);
+            }
+            "wheel" => {
+                if ev.delta_y != 0.0 {
+                    let delta = if ev.delta_y < 0.0 { 120i32 } else { -120i32 };
+                    send_mouse(MOUSEEVENTF_WHEEL, delta as u32);
+                }
+                if ev.delta_x != 0.0 {
+                    let delta = if ev.delta_x > 0.0 { 120i32 } else { -120i32 };
+                    send_mouse(MOUSEEVENTF_HWHEEL, delta as u32);
+                }
+            }
+            "key_down" | "key_up" => {
+                if let Some(vk) = win_vk(&ev.code, &ev.key) {
+                    let flags = if ev.ev_type == "key_up" {
+                        KEYEVENTF_KEYUP
+                    } else {
+                        0
+                    };
+                    let input = INPUT {
+                        r#type: INPUT_KEYBOARD,
+                        Anonymous: INPUT_0 {
+                            ki: KEYBDINPUT {
+                                wVk: vk,
+                                wScan: 0,
+                                dwFlags: flags,
+                                time: 0,
+                                dwExtraInfo: 0,
+                            },
+                        },
+                    };
+                    unsafe {
+                        SendInput(1, &input, std::mem::size_of::<INPUT>() as i32);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn win_vk(code: &str, key: &str) -> Option<u16> {
+        if let Some(rest) = code.strip_prefix("Key") {
+            let b = rest.as_bytes().first().copied()?;
+            if b.is_ascii_uppercase() {
+                return Some(b as u16);
+            }
+        }
+        if let Some(rest) = code.strip_prefix("Digit") {
+            let b = rest.as_bytes().first().copied()?;
+            if b.is_ascii_digit() {
+                return Some(b as u16);
+            }
+        }
+        let vk = match code {
+            "Backspace" => 0x08, "Tab" => 0x09, "Enter" | "NumpadEnter" => 0x0D,
+            "ShiftLeft" | "ShiftRight" => 0x10, "ControlLeft" | "ControlRight" => 0x11,
+            "AltLeft" | "AltRight" => 0x12, "CapsLock" => 0x14, "Escape" => 0x1B,
+            "Space" => 0x20, "PageUp" => 0x21, "PageDown" => 0x22, "End" => 0x23,
+            "Home" => 0x24, "ArrowLeft" => 0x25, "ArrowUp" => 0x26, "ArrowRight" => 0x27,
+            "ArrowDown" => 0x28, "Insert" => 0x2D, "Delete" => 0x2E,
+            "MetaLeft" | "OSLeft" => 0x5B, "MetaRight" | "OSRight" => 0x5C,
+            "F1" => 0x70, "F2" => 0x71, "F3" => 0x72, "F4" => 0x73, "F5" => 0x74, "F6" => 0x75,
+            "F7" => 0x76, "F8" => 0x77, "F9" => 0x78, "F10" => 0x79, "F11" => 0x7A, "F12" => 0x7B,
+            "Semicolon" => 0xBA, "Equal" => 0xBB, "Comma" => 0xBC, "Minus" => 0xBD,
+            "Period" => 0xBE, "Slash" => 0xBF, "Backquote" => 0xC0,
+            "BracketLeft" => 0xDB, "Backslash" => 0xDC, "BracketRight" => 0xDD, "Quote" => 0xDE,
+            _ => {
+                if key.len() == 1 {
+                    let b = key.as_bytes()[0].to_ascii_uppercase();
+                    if b.is_ascii_alphanumeric() {
+                        return Some(b as u16);
+                    }
+                }
+                return None;
+            }
+        };
+        Some(vk)
+    }
+
+    pub fn run_session(
+        sid: String,
+        mut opts: DesktopOpenOpts,
+        stop: Arc<AtomicBool>,
+        cmd_rx: std::sync::mpsc::Receiver<SessionCmd>,
+        tx: mpsc::Sender<AgentFrame>,
+    ) {
+        let mut sent_sources = false;
+        let mut last_hash = 0u64;
+        let mut last_emit = Instant::now() - Duration::from_secs(10);
+        let mut force_next = true;
+
+        while !stop.load(Ordering::Relaxed) {
+            let tick_start = Instant::now();
+            let (vx, vy, vw, vh) = virtual_rect();
+            while let Ok(cmd) = cmd_rx.try_recv() {
+                match cmd {
+                    SessionCmd::Config(patch) => {
+                        if let Some(fps) = patch.fps {
+                            if (1..=60).contains(&fps) {
+                                opts.fps = fps;
+                            }
+                        }
+                        if let Some(q) = patch.quality {
+                            if (10..=95).contains(&q) {
+                                opts.quality = q;
+                            }
+                        }
+                        if let Some(mw) = patch.max_width {
+                            if mw <= 7680 {
+                                opts.max_width = mw;
+                            }
+                        }
+                        if let Some(mh) = patch.max_height {
+                            if mh <= 4320 {
+                                opts.max_height = mh;
+                            }
+                        }
+                        force_next = true;
+                    }
+                    SessionCmd::Input(ev) => {
+                        if !opts.thumbnail {
+                            apply_win_input(vx, vy, vw, vh, &ev);
+                        }
+                    }
+                }
+            }
+            if let Ok(rgb) = capture_gdi_rgb(vx, vy, vw, vh) {
+                if let Some((jpeg_bytes, out_w, out_h)) =
+                    encode_frame_jpeg(&rgb, opts.max_width, opts.max_height, opts.quality)
+                {
+                    let h = fnv1a_64(&jpeg_bytes);
+                    let now = Instant::now();
+                    if force_next || h != last_hash || now.duration_since(last_emit) >= Duration::from_secs(2) {
+                        last_hash = h;
+                        last_emit = now;
+                        force_next = false;
+                        let mut meta = json!({
+                            "width": out_w,
+                            "height": out_h,
+                            "sourceWidth": vw,
+                            "sourceHeight": vh,
+                            "boundsX": vx,
+                            "boundsY": vy,
+                            "format": "jpeg",
+                            "viewOnly": opts.thumbnail,
+                            "inputBackend": if opts.thumbnail { "" } else { "win32-sendinput" },
+                            "source": "auto",
+                            "ts": chrono::Utc::now().timestamp_millis(),
+                        });
+                        if !sent_sources {
+                            let sources = vec![DesktopSource {
+                                id: "auto".into(),
+                                label: format!("全部屏幕 ({vw}x{vh})"),
+                                kind: "screen".into(),
+                                backend: "win32-gdi".into(),
+                                width: vw,
+                                height: vh,
+                                primary: true,
+                            }];
+                            if let Some(obj) = meta.as_object_mut() {
+                                obj.insert("sources".into(), json!(sources));
+                            }
+                            sent_sources = true;
+                        }
+                        let b64 = base64::engine::general_purpose::STANDARD.encode(&jpeg_bytes);
+                        if tx
+                            .blocking_send(AgentFrame {
+                                frame_type: "desktop_frame".into(),
+                                session_id: Some(sid.clone()),
+                                payload: Some(meta),
+                                data: Some(b64),
+                                ..Default::default()
+                            })
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                }
+            }
+            let frame_interval = Duration::from_millis((1000 / opts.fps.max(1)) as u64);
+            let elapsed = tick_start.elapsed();
+            if elapsed < frame_interval {
+                if let Ok(cmd) = cmd_rx.recv_timeout(frame_interval - elapsed) {
+                    if let SessionCmd::Input(ev) = cmd {
+                        if !opts.thumbnail {
+                            apply_win_input(vx, vy, vw, vh, &ev);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod macos_cg {
+    use super::*;
+    use std::ffi::c_void;
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct CGPoint {
+        x: f64,
+        y: f64,
+    }
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct CGSize {
+        width: f64,
+        height: f64,
+    }
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct CGRect {
+        origin: CGPoint,
+        size: CGSize,
+    }
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGMainDisplayID() -> u32;
+        fn CGDisplayBounds(display: u32) -> CGRect;
+        fn CGDisplayCreateImage(display: u32) -> *mut c_void;
+        fn CGImageGetWidth(image: *mut c_void) -> usize;
+        fn CGImageGetHeight(image: *mut c_void) -> usize;
+        fn CGImageGetBytesPerRow(image: *mut c_void) -> usize;
+        fn CGImageGetDataProvider(image: *mut c_void) -> *mut c_void;
+        fn CGDataProviderCopyData(provider: *mut c_void) -> *mut c_void;
+        fn CGEventCreateMouseEvent(
+            source: *mut c_void,
+            mouse_type: u32,
+            pos: CGPoint,
+            mouse_button: u32,
+        ) -> *mut c_void;
+        fn CGEventCreateScrollWheelEvent(
+            source: *mut c_void,
+            units: u32,
+            wheel_count: u32,
+            wheel1: i32,
+            wheel2: i32,
+        ) -> *mut c_void;
+        fn CGEventCreateKeyboardEvent(
+            source: *mut c_void,
+            virtual_key: u16,
+            key_down: bool,
+        ) -> *mut c_void;
+        fn CGEventPost(tap: u32, event: *mut c_void);
+    }
+    #[link(name = "CoreFoundation", kind = "framework")]
+    extern "C" {
+        fn CFDataGetBytePtr(data: *mut c_void) -> *const u8;
+        fn CFDataGetLength(data: *mut c_void) -> isize;
+        fn CFRelease(cf: *mut c_void);
+    }
+
+    fn capture_main_display() -> anyhow::Result<(RgbImage, CGRect)> {
+        unsafe {
+            let did = CGMainDisplayID();
+            let bounds = CGDisplayBounds(did);
+            let img = CGDisplayCreateImage(did);
+            if img.is_null() {
+                anyhow::bail!("CGDisplayCreateImage returned null (check Screen Recording permission)");
+            }
+            let w = CGImageGetWidth(img);
+            let h = CGImageGetHeight(img);
+            let bpr = CGImageGetBytesPerRow(img);
+            let prov = CGImageGetDataProvider(img);
+            let data = CGDataProviderCopyData(prov);
+            if data.is_null() {
+                CFRelease(img);
+                anyhow::bail!("CGDataProviderCopyData failed");
+            }
+            let ptr = CFDataGetBytePtr(data);
+            let len = CFDataGetLength(data) as usize;
+            let raw = std::slice::from_raw_parts(ptr, len);
+            let mut rgb = vec![0u8; w * h * 3];
+            for y in 0..h {
+                let row_off = y * bpr;
+                for x in 0..w {
+                    let s = row_off + x * 4;
+                    if s + 3 < raw.len() {
+                        let d = (y * w + x) * 3;
+                        rgb[d] = raw[s + 2];
+                        rgb[d + 1] = raw[s + 1];
+                        rgb[d + 2] = raw[s];
+                    }
+                }
+            }
+            CFRelease(data);
+            CFRelease(img);
+            let out = RgbImage::from_raw(w as u32, h as u32, rgb)
+                .ok_or_else(|| anyhow::anyhow!("failed to construct RGB image"))?;
+            Ok((out, bounds))
+        }
+    }
+
+    fn apply_mac_input(bounds: CGRect, src_w: u32, src_h: u32, ev: &DesktopInputEvent) {
+        let sx = if src_w > 0 { bounds.size.width / src_w as f64 } else { 1.0 };
+        let sy = if src_h > 0 { bounds.size.height / src_h as f64 } else { 1.0 };
+        let pt = CGPoint {
+            x: bounds.origin.x + ev.x as f64 * sx,
+            y: bounds.origin.y + ev.y as f64 * sy,
+        };
+        unsafe {
+            match ev.ev_type.as_str() {
+                "mouse_move" => {
+                    let e = CGEventCreateMouseEvent(std::ptr::null_mut(), 5, pt, 0);
+                    if !e.is_null() {
+                        CGEventPost(0, e);
+                        CFRelease(e);
+                    }
+                }
+                "mouse_down" => {
+                    let (t, b) = match ev.button {
+                        2 => (3, 1),
+                        1 => (25, 2),
+                        _ => (1, 0),
+                    };
+                    let e = CGEventCreateMouseEvent(std::ptr::null_mut(), t, pt, b);
+                    if !e.is_null() {
+                        CGEventPost(0, e);
+                        CFRelease(e);
+                    }
+                }
+                "mouse_up" => {
+                    let (t, b) = match ev.button {
+                        2 => (4, 1),
+                        1 => (26, 2),
+                        _ => (2, 0),
+                    };
+                    let e = CGEventCreateMouseEvent(std::ptr::null_mut(), t, pt, b);
+                    if !e.is_null() {
+                        CGEventPost(0, e);
+                        CFRelease(e);
+                    }
+                }
+                "wheel" => {
+                    let wy = (-ev.delta_y.signum() * 3.0) as i32;
+                    let wx = (-ev.delta_x.signum() * 3.0) as i32;
+                    let e = CGEventCreateScrollWheelEvent(std::ptr::null_mut(), 1, 2, wy, wx);
+                    if !e.is_null() {
+                        CGEventPost(0, e);
+                        CFRelease(e);
+                    }
+                }
+                "key_down" | "key_up" => {
+                    if let Some(kc) = mac_keycode(&ev.code) {
+                        let e = CGEventCreateKeyboardEvent(
+                            std::ptr::null_mut(),
+                            kc,
+                            ev.ev_type == "key_down",
+                        );
+                        if !e.is_null() {
+                            CGEventPost(0, e);
+                            CFRelease(e);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn mac_keycode(code: &str) -> Option<u16> {
+        let kc = match code {
+            "KeyA" => 0, "KeyS" => 1, "KeyD" => 2, "KeyF" => 3, "KeyH" => 4, "KeyG" => 5,
+            "KeyZ" => 6, "KeyX" => 7, "KeyC" => 8, "KeyV" => 9, "KeyB" => 11, "KeyQ" => 12,
+            "KeyW" => 13, "KeyE" => 14, "KeyR" => 15, "KeyY" => 16, "KeyT" => 17,
+            "Digit1" => 18, "Digit2" => 19, "Digit3" => 20, "Digit4" => 21, "Digit6" => 22,
+            "Digit5" => 23, "Equal" => 24, "Digit9" => 25, "Digit7" => 26, "Minus" => 27,
+            "Digit8" => 28, "Digit0" => 29, "BracketRight" => 30, "KeyO" => 31, "KeyU" => 32,
+            "BracketLeft" => 33, "KeyI" => 34, "KeyP" => 35, "Enter" => 36, "KeyL" => 37,
+            "KeyJ" => 38, "Quote" => 39, "KeyK" => 40, "Semicolon" => 41, "Backslash" => 42,
+            "Comma" => 43, "Slash" => 44, "KeyN" => 45, "KeyM" => 46, "Period" => 47,
+            "Tab" => 48, "Space" => 49, "Backquote" => 50, "Backspace" => 51, "Escape" => 53,
+            "MetaLeft" | "MetaRight" => 55, "ShiftLeft" | "ShiftRight" => 56,
+            "CapsLock" => 57, "AltLeft" | "AltRight" => 58, "ControlLeft" | "ControlRight" => 59,
+            "Delete" => 117, "ArrowLeft" => 123, "ArrowRight" => 124, "ArrowDown" => 125,
+            "ArrowUp" => 126,
+            _ => return None,
+        };
+        Some(kc)
+    }
+
+    pub fn run_session(
+        sid: String,
+        mut opts: DesktopOpenOpts,
+        stop: Arc<AtomicBool>,
+        cmd_rx: std::sync::mpsc::Receiver<SessionCmd>,
+        tx: mpsc::Sender<AgentFrame>,
+    ) {
+        let mut sent_sources = false;
+        let mut last_hash = 0u64;
+        let mut last_emit = Instant::now() - Duration::from_secs(10);
+        let mut force_next = true;
+        let mut last_bounds = CGRect {
+            origin: CGPoint { x: 0.0, y: 0.0 },
+            size: CGSize { width: 1920.0, height: 1080.0 },
+        };
+        let mut last_src_size = (1920u32, 1080u32);
+
+        while !stop.load(Ordering::Relaxed) {
+            let tick_start = Instant::now();
+            while let Ok(cmd) = cmd_rx.try_recv() {
+                match cmd {
+                    SessionCmd::Config(patch) => {
+                        if let Some(fps) = patch.fps {
+                            if (1..=60).contains(&fps) {
+                                opts.fps = fps;
+                            }
+                        }
+                        if let Some(q) = patch.quality {
+                            if (10..=95).contains(&q) {
+                                opts.quality = q;
+                            }
+                        }
+                        if let Some(mw) = patch.max_width {
+                            if mw <= 7680 {
+                                opts.max_width = mw;
+                            }
+                        }
+                        if let Some(mh) = patch.max_height {
+                            if mh <= 4320 {
+                                opts.max_height = mh;
+                            }
+                        }
+                        force_next = true;
+                    }
+                    SessionCmd::Input(ev) => {
+                        if !opts.thumbnail {
+                            apply_mac_input(last_bounds, last_src_size.0, last_src_size.1, &ev);
+                        }
+                    }
+                }
+            }
+            if let Ok((rgb, bounds)) = capture_main_display() {
+                last_bounds = bounds;
+                last_src_size = (rgb.width(), rgb.height());
+                if let Some((jpeg_bytes, out_w, out_h)) =
+                    encode_frame_jpeg(&rgb, opts.max_width, opts.max_height, opts.quality)
+                {
+                    let h = fnv1a_64(&jpeg_bytes);
+                    let now = Instant::now();
+                    if force_next || h != last_hash || now.duration_since(last_emit) >= Duration::from_secs(2) {
+                        last_hash = h;
+                        last_emit = now;
+                        force_next = false;
+                        let mut meta = json!({
+                            "width": out_w,
+                            "height": out_h,
+                            "sourceWidth": rgb.width(),
+                            "sourceHeight": rgb.height(),
+                            "boundsX": bounds.origin.x as i32,
+                            "boundsY": bounds.origin.y as i32,
+                            "format": "jpeg",
+                            "viewOnly": opts.thumbnail,
+                            "inputBackend": if opts.thumbnail { "" } else { "macos-cgevent" },
+                            "source": "auto",
+                            "ts": chrono::Utc::now().timestamp_millis(),
+                        });
+                        if !sent_sources {
+                            let sources = vec![DesktopSource {
+                                id: "auto".into(),
+                                label: format!("主屏幕 ({}x{})", rgb.width(), rgb.height()),
+                                kind: "screen".into(),
+                                backend: "macos-cg".into(),
+                                width: rgb.width() as i32,
+                                height: rgb.height() as i32,
+                                primary: true,
+                            }];
+                            if let Some(obj) = meta.as_object_mut() {
+                                obj.insert("sources".into(), json!(sources));
+                            }
+                            sent_sources = true;
+                        }
+                        let b64 = base64::engine::general_purpose::STANDARD.encode(&jpeg_bytes);
+                        if tx
+                            .blocking_send(AgentFrame {
+                                frame_type: "desktop_frame".into(),
+                                session_id: Some(sid.clone()),
+                                payload: Some(meta),
+                                data: Some(b64),
+                                ..Default::default()
+                            })
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                }
+            }
+            let frame_interval = Duration::from_millis((1000 / opts.fps.max(1)) as u64);
+            let elapsed = tick_start.elapsed();
+            if elapsed < frame_interval {
+                if let Ok(cmd) = cmd_rx.recv_timeout(frame_interval - elapsed) {
+                    if let SessionCmd::Input(ev) = cmd {
+                        if !opts.thumbnail {
+                            apply_mac_input(last_bounds, last_src_size.0, last_src_size.1, &ev);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn encodes_and_scales_jpeg_frame() {
+        let img = RgbImage::from_fn(640, 360, |x, y| {
+            image::Rgb([(x % 256) as u8, (y % 256) as u8, 128])
+        });
+        let (bytes, w, h) = encode_frame_jpeg(&img, 320, 0, 75).unwrap();
+        assert_eq!((w, h), (320, 180));
+        assert!(bytes.len() > 100);
+        assert_eq!(&bytes[0..2], &[0xFF, 0xD8]);
     }
 }
