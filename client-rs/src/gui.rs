@@ -135,6 +135,7 @@ mod native {
         dynamic_inputs: HashMap<String, String>,
 
         toast: Option<(String, Instant)>,
+        last_poll: Instant,
     }
 
     impl AuroraCpuiApp {
@@ -193,6 +194,7 @@ mod native {
                 confirm_new_pwd: String::new(),
                 dynamic_inputs: HashMap::new(),
                 toast: None,
+                last_poll: Instant::now(),
             };
             app.refresh_from_service();
             let enrolled = app.status.as_ref().map(|s| s.enrolled).unwrap_or(false);
@@ -295,11 +297,7 @@ mod native {
             let server_url = self.server_input.trim().to_string();
             let token = self.token_input.trim().to_string();
             if server_url.is_empty() {
-                self.toast("请输入服务端 HTTPS 地址");
-                return;
-            }
-            if token.is_empty() {
-                self.toast("请输入 6 至 20 位设备接入密码");
+                self.toast("请输入服务端地址");
                 return;
             }
             self.failure = None;
@@ -307,12 +305,19 @@ mod native {
                 server_url: server_url.clone(),
                 ca_cert_path: self.ca_cert_input.trim().to_string(),
             };
-            if let Err(e) = ipc::call_sync::<ProbeParams, ServerInfo>(
+            let info = match ipc::call_sync::<ProbeParams, ServerInfo>(
                 &self.ipc_addr,
                 ipc::METHOD_PROBE_SERVER,
                 Some(&probe),
             ) {
-                self.failure = Some(classify_failure(&e.to_string(), &server_url, false));
+                Ok(v) => v,
+                Err(e) => {
+                    self.failure = Some(classify_failure(&e.to_string(), &server_url, false));
+                    return;
+                }
+            };
+            if info.access_password_required && token.is_empty() {
+                self.toast("请输入 6 至 20 位设备接入密码");
                 return;
             }
             let req = FetchSchemaParams {
@@ -530,6 +535,12 @@ mod native {
         fn render_window_header(&mut self, ui: &mut Ui<'_>, show_back_to_connect: bool) {
             let theme = ui.theme();
             let (height, left, right) = window_header_metrics(ui.title_bar_insets());
+            let enrolled = self.status.as_ref().map(|s| s.enrolled).unwrap_or(false);
+            let online = self
+                .status
+                .as_ref()
+                .map(|s| s.online || s.management_connected)
+                .unwrap_or(false);
             ui.container(
                 Style::row()
                     .w_fill()
@@ -545,6 +556,14 @@ mod native {
                 self.render_brand_mark(ui, 24.0);
                 ui.heading("AuroraOps").text_size(13);
                 ui.spacer();
+                if enrolled {
+                    let dot_color = if online {
+                        Color::hex(0x16A34A)
+                    } else {
+                        Color::hex(0xD97706)
+                    };
+                    ui.container(Style::row().w(8).h(8).rounded(999).bg(dot_color));
+                }
                 if show_back_to_connect && ui.button("返回连接").ghost().small().clicked() {
                     self.show_onboarding_diag = false;
                 }
@@ -620,6 +639,10 @@ mod native {
 
     impl App for AuroraCpuiApp {
         fn ui(&mut self, ui: &mut Ui<'_>) {
+            if self.last_poll.elapsed() >= Duration::from_secs(3) {
+                self.last_poll = Instant::now();
+                self.refresh_from_service();
+            }
             ui.set_appearance(match self.theme_mode {
                 ThemeMode::System => Appearance::System,
                 ThemeMode::Light => Appearance::Light,
@@ -1280,18 +1303,17 @@ mod native {
                                                 ui.text(format!("服务端: {}", st.server_url))
                                                     .text_sm();
                                                 ui.text(format!(
-                                                    "登记状态: {} · 管理连接: {} · 认证 UDP: {}",
-                                                    st.binding_state,
+                                                    "状态: {} · 连接: {}",
+                                                    if st.online || st.management_connected {
+                                                        "在线"
+                                                    } else {
+                                                        "待连接"
+                                                    },
                                                     if st.management_connected {
                                                         "已建立"
                                                     } else {
-                                                        "未建立（不伪造在线）"
+                                                        "重连中"
                                                     },
-                                                    if st.udp_available {
-                                                        "可达"
-                                                    } else {
-                                                        "不可用"
-                                                    }
                                                 ))
                                                 .text_sm()
                                                 .text_color(theme.muted_foreground);

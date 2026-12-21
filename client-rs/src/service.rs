@@ -127,6 +127,7 @@ pub struct DiagnosticsSnapshot {
 pub struct Daemon {
     cfg: ServiceConfig,
     store: Arc<StateStore>,
+    channel: Arc<crate::channel::AgentChannel>,
     enrollment_lock: tokio::sync::Mutex<()>,
 }
 
@@ -141,9 +142,16 @@ impl Daemon {
             }
         }
         let store = Arc::new(StateStore::open(&cfg.state_dir)?);
+        let channel = crate::channel::AgentChannel::new(
+            Arc::clone(&store),
+            cfg.core_name.clone(),
+            cfg.gui_name.clone(),
+            cfg.version.clone(),
+        );
         Ok(Self {
             cfg,
             store,
+            channel,
             enrollment_lock: tokio::sync::Mutex::new(()),
         })
     }
@@ -271,11 +279,15 @@ impl Daemon {
                 },
             ),
 
-            ipc::METHOD_GET_STATUS => ipc::ok_response(
-                id,
-                self.store
-                    .public_status(&self.cfg.core_name, &self.cfg.gui_name),
-            ),
+            ipc::METHOD_GET_STATUS => {
+                let mut st = self
+                    .store
+                    .public_status(&self.cfg.core_name, &self.cfg.gui_name);
+                let connected = self.channel.is_connected();
+                st.online = connected;
+                st.management_connected = connected;
+                ipc::ok_response(id, st)
+            }
 
             ipc::METHOD_GET_DIAGNOSTICS => {
                 let st = self.store.snapshot();
@@ -485,11 +497,14 @@ impl Daemon {
                     &format!("device enrolled as #{}", reg_res.device_id),
                     None,
                 );
-                ipc::ok_response(
-                    id,
-                    self.store
-                        .public_status(&self.cfg.core_name, &self.cfg.gui_name),
-                )
+                self.channel.notify_state_changed();
+                let mut out_status = self
+                    .store
+                    .public_status(&self.cfg.core_name, &self.cfg.gui_name);
+                let connected = self.channel.is_connected();
+                out_status.online = connected;
+                out_status.management_connected = connected;
+                ipc::ok_response(id, out_status)
             }
 
             ipc::METHOD_FETCH_PROFILE => {
@@ -710,6 +725,11 @@ impl Daemon {
         std::fs::set_permissions(&addr, std::fs::Permissions::from_mode(0o660))?;
 
         if !self.cfg.disable_discovery {
+            let channel = Arc::clone(&self.channel);
+            tokio::spawn(async move {
+                channel.run().await;
+            });
+
             let store = Arc::clone(&self.store);
             let version = self.cfg.version.clone();
             tokio::spawn(async move {

@@ -1,3 +1,4 @@
+mod channel;
 mod discovery;
 mod enroll_client;
 mod gui;

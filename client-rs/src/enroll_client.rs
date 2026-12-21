@@ -33,6 +33,8 @@ pub struct ServerInfo {
     pub protocol_version: String,
     pub server_name: String,
     pub enrollment_required: bool,
+    #[serde(default)]
+    pub access_password_required: bool,
     pub udp_discovery_supported: bool,
 }
 
