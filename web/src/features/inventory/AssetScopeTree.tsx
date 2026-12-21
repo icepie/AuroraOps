@@ -60,7 +60,7 @@ export function AssetScopeTree({ scopes, rows, page, pageCount, waiting, failed,
   const [view, setView] = useState<View>('location');
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const viewName = useId();
-  const [panelOpen, setPanelOpen] = useState(false);
+  const [panelOpen, setPanelOpen] = useState(true);
 
   const allowedViews = (['location', 'department'] as const).filter((v) => scopes[v].allowed);
   const active: View = scopes[view].allowed ? view : view === 'location' ? 'department' : 'location';
@@ -287,21 +287,24 @@ export function AssetScopeTree({ scopes, rows, page, pageCount, waiting, failed,
   }
 
   return (
-    <section
+    <aside
       aria-label="设备范围树"
-      className="overflow-hidden rounded-lg border border-border bg-card text-card-foreground"
+      className={cn(
+        'shrink-0 overflow-hidden rounded-lg border border-border bg-card text-card-foreground lg:sticky lg:top-4',
+        panelOpen ? 'w-full lg:w-64 xl:w-72' : 'w-full lg:w-44',
+      )}
     >
       <button
         type="button"
         aria-expanded={panelOpen}
         aria-controls={`${viewName}-tree`}
         className={cn(
-          'flex w-full min-w-0 items-center justify-between gap-2 px-3.5 py-2.5 text-left transition-colors hover:bg-state-hover motion-reduce:transition-none',
+          'flex w-full min-w-0 items-center justify-between gap-2 px-3 py-2.5 text-left transition-colors hover:bg-state-hover motion-reduce:transition-none',
           'focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring',
         )}
         onClick={() => setPanelOpen((open) => !open)}
       >
-        <span className="flex min-w-0 items-center gap-2">
+        <span className="flex min-w-0 items-center gap-1.5">
           <Icon
             name="right"
             size={14}
@@ -310,10 +313,10 @@ export function AssetScopeTree({ scopes, rows, page, pageCount, waiting, failed,
               panelOpen && 'rotate-90',
             )}
           />
-          <span className="text-sm font-semibold tracking-tight text-foreground">设备范围树</span>
+          <span className="truncate text-sm font-semibold tracking-tight text-foreground">设备范围树</span>
           <span
             className={cn(
-              'shrink-0 rounded-full px-2 py-0.5 text-[11px] leading-4',
+              'shrink-0 rounded-full px-1.5 py-0.5 text-[11px] leading-4',
               hasAnyFilter
                 ? 'bg-surface-selected font-medium text-foreground'
                 : 'bg-surface-recessed font-normal text-muted-foreground',
@@ -328,7 +331,7 @@ export function AssetScopeTree({ scopes, rows, page, pageCount, waiting, failed,
       {hasAnyFilter && (
         <div
           aria-label="当前已选范围"
-          className="flex flex-wrap items-center gap-1.5 border-t border-border-seam bg-surface-raised px-3.5 py-2"
+          className="flex flex-wrap items-center gap-1.5 border-t border-border-seam bg-surface-raised px-3 py-2"
         >
           <span className="shrink-0 text-xs text-subtle-foreground">已选范围</span>
           {activeChips.map((chip) => (
@@ -358,9 +361,9 @@ export function AssetScopeTree({ scopes, rows, page, pageCount, waiting, failed,
 
       <div id={`${viewName}-tree`} hidden={!panelOpen} className="border-t border-border-seam">
         {(allowedViews.length > 0 || (scope.allowed && scope.selected > 0)) && (
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-seam bg-surface-raised/60 px-3.5 py-2">
+          <div className="flex flex-col gap-2 border-b border-border-seam bg-surface-raised/60 px-3 py-2">
             {allowedViews.length > 0 && (
-              <fieldset className="m-0 inline-flex items-center rounded-md border border-border-seam bg-surface-recessed p-0.5">
+              <fieldset className="m-0 grid w-full grid-cols-2 items-center gap-0.5 rounded-md border border-border-seam bg-surface-recessed p-0.5">
                 <legend className="sr-only">切换设备树视角</legend>
                 {allowedViews.map((v) => {
                   const itemMeta = VIEW_META[v];
@@ -370,7 +373,7 @@ export function AssetScopeTree({ scopes, rows, page, pageCount, waiting, failed,
                     <label
                       key={v}
                       className={cn(
-                        'relative inline-flex cursor-pointer items-center gap-1.5 rounded-[5px] px-2.5 py-1 text-xs leading-4 transition-colors motion-reduce:transition-none',
+                        'relative inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-[5px] px-2 py-1 text-xs leading-4 transition-colors motion-reduce:transition-none',
                         'has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-1 has-[:focus-visible]:outline-ring',
                         checked
                           ? 'bg-card font-medium text-foreground shadow-[0_1px_2px_rgba(0,0,0,0.06)]'
@@ -398,7 +401,7 @@ export function AssetScopeTree({ scopes, rows, page, pageCount, waiting, failed,
               </fieldset>
             )}
             {scope.allowed && scope.selected > 0 && (
-              <Button kind="quiet" onClick={() => scope.set(0)}>
+              <Button kind="quiet" className="self-start" onClick={() => scope.set(0)}>
                 {meta.clearLabel}
               </Button>
             )}
@@ -431,11 +434,11 @@ export function AssetScopeTree({ scopes, rows, page, pageCount, waiting, failed,
               <div className="rounded-md border border-dashed border-border-seam bg-surface-raised/50 px-3 py-5 text-center">
                 <p className="text-xs font-medium text-foreground">暂无可用{meta.noun}目录</p>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  当前账号下还没有可筛选的{meta.noun}分组，可直接使用下方表格查找设备。
+                  当前账号下还没有可筛选的{meta.noun}分组，可直接使用右侧表格查找设备。
                 </p>
               </div>
             ) : (
-              <ul className="max-h-72 space-y-0.5 overflow-x-hidden overflow-y-auto pr-0.5">
+              <ul className="max-h-[calc(100vh-22rem)] min-h-40 space-y-0.5 overflow-x-hidden overflow-y-auto pr-0.5">
                 {(scope.tree ?? []).map(branch)}
                 {uncategorized.length > 0 && (
                   <li className="mt-1.5 min-w-0 border-t border-border-seam pt-1.5">
@@ -461,7 +464,7 @@ export function AssetScopeTree({ scopes, rows, page, pageCount, waiting, failed,
           </div>
         )}
 
-        <div className="border-t border-border-seam bg-surface-raised/60 px-3.5 py-2">
+        <div className="border-t border-border-seam bg-surface-raised/60 px-3 py-2">
           <p
             role="status"
             className={cn(
@@ -474,6 +477,6 @@ export function AssetScopeTree({ scopes, rows, page, pageCount, waiting, failed,
           </p>
         </div>
       </div>
-    </section>
+    </aside>
   );
 }

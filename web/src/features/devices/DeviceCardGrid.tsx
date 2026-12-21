@@ -6,7 +6,7 @@ import type { MetricsSummary } from '../../api/telemetry';
 import { OsIcon } from '../../components/bb/os-icon';
 import { Badge, Checkbox, Icon, Tooltip, cn } from '../../components/ui';
 import { deviceId, missing, statusText, timeLabel } from './device-model';
-import { MetricMeter, StatusDot, formatRate, formatUptime } from './monitor-primitives';
+import { MetricMeter, formatRate, formatUptime } from './monitor-primitives';
 
 const CARD_ROW_HEIGHT = 214;
 const CARD_ROW_GAP = 12;
@@ -47,45 +47,49 @@ const DeviceCard = memo(function DeviceCard({
       ? `↓ ${formatRate(metrics.netRxBps)} · ↑ ${formatRate(metrics.netTxBps)}`
       : '';
 
+  const footerMeta =
+    netRate ||
+    [device.groupName, device.architecture, timeLabel(device.heartbeatAt) !== '—' ? timeLabel(device.heartbeatAt) : '']
+      .filter(Boolean)
+      .join(' · ') ||
+    '暂未上报心跳';
+
   return (
     <div
       data-device-card={device.id}
       className={cn(
-        'flex flex-col justify-between gap-3 rounded-lg border bg-card p-3.5 transition-colors',
+        'flex flex-col justify-between gap-3.5 rounded-lg border bg-card p-4 transition-colors',
         selected
           ? 'border-primary/60 bg-state-active/30'
           : 'border-border-seam hover:border-border',
       )}
     >
-      <div className="flex items-start justify-between gap-2">
-        <div className="flex min-w-0 items-start gap-2">
-          <div className="pt-0.5">
-            <Checkbox
-              aria-label={`选择设备 ${displayName}`}
-              checked={selected}
-              onCheckedChange={(checked) => onToggleSelect(String(device.id), checked)}
-            />
-          </div>
+      <div className="flex items-start justify-between gap-2.5">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <Checkbox
+            aria-label={`选择设备 ${displayName}`}
+            checked={selected}
+            onCheckedChange={(checked) => onToggleSelect(String(device.id), checked)}
+          />
           <Link
             to={id ? `/ops/telemetry?deviceId=${id}` : '/devices'}
-            className="flex min-w-0 items-center gap-2 font-semibold text-foreground no-underline hover:underline"
+            className="group flex min-w-0 items-center gap-2.5 text-foreground no-underline"
           >
-            <StatusDot
-              online={Boolean(device.online)}
-              pulse={Boolean(device.online)}
-              className="size-2.5"
-            />
-            <OsIcon osName={device.osName} className="size-4 shrink-0 text-muted-foreground" />
+            <span className="flex size-8 shrink-0 items-center justify-center rounded-md border border-border-seam bg-surface-raised">
+              <OsIcon osName={device.osName} className="size-4 shrink-0" />
+            </span>
             <span className="min-w-0">
-              <span className="block truncate text-sm text-foreground">{displayName}</span>
-              <span className="block truncate text-2xs font-normal text-muted-foreground">
+              <span className="block truncate text-sm font-semibold text-foreground group-hover:underline">
+                {displayName}
+              </span>
+              <span className="block truncate font-mono text-2xs font-normal text-muted-foreground">
                 {subParts.join(' · ') || `#${device.id}`}
               </span>
             </span>
           </Link>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1.5 pt-0.5">
           {metrics?.uptimeSec ? (
             <span className="font-mono text-2xs whitespace-nowrap text-muted-foreground">
               {formatUptime(metrics.uptimeSec)}
@@ -103,24 +107,24 @@ const DeviceCard = memo(function DeviceCard({
       </div>
 
       {/* RDev-style live metric meters */}
-      <div className="space-y-1.5">
-        <div className="flex items-center gap-2 text-xs">
-          <span className="w-10 shrink-0 text-muted-foreground">CPU</span>
+      <div className="space-y-2">
+        <div className="flex items-center gap-2.5 text-xs">
+          <span className="w-8 shrink-0 text-muted-foreground">CPU</span>
           <MetricMeter value={metrics?.cpu ?? null} ariaLabel="CPU" compact className="min-w-0 flex-1" />
         </div>
-        <div className="flex items-center gap-2 text-xs">
-          <span className="w-10 shrink-0 text-muted-foreground">内存</span>
+        <div className="flex items-center gap-2.5 text-xs">
+          <span className="w-8 shrink-0 text-muted-foreground">内存</span>
           <MetricMeter value={metrics?.memPct ?? null} ariaLabel="内存" compact className="min-w-0 flex-1" />
         </div>
-        <div className="flex items-center gap-2 text-xs">
-          <span className="w-10 shrink-0 text-muted-foreground">磁盘</span>
+        <div className="flex items-center gap-2.5 text-xs">
+          <span className="w-8 shrink-0 text-muted-foreground">磁盘</span>
           <MetricMeter value={metrics?.diskPct ?? null} warn={75} crit={90} ariaLabel="磁盘" compact className="min-w-0 flex-1" />
         </div>
       </div>
 
-      <div className="flex items-center justify-between gap-2 border-t border-border-seam/70 pt-2 text-2xs text-muted-foreground">
+      <div className="flex items-center justify-between gap-2 border-t border-border-seam/70 pt-2.5 text-2xs text-muted-foreground">
         <span className="truncate font-mono tabular-nums" title={`最近心跳：${timeLabel(device.heartbeatAt)}`}>
-          {netRate || `${device.groupName ? `${device.groupName} · ` : ''}${timeLabel(device.heartbeatAt)}`}
+          {footerMeta}
         </span>
 
         {id && (
@@ -140,7 +144,7 @@ const DeviceCard = memo(function DeviceCard({
                 aria-label={`终端控制 ${displayName}`}
                 className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground"
               >
-                <Icon name="server" size={14} />
+                <Icon name="terminal" size={14} />
               </Link>
             </Tooltip>
             <Tooltip label="文件管理">

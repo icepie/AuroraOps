@@ -16,6 +16,7 @@ import ChartLineData01Icon from '@hugeicons/core-free-icons/ChartLineData01Icon'
 import CheckListIcon from '@hugeicons/core-free-icons/CheckListIcon';
 import Clock01Icon from '@hugeicons/core-free-icons/Clock01Icon';
 import ComputerIcon from '@hugeicons/core-free-icons/ComputerIcon';
+import ComputerTerminal01Icon from '@hugeicons/core-free-icons/ComputerTerminal01Icon';
 import CpuIcon from '@hugeicons/core-free-icons/CpuIcon';
 import DashboardSquare01Icon from '@hugeicons/core-free-icons/DashboardSquare01Icon';
 import Database01Icon from '@hugeicons/core-free-icons/Database01Icon';
@@ -75,6 +76,7 @@ const icons = {
   menu: Menu01Icon,
   users: UserGroupIcon,
   device: ComputerIcon,
+  terminal: ComputerTerminal01Icon,
   search: Search01Icon,
   refresh: RefreshIcon,
   left: ArrowLeft01Icon,

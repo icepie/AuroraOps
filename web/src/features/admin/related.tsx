@@ -1070,7 +1070,7 @@ export function HardwarePage() {
       {!allowed ? (
         <Unavailable />
       ) : (
-        <div className="space-y-4">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
           {(canFilterLocation || departments.allowed || selectedDevice) && <AssetScopeTree
             scopes={{
               location: { allowed: canFilterLocation, tree: locations.data?.list, selected: effectiveLocationId, set: (id) => { setLocationId(id ? String(id) : ''); setPage(1); }, failed: locations.isError, loading: locations.isPending, retry: () => void locations.refetch() },
@@ -1079,49 +1079,51 @@ export function HardwarePage() {
             rows={rows} page={page} pageCount={records.data?.pageCount} waiting={records.isPending} failed={records.isError}
             device={selectedDevice} selectDevice={(value) => { setSelectedDevice(value); setPage(1); }}
           />}
-          <DataTable
-            data={rows}
-            columns={columns}
-            getRowId={(r) => String(r.deviceId)}
-            ariaLabel="硬件资产表格"
-            storageKey="admin-hardware-table"
-            enableColumnResizing
-            exportFileName="auroraops-hardware"
-            minWidthClassName="min-w-[820px]"
-            loading={records.isPending}
-            refreshing={records.isFetching}
-            onRefresh={() => void records.refetch()}
-            error={records.error ? <Failed error={records.error} retry={() => void records.refetch()} /> : undefined}
-            empty={{ title: '暂无匹配设备', filtered: Boolean(keyword || effectiveLocationId || effectiveDepartmentId || exactId) }}
-            toolbar={
-              <FilterBar onSubmit={(e) => { e.preventDefault(); setPage(1); setKeyword(name.trim()); }}>
-                <SearchField
-                  value={name}
-                  onChange={setName}
-                  onClear={() => { setName(''); setKeyword(''); setPage(1); }}
-                  placeholder="按设备名、主机名或 IP 查找…"
-                  ariaLabel="按设备名、主机名或 IP 查找"
-                />
-                {canFilterLocation && locationOptions.length > 1 && (
-                  <FilterDropdown
-                    label="设备位置"
-                    value={locationId}
-                    options={locationOptions}
-                    onSelect={(value) => { setLocationId(value); setPage(1); }}
+          <div className="min-w-0 flex-1 space-y-4">
+            <DataTable
+              data={rows}
+              columns={columns}
+              getRowId={(r) => String(r.deviceId)}
+              ariaLabel="硬件资产表格"
+              storageKey="admin-hardware-table"
+              enableColumnResizing
+              exportFileName="auroraops-hardware"
+              minWidthClassName="min-w-[820px]"
+              loading={records.isPending}
+              refreshing={records.isFetching}
+              onRefresh={() => void records.refetch()}
+              error={records.error ? <Failed error={records.error} retry={() => void records.refetch()} /> : undefined}
+              empty={{ title: '暂无匹配设备', filtered: Boolean(keyword || effectiveLocationId || effectiveDepartmentId || exactId) }}
+              toolbar={
+                <FilterBar onSubmit={(e) => { e.preventDefault(); setPage(1); setKeyword(name.trim()); }}>
+                  <SearchField
+                    value={name}
+                    onChange={setName}
+                    onClear={() => { setName(''); setKeyword(''); setPage(1); }}
+                    placeholder="按设备名、主机名或 IP 查找…"
+                    ariaLabel="按设备名、主机名或 IP 查找"
                   />
-                )}
-                <DeviceDepartmentFilter value={departmentId} onSelect={(value) => { setDepartmentId(value); setPage(1); }} />
-                <Button type="submit">查询</Button>
-                {(keyword || effectiveLocationId > 0 || effectiveDepartmentId > 0 || exactId > 0) && (
-                  <Button kind="quiet" onClick={() => { setName(''); setKeyword(''); setLocationId(''); setDepartmentId(''); setSelectedDevice(null); setPage(1); }}>
-                    清除筛选
-                  </Button>
-                )}
-              </FilterBar>
-            }
-            pagination={records.data ? { page, pageCount: records.data.pageCount, totalCount: records.data.totalCount, onPageChange: setPage } : undefined}
-          />
-          <HardwareObservedChangesSection locationId={effectiveLocationId} departmentId={effectiveDepartmentId} deviceId={exactId} keyword={keyword} />
+                  {canFilterLocation && locationOptions.length > 1 && (
+                    <FilterDropdown
+                      label="设备位置"
+                      value={locationId}
+                      options={locationOptions}
+                      onSelect={(value) => { setLocationId(value); setPage(1); }}
+                    />
+                  )}
+                  <DeviceDepartmentFilter value={departmentId} onSelect={(value) => { setDepartmentId(value); setPage(1); }} />
+                  <Button type="submit">查询</Button>
+                  {(keyword || effectiveLocationId > 0 || effectiveDepartmentId > 0 || exactId > 0) && (
+                    <Button kind="quiet" onClick={() => { setName(''); setKeyword(''); setLocationId(''); setDepartmentId(''); setSelectedDevice(null); setPage(1); }}>
+                      清除筛选
+                    </Button>
+                  )}
+                </FilterBar>
+              }
+              pagination={records.data ? { page, pageCount: records.data.pageCount, totalCount: records.data.totalCount, onPageChange: setPage } : undefined}
+            />
+            <HardwareObservedChangesSection locationId={effectiveLocationId} departmentId={effectiveDepartmentId} deviceId={exactId} keyword={keyword} />
+          </div>
         </div>
       )}
     </Panel>
