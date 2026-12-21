@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"auroraops/internal/middleware"
 	"auroraops/internal/module/system"
@@ -187,9 +188,44 @@ func (h *Handler) DeviceEdit(c *gin.Context, authorizeDepartment func(*gin.Conte
 		OpsDevice
 		DepartmentID   *int64 `json:"departmentId"`
 		DepartmentOnly bool   `json:"departmentOnly"`
+		NameOnly       bool   `json:"nameOnly"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.Fail(c, response.CodeBadRequest, err.Error())
+		return
+	}
+	if req.NameOnly {
+		if req.ID == 0 {
+			response.Fail(c, response.CodeBadRequest, "必须指定设备")
+			return
+		}
+		trimmedName := strings.TrimSpace(req.Name)
+		if trimmedName == "" {
+			response.Fail(c, response.CodeBadRequest, "设备名称不能为空")
+			return
+		}
+		if utf8.RuneCountInString(trimmedName) > 128 {
+			response.Fail(c, response.CodeBadRequest, "设备名称不能超过 128 个字符")
+			return
+		}
+		ctx := c.Request.Context()
+		if _, ok := h.loadScopedDevice(c, req.ID); !ok {
+			return
+		}
+		if err := h.db.WithContext(ctx).Model(&OpsDevice{}).Where("id = ?", req.ID).Update("name", trimmedName).Error; err != nil {
+			response.Fail(c, response.CodeInternal, "保存设备名称失败")
+			return
+		}
+		if h.db.WithContext(ctx).Migrator().HasTable("aurora_device_enrollment") {
+			_ = h.db.WithContext(ctx).
+				Table("aurora_device_enrollment").
+				Where("device_id = ?", req.ID).
+				Updates(map[string]interface{}{
+					"profile_version": gorm.Expr("profile_version + 1"),
+					"updated_at":      time.Now(),
+				}).Error
+		}
+		response.OK(c, gin.H{"id": req.ID, "name": trimmedName})
 		return
 	}
 	if !req.DepartmentOnly && strings.TrimSpace(req.Name) == "" {

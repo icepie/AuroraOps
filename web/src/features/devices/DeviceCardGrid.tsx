@@ -25,6 +25,7 @@ const DeviceCard = memo(function DeviceCard({
   selected,
   onToggleSelect,
   canDetail,
+  onRename,
   returnSearch,
 }: {
   device: DeviceRow;
@@ -32,6 +33,7 @@ const DeviceCard = memo(function DeviceCard({
   selected: boolean;
   onToggleSelect: (id: string, checked: boolean) => void;
   canDetail: boolean;
+  onRename?: (device: DeviceRow) => void;
   returnSearch: string;
 }) {
   const id = deviceId(String(device.id));
@@ -193,18 +195,32 @@ const DeviceCard = memo(function DeviceCard({
               </Link>
             </Tooltip>
           </div>
-          {canDetail && (
-            <Tooltip label="设备详情">
-              <Link
-                to={`/devices/${id}`}
-                state={{ returnTo: '/devices' + returnSearch }}
-                aria-label={`查看详情 ${displayName}`}
-                className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground"
-              >
-                <Icon name="more" size={15} />
-              </Link>
-            </Tooltip>
-          )}
+          <div className="flex items-center gap-1">
+            {onRename && (
+              <Tooltip label="修改名称">
+                <button
+                  type="button"
+                  aria-label={`修改名称 ${displayName}`}
+                  onClick={() => onRename(device)}
+                  className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground"
+                >
+                  <Icon name="edit" size={15} />
+                </button>
+              </Tooltip>
+            )}
+            {canDetail && (
+              <Tooltip label="设备详情">
+                <Link
+                  to={`/devices/${id}`}
+                  state={{ returnTo: '/devices' + returnSearch }}
+                  aria-label={`查看详情 ${displayName}`}
+                  className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground"
+                >
+                  <Icon name="more" size={15} />
+                </Link>
+              </Tooltip>
+            )}
+          </div>
         </div>
       )}
     </div>
@@ -217,6 +233,7 @@ export interface DeviceCardGridProps {
   selectedIds: Record<string, boolean>;
   onToggleSelect: (id: string, checked: boolean) => void;
   canDetail: boolean;
+  onRename?: (device: DeviceRow) => void;
 }
 
 export function DeviceCardGrid({
@@ -225,6 +242,7 @@ export function DeviceCardGrid({
   selectedIds,
   onToggleSelect,
   canDetail,
+  onRename,
 }: DeviceCardGridProps) {
   const location = useLocation();
   const containerRef = useRef<HTMLDivElement>(null);
@@ -271,6 +289,7 @@ export function DeviceCardGrid({
             selected={Boolean(selectedIds[String(device.id)])}
             onToggleSelect={onToggleSelect}
             canDetail={canDetail}
+            onRename={onRename}
             returnSearch={location.search}
           />
         ))}
@@ -312,6 +331,7 @@ export function DeviceCardGrid({
                   selected={Boolean(selectedIds[String(device.id)])}
                   onToggleSelect={onToggleSelect}
                   canDetail={canDetail}
+                  onRename={onRename}
                   returnSearch={location.search}
                 />
               ))}

@@ -68,6 +68,14 @@ export function saveDeviceDepartment(token: string, id: number, departmentId: nu
   return request()<unknown>('/opsDevice/edit', { token, method: 'POST', body: { id, departmentId, departmentOnly: true } });
 }
 
+export function renameDevice(token: string, id: number, name: string) {
+  return request()<{ id: number; name: string }>('/opsDevice/edit', {
+    token,
+    method: 'POST',
+    body: { id, name, nameOnly: true },
+  });
+}
+
 export type BatchPowerAction = 'wol' | 'reboot' | 'shutdown';
 
 export interface BatchPowerItemResult {

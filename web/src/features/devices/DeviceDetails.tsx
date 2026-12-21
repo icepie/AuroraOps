@@ -26,6 +26,7 @@ import { Failed } from '../admin';
 import { flattenLocationChoices } from '../locations/data';
 import { DeviceObservedInventorySection } from '../inventory/ObservedInventoryPanel';
 import { departmentChoices, useDeviceDepartments } from './DeviceDepartment';
+import { DeviceRenameDialog } from './DeviceRenameDialog';
 import { deviceId, missing, statusText, timeLabel } from './device-model';
 
 function DetailCard({ title, fields }: { title: string; fields: [string, string, boolean?][] }) {
@@ -52,8 +53,10 @@ export function DeviceDetails() {
   const { session, invalidate } = useSession();
   const { can } = useAccess();
   const query = useQueryClient();
+  const canEditName = can('/opsDevice/edit', 'POST');
   const canEditLocation = can('/opsDevice/edit', 'POST') && can('/opsLocation/option');
   const canEditDepartment = can('/opsDevice/edit', 'POST') && can('/dept/option');
+  const [editingName, setEditingName] = useState(false);
   const [editingDepartment, setEditingDepartment] = useState(false);
   const [savedDepartment, setSavedDepartment] = useState(false);
   const [editingLocation, setEditingLocation] = useState(false);
@@ -114,6 +117,14 @@ export function DeviceDetails() {
         actions={
           data && (
             <>
+              {canEditName && (
+                <Button
+                  onClick={() => setEditingName(true)}
+                >
+                  <Icon name="edit" size={14} />
+                  <span>修改名称</span>
+                </Button>
+              )}
               {canEditLocation && (
                 <Button
                   onClick={() => {
@@ -138,6 +149,26 @@ export function DeviceDetails() {
       />
 
       <PageContent size="narrow">
+        {editingName && canEditName && data && session && (
+          <DeviceRenameDialog
+            device={{ id: data.id, name: data.name, hostname: data.hostname }}
+            token={session.token}
+            cancel={() => setEditingName(false)}
+            done={() => {
+              setEditingName(false);
+              void detail.refetch();
+              for (const key of [
+                'devices',
+                'admin-hardware',
+                'hardware-observed-changes',
+                'enrollment-devices',
+                'ops-locations',
+              ]) {
+                void query.invalidateQueries({ queryKey: [key] });
+              }
+            }}
+          />
+        )}
         {savedDepartment && <AlertBanner tone="success">设备部门已更新。</AlertBanner>}
         {editingDepartment && canEditDepartment && data && session && <DeviceDepartmentDialog
           device={data} token={session.token}

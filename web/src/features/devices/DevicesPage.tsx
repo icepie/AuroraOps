@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { RowSelectionState } from '@tanstack/react-table';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { ApiError } from '../../api/client';
@@ -44,6 +44,7 @@ import { useAccess } from '../../state/access';
 import { useSession } from '../../state/session';
 import { DeviceCardGrid } from './DeviceCardGrid';
 import { DeviceDepartmentFilter, useDeviceDepartments } from './DeviceDepartment';
+import { DeviceRenameDialog } from './DeviceRenameDialog';
 import { DeviceScopeSidebar } from './DeviceScopeSidebar';
 import { ScreenMonitorView } from './ScreenMonitorView';
 import { deviceId, missing, statusText, timeLabel } from './device-model';
@@ -165,6 +166,7 @@ const POWER_META: Record<BatchPowerAction, { label: string; destructive: boolean
 
 export function DevicesPage() {
   const { session, invalidate } = useSession();
+  const queryClient = useQueryClient();
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const { can, canDeviceDetail } = useAccess();
@@ -172,6 +174,7 @@ export function DevicesPage() {
   const canFilterLocation = can('/opsLocation/option');
   const canFilterDepartment = can('/dept/option');
   const canBatchPower = can('/opsDevice/batchPower', 'POST');
+  const canEditDevice = can('/opsDevice/edit', 'POST');
 
   const filters = readFilters(params);
   if (!canFilterGroup) filters.groupId = '';
@@ -187,6 +190,7 @@ export function DevicesPage() {
   const [rowSelection, setRowSelection] = useState<RowSelectionState>({});
   const [watchedScreenIds, setWatchedScreenIds] = useState<number[]>([]);
   const [pendingPowerAction, setPendingPowerAction] = useState<BatchPowerAction | null>(null);
+  const [renamingDevice, setRenamingDevice] = useState<DeviceRow | null>(null);
 
   const [search, setSearch] = useState(filters.name);
   const location = useLocation();
@@ -491,7 +495,7 @@ export function DevicesPage() {
       {
         id: 'quickActions',
         header: '快捷操作',
-        size: 148,
+        size: canEditDevice ? 176 : 148,
         enableSorting: false,
         enableHiding: true,
         meta: { label: '快捷操作', align: 'right', pin: 'right', excludeFromExport: true },
@@ -501,6 +505,18 @@ export function DevicesPage() {
           const labelName = row.original.name || `#${id}`;
           return (
             <div className="flex items-center justify-end gap-0.5">
+              {canEditDevice && (
+                <Tooltip label="修改名称">
+                  <button
+                    type="button"
+                    aria-label={`修改名称 ${labelName}`}
+                    onClick={() => setRenamingDevice(row.original)}
+                    className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-state-hover hover:text-foreground"
+                  >
+                    <Icon name="edit" size={14} />
+                  </button>
+                </Tooltip>
+              )}
               <Tooltip label="桌面控制">
                 <Link
                   to={`/ops/desktop?deviceId=${id}`}
@@ -542,7 +558,7 @@ export function DevicesPage() {
         },
       },
     ],
-    [canDetail, location.search],
+    [canDetail, canEditDevice, location.search],
   );
 
   const activeScopeCount = (filters.locationId ? 1 : 0) + (filters.departmentId ? 1 : 0);
@@ -872,6 +888,7 @@ export function DevicesPage() {
                         selectedIds={rowSelection}
                         onToggleSelect={toggleSingleSelect}
                         canDetail={canDetail}
+                        onRename={canEditDevice ? setRenamingDevice : undefined}
                       />
                       {pageCount > 1 && (
                         <PaginationBar
@@ -916,6 +933,30 @@ export function DevicesPage() {
           if (pendingPowerAction) powerMutation.mutate(pendingPowerAction);
         }}
       />
+      {renamingDevice && canEditDevice && session && (
+        <DeviceRenameDialog
+          device={{
+            id: renamingDevice.id,
+            name: renamingDevice.name,
+            hostname: renamingDevice.hostname,
+          }}
+          token={session.token}
+          cancel={() => setRenamingDevice(null)}
+          done={() => {
+            setRenamingDevice(null);
+            for (const key of [
+              'devices',
+              'device',
+              'admin-hardware',
+              'hardware-observed-changes',
+              'enrollment-devices',
+              'ops-locations',
+            ]) {
+              void queryClient.invalidateQueries({ queryKey: [key] });
+            }
+          }}
+        />
+      )}
     </PageShell>
   );
 }
