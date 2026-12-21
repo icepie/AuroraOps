@@ -1,28 +1,95 @@
-import { useLayoutEffect } from 'react';
+import { Suspense, lazy, useLayoutEffect } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { HashRouter, Navigate, Route, Routes } from 'react-router-dom';
-import { DevicesPage } from '../features/devices/DevicesPage';
-import { DeviceDetails } from '../features/devices/DeviceDetails';
-import { DeviceContextWorkspacePage, DeviceScanPage } from '../features/devices/DeviceContextPages';
-import { BatchOperationsPage } from '../features/devices/BatchOperationsPage';
-import { EnrollmentSettingsPage } from '../features/enrollment/EnrollmentSettingsPage';
 import { LoginPage } from '../features/login/LoginPage';
 import { SessionProvider } from '../state/session';
-import { Toaster, TooltipProvider } from '../components/ui';
+import { PendingRows, Toaster, TooltipProvider } from '../components/ui';
 import { useWorkspace } from '../state/workspace';
 import { AccessDenied, CustomLinkPage, RouteAccess, WorkspaceIndex, WorkspaceShell } from './WorkspaceShell';
-import { LoginAppearanceSettingsPage } from '../features/settings/login-appearance-settings-page';
-import { BrandingSettingsPage } from '../features/settings/branding-settings-page';
 import { BrandingDocument } from '../features/settings/branding';
-import { DashboardPage } from '../features/dashboard/DashboardPage';
-import { DeptAdminPage, HardwarePage, PostAdminPage } from '../features/admin/related';
-import { AccessSettingsPage, usePublicEntry } from '../features/settings/access-settings-page';
-import { PublicDownloadPage } from '../features/releases/public-download-page';
-import { ReleaseAdminPage } from '../features/releases/release-admin-page';
-import { OnlineUsersPage, ServiceMonitorPage } from '../features/monitor';
-import { PersonalSettingsPage } from '../features/profile/personal-settings-page';
-import { MenuAdminPage, RoleAdminPage, UserAdminPage } from '../features/admin';
-import { LocationAdminPage } from '../features/locations/LocationAdminPage';
+
+const DashboardPage = lazy(() =>
+  import('../features/dashboard/DashboardPage').then((m) => ({ default: m.DashboardPage })),
+);
+const DevicesPage = lazy(() =>
+  import('../features/devices/DevicesPage').then((m) => ({ default: m.DevicesPage })),
+);
+const DeviceDetails = lazy(() =>
+  import('../features/devices/DeviceDetails').then((m) => ({ default: m.DeviceDetails })),
+);
+const DeviceContextWorkspacePage = lazy(() =>
+  import('../features/devices/DeviceContextPages').then((m) => ({ default: m.DeviceContextWorkspacePage })),
+);
+const DeviceScanPage = lazy(() =>
+  import('../features/devices/DeviceContextPages').then((m) => ({ default: m.DeviceScanPage })),
+);
+const BatchOperationsPage = lazy(() =>
+  import('../features/devices/BatchOperationsPage').then((m) => ({ default: m.BatchOperationsPage })),
+);
+const EnrollmentSettingsPage = lazy(() =>
+  import('../features/enrollment/EnrollmentSettingsPage').then((m) => ({ default: m.EnrollmentSettingsPage })),
+);
+const LoginAppearanceSettingsPage = lazy(() =>
+  import('../features/settings/login-appearance-settings-page').then((m) => ({ default: m.LoginAppearanceSettingsPage })),
+);
+const BrandingSettingsPage = lazy(() =>
+  import('../features/settings/branding-settings-page').then((m) => ({ default: m.BrandingSettingsPage })),
+);
+const AccessSettingsPage = lazy(() =>
+  import('../features/settings/access-settings-page').then((m) => ({ default: m.AccessSettingsPage })),
+);
+const DeptAdminPage = lazy(() =>
+  import('../features/admin/related').then((m) => ({ default: m.DeptAdminPage })),
+);
+const HardwarePage = lazy(() =>
+  import('../features/admin/related').then((m) => ({ default: m.HardwarePage })),
+);
+const PostAdminPage = lazy(() =>
+  import('../features/admin/related').then((m) => ({ default: m.PostAdminPage })),
+);
+const UserAdminPage = lazy(() =>
+  import('../features/admin').then((m) => ({ default: m.UserAdminPage })),
+);
+const RoleAdminPage = lazy(() =>
+  import('../features/admin').then((m) => ({ default: m.RoleAdminPage })),
+);
+const MenuAdminPage = lazy(() =>
+  import('../features/admin').then((m) => ({ default: m.MenuAdminPage })),
+);
+const LocationAdminPage = lazy(() =>
+  import('../features/locations/LocationAdminPage').then((m) => ({ default: m.LocationAdminPage })),
+);
+const ReleaseAdminPage = lazy(() =>
+  import('../features/releases/release-admin-page').then((m) => ({ default: m.ReleaseAdminPage })),
+);
+const OnlineUsersPage = lazy(() =>
+  import('../features/monitor').then((m) => ({ default: m.OnlineUsersPage })),
+);
+const ServiceMonitorPage = lazy(() =>
+  import('../features/monitor').then((m) => ({ default: m.ServiceMonitorPage })),
+);
+const PersonalSettingsPage = lazy(() =>
+  import('../features/profile/personal-settings-page').then((m) => ({ default: m.PersonalSettingsPage })),
+);
+const DownloadEntry = lazy(() =>
+  Promise.all([
+    import('../features/settings/access-settings-page'),
+    import('../features/releases/public-download-page'),
+  ]).then(([{ usePublicEntry }, { PublicDownloadPage }]) => ({
+    default: function DownloadEntryInner() {
+      const entry = usePublicEntry();
+      return <PublicDownloadPage adminPath={entry.data ?? '/admin'} />;
+    },
+  })),
+);
+
+function RouteFallback() {
+  return (
+    <div className="p-6">
+      <PendingRows />
+    </div>
+  );
+}
 
 const query = new QueryClient({
   defaultOptions: {
@@ -46,9 +113,14 @@ export function App() {
     <QueryClientProvider client={query}>
       <BrandingDocument />
       <TooltipProvider>
-        {window.location.pathname === "/" ? <DownloadEntry /> : <SessionProvider>
+        {window.location.pathname === "/" ? (
+          <Suspense fallback={<RouteFallback />}>
+            <DownloadEntry />
+          </Suspense>
+        ) : <SessionProvider>
           <HashRouter>
-            <Routes>
+            <Suspense fallback={<RouteFallback />}>
+              <Routes>
               <Route path="/login" element={<LoginPage />} />
               <Route element={<WorkspaceShell />}>
                 <Route index element={<WorkspaceIndex />} />
@@ -125,16 +197,12 @@ export function App() {
                 <Route path="/links/:id" element={<CustomLinkPage />} />
                 <Route path="*" element={<AccessDenied />} />
               </Route>
-            </Routes>
+              </Routes>
+            </Suspense>
           </HashRouter>
         </SessionProvider>}
         <Toaster ariaLabel="操作通知" />
       </TooltipProvider>
     </QueryClientProvider>
   );
-}
-
-function DownloadEntry() {
-  const entry = usePublicEntry();
-  return <PublicDownloadPage adminPath={entry.data ?? '/admin'} />;
 }

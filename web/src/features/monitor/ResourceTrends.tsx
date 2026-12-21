@@ -7,15 +7,17 @@ import {
   CardDescription,
   CardHeader,
   CardTitle,
+  Tabs,
+  TabsList,
+  TabsTrigger,
+} from '../../components/ui';
+import {
   ChartContainer,
   ChartLegendContent,
   ChartTooltip,
   ChartTooltipContent,
-  Tabs,
-  TabsList,
-  TabsTrigger,
   type ChartConfig,
-} from '../../components/ui';
+} from '../../components/bb/chart';
 import { formatByteRate, formatBytes, formatNumber, type ResourceSample, type ServiceMetrics } from './data';
 
 type Metric = Exclude<keyof ResourceSample, 'sampleTime'>;

@@ -1,3 +1,4 @@
+import { Suspense, lazy } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { getDevice, getDevices, getLocationOptions } from '../../api/operations';
@@ -11,17 +12,27 @@ import {
   DescriptionItem,
   Feedback,
   Icon,
+  PendingRows,
 } from '../../components/ui';
 import { useAccess } from '../../state/access';
 import { useSession } from '../../state/session';
 import { useDeviceDepartments } from './DeviceDepartment';
 import { DeviceRail } from './DeviceRail';
-import { DeviceTelemetryMonitor } from './DeviceTelemetryMonitor';
-import { DesktopWorkspace } from './DesktopWorkspace';
-import { FilesWorkspace } from './FilesWorkspace';
-import { TerminalWorkspace } from './TerminalWorkspace';
 import { overlayDeviceStatuses } from './status-stream';
 import { useDeviceStatus } from './use-device-status';
+
+const DeviceTelemetryMonitor = lazy(() =>
+  import('./DeviceTelemetryMonitor').then((m) => ({ default: m.DeviceTelemetryMonitor })),
+);
+const DesktopWorkspace = lazy(() =>
+  import('./DesktopWorkspace').then((m) => ({ default: m.DesktopWorkspace })),
+);
+const FilesWorkspace = lazy(() =>
+  import('./FilesWorkspace').then((m) => ({ default: m.FilesWorkspace })),
+);
+const TerminalWorkspace = lazy(() =>
+  import('./TerminalWorkspace').then((m) => ({ default: m.TerminalWorkspace })),
+);
 
 export type DeviceContextKind = 'desktop' | 'terminal' | 'files' | 'telemetry';
 
@@ -192,42 +203,50 @@ export function DeviceContextWorkspacePage({ kind }: { kind: DeviceContextKind }
             ) : detailQ.error ? (
               <Feedback title="无法加载该设备">当前账号可能无权访问该设备或设备不存在。</Feedback>
             ) : detailQ.data ? (
-              kind === 'telemetry' ? (
-                <DeviceTelemetryMonitor
-                  device={detailQ.data}
-                  online={selectedOnline}
-                  onRefresh={() => void detailQ.refetch()}
-                  refreshing={detailQ.isFetching}
-                />
-              ) : kind === 'terminal' ? (
-                <TerminalWorkspace device={detailQ.data} online={selectedOnline} devices={deviceList} />
-              ) : kind === 'files' ? (
-                <FilesWorkspace device={detailQ.data} online={selectedOnline} />
-              ) : kind === 'desktop' ? (
-                <DesktopWorkspace device={detailQ.data} online={selectedOnline} />
-              ) : (
-                <div className="space-y-4">
-                  <Card className="overflow-hidden">
-                    <DescriptionGrid columns={3}>
-                      <DescriptionItem
-                        label="设备名称"
-                        value={`#${detailQ.data.id} · ${detailQ.data.name}`}
-                      />
-                      <DescriptionItem
-                        label="系统 / 架构"
-                        value={`${detailQ.data.osName || '未知'} / ${detailQ.data.architecture || '未知'}`}
-                      />
-                      <DescriptionItem
-                        label="位置 / 客户端版本"
-                        value={`${detailQ.data.locationPath || detailQ.data.locationName || detailQ.data.location || '未填写'} · ${detailQ.data.clientVersion || '—'}`}
-                      />
-                    </DescriptionGrid>
+              <Suspense
+                fallback={
+                  <Card className="p-4">
+                    <PendingRows />
                   </Card>
-                  <Feedback tone="info" title="连接状态">
-                    {meta.notice}
-                  </Feedback>
-                </div>
-              )
+                }
+              >
+                {kind === 'telemetry' ? (
+                  <DeviceTelemetryMonitor
+                    device={detailQ.data}
+                    online={selectedOnline}
+                    onRefresh={() => void detailQ.refetch()}
+                    refreshing={detailQ.isFetching}
+                  />
+                ) : kind === 'terminal' ? (
+                  <TerminalWorkspace device={detailQ.data} online={selectedOnline} devices={deviceList} />
+                ) : kind === 'files' ? (
+                  <FilesWorkspace device={detailQ.data} online={selectedOnline} />
+                ) : kind === 'desktop' ? (
+                  <DesktopWorkspace device={detailQ.data} online={selectedOnline} />
+                ) : (
+                  <div className="space-y-4">
+                    <Card className="overflow-hidden">
+                      <DescriptionGrid columns={3}>
+                        <DescriptionItem
+                          label="设备名称"
+                          value={`#${detailQ.data.id} · ${detailQ.data.name}`}
+                        />
+                        <DescriptionItem
+                          label="系统 / 架构"
+                          value={`${detailQ.data.osName || '未知'} / ${detailQ.data.architecture || '未知'}`}
+                        />
+                        <DescriptionItem
+                          label="位置 / 客户端版本"
+                          value={`${detailQ.data.locationPath || detailQ.data.locationName || detailQ.data.location || '未填写'} · ${detailQ.data.clientVersion || '—'}`}
+                        />
+                      </DescriptionGrid>
+                    </Card>
+                    <Feedback tone="info" title="连接状态">
+                      {meta.notice}
+                    </Feedback>
+                  </div>
+                )}
+              </Suspense>
             ) : null}
           </div>
         </div>

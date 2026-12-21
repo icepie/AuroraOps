@@ -20,16 +20,6 @@ export {
   CardHeader,
   CardTitle,
 } from './card';
-export {
-  ChartContainer,
-  ChartLegend,
-  ChartLegendContent,
-  ChartTooltip,
-  ChartTooltipContent,
-  useChart,
-  type ChartConfig,
-  type ChartTooltipContentProps,
-} from './chart';
 export { Checkbox, type CheckboxProps } from './checkbox';
 export {
   DescriptionGrid,
