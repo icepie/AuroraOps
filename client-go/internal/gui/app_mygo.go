@@ -269,13 +269,13 @@ func (a *auroraApp) setupTray() {
 	isDark := mygo.Theme.IsDark()
 	iconBytes, isTmpl := ResolveTrayIcon(a.trayStyle, 32, isDark)
 
-	statusItem := &mygo.MenuItem{ID: "tray-status", Label: "状态：正在连接服务…", Disabled: true}
+	statusItem := &mygo.MenuItem{ID: "tray-status", Label: "连接中…", Disabled: true}
 	styleColor := &mygo.MenuItem{
-		ID: "tray-style-color", Label: "彩色图标", Type: mygo.MenuItemRadio, Checked: a.trayStyle == TrayStyleColor,
+		ID: "tray-style-color", Label: "彩色", Type: mygo.MenuItemRadio, Checked: a.trayStyle == TrayStyleColor,
 		Click: func(_ *mygo.MenuItem, _ *mygo.Window) { a.setTrayStyle(TrayStyleColor) },
 	}
 	styleMono := &mygo.MenuItem{
-		ID: "tray-style-mono", Label: "黑白图标", Type: mygo.MenuItemRadio, Checked: a.trayStyle == TrayStyleMono,
+		ID: "tray-style-mono", Label: "黑白", Type: mygo.MenuItemRadio, Checked: a.trayStyle == TrayStyleMono,
 		Click: func(_ *mygo.MenuItem, _ *mygo.Window) { a.setTrayStyle(TrayStyleMono) },
 	}
 	styleSys := &mygo.MenuItem{
@@ -284,13 +284,13 @@ func (a *auroraApp) setupTray() {
 	}
 
 	menu := mygo.NewMenu([]*mygo.MenuItem{
-		{ID: "tray-open", Label: "打开客户端", Click: func(_ *mygo.MenuItem, _ *mygo.Window) { a.showWindow() }},
+		{ID: "tray-open", Label: "打开", Click: func(_ *mygo.MenuItem, _ *mygo.Window) { a.showWindow() }},
 		statusItem,
 		{Type: mygo.MenuItemSeparator},
-		{ID: "tray-icon-style", Label: "图标样式", Type: mygo.MenuItemSubmenu, Submenu: []*mygo.MenuItem{styleColor, styleMono, styleSys}},
+		{ID: "tray-icon-style", Label: "图标", Type: mygo.MenuItemSubmenu, Submenu: []*mygo.MenuItem{styleColor, styleMono, styleSys}},
 		{Type: mygo.MenuItemSeparator},
 		{
-			ID: "tray-quit", Label: "退出界面（不影响后台服务）",
+			ID: "tray-quit", Label: "退出",
 			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 				a.mu.Lock()
 				a.quitting = true
@@ -348,13 +348,13 @@ func (a *auroraApp) updateTrayStatus(svcOnline bool, st state.PublicStatus) {
 	if a.tray == nil || a.trayItems.status == nil {
 		return
 	}
-	label := "状态：未登记"
+	label := "未登记"
 	if !svcOnline {
-		label = "状态：后台服务未连接"
+		label = "服务离线"
 	} else if st.Online {
-		label = "状态：在线 · " + nonEmpty(st.DeviceName, fmt.Sprintf("#%d", st.DeviceID))
+		label = "在线 · " + nonEmpty(st.DeviceName, fmt.Sprintf("#%d", st.DeviceID))
 	} else if st.Enrolled {
-		label = "状态：已登记（待连接）· " + nonEmpty(st.DeviceName, fmt.Sprintf("#%d", st.DeviceID))
+		label = "待连接 · " + nonEmpty(st.DeviceName, fmt.Sprintf("#%d", st.DeviceID))
 	}
 	a.trayItems.status.SetLabel(label)
 	a.tray.SetToolTip("AuroraOps · " + label)
@@ -1979,7 +1979,7 @@ func (a *auroraApp) renderEnrolledHome(c *ui.Context, t *ui.Theme, st state.Publ
 
 	ui.Column(c).FillWidth().Padding(18, 22).Gap(10).Radius(12).
 		Background(t.Surface).Border(1, t.Border).Children(func() {
-		ui.Text(c, "托盘图标样式").FontSize(13).Bold().TextColor(t.Text)
+		ui.Text(c, "托盘图标").FontSize(13).Bold().TextColor(t.Text)
 		ui.Row(c).Gap(8).Children(func() {
 			for _, opt := range []struct {
 				style TrayIconStyle

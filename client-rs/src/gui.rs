@@ -1292,14 +1292,10 @@ mod native {
                                             });
 
                                             ui.container(card).children(|ui| {
-                                                ui.heading("托盘图标样式").text_size(13);
-                                                ui.text(if self.tray_available {
-                                                    "使用官方 AuroraOps 透明图标（关闭界面不停止后台服务）"
-                                                } else {
-                                                    "当前桌面无托盘宿主，保留普通窗口入口（关闭界面不停止后台服务）"
-                                                })
-                                                .text_sm()
-                                                .text_color(theme.muted_foreground);
+                                                ui.heading("托盘图标").text_size(13);
+                                                ui.text("关闭窗口后后台服务继续运行")
+                                                    .text_sm()
+                                                    .text_color(theme.muted_foreground);
                                                 ui.row().gap(8).items_center().children(|ui| {
                                                     let (tray_png, _) = tray::resolve_tray_icon(
                                                         self.tray_style,
@@ -1329,7 +1325,7 @@ mod native {
                                                         if clicked {
                                                             self.tray_style = style;
                                                             self.toast(format!(
-                                                                "托盘图标样式已切换为：{}",
+                                                                "已切换为{}",
                                                                 style.label()
                                                             ));
                                                         }
