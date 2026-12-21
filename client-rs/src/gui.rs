@@ -47,22 +47,14 @@ mod native {
         (light, dark)
     }
 
-    fn uses_custom_window_controls() -> bool {
-        !cfg!(target_os = "macos")
-    }
-
     fn main_window_options() -> Options {
         let (light, dark) = high_contrast_themes();
-        let base = Options::new("AuroraOps")
+        Options::new("AuroraOps")
             .size(920, 640)
             .min_size(540, 480)
             .centered()
-            .themes(light, dark);
-        if uses_custom_window_controls() {
-            base.decorations(false)
-        } else {
-            base.decorations(true).integrated_title_bar(true)
-        }
+            .integrated_title_bar(true)
+            .themes(light, dark)
     }
 
     fn window_header_metrics(insets: cpui::TitleBarInsets) -> (f32, f32, f32) {
@@ -576,48 +568,6 @@ mod native {
                     self.show_onboarding_diag = false;
                 }
                 self.render_theme_icon_picker(ui);
-                if uses_custom_window_controls() {
-                    if ui
-                        .button("最小化")
-                        .icon(IconName::Minus)
-                        .ghost()
-                        .icon_only()
-                        .small()
-                        .tooltip("最小化")
-                        .clicked()
-                    {
-                        ui.minimize_window();
-                    }
-                    let maximized = ui.window_maximized();
-                    let (max_label, max_icon) = if maximized {
-                        ("还原", IconName::Shrink)
-                    } else {
-                        ("最大化", IconName::Expand)
-                    };
-                    if ui
-                        .button(max_label)
-                        .icon(max_icon)
-                        .ghost()
-                        .icon_only()
-                        .small()
-                        .maximize_button()
-                        .tooltip(max_label)
-                        .clicked()
-                    {
-                        ui.set_window_maximized(!maximized);
-                    }
-                    if ui
-                        .button("关闭")
-                        .icon(IconName::Close)
-                        .ghost()
-                        .icon_only()
-                        .small()
-                        .tooltip("关闭")
-                        .clicked()
-                    {
-                        ui.request_close();
-                    }
-                }
             });
             ui.separator();
         }
@@ -1575,12 +1525,8 @@ mod native {
         #[test]
         fn main_window_uses_single_integrated_title_bar() {
             let opts = main_window_options();
-            if uses_custom_window_controls() {
-                assert!(!opts.decorations);
-            } else {
-                assert!(opts.decorations);
-                assert!(opts.integrated_title_bar);
-            }
+            assert!(opts.decorations);
+            assert!(opts.integrated_title_bar);
         }
 
         #[test]
