@@ -144,8 +144,8 @@ impl AgentChannel {
         req.headers_mut()
             .insert("X-Device-UUID", HeaderValue::from_str(device_uuid)?);
         req.headers_mut().insert(
-            "X-Device-Credential",
-            HeaderValue::from_str(device_credential)?,
+            "Authorization",
+            HeaderValue::from_str(&format!("Bearer {device_credential}"))?,
         );
 
         let (ws_stream, _) =
