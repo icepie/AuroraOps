@@ -18,13 +18,21 @@ func EnsureDeviceAndEnrollmentMenus(ctx context.Context, db *gorm.DB) error {
 			Name: "opsManage", Title: "运维管理", Path: "/ops", Icon: "ClusterOutlined",
 			Component: "LAYOUT", Type: 1, Level: 1, Status: StatusEnabled, Sort: 30, AlwaysShow: 1,
 		}, []AdminMenu{
-			{Title: "设备扫描", Name: "opsDeviceScan", Path: "scan", Permissions: "GET:/opsDevice/list", Sort: 12},
+			{Title: "设备扫描", Name: "opsDeviceScan", Path: "scan", Permissions: "GET:/opsDevice/list,GET:/opsDevice/scan,POST:/opsDevice/scan,POST:/opsDevice/scan/adopt", Sort: 12},
 			{Title: "桌面控制", Name: "opsDeviceDesktop", Path: "desktop", Permissions: "GET:/opsDevice/view", Sort: 14},
 			{Title: "终端控制", Name: "opsDeviceTerminal", Path: "terminal", Permissions: "GET:/opsDevice/view", Sort: 15},
 			{Title: "文件管理", Name: "opsDeviceFiles", Path: "files", Permissions: "GET:/opsDevice/view", Sort: 16, Hidden: 1},
 			{Title: "性能监控", Name: "opsDeviceTelemetry", Path: "telemetry", Permissions: "GET:/opsDevice/view", Sort: 17, Hidden: 1},
 		}); err != nil {
 			return err
+		}
+
+		// Ensure existing installations get LAN scan route permissions on opsDeviceScan.
+		var scanMenu AdminMenu
+		if err := tx.Where("name = ?", "opsDeviceScan").First(&scanMenu).Error; err == nil {
+			if !strings.Contains(scanMenu.Permissions, "POST:/opsDevice/scan") {
+				_ = tx.Model(&scanMenu).Update("permissions", "GET:/opsDevice/list,GET:/opsDevice/scan,POST:/opsDevice/scan,POST:/opsDevice/scan/adopt").Error
+			}
 		}
 
 		if err := ensureMenuGroupChildren(tx, AdminMenu{

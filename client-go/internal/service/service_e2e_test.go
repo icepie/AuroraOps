@@ -175,11 +175,12 @@ func TestServiceIPCAndLoopbackTLSEnrollmentFlow(t *testing.T) {
 
 	sockPath := filepath.Join(tmpDir, "svc.sock")
 	daemon, err := service.New(service.Config{
-		StateDir: filepath.Join(tmpDir, "state"),
-		IPCAddr:  sockPath,
-		Version:  "0.1.0-test",
-		CoreName: "go",
-		GUIName:  "mygo",
+		StateDir:         filepath.Join(tmpDir, "state"),
+		IPCAddr:          sockPath,
+		Version:          "0.1.0-test",
+		CoreName:         "go",
+		GUIName:          "mygo",
+		DisableDiscovery: true,
 	})
 	if err != nil {
 		t.Fatalf("new daemon: %v", err)
@@ -311,8 +312,9 @@ func TestIPCWritePermissionIsolation(t *testing.T) {
 	tmpDir := t.TempDir()
 	sockPath := filepath.Join(tmpDir, "ro.sock")
 	daemon, err := service.New(service.Config{
-		StateDir: filepath.Join(tmpDir, "state"),
-		IPCAddr:  sockPath,
+		StateDir:         filepath.Join(tmpDir, "state"),
+		IPCAddr:          sockPath,
+		DisableDiscovery: true,
 		AccessPolicy: ipc.AccessPolicy{
 			AllowedWriteUIDs: []int{999999}, // disallow current UID from writes
 		},

@@ -21,7 +21,7 @@ const DeviceContextWorkspacePage = lazy(() =>
   import('../features/devices/DeviceContextPages').then((m) => ({ default: m.DeviceContextWorkspacePage })),
 );
 const DeviceScanPage = lazy(() =>
-  import('../features/devices/DeviceContextPages').then((m) => ({ default: m.DeviceScanPage })),
+  import('../features/devices/DeviceScanPage').then((m) => ({ default: m.DeviceScanPage })),
 );
 const BatchOperationsPage = lazy(() =>
   import('../features/devices/BatchOperationsPage').then((m) => ({ default: m.BatchOperationsPage })),

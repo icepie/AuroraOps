@@ -15,6 +15,7 @@ import (
 	"auroraops/internal/module/appearance"
 	"auroraops/internal/module/auth"
 	"auroraops/internal/module/branding"
+	"auroraops/internal/module/discovery"
 	"auroraops/internal/module/enrollment"
 	"auroraops/internal/module/entry"
 	"auroraops/internal/module/inventory"
@@ -158,6 +159,13 @@ func main() {
 		os.Exit(1)
 	}
 	opsHandler := ops.NewHandler(gdb, tunnelMgr)
+	discoverySvc := discovery.NewService(discovery.Config{
+		ServerName: "AuroraOps",
+		HTTPAddr:   cfg.Server.Address,
+		TCPAddr:    cfg.Server.TCPAddress,
+		KCPAddr:    cfg.Server.KCPAddress,
+	}, gdb, enrollSvc, tunnelMgr)
+	discoveryHandler := discovery.NewHandler(discoverySvc)
 	engine := router.New(router.Dependencies{
 		Config:         cfg,
 		OfflineUpdateH: offlineUpdateHandler,
@@ -171,10 +179,15 @@ func main() {
 		MonitorH:       monitorHandler,
 		SysH:           system.NewHandler(sysSvc),
 		OpsH:           opsHandler,
+		DiscoveryH:     discoveryHandler,
 		EnrollH:        enrollHandler,
 		InventoryH:     invHandler,
 		Tunnel:         tunnelMgr,
 	})
+
+	go func() {
+		_ = discoverySvc.ServeResponder(runCtx)
+	}()
 
 	authDevice := func(ctx context.Context, deviceUUID, credential string) (uint64, error) {
 		dev, err := enrollSvc.AuthenticateDevice(ctx, deviceUUID, credential)

@@ -1552,7 +1552,7 @@ func (a *auroraApp) renderNearbyAirDropView(
 				ui.Icon(c, cryIcon.Must("radar")).Size(24, 24).TextColor(t.Accent)
 			})
 			ui.Text(c, "未找到附近的服务端").FontSize(14).Bold().TextColor(t.Text)
-			desc := nonEmpty(reason, "当前未发现同组织已验证的服务端，可重新查找或直接手动输入地址。")
+			desc := nonEmpty(reason, "未在当前局域网发现 AuroraOps 服务端，请确认同网段服务端已运行，或点击「手动输入地址」。")
 			ui.Text(c, desc).FontSize(12).TextColor(t.TextMuted).TextAlign(ui.Center)
 			ui.Row(c).Gap(10).Padding(6, 0, 0, 0).AlignItems(ui.Center).Children(func() {
 				if cryButton.Outline(c.Key("empty-rescan"), "重新查找").Height(36).Padding(0, 16).Clicked() {

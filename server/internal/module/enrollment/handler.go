@@ -109,7 +109,7 @@ func (h *Handler) ClientServerInfo(c *gin.Context) {
 		"serverName":             h.svc.serverName,
 		"enrollmentRequired":     true,
 		"accessPasswordRequired": accessRequired,
-		"udpDiscoverySupported":  false,
+		"udpDiscoverySupported":  true,
 		"channelEndpoints":       h.advertiseEndpoints(c),
 	})
 }

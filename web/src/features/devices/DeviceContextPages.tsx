@@ -255,24 +255,4 @@ export function DeviceContextWorkspacePage({ kind }: { kind: DeviceContextKind }
   );
 }
 
-export function DeviceScanPage() {
-  const navigate = useNavigate();
-  return (
-    <PageShell>
-      <PageHeader
-        title="设备扫描"
-        subtitle="在局域网内发现同组织待接入的 AuroraOps 客户端。"
-      />
-      <PageContent className="space-y-4">
-        <Feedback tone="info" title="暂未开启局域网自动发现">
-          当前环境未配置局域网发现服务。你可以直接配置 6–20 位设备接入密码，在客户端输入服务端地址与接入密码即可完成注册。
-        </Feedback>
-        <div>
-          <Button kind="primary" onClick={() => navigate('/settings/enrollment')}>
-            前往配置接入密码
-          </Button>
-        </div>
-      </PageContent>
-    </PageShell>
-  );
-}
+export { DeviceScanPage } from './DeviceScanPage';

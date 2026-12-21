@@ -13,6 +13,7 @@ import (
 	"auroraops/internal/module/appearance"
 	"auroraops/internal/module/auth"
 	"auroraops/internal/module/branding"
+	"auroraops/internal/module/discovery"
 	"auroraops/internal/module/enrollment"
 	"auroraops/internal/module/entry"
 	"auroraops/internal/module/inventory"
@@ -42,6 +43,7 @@ type Dependencies struct {
 	MonitorH       *monitor.Handler
 	SysH           *system.Handler
 	OpsH           *ops.Handler
+	DiscoveryH     *discovery.Handler
 	EnrollH        *enrollment.Handler
 	InventoryH     *inventory.Handler
 	Tunnel         *tunnel.Manager
@@ -297,6 +299,11 @@ func New(deps Dependencies) *gin.Engine {
 				protected.POST("/opsDevice/wake", deps.OpsH.DeviceWake)
 				protected.POST("/opsDevice/batchPower", deps.OpsH.BatchPower)
 				protected.POST("/opsDevice/batchExec", deps.OpsH.BatchExec)
+				if deps.DiscoveryH != nil {
+					protected.GET("/opsDevice/scan", deps.DiscoveryH.GetScan)
+					protected.POST("/opsDevice/scan", deps.DiscoveryH.RunScan)
+					protected.POST("/opsDevice/scan/adopt", deps.DiscoveryH.Adopt)
+				}
 				if deps.Tunnel != nil {
 					protected.GET("/opsDevice/telemetry", deps.Tunnel.TelemetrySnapshotHandler)
 					protected.GET("/opsDevice/telemetry/summary", deps.Tunnel.TelemetrySummaryHandler)

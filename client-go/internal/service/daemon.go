@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +15,7 @@ import (
 	"time"
 
 	"auroraops-client/internal/agent"
+	"auroraops-client/internal/discovery"
 	"auroraops-client/internal/enrollclient"
 	"auroraops-client/internal/inventory"
 	"auroraops-client/internal/ipc"
@@ -30,6 +33,7 @@ type Config struct {
 	AccessPolicy          ipc.AccessPolicy
 	linuxSystemMode       bool
 	ApprovedMachineOrigin string // nonempty only for an explicitly configured privileged service
+	DisableDiscovery      bool   // true only in isolated unit tests
 }
 
 type NearbyServer struct {
@@ -121,8 +125,91 @@ func (d *Daemon) RunReady(ctx context.Context, ready func()) error {
 	if d.channel != nil {
 		go d.channel.Run(ctx)
 	}
+	if !d.cfg.DisableDiscovery {
+		go func() {
+			_ = discovery.ServeClientResponder(
+				ctx,
+				discovery.DefaultClientPort,
+				func() discovery.ClientInfo {
+					st := d.store.Snapshot()
+					return discovery.ClientInfo{
+						DeviceUUID:    st.DeviceUUID,
+						DeviceName:    st.DeviceName,
+						Enrolled:      st.Enrolled,
+						ServerURL:     st.ServerURL,
+						ClientVersion: d.cfg.Version,
+					}
+				},
+				d.handleAdoptInvite,
+			)
+		}()
+	}
 	go d.inventoryLoop(ctx)
 	return d.ipc.ServeReady(ctx, ready)
+}
+
+func (d *Daemon) handleAdoptInvite(ctx context.Context, req discovery.AdoptRequest) (uint64, error) {
+	d.enrollment.Lock()
+	defer d.enrollment.Unlock()
+
+	st := d.store.Snapshot()
+	if st.Enrolled {
+		return st.DeviceID, errors.New("终端已完成登记，无法重复纳管")
+	}
+	serverURL := strings.TrimSpace(req.ServerURL)
+	token := strings.TrimSpace(req.EnrollmentToken)
+	if serverURL == "" || token == "" {
+		return 0, errors.New("纳管邀请缺少服务端地址或令牌")
+	}
+	cli, err := d.newEndpointClient(serverURL, "")
+	if err != nil {
+		return 0, err
+	}
+	sysInfo := collectHostSummary(d.cfg.linuxSystemMode)
+	devName := strings.TrimSpace(req.DeviceName)
+	if devName == "" {
+		devName = sysInfo.Hostname
+	}
+	regRes, err := cli.Register(ctx, enrollclient.RegisterRequest{
+		EnrollmentToken: token,
+		DeviceUUID:      st.DeviceUUID,
+		DeviceName:      devName,
+		Hostname:        sysInfo.Hostname,
+		IP:              sysInfo.IP,
+		MacAddress:      sysInfo.MAC,
+		OsName:          sysInfo.OSName,
+		Architecture:    runtime.GOARCH,
+		KernelVersion:   sysInfo.Kernel,
+		ClientVersion:   d.cfg.Version,
+		ClientCore:      d.cfg.CoreName,
+		ClientGUI:       d.cfg.GUIName,
+	})
+	if err != nil {
+		return 0, err
+	}
+	pwdBytes := make([]byte, 8)
+	_, _ = rand.Read(pwdBytes)
+	localPwd := "AO-" + hex.EncodeToString(pwdBytes)
+	location := ""
+	if regRes.Location != nil {
+		location = *regRes.Location
+	}
+	if err := d.store.SaveEnrollment(
+		serverURL, d.resolveCA(""),
+		regRes.DeviceID, devName, location,
+		regRes.BindingState, regRes.ProfileVersion, regRes.ProfileValues,
+		regRes.DeviceCredential, localPwd,
+	); err != nil {
+		return 0, err
+	}
+	_, _ = d.store.EnqueueDiagnostic("info", "enroll", fmt.Sprintf("device adopted via LAN scan as #%d (%s)", regRes.DeviceID, devName), map[string]any{
+		"serverUrl": serverURL,
+	})
+	if d.channel != nil {
+		d.channel.NotifyStateChanged()
+	}
+	d.scheduleInventoryReport("lan_adopt")
+	return regRes.DeviceID, nil
 }
 
 func (d *Daemon) scheduleInventoryReport(trigger string) {
@@ -276,7 +363,7 @@ func (d *Daemon) handleIPC(ctx context.Context, _ ipc.CallerIdentity, req ipc.Re
 		})
 
 	case ipc.MethodListNearbyServers:
-		return d.handleListNearbyServers()
+		return d.handleListNearbyServers(ctx)
 
 	case ipc.MethodProbeServer:
 		var p ProbeParams
@@ -571,12 +658,40 @@ func (d *Daemon) resolveCA(override string) string {
 	return strings.TrimSpace(d.cfg.CACertPath)
 }
 
-func (d *Daemon) handleListNearbyServers() ipc.Response {
-	// Never forge discovery results, load demo fixtures, or send unconfigured network probes.
+func (d *Daemon) handleListNearbyServers(ctx context.Context) ipc.Response {
+	if d.cfg.DisableDiscovery {
+		return ipc.OKResult(NearbyServersResult{
+			Status:     "unavailable",
+			Reason:     "当前环境已禁用局域网发现，可直接手动输入服务端地址。",
+			Candidates: []NearbyServer{},
+		})
+	}
+	found, err := discovery.DiscoverServers(ctx, discovery.DefaultServerPort, discovery.DefaultProbeWindow)
+	if err != nil {
+		return ipc.OKResult(NearbyServersResult{
+			Status:     "error",
+			Reason:     "局域网发现探测失败：" + err.Error(),
+			Candidates: []NearbyServer{},
+		})
+	}
+	candidates := make([]NearbyServer, 0, len(found))
+	for _, item := range found {
+		candidates = append(candidates, NearbyServer{
+			ID:        item.ID,
+			Name:      item.Name,
+			ServerURL: item.ServerURL,
+			OrgName:   "局域网发现",
+			Verified:  true,
+		})
+	}
+	reason := ""
+	if len(candidates) == 0 {
+		reason = "暂未在当前局域网发现 AuroraOps 服务端，请确认同网段服务端已运行或手动输入地址。"
+	}
 	return ipc.OKResult(NearbyServersResult{
-		Status:     "unavailable",
-		Reason:     "当前未启用同组织加密局域网发现，可直接手动输入服务端地址。",
-		Candidates: []NearbyServer{},
+		Status:     "ready",
+		Reason:     reason,
+		Candidates: candidates,
 	})
 }
 

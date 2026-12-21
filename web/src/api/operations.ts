@@ -123,3 +123,56 @@ export function batchDeviceExec(token: string, command: string, ids: number[], t
     body: { command, ids, timeoutSec },
   });
 }
+
+export interface DiscoveredClient {
+  deviceUuid: string;
+  deviceName: string;
+  hostname: string;
+  ip: string;
+  port: number;
+  localIps?: string[];
+  macAddresses?: string[];
+  osName: string;
+  arch: string;
+  clientVersion: string;
+  clientEnrolled: boolean;
+  clientServerUrl: string;
+  registered: boolean;
+  deviceId?: number;
+  registeredName?: string;
+  online: boolean;
+  lastSeenAt: string;
+}
+
+export interface DeviceScanMeta {
+  enabled: boolean;
+  listening: boolean;
+  listenErr?: string;
+  serverPort: number;
+  clientPort: number;
+  subnets?: string[];
+  lastScanAt?: string | null;
+}
+
+export interface DeviceScanResponse {
+  list: DiscoveredClient[];
+  meta: DeviceScanMeta;
+}
+
+export function getDeviceScan(token: string, signal?: AbortSignal) {
+  return request()<DeviceScanResponse>('/opsDevice/scan', { token, signal });
+}
+
+export function runDeviceScan(token: string) {
+  return request()<DeviceScanResponse>('/opsDevice/scan', { token, method: 'POST', body: {} });
+}
+
+export function adoptScannedClient(
+  token: string,
+  payload: { ip: string; port?: number; deviceName?: string; locationId?: number },
+) {
+  return request()<{ ok: boolean; deviceId?: number; serverUrl?: string; message?: string }>(
+    '/opsDevice/scan/adopt',
+    { token, method: 'POST', body: payload },
+  );
+}
