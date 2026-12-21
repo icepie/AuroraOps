@@ -279,11 +279,13 @@ function PasswordEditor({ token }: { token: string }) {
                 />
                 <Button
                   kind="quiet"
+                  size="icon"
                   aria-label={`${visible[field] ? '隐藏' : '显示'}${label}`}
                   aria-pressed={Boolean(visible[field])}
+                  title={`${visible[field] ? '隐藏' : '显示'}${label}`}
                   onClick={() => setVisible({ ...visible, [field]: !visible[field] })}
                 >
-                  {visible[field] ? '隐藏' : '显示'}
+                  <Icon name={visible[field] ? 'eyeOff' : 'eye'} size={15} />
                 </Button>
               </div>
             </FormField>

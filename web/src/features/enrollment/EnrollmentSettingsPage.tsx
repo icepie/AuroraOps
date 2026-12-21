@@ -28,6 +28,7 @@ import {
 import {
   AlertBanner,
   appToast,
+  Icon,
   Badge,
   Button,
   Card,
@@ -676,11 +677,15 @@ export function EnrollmentSettingsPage() {
                       />
                       <Button
                         kind="secondary"
+                        size="icon"
                         type="button"
+                        aria-label={showPassword ? '隐藏密码' : '显示密码'}
+                        aria-pressed={showPassword}
+                        title={showPassword ? '隐藏密码' : '显示密码'}
                         disabled={!canWriteAccessPassword}
                         onClick={() => setShowPassword((v) => !v)}
                       >
-                        {showPassword ? '隐藏' : '显示'}
+                        <Icon name={showPassword ? 'eyeOff' : 'eye'} size={15} />
                       </Button>
                       <Button
                         kind="secondary"

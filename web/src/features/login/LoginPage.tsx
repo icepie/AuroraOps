@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { allowsCredentials } from '../../api/client';
-import { AlertBanner, Button, Checkbox, Icon, Input } from '../../components/ui';
+import { AlertBanner, Button, Checkbox, Icon, Input, Tooltip } from '../../components/ui';
 import { FormField } from '../../components/patterns';
 import { LoginFrame } from './LoginFrame';
 import { defaultLoginAppearance, useLoginAppearanceQuery } from '../settings/login-appearance';
@@ -148,23 +148,25 @@ export function LoginPage() {
                 placeholder="请输入密码"
                 disabled={!secure || busy}
                 value={password}
-                className="ao-login-input pr-14"
+                className="ao-login-input pr-10"
                 aria-describedby={submitError ? 'signin-error' : undefined}
                 onChange={(event) => {
                   setPassword(event.target.value);
                   setSubmitError('');
                 }}
               />
-              <button
-                type="button"
-                disabled={!secure || busy}
-                aria-label={showPassword ? '隐藏密码' : '显示密码'}
-                aria-pressed={showPassword}
-                onClick={() => setShowPassword((v) => !v)}
-                className="absolute right-2 rounded-md px-2 py-1 text-[11.5px] font-medium text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground disabled:opacity-50"
-              >
-                {showPassword ? '隐藏' : '显示'}
-              </button>
+              <Tooltip label={showPassword ? '隐藏密码' : '显示密码'}>
+                <button
+                  type="button"
+                  disabled={!secure || busy}
+                  aria-label={showPassword ? '隐藏密码' : '显示密码'}
+                  aria-pressed={showPassword}
+                  onClick={() => setShowPassword((v) => !v)}
+                  className="absolute right-1.5 inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50"
+                >
+                  <Icon name={showPassword ? 'eyeOff' : 'eye'} size={15} />
+                </button>
+              </Tooltip>
             </div>
           </FormField>
 

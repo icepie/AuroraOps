@@ -47,6 +47,8 @@ import Shield01Icon from '@hugeicons/core-free-icons/Shield01Icon';
 import Sun03Icon from '@hugeicons/core-free-icons/Sun03Icon';
 import Tick02Icon from '@hugeicons/core-free-icons/Tick02Icon';
 import UserGroupIcon from '@hugeicons/core-free-icons/UserGroupIcon';
+import ViewIcon from '@hugeicons/core-free-icons/ViewIcon';
+import ViewOffSlashIcon from '@hugeicons/core-free-icons/ViewOffSlashIcon';
 import Wifi01Icon from '@hugeicons/core-free-icons/Wifi01Icon';
 import { cva, type VariantProps } from 'class-variance-authority';
 import {
@@ -111,6 +113,8 @@ const icons = {
   export: FileExportIcon,
   more: MoreHorizontalIcon,
   pin: PinIcon,
+  eye: ViewIcon,
+  eyeOff: ViewOffSlashIcon,
 } as const;
 
 export type IconName = keyof typeof icons;
