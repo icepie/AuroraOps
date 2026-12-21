@@ -140,7 +140,6 @@ checksum = "ee2b2e91eb5db869ce567ad25f44ac14e1e3d1017d9866214b4314c108909860"
 dependencies = [
  "cfg-if",
  "const-random",
- "getrandom 0.3.4",
  "getrandom 0.4.4",
  "once_cell",
  "serde",
@@ -472,6 +471,7 @@ dependencies = [
  "chrono",
  "clap",
  "cpui",
+ "cpui-desktop",
  "futures-util",
  "hex",
  "image",
@@ -881,6 +881,21 @@ dependencies = [
  "winit",
  "x11rb",
  "zed-xim",
+]
+
+[[package]]
+name = "cpui-desktop"
+version = "0.4.3"
+source = "git+https://github.com/icepie/cpui.git?branch=dev#279242e734482cae4ffc0085843acba2d36267f0"
+dependencies = [
+ "async-channel",
+ "cpui",
+ "futures-lite",
+ "libc",
+ "objc2 0.6.5",
+ "windows 0.62.2",
+ "x11rb",
+ "zbus",
 ]
 
 [[package]]
@@ -3380,7 +3395,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.4",
  "once_cell",
  "rustix 1.1.6",
  "windows-sys 0.61.2",

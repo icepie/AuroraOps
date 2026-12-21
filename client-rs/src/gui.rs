@@ -11,7 +11,11 @@ mod native {
     use std::time::{Duration, Instant};
 
     use anyhow::Result;
-    use cpui::{Align, App, Appearance, Bitmap, Color, IconName, Options, Style, Theme, Ui};
+    use cpui::{
+        Align, App, AppControl, Appearance, Bitmap, Color, IconName, Options, Style, Theme, Ui,
+        Window,
+    };
+    use cpui_desktop::{Tray, TrayEvent, TrayItem, TrayMenu};
     use serde_json::{Map, Value};
 
     use crate::enroll_client::{
@@ -49,12 +53,17 @@ mod native {
 
     fn main_window_options() -> Options {
         let (light, dark) = high_contrast_themes();
-        Options::new("AuroraOps")
+        let mut opts = Options::new("AuroraOps")
+            .app_id("cn.auroraops.client")
             .size(920, 640)
             .min_size(540, 480)
             .centered()
             .integrated_title_bar(true)
-            .themes(light, dark)
+            .themes(light, dark);
+        if let Ok(icon) = Bitmap::from_png(tray::BRAND_COLOR_128) {
+            opts = opts.icon(icon);
+        }
+        opts
     }
 
     fn window_header_metrics(insets: cpui::TitleBarInsets) -> (f32, f32, f32) {
@@ -106,6 +115,11 @@ mod native {
         theme_mode: ThemeMode,
         tray_style: TrayIconStyle,
         tray_available: bool,
+        tray: Option<Tray>,
+        started: bool,
+        last_dark: bool,
+        last_tray_key: Option<(TrayIconStyle, bool)>,
+        last_tray_tooltip: String,
         brand_bitmap: Option<Bitmap>,
 
         service_online: bool,
@@ -169,6 +183,11 @@ mod native {
                 theme_mode: ThemeMode::System,
                 tray_style: TrayIconStyle::Color,
                 tray_available: tray::desktop_tray_available(),
+                tray: None,
+                started: false,
+                last_dark: false,
+                last_tray_key: None,
+                last_tray_tooltip: String::new(),
                 brand_bitmap,
                 service_online: false,
                 service_error: String::new(),
@@ -638,7 +657,99 @@ mod native {
         }
     }
 
+    impl AuroraCpuiApp {
+        fn build_tray_bitmap(&self, dark: bool) -> Option<Bitmap> {
+            let (png, _) = tray::resolve_tray_icon(self.tray_style, 64, dark);
+            Bitmap::from_png(png).ok()
+        }
+
+        fn current_tray_tooltip(&self) -> String {
+            match &self.status {
+                Some(st) if st.enrolled && (st.online || st.management_connected) => {
+                    format!("AuroraOps · 在线 ({})", st.device_name)
+                }
+                Some(st) if st.enrolled => format!("AuroraOps · 重连中 ({})", st.device_name),
+                _ => "AuroraOps".to_string(),
+            }
+        }
+
+        fn show_or_open_main(&self, app: &mut AppControl<'_>) {
+            if app.windows().contains(&Window::MAIN) {
+                app.show_window(Window::MAIN);
+                app.focus_window(Window::MAIN);
+            } else {
+                app.open_window(Window::MAIN, main_window_options());
+            }
+        }
+    }
+
     impl App for AuroraCpuiApp {
+        fn update(&mut self, app: &mut AppControl<'_>) {
+            if !self.started {
+                self.started = true;
+                app.open_window(Window::MAIN, main_window_options());
+
+                if let Some(icon) = self.build_tray_bitmap(self.last_dark) {
+                    if let Ok(tray) = Tray::new("cn.auroraops.client", &icon) {
+                        tray.wake_with(app.waker());
+                        let tip = self.current_tray_tooltip();
+                        tray.set_tooltip(&tip);
+                        tray.set_menu(
+                            &TrayMenu::new()
+                                .item(TrayItem::new("open", "显示主窗口"))
+                                .item(TrayItem::new("profile", "设备资料"))
+                                .separator()
+                                .item(TrayItem::new("quit", "退出")),
+                        );
+                        self.last_tray_key = Some((self.tray_style, self.last_dark));
+                        self.last_tray_tooltip = tip;
+                        self.tray_available = true;
+                        self.tray = Some(tray);
+                    } else {
+                        self.tray_available = false;
+                    }
+                }
+            }
+
+            if let Some(tray) = &self.tray {
+                let desired_key = (self.tray_style, self.last_dark);
+                if self.last_tray_key != Some(desired_key) {
+                    if let Some(icon) = self.build_tray_bitmap(self.last_dark) {
+                        tray.set_icon(&icon);
+                        self.last_tray_key = Some(desired_key);
+                    }
+                }
+                let tip = self.current_tray_tooltip();
+                if self.last_tray_tooltip != tip {
+                    tray.set_tooltip(&tip);
+                    self.last_tray_tooltip = tip;
+                }
+            }
+
+            let events: Vec<TrayEvent> = self.tray.iter().flat_map(Tray::events).collect();
+            for event in events {
+                match event {
+                    TrayEvent::Clicked => self.show_or_open_main(app),
+                    TrayEvent::Menu(id) if id == "open" => self.show_or_open_main(app),
+                    TrayEvent::Menu(id) if id == "profile" => {
+                        self.page = Page::Profile;
+                        self.show_or_open_main(app);
+                    }
+                    TrayEvent::Menu(id) if id == "quit" => app.quit(),
+                    _ => {}
+                }
+            }
+
+            if app.reopened() {
+                self.show_or_open_main(app);
+            }
+
+            // Without a desktop tray host, closing the main window should exit cleanly.
+            if self.tray.is_none() && !app.windows().contains(&Window::MAIN) {
+                app.quit();
+            }
+        }
+
         fn ui(&mut self, ui: &mut Ui<'_>) {
             if self.last_poll.elapsed() >= Duration::from_secs(3) {
                 self.last_poll = Instant::now();
@@ -650,6 +761,7 @@ mod native {
                 ThemeMode::Dark => Appearance::Dark,
             });
             let theme = ui.theme();
+            self.last_dark = theme.is_dark();
             let accent = Color::hex(0x5146ED);
             let enrolled = self.status.as_ref().map(|s| s.enrolled).unwrap_or(false);
             let pending_count = self.diag.as_ref().map(|d| d.pending_count).unwrap_or(0);
@@ -1515,7 +1627,8 @@ mod native {
         }
         let app = AuroraCpuiApp::new(ipc_addr, version, &initial_page, &initial_mode);
         let options = main_window_options();
-        cpui::run(options, app).map_err(|e| anyhow::anyhow!("cpui run failed: {e}"))
+        cpui::run_in_background(options, app)
+            .map_err(|e| anyhow::anyhow!("cpui run failed: {e}"))
     }
 
     #[cfg(test)]
