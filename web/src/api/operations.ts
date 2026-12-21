@@ -61,3 +61,30 @@ export function saveDevice(token: string, device: Partial<Device> & { id: number
 export function saveDeviceDepartment(token: string, id: number, departmentId: number) {
   return request<unknown>('/opsDevice/edit', { token, method: 'POST', body: { id, departmentId, departmentOnly: true } });
 }
+
+export type BatchPowerAction = 'wol' | 'reboot' | 'shutdown';
+
+export interface BatchPowerItemResult {
+  deviceId: number;
+  deviceName: string;
+  ok: boolean;
+  code: string;
+  message: string;
+  targets?: string[];
+}
+
+export interface BatchPowerResponse {
+  action: BatchPowerAction;
+  total: number;
+  succeeded: number;
+  failed: number;
+  results: BatchPowerItemResult[];
+}
+
+export function batchDevicePower(token: string, action: BatchPowerAction, ids: number[]) {
+  return request<BatchPowerResponse>('/opsDevice/batchPower', {
+    token,
+    method: 'POST',
+    body: { action, ids },
+  });
+}

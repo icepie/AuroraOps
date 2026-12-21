@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { allowsCredentials } from '../../api/client';
-import { AlertBanner, Button, Icon, Input } from '../../components/ui';
+import { AlertBanner, Button, Checkbox, Icon, Input } from '../../components/ui';
 import { FormField } from '../../components/patterns';
 import { LoginFrame } from './LoginFrame';
 import { defaultLoginAppearance, useLoginAppearanceQuery } from '../settings/login-appearance';
@@ -11,12 +11,33 @@ import { safeReturnTo } from '../../state/access-model';
 import { useSession } from '../../state/session';
 import { consumePasswordChanged } from '../profile/data';
 
+const REMEMBER_PREF_KEY = 'auroraops.login.remember';
+const SAVED_USERNAME_KEY = 'auroraops.login.username';
+
+function readRememberPref(): boolean {
+  try {
+    return window.localStorage.getItem(REMEMBER_PREF_KEY) !== '0';
+  } catch {
+    return true;
+  }
+}
+
+function readSavedUsername(): string {
+  try {
+    if (window.localStorage.getItem(REMEMBER_PREF_KEY) === '0') return '';
+    return (window.localStorage.getItem(SAVED_USERNAME_KEY) ?? '').slice(0, 64);
+  } catch {
+    return '';
+  }
+}
+
 export function LoginPage() {
   const { session, login } = useSession();
   const brand = useBranding();
   const appearance = useLoginAppearanceQuery().data ?? defaultLoginAppearance;
   const location = useLocation();
-  const [username, setUsername] = useState('');
+  const [remember, setRemember] = useState<boolean>(() => readRememberPref());
+  const [username, setUsername] = useState<string>(() => readSavedUsername());
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [submitError, setSubmitError] = useState('');
@@ -33,17 +54,35 @@ export function LoginPage() {
 
   if (session) return <Navigate to={destination} replace />;
 
+  function handleRememberChange(checked: boolean) {
+    setRemember(checked);
+    try {
+      window.localStorage.setItem(REMEMBER_PREF_KEY, checked ? '1' : '0');
+      if (!checked) window.localStorage.removeItem(SAVED_USERNAME_KEY);
+    } catch {
+      /* ignore storage errors */
+    }
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!secure || busy) return;
-    if (!username.trim()) {
+    const trimmed = username.trim();
+    if (!trimmed) {
       setSubmitError('请输入用户名。');
       return;
     }
     setSubmitError('');
     setBusy(true);
     try {
-      await login({ username: username.trim(), password });
+      await login({ username: trimmed, password }, { remember });
+      try {
+        window.localStorage.setItem(REMEMBER_PREF_KEY, remember ? '1' : '0');
+        if (remember) window.localStorage.setItem(SAVED_USERNAME_KEY, trimmed);
+        else window.localStorage.removeItem(SAVED_USERNAME_KEY);
+      } catch {
+        /* ignore storage errors */
+      }
       setPassword('');
     } catch (error) {
       setSubmitError(error instanceof Error ? error.message : '登录未完成，请重试。');
@@ -129,6 +168,21 @@ export function LoginPage() {
             </div>
           </FormField>
 
+          <div className="flex items-center justify-between gap-3 pt-0.5">
+            <label
+              htmlFor="remember-session"
+              className="inline-flex cursor-pointer select-none items-center gap-2 text-xs text-muted-foreground hover:text-foreground"
+            >
+              <Checkbox
+                id="remember-session"
+                checked={remember}
+                disabled={!secure || busy}
+                onCheckedChange={handleRememberChange}
+              />
+              <span>记住登录状态（刷新免重新登录）</span>
+            </label>
+          </div>
+
           {submitError && (
             <AlertBanner id="signin-error" tone="destructive" icon={<Icon name="alert" size={14} />}>
               {submitError}
@@ -149,7 +203,11 @@ export function LoginPage() {
 
         <p className="flex items-start gap-1.5 border-t border-border-seam pt-4 text-[11.5px] leading-relaxed text-subtle-foreground">
           <Icon name="shield" size={13} className="mt-0.5 shrink-0" />
-          <span>会话仅保留在当前窗口，刷新或关闭后需重新验证。</span>
+          <span>
+            {remember
+              ? '已开启记住登录状态，刷新或重新打开控制台将自动保持登录，退出登录即可清除。'
+              : '仅在当前标签页内保持会话，刷新页面无需重登，关闭浏览器后自动清除。'}
+          </span>
         </p>
       </div>
     </LoginFrame>

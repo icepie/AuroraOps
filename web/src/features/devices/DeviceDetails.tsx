@@ -285,27 +285,30 @@ function DeviceLocationDialog({
         ) : (
           <>
             {mutation.error && <Failed error={mutation.error} />}
-            <fieldset className="admin-fields" disabled={mutation.isPending}>
-              <label>
-                所属位置
-                <select
-                  value={locationId}
-                  onChange={(e) => setLocationId(Number(e.target.value))}
-                >
-                  <option value={0}>未指定</option>
-                  {!hasCurrent && initialLocationId > 0 && (
-                    <option value={initialLocationId}>
-                      {device.locationPath || device.locationName || `当前位置（#${initialLocationId}）`}
-                    </option>
-                  )}
-                  {choices.map(({ item, depth }) => (
-                    <option key={item.value} value={item.value}>
-                      {'　'.repeat(depth)}
-                      {item.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
+            <fieldset className="ao-form-grid" disabled={mutation.isPending}>
+              <SingleSelect
+                label="所属位置"
+                value={String(locationId)}
+                options={[
+                  { value: '0', label: '未指定' },
+                  ...(!hasCurrent && initialLocationId > 0
+                    ? [
+                        {
+                          value: String(initialLocationId),
+                          label:
+                            device.locationPath ||
+                            device.locationName ||
+                            `当前位置（#${initialLocationId}）`,
+                        },
+                      ]
+                    : []),
+                  ...choices.map(({ item, depth }) => ({
+                    value: String(item.value),
+                    label: `${'　'.repeat(depth)}${item.label}`,
+                  })),
+                ]}
+                onValueChange={(next) => setLocationId(Number(next))}
+              />
             </fieldset>
             <FormActions saving={mutation.isPending} cancel={cancel} text="保存位置" />
           </>

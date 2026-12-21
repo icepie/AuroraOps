@@ -324,6 +324,136 @@ func (h *Handler) DeviceWake(c *gin.Context) {
 	response.OK(c, gin.H{"deviceId": d.ID, "macAddress": d.MacAddress, "targets": targets})
 }
 
+type batchPowerReq struct {
+	Action string   `json:"action" binding:"required"`
+	IDs    []uint64 `json:"ids" binding:"required"`
+}
+
+type batchPowerItemResult struct {
+	DeviceID   uint64   `json:"deviceId"`
+	DeviceName string   `json:"deviceName"`
+	OK         bool     `json:"ok"`
+	Code       string   `json:"code"`
+	Message    string   `json:"message"`
+	Targets    []string `json:"targets,omitempty"`
+}
+
+func (h *Handler) BatchPower(c *gin.Context) {
+	var req batchPowerReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.Fail(c, response.CodeBadRequest, "请求参数不完整")
+		return
+	}
+	action := strings.ToLower(strings.TrimSpace(req.Action))
+	if action != "wol" && action != "reboot" && action != "shutdown" {
+		response.Fail(c, response.CodeBadRequest, "不支持的批量电源操作类型")
+		return
+	}
+	seen := make(map[uint64]struct{}, len(req.IDs))
+	uniqueIDs := make([]uint64, 0, len(req.IDs))
+	for _, id := range req.IDs {
+		if id == 0 {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		uniqueIDs = append(uniqueIDs, id)
+	}
+	if len(uniqueIDs) == 0 {
+		response.Fail(c, response.CodeBadRequest, "请至少选择一台有效设备")
+		return
+	}
+	if len(uniqueIDs) > 100 {
+		response.Fail(c, response.CodeBadRequest, "单次批量操作最多支持 100 台设备")
+		return
+	}
+
+	ctx := c.Request.Context()
+	q := h.db.WithContext(ctx).Model(&OpsDevice{}).Where("id IN ?", uniqueIDs)
+	if deptIDs, ok := h.departmentFilter(c); !ok {
+		return
+	} else if deptIDs != nil {
+		q = q.Where("department_id IN ?", deptIDs)
+	}
+
+	var devices []OpsDevice
+	if err := q.Find(&devices).Error; err != nil {
+		response.Fail(c, response.CodeInternal, err.Error())
+		return
+	}
+	byID := make(map[uint64]OpsDevice, len(devices))
+	for _, d := range devices {
+		byID[d.ID] = d
+	}
+
+	results := make([]batchPowerItemResult, 0, len(uniqueIDs))
+	succeeded := 0
+	for _, id := range uniqueIDs {
+		d, exists := byID[id]
+		if !exists {
+			results = append(results, batchPowerItemResult{
+				DeviceID: id,
+				OK:       false,
+				Code:     "not_found",
+				Message:  "设备不存在或不在当前账号权限范围内",
+			})
+			continue
+		}
+		switch action {
+		case "wol":
+			targets, err := SendWakeOnLAN(d.MacAddress, d.IP)
+			if err != nil {
+				results = append(results, batchPowerItemResult{
+					DeviceID:   d.ID,
+					DeviceName: d.Name,
+					OK:         false,
+					Code:       "wol_failed",
+					Message:    err.Error(),
+				})
+				continue
+			}
+			succeeded++
+			results = append(results, batchPowerItemResult{
+				DeviceID:   d.ID,
+				DeviceName: d.Name,
+				OK:         true,
+				Code:       "sent",
+				Message:    "已发送网络唤醒魔术包",
+				Targets:    targets,
+			})
+		case "reboot", "shutdown":
+			online := h.onlineStatus(d.ID, d.HeartbeatAt)
+			if !online {
+				results = append(results, batchPowerItemResult{
+					DeviceID:   d.ID,
+					DeviceName: d.Name,
+					OK:         false,
+					Code:       "offline",
+					Message:    "设备当前未建立在线控制通道，无法下发电源指令",
+				})
+				continue
+			}
+			results = append(results, batchPowerItemResult{
+				DeviceID:   d.ID,
+				DeviceName: d.Name,
+				OK:         false,
+				Code:       "client_command_pending",
+				Message:    "客户端远程电源控制指令通道尚未启用",
+			})
+		}
+	}
+
+	response.OK(c, gin.H{
+		"action":    action,
+		"total":     len(results),
+		"succeeded": succeeded,
+		"failed":    len(results) - succeeded,
+		"results":   results,
+	})
+}
+
 type sessionCreateReq struct {
 	DeviceID uint64 `json:"deviceId" binding:"required"`
 	Cols     int    `json:"cols"`

@@ -768,9 +768,13 @@ export function AccountEditor({ value, token, self, roles, departments, departme
     {Boolean(departmentError) && <div className="admin-actions" role="status">部门选项加载失败，保存将保留原部门。
       {retryDepartments && <Button onClick={retryDepartments}>重试部门选项</Button>}</div>}
     {save.error && <Failed error={save.error} />}
-    <fieldset disabled={save.isPending} className="admin-fields">
-      <label>用户名<input required maxLength={64} readOnly={Boolean(value.id)} value={draft.username} onChange={(e) => setDraft({ ...draft, username: e.target.value })} /></label>
-      <label>姓名<input data-dialog-focus={value.id ? true : undefined} maxLength={64} value={draft.realName} onChange={(e) => setDraft({ ...draft, realName: e.target.value })} /></label>
+    <fieldset disabled={save.isPending} className="ao-form-grid">
+      <FormField label="用户名" htmlFor="user-editor-username" required>
+        <Input id="user-editor-username" required maxLength={64} readOnly={Boolean(value.id)} value={draft.username} onChange={(e) => setDraft({ ...draft, username: e.target.value })} />
+      </FormField>
+      <FormField label="姓名" htmlFor="user-editor-realname">
+        <Input id="user-editor-realname" data-dialog-focus={value.id ? true : undefined} maxLength={64} value={draft.realName} onChange={(e) => setDraft({ ...draft, realName: e.target.value })} />
+      </FormField>
       <SingleSelect
         label="角色"
         required
@@ -807,11 +811,19 @@ export function AccountEditor({ value, token, self, roles, departments, departme
         />
       )}
       <StateField value={draft.status} onChange={(status) => setDraft({ ...draft, status })} disabled={self || save.isPending} />
-      <label>{value.id ? '新密码（留空则不改）' : '初始密码'}<input type="password" autoComplete="new-password" required={!value.id}
-        value={password} onChange={(e) => setPassword(e.target.value)} /></label>
-      <label>邮箱<input type="email" maxLength={128} value={draft.email} onChange={(e) => setDraft({ ...draft, email: e.target.value })} /></label>
-      <label>手机<input type="tel" maxLength={32} value={draft.mobile} onChange={(e) => setDraft({ ...draft, mobile: e.target.value })} /></label>
-      <label>备注<input maxLength={255} value={draft.remark} onChange={(e) => setDraft({ ...draft, remark: e.target.value })} /></label>
+      <FormField label={value.id ? '新密码（留空则不改）' : '初始密码'} htmlFor="user-editor-password" required={!value.id}>
+        <Input id="user-editor-password" type="password" autoComplete="new-password" required={!value.id}
+          value={password} onChange={(e) => setPassword(e.target.value)} />
+      </FormField>
+      <FormField label="邮箱" htmlFor="user-editor-email">
+        <Input id="user-editor-email" type="email" maxLength={128} value={draft.email} onChange={(e) => setDraft({ ...draft, email: e.target.value })} />
+      </FormField>
+      <FormField label="手机" htmlFor="user-editor-mobile">
+        <Input id="user-editor-mobile" type="tel" maxLength={32} value={draft.mobile} onChange={(e) => setDraft({ ...draft, mobile: e.target.value })} />
+      </FormField>
+      <FormField label="备注" htmlFor="user-editor-remark" className="ao-form-full-row">
+        <Input id="user-editor-remark" maxLength={255} value={draft.remark} onChange={(e) => setDraft({ ...draft, remark: e.target.value })} />
+      </FormField>
     </fieldset>
     <FormActions saving={save.isPending} cancel={cancel} text="保存用户" />
   </form></AdminDialog>;

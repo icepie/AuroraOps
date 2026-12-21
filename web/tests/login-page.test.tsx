@@ -76,6 +76,8 @@ function setPageUrl(url: string) {
 beforeEach(() => {
   sessionValue = null;
   loginMock.mockReset();
+  window.localStorage.clear();
+  window.sessionStorage.clear();
   setPageUrl('https://fixture.test/admin#/login');
 });
 
@@ -83,14 +85,15 @@ afterEach(() => {
   document.body.innerHTML = '';
 });
 
-it('renders commercial login copy, official brand mark, and password visibility toggle', () => {
+it('renders commercial login copy, official brand mark, remember toggle, and password visibility toggle', () => {
   const view = mountLogin();
   try {
     expect(view.container.querySelector('#login-heading')?.textContent).toBe('登录控制台');
     expect(view.container.querySelector('img.brand-mark')?.getAttribute('src')).toBe(
       '/assets/auroraops-mark.svg',
     );
-    expect(view.container.textContent).toContain('会话仅保留在当前窗口，刷新或关闭后需重新验证。');
+    expect(view.container.textContent).toContain('记住登录状态');
+    expect(view.container.textContent).toContain('刷新或重新打开控制台将自动保持登录');
 
     const passwordInput = view.container.querySelector<HTMLInputElement>('#password')!;
     const toggle = view.container.querySelector<HTMLButtonElement>('button[aria-pressed]')!;
@@ -107,7 +110,7 @@ it('renders commercial login copy, official brand mark, and password visibility 
   }
 });
 
-it('submits trimmed synthetic credentials and surfaces API errors cleanly', async () => {
+it('submits trimmed synthetic credentials with remember option and surfaces API errors cleanly', async () => {
   loginMock.mockRejectedValueOnce(new Error('账号或密码不正确。'));
   const view = mountLogin({ appearance: { layout: 'single', copyright: '© Synthetic Corp' } });
 
@@ -128,18 +131,22 @@ it('submits trimmed synthetic credentials and surfaces API errors cleanly', asyn
       form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });
 
-    expect(loginMock).toHaveBeenCalledWith({
-      username: 'synthetic-ops',
-      password: 'synthetic-pass-only',
-    });
+    expect(loginMock).toHaveBeenCalledWith(
+      {
+        username: 'synthetic-ops',
+        password: 'synthetic-pass-only',
+      },
+      { remember: true },
+    );
     expect(view.container.querySelector('#signin-error')?.textContent).toContain('账号或密码不正确。');
 
-    // Subsequent successful login clears the password field
+    // Subsequent successful login clears the password field and remembers username
     loginMock.mockResolvedValueOnce(undefined);
     await act(async () => {
       form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });
     expect(password.value).toBe('');
+    expect(window.localStorage.getItem('auroraops.login.username')).toBe('synthetic-ops');
   } finally {
     view.unmount();
   }

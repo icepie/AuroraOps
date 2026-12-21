@@ -1,9 +1,35 @@
 import { DeviceDepartmentFilter, useDeviceDepartments } from '../devices/DeviceDepartment';
-import { useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { AlertBanner, Button, Icon, Input, Textarea } from '../../components/ui';
-import { DataTable, FilterBar, FilterDropdown, FormField, SearchField, type DataTableColumn } from '../../components/patterns';
+import {
+  AlertBanner,
+  Badge,
+  Button,
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+  DescriptionGrid,
+  DescriptionItem,
+  Empty,
+  Icon,
+  Input,
+  PendingRows,
+  SegmentedControl,
+  Textarea,
+  cn,
+} from '../../components/ui';
+import {
+  ConfirmDialog,
+  DataTable,
+  FilterBar,
+  FilterDropdown,
+  FormField,
+  SearchField,
+  type DataTableColumn,
+} from '../../components/patterns';
+import { StatusDot } from '../devices/monitor-primitives';
 import { getLocationOptions } from '../../api/operations';
 import { useAccess } from '../../state/access';
 import { useSession } from '../../state/session';
@@ -20,13 +46,98 @@ const newPost: api.PostRecord = { id: 0, name: '', code: '', remark: '', sort: 1
 
 type DeptDisplayRow = { row: api.DeptRecord; depth: number; orphan: boolean };
 
+interface DeptTreeNode {
+  dept: api.DeptRecord;
+  depth: number;
+  orphan: boolean;
+  path: string;
+  children: DeptTreeNode[];
+}
+
+function buildDeptTree(records: api.DeptRecord[]): DeptTreeNode[] {
+  const byParent = new Map<number, api.DeptRecord[]>();
+  const seen = new Set<number>();
+  for (const row of records) {
+    byParent.set(row.pid, [...(byParent.get(row.pid) ?? []), row]);
+  }
+  const makeNode = (dept: api.DeptRecord, depth: number, orphan: boolean, parentPath: string): DeptTreeNode | null => {
+    if (seen.has(dept.id)) return null;
+    seen.add(dept.id);
+    const path = parentPath ? `${parentPath} / ${dept.name}` : dept.name;
+    const children = (byParent.get(dept.id) ?? [])
+      .map((child) => makeNode(child, depth + 1, orphan, path))
+      .filter((item): item is DeptTreeNode => item !== null);
+    return { dept, depth, orphan, path, children };
+  };
+  const roots: DeptTreeNode[] = [];
+  for (const root of byParent.get(0) ?? []) {
+    const node = makeNode(root, 0, false, '');
+    if (node) roots.push(node);
+  }
+  for (const row of records) {
+    if (!seen.has(row.id)) {
+      const node = makeNode(row, 0, true, '');
+      if (node) roots.push(node);
+    }
+  }
+  return roots;
+}
+
+function filterDeptTree(nodes: DeptTreeNode[], keyword: string): DeptTreeNode[] {
+  const q = keyword.trim().toLocaleLowerCase();
+  if (!q) return nodes;
+  const walk = (list: DeptTreeNode[]): DeptTreeNode[] =>
+    list.flatMap((node) => {
+      const matchedChildren = walk(node.children);
+      const selfHit =
+        node.dept.name.toLocaleLowerCase().includes(q) ||
+        (node.dept.code || '').toLocaleLowerCase().includes(q) ||
+        (node.dept.leader || '').toLocaleLowerCase().includes(q) ||
+        (node.dept.phone || '').toLocaleLowerCase().includes(q);
+      if (selfHit || matchedChildren.length > 0) {
+        return [{ ...node, children: matchedChildren }];
+      }
+      return [];
+    });
+  return walk(nodes);
+}
+
+function collectDeptBranchIds(nodes: DeptTreeNode[]): number[] {
+  const ids: number[] = [];
+  const walk = (list: DeptTreeNode[]) => {
+    for (const node of list) {
+      if (node.children.length > 0) {
+        ids.push(node.dept.id);
+        walk(node.children);
+      }
+    }
+  };
+  walk(nodes);
+  return ids;
+}
+
+function findDeptNode(nodes: DeptTreeNode[], id: number): DeptTreeNode | null {
+  for (const node of nodes) {
+    if (node.dept.id === id) return node;
+    const hit = findDeptNode(node.children, id);
+    if (hit) return hit;
+  }
+  return null;
+}
+
 export function DeptAdminPage() {
   const { session } = useSession();
   const { can } = useAccess();
   const allowed = can('/dept/list');
   const edit = allowed && can('/dept/edit', 'POST');
+  const canDelete = allowed && can('/dept/delete', 'POST');
+  const [viewMode, setViewMode] = useState<'tree' | 'table'>('tree');
+  const [keyword, setKeyword] = useState('');
+  const [selectedId, setSelectedId] = useState<number>(0);
+  const [collapsed, setCollapsed] = useState<Set<number>>(() => new Set());
   const [editing, setEditing] = useState<api.DeptRecord | null>(null);
-  const [saved, setSaved] = useState(false);
+  const [deleting, setDeleting] = useState<DeptTreeNode | null>(null);
+  const [notice, setNotice] = useState('');
   const query = useQueryClient();
   const token = session?.token;
   const records = useQuery({
@@ -35,7 +146,47 @@ export function DeptAdminPage() {
     queryFn: ({ signal }) => api.deptRecords({ token: token!, signal }),
   });
   useExpired(records.error);
-  const rows = useMemo(() => api.departmentRows(records.data?.list ?? []), [records.data?.list]);
+
+  const rawList = records.data?.list ?? [];
+  const rows = useMemo(() => api.departmentRows(rawList), [rawList]);
+  const tree = useMemo(() => buildDeptTree(rawList), [rawList]);
+  const filteredTree = useMemo(() => filterDeptTree(tree, keyword), [tree, keyword]);
+  const hasFilter = Boolean(keyword.trim());
+
+  const selectedNode = useMemo(() => {
+    if (selectedId > 0) {
+      const hit = findDeptNode(filteredTree, selectedId);
+      if (hit) return hit;
+    }
+    return filteredTree[0] ?? null;
+  }, [filteredTree, selectedId]);
+
+  useEffect(() => {
+    if (selectedNode && selectedNode.dept.id !== selectedId) {
+      setSelectedId(selectedNode.dept.id);
+    }
+  }, [selectedNode, selectedId]);
+
+  const deleteMutation = useMutation({
+    mutationFn: (id: number) => api.deleteDept(token!, id),
+    onSuccess: () => {
+      setDeleting(null);
+      setNotice('部门已删除。');
+      void query.invalidateQueries({ queryKey: ['admin-account-departments'] });
+      void query.invalidateQueries({ queryKey: ['device-department-options'] });
+      void records.refetch();
+    },
+  });
+  useExpired(deleteMutation.error);
+
+  function toggleNode(id: number) {
+    setCollapsed((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
 
   const columns = useMemo<DataTableColumn<DeptDisplayRow>[]>(() => {
     const base: DataTableColumn<DeptDisplayRow>[] = [
@@ -97,10 +248,10 @@ export function DeptAdminPage() {
           const { row: dept, depth, orphan } = row.original;
           return (
             <div className="admin-actions justify-end">
-              <Button onClick={() => { setSaved(false); setEditing(dept); }}>编辑</Button>
+              <Button onClick={() => { setNotice(''); setEditing(dept); }}>编辑</Button>
               {!orphan && dept.status === 1 && depth < 10 && (
                 <Button onClick={() => {
-                  setSaved(false);
+                  setNotice('');
                   setEditing({ ...newDept, pid: dept.id, tree: `${dept.tree}tr_${dept.id} `, level: dept.level + 1 });
                 }}>新增子部门</Button>
               )}
@@ -112,17 +263,141 @@ export function DeptAdminPage() {
     return base;
   }, [edit]);
 
+  function renderDeptTree(nodes: DeptTreeNode[]) {
+    return nodes.map((node) => {
+      const { dept, depth, orphan, children } = node;
+      const hasChildren = children.length > 0;
+      const expanded = hasFilter || !collapsed.has(dept.id);
+      const isSelected = selectedNode?.dept.id === dept.id;
+
+      return (
+        <div key={dept.id} className="select-none">
+          <div
+            className={cn(
+              'group flex items-center gap-1 rounded-md px-2 py-1.5 text-xs transition-colors',
+              isSelected
+                ? 'bg-state-active font-medium text-foreground'
+                : 'text-muted-foreground hover:bg-state-hover hover:text-foreground',
+            )}
+            style={{ paddingLeft: `${8 + Math.min(depth, 7) * 16}px` }}
+          >
+            {hasChildren ? (
+              <button
+                type="button"
+                aria-label={`${expanded ? '折叠' : '展开'} ${dept.name}`}
+                aria-expanded={expanded}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  toggleNode(dept.id);
+                }}
+                className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-background/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              >
+                <Icon name={expanded ? 'down' : 'next'} size={12} />
+              </button>
+            ) : (
+              <span className="inline-block size-5 shrink-0" aria-hidden="true" />
+            )}
+            <button
+              type="button"
+              onClick={() => setSelectedId(dept.id)}
+              aria-current={isSelected ? 'true' : undefined}
+              className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left focus-visible:outline-none"
+            >
+              <Icon name="folder" size={14} className="shrink-0 opacity-75" />
+              <span className="min-w-0 flex-1">
+                <span className="flex items-center gap-1.5">
+                  <span className="truncate text-foreground">{dept.name}</span>
+                  {orphan && (
+                    <Badge pill tone="warning">
+                      上级异常
+                    </Badge>
+                  )}
+                </span>
+                {(dept.code || dept.leader) && (
+                  <span className="mt-0.5 flex items-center gap-1.5 truncate text-[11px] font-normal text-subtle-foreground">
+                    {dept.code && <code className="font-mono">{dept.code}</code>}
+                    {dept.code && dept.leader && <span>·</span>}
+                    {dept.leader && <span>{dept.leader}</span>}
+                  </span>
+                )}
+              </span>
+              {hasChildren && (
+                <span className="shrink-0 rounded bg-surface-recessed px-1.5 py-0.5 text-[10px] tabular-nums text-muted-foreground">
+                  {children.length}
+                </span>
+              )}
+              <StatusDot
+                online={dept.status === 1}
+                tone={dept.status === 1 ? 'success' : 'warning'}
+                className="size-1.5 shrink-0"
+              />
+            </button>
+            {edit && !orphan && dept.status === 1 && depth < 10 && (
+              <button
+                type="button"
+                title={`在「${dept.name}」下新增子部门`}
+                aria-label={`在 ${dept.name} 下新增子部门`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setNotice('');
+                  setEditing({
+                    ...newDept,
+                    pid: dept.id,
+                    tree: `${dept.tree}tr_${dept.id} `,
+                    level: dept.level + 1,
+                  });
+                }}
+                className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity hover:bg-background hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100"
+              >
+                <Icon name="plus" size={13} />
+              </button>
+            )}
+          </div>
+          {hasChildren && expanded && (
+            <div className="relative">
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute top-0 bottom-0 border-l border-border-seam/70"
+                style={{ left: `${17 + Math.min(depth, 7) * 16}px` }}
+              />
+              {renderDeptTree(children)}
+            </div>
+          )}
+        </div>
+      );
+    });
+  }
+
   return (
     <Panel
       title="部门管理"
-      subtitle="维护部门层级、代码和联系人。"
-      actions={edit && <Button kind="primary" onClick={() => { setSaved(false); setEditing(newDept); }}>新建根部门</Button>}
+      subtitle={`维护组织部门架构、编码与负责人信息。${rawList.length > 0 ? `共 ${rawList.length} 个部门。` : ''}`}
+      actions={
+        <div className="flex flex-wrap items-center gap-2">
+          <SegmentedControl<'tree' | 'table'>
+            value={viewMode}
+            onChange={setViewMode}
+            ariaLabel="部门管理视图切换"
+            options={[
+              { value: 'tree', label: '架构视图' },
+              { value: 'table', label: '表格视图' },
+            ]}
+          />
+          {edit && (
+            <Button kind="primary" onClick={() => { setNotice(''); setEditing(newDept); }}>
+              <Icon name="plus" size={14} />
+              新建根部门
+            </Button>
+          )}
+        </div>
+      }
     >
       {!allowed ? (
         <Unavailable />
       ) : (
-        <>
-          {saved && <AlertBanner tone="success" icon={<Icon name="check" size={14} />}>部门已保存。</AlertBanner>}
+        <div className="space-y-4">
+          {notice && <AlertBanner tone="success" icon={<Icon name="check" size={14} />}>{notice}</AlertBanner>}
+          {deleteMutation.error && <Failed error={deleteMutation.error} />}
           {editing && edit && token && (
             <DeptEditor
               key={editing.id + ':' + editing.pid}
@@ -131,34 +406,279 @@ export function DeptAdminPage() {
               cancel={() => setEditing(null)}
               done={() => {
                 setEditing(null);
-                setSaved(true);
+                setNotice('部门已保存。');
                 void query.invalidateQueries({ queryKey: ['admin-account-departments'] });
+                void query.invalidateQueries({ queryKey: ['device-department-options'] });
                 void records.refetch();
               }}
             />
           )}
-          <DataTable
-            data={rows}
-            columns={columns}
-            getRowId={(item) => String(item.row.id)}
-            ariaLabel="部门列表"
-            storageKey="admin-depts-table"
-            searchable
-            searchPlaceholder="搜索部门名称、编码或负责人…"
-            exportFileName="auroraops-departments"
-            loading={records.isPending}
-            refreshing={records.isFetching}
-            onRefresh={() => void records.refetch()}
-            error={records.error ? <Failed error={records.error} retry={() => void records.refetch()} /> : undefined}
-            empty={{ title: '暂无部门' }}
+          <ConfirmDialog
+            open={Boolean(deleting)}
+            title={deleting ? `删除部门：${deleting.dept.name}` : '删除部门'}
+            description={
+              deleting && deleting.children.length > 0
+                ? `该部门下仍有 ${deleting.children.length} 个直属子部门，删除前请先移除或调整子部门。`
+                : '此操作无法撤回，确认删除该部门吗？'
+            }
+            confirmText="确认删除"
+            destructive
+            pending={deleteMutation.isPending}
+            onCancel={() => setDeleting(null)}
+            onConfirm={() => {
+              if (deleting) deleteMutation.mutate(deleting.dept.id);
+            }}
           />
-        </>
+
+          {viewMode === 'tree' ? (
+            records.error ? (
+              <Failed error={records.error} retry={() => void records.refetch()} />
+            ) : records.isPending ? (
+              <Card className="p-4">
+                <PendingRows label="正在加载部门架构" />
+              </Card>
+            ) : (
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-[340px_minmax(0,1fr)]">
+                <Card className="flex flex-col overflow-hidden bg-sidebar">
+                  <div className="space-y-2.5 border-b border-border-seam p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-foreground">组织部门树</span>
+                      <div className="flex items-center gap-1">
+                        <Button kind="quiet" onClick={() => setCollapsed(new Set())}>
+                          全部展开
+                        </Button>
+                        <Button kind="quiet" onClick={() => setCollapsed(new Set(collectDeptBranchIds(filteredTree)))}>
+                          全部折叠
+                        </Button>
+                      </div>
+                    </div>
+                    <SearchField
+                      value={keyword}
+                      onChange={setKeyword}
+                      onClear={() => setKeyword('')}
+                      placeholder="搜索部门名称、编码或负责人…"
+                      ariaLabel="搜索部门名称、编码或负责人"
+                      className="w-full"
+                    />
+                  </div>
+                  <div
+                    className="max-h-[620px] min-h-[320px] flex-1 overflow-y-auto p-2"
+                    role="tree"
+                    aria-label="组织部门树"
+                  >
+                    {filteredTree.length === 0 ? (
+                      <Empty
+                        title={hasFilter ? '没有匹配的部门' : '暂无部门'}
+                        text={
+                          hasFilter
+                            ? '请调整关键词后重试。'
+                            : '点击右上角「新建根部门」开始建立组织架构。'
+                        }
+                      />
+                    ) : (
+                      renderDeptTree(filteredTree)
+                    )}
+                  </div>
+                </Card>
+
+                <div className="min-w-0 space-y-4">
+                  {selectedNode ? (
+                    <>
+                      <Card>
+                        <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3 space-y-0 border-b border-border-seam pb-3">
+                          <div className="min-w-0 space-y-1">
+                            <div className="truncate text-xs text-muted-foreground">
+                              {selectedNode.path}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <CardTitle className="text-base">{selectedNode.dept.name}</CardTitle>
+                              <Status status={selectedNode.dept.status} />
+                              {selectedNode.dept.code && (
+                                <code className="rounded bg-surface-recessed px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
+                                  {selectedNode.dept.code}
+                                </code>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Link
+                              to={`/devices?department=${selectedNode.dept.id}`}
+                              className="button button--secondary button--standard inline-flex items-center gap-1.5 no-underline"
+                            >
+                              <Icon name="device" size={14} />
+                              查看设备
+                            </Link>
+                            {edit && (
+                              <Button onClick={() => { setNotice(''); setEditing(selectedNode.dept); }}>
+                                <Icon name="edit" size={14} />
+                                编辑
+                              </Button>
+                            )}
+                            {edit && !selectedNode.orphan && selectedNode.dept.status === 1 && selectedNode.depth < 10 && (
+                              <Button
+                                kind="primary"
+                                onClick={() => {
+                                  setNotice('');
+                                  setEditing({
+                                    ...newDept,
+                                    pid: selectedNode.dept.id,
+                                    tree: `${selectedNode.dept.tree}tr_${selectedNode.dept.id} `,
+                                    level: selectedNode.dept.level + 1,
+                                  });
+                                }}
+                              >
+                                <Icon name="plus" size={14} />
+                                新增子部门
+                              </Button>
+                            )}
+                            {canDelete && (
+                              <Button
+                                kind="destructive"
+                                disabled={selectedNode.children.length > 0}
+                                onClick={() => { setNotice(''); setDeleting(selectedNode); }}
+                              >
+                                删除
+                              </Button>
+                            )}
+                          </div>
+                        </CardHeader>
+                        <CardContent className="space-y-4 pt-4">
+                          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                            <div className="rounded-lg border border-border-seam bg-surface-recessed/50 px-3.5 py-2.5">
+                              <div className="text-xs text-muted-foreground">直属子部门</div>
+                              <div className="mt-1 text-lg font-semibold tabular-nums text-foreground">
+                                {selectedNode.children.length}
+                              </div>
+                            </div>
+                            <div className="rounded-lg border border-border-seam bg-surface-recessed/50 px-3.5 py-2.5">
+                              <div className="text-xs text-muted-foreground">负责人</div>
+                              <div className="mt-1 truncate text-base font-semibold text-foreground">
+                                {selectedNode.dept.leader || '未指定'}
+                              </div>
+                            </div>
+                            <div className="rounded-lg border border-border-seam bg-surface-recessed/50 px-3.5 py-2.5">
+                              <div className="text-xs text-muted-foreground">层级深度</div>
+                              <div className="mt-1 text-lg font-semibold tabular-nums text-foreground">
+                                第 {selectedNode.depth + 1} 级
+                              </div>
+                            </div>
+                          </div>
+
+                          <DescriptionGrid columns={2}>
+                            <DescriptionItem label="部门编码" value={selectedNode.dept.code || '未填写'} />
+                            <DescriptionItem label="联系电话" value={selectedNode.dept.phone || '未填写'} />
+                            <DescriptionItem label="联系邮箱" value={selectedNode.dept.email || '未填写'} />
+                            <DescriptionItem label="排序序号" value={String(selectedNode.dept.sort)} />
+                          </DescriptionGrid>
+                        </CardContent>
+                      </Card>
+
+                      <Card>
+                        <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0 border-b border-border-seam pb-3">
+                          <CardTitle className="text-sm">
+                            下级部门（{selectedNode.children.length}）
+                          </CardTitle>
+                          {edit && !selectedNode.orphan && selectedNode.dept.status === 1 && selectedNode.depth < 10 && (
+                            <Button
+                              kind="quiet"
+                              onClick={() => {
+                                setNotice('');
+                                setEditing({
+                                  ...newDept,
+                                  pid: selectedNode.dept.id,
+                                  tree: `${selectedNode.dept.tree}tr_${selectedNode.dept.id} `,
+                                  level: selectedNode.dept.level + 1,
+                                });
+                              }}
+                            >
+                              <Icon name="plus" size={14} />
+                              添加子部门
+                            </Button>
+                          )}
+                        </CardHeader>
+                        <CardContent className="pt-3">
+                          {selectedNode.children.length > 0 ? (
+                            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                              {selectedNode.children.map((child) => (
+                                <button
+                                  key={child.dept.id}
+                                  type="button"
+                                  onClick={() => {
+                                    setCollapsed((prev) => {
+                                      const next = new Set(prev);
+                                      next.delete(selectedNode.dept.id);
+                                      return next;
+                                    });
+                                    setSelectedId(child.dept.id);
+                                  }}
+                                  className="flex cursor-pointer items-start justify-between gap-3 rounded-lg border border-border-seam bg-card p-3 text-left transition-colors hover:border-border hover:bg-state-hover"
+                                >
+                                  <div className="min-w-0 space-y-1">
+                                    <div className="flex items-center gap-1.5">
+                                      <Icon name="folder" size={13} className="shrink-0 text-muted-foreground" />
+                                      <span className="truncate text-sm font-medium text-foreground">
+                                        {child.dept.name}
+                                      </span>
+                                    </div>
+                                    <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                                      {child.dept.code && <code className="font-mono">{child.dept.code}</code>}
+                                      {child.dept.leader && <span>负责人：{child.dept.leader}</span>}
+                                      {child.children.length > 0 && <span>{child.children.length} 个下级</span>}
+                                    </div>
+                                  </div>
+                                  <StatusDot
+                                    online={child.dept.status === 1}
+                                    tone={child.dept.status === 1 ? 'success' : 'warning'}
+                                    className="mt-1 size-2 shrink-0"
+                                  />
+                                </button>
+                              ))}
+                            </div>
+                          ) : (
+                            <div className="py-6 text-center text-xs text-muted-foreground">
+                              当前部门暂无直属子部门。
+                            </div>
+                          )}
+                        </CardContent>
+                      </Card>
+                    </>
+                  ) : (
+                    <Card className="p-8">
+                      <Empty
+                        title="请选择左侧部门节点"
+                        text="选择任意部门节点即可查看部门详情、负责人与下级架构。"
+                      />
+                    </Card>
+                  )}
+                </div>
+              </div>
+            )
+          ) : (
+            <DataTable
+              data={rows}
+              columns={columns}
+              getRowId={(item) => String(item.row.id)}
+              ariaLabel="部门列表"
+              storageKey="admin-depts-table"
+              searchable
+              searchPlaceholder="搜索部门名称、编码或负责人…"
+              exportFileName="auroraops-departments"
+              loading={records.isPending}
+              refreshing={records.isFetching}
+              onRefresh={() => void records.refetch()}
+              error={records.error ? <Failed error={records.error} retry={() => void records.refetch()} /> : undefined}
+              empty={{ title: '暂无部门' }}
+            />
+          )}
+        </div>
       )}
     </Panel>
   );
 }
 
 export function DeptEditor({ value, token, cancel, done }: { value: api.DeptRecord; token: string; cancel(): void; done(): void }) {
+  const formId = useId();
   const [draft, setDraft] = useState(value);
   const [validation, setValidation] = useState('');
   const action = useMutation({ mutationFn: () => api.saveDept(token, { ...draft, name: draft.name.trim(), code: draft.code.trim() }), onSuccess: done });
@@ -172,15 +692,77 @@ export function DeptEditor({ value, token, cancel, done }: { value: api.DeptReco
         setValidation('');
         action.mutate();
       }}>
-        {validation && <p className="ao-admin-error" role="alert">{validation}</p>}
+        {validation && (
+          <AlertBanner tone="destructive" icon={<Icon name="alert" size={14} />}>
+            {validation}
+          </AlertBanner>
+        )}
         {action.error && <Failed error={action.error} />}
-        <fieldset className="admin-fields" disabled={action.isPending}>
-          <label>部门名称<input required maxLength={64} value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} /></label>
-          <label>部门编码<input maxLength={64} value={draft.code} onChange={(e) => setDraft({ ...draft, code: e.target.value })} /></label>
-          <label>负责人<input maxLength={64} value={draft.leader} onChange={(e) => setDraft({ ...draft, leader: e.target.value })} /></label>
-          <label>联系电话<input type="tel" maxLength={32} value={draft.phone} onChange={(e) => setDraft({ ...draft, phone: e.target.value })} /></label>
-          <label>联系邮箱<input type="email" maxLength={128} value={draft.email} onChange={(e) => setDraft({ ...draft, email: e.target.value })} /></label>
-          <label>排序<input type="number" required value={draft.sort} onChange={(e) => setDraft({ ...draft, sort: Number(e.target.value) })} /></label>
+        <fieldset className="ao-form-grid" disabled={action.isPending}>
+          <FormField label="部门名称" htmlFor={`${formId}-name`} required>
+            <Input
+              id={`${formId}-name`}
+              required
+              maxLength={64}
+              placeholder="例如：基础架构部"
+              value={draft.name}
+              onChange={(e) => {
+                setValidation('');
+                setDraft({ ...draft, name: e.target.value });
+              }}
+            />
+          </FormField>
+          <FormField label="部门编码" htmlFor={`${formId}-code`}>
+            <Input
+              id={`${formId}-code`}
+              className="font-mono"
+              maxLength={64}
+              placeholder="例如：INFRA"
+              value={draft.code}
+              onChange={(e) => setDraft({ ...draft, code: e.target.value })}
+            />
+          </FormField>
+          <FormField label="负责人" htmlFor={`${formId}-leader`}>
+            <Input
+              id={`${formId}-leader`}
+              maxLength={64}
+              placeholder="部门负责人姓名"
+              value={draft.leader}
+              onChange={(e) => setDraft({ ...draft, leader: e.target.value })}
+            />
+          </FormField>
+          <FormField label="联系电话" htmlFor={`${formId}-phone`}>
+            <Input
+              id={`${formId}-phone`}
+              type="tel"
+              maxLength={32}
+              placeholder="联系电话"
+              value={draft.phone}
+              onChange={(e) => setDraft({ ...draft, phone: e.target.value })}
+            />
+          </FormField>
+          <FormField label="联系邮箱" htmlFor={`${formId}-email`}>
+            <Input
+              id={`${formId}-email`}
+              type="email"
+              maxLength={128}
+              placeholder="dept@example.com"
+              value={draft.email}
+              onChange={(e) => setDraft({ ...draft, email: e.target.value })}
+            />
+          </FormField>
+          <FormField label="排序" htmlFor={`${formId}-sort`} required>
+            <Input
+              id={`${formId}-sort`}
+              className="tabular-nums"
+              type="number"
+              min={0}
+              max={999999}
+              required
+              value={draft.sort}
+              onChange={(e) => setDraft({ ...draft, sort: Number(e.target.value) })}
+            />
+          </FormField>
           <StateField value={draft.status} onChange={(status) => setDraft({ ...draft, status })} disabled={action.isPending} />
         </fieldset>
         <FormActions saving={action.isPending} cancel={cancel} text="保存部门" />

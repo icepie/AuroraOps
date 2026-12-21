@@ -263,6 +263,7 @@ func New(deps Dependencies) *gin.Engine {
 				protected.POST("/opsDevice/status", deps.OpsH.DeviceStatus)
 				protected.GET("/opsDevice/option", deps.OpsH.DeviceOption)
 				protected.POST("/opsDevice/wake", deps.OpsH.DeviceWake)
+				protected.POST("/opsDevice/batchPower", deps.OpsH.BatchPower)
 				protected.POST("/opsDevice/terminal/create", deps.OpsH.TerminalCreate)
 				protected.POST("/opsDevice/desktop/create", deps.OpsH.DesktopCreate)
 

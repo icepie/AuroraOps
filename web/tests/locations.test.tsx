@@ -273,6 +273,10 @@ describe('standalone Location Management tree model, API contracts, and UI', () 
 
   it('renders cycle-safe parent options in LocationEditor and blocker guards in LocationDeleteDialog', () => {
     const superAccess = buildAccess({ isSuper: true, permissions: ['*'] }, catalog);
+    const parentChoices = locApi.parentOptionsForLocation(syntheticTree, syntheticTree[0].id);
+    expect(parentChoices.map((o) => o.id)).toEqual([4]);
+    expect(parentChoices[0].label).toContain('华北园区 (DC-NORTH)（停用）');
+
     const editorHtml = renderWithAccess(
       <LocationEditor
         value={locApi.toLocationDraft(syntheticTree[0])}
@@ -283,15 +287,10 @@ describe('standalone Location Management tree model, API contracts, and UI', () 
       />,
       superAccess,
     );
-    const parentSelectMatch = editorHtml.match(/<label>上级位置<select>.*?<\/select><\/label>/);
-    expect(parentSelectMatch).not.toBeNull();
-    const parentSelectHtml = parentSelectMatch![0];
-    expect(parentSelectHtml).toContain('顶级位置（无上级）');
-    expect(parentSelectHtml).toContain('华北园区 (DC-NORTH)（停用）');
-    // Self and descendants must not appear as selectable parent <option>
-    expect(parentSelectHtml).not.toContain('value="1"');
-    expect(parentSelectHtml).not.toContain('value="2"');
-    expect(parentSelectHtml).not.toContain('value="3"');
+    expect(editorHtml).toContain('上级位置');
+    expect(editorHtml).toContain('顶级位置（无上级）');
+    expect(editorHtml).toContain('role="combobox"');
+    expect(editorHtml).not.toMatch(/<select(?![^>]*aria-hidden="true")/);
 
     const blockedHtml = renderWithAccess(
       <LocationDeleteDialog

@@ -113,6 +113,8 @@ export function DataTable<TData extends RowData>({
   enableDensity = true,
   enableColumnResizing = false,
   selectable = false,
+  rowSelection: controlledRowSelection,
+  onRowSelectionChange,
   bulkActions,
   exportFileName,
   exportSheetName,
@@ -150,7 +152,8 @@ export function DataTable<TData extends RowData>({
     stored.visibility ?? {},
   );
   const [columnSizing, setColumnSizing] = useState<ColumnSizingState>({});
-  const [rowSelection, setRowSelection] = useState<RowSelectionState>({});
+  const [internalRowSelection, setInternalRowSelection] = useState<RowSelectionState>({});
+  const rowSelection = controlledRowSelection ?? internalRowSelection;
   const [globalFilter, setGlobalFilter] = useState('');
   const [expanded, setExpanded] = useState<ExpandedState>(
     getSubRows && defaultExpanded ? true : {},
@@ -166,10 +169,12 @@ export function DataTable<TData extends RowData>({
     });
   }, [storageKey, internalDensity, columnVisibility]);
 
-  // Clear selection when data reference changes drastically if row IDs vanish
+  // Clear uncontrolled selection when data reference changes drastically
   useEffect(() => {
-    setRowSelection({});
-  }, [data]);
+    if (controlledRowSelection === undefined) {
+      setInternalRowSelection({});
+    }
+  }, [data, controlledRowSelection]);
 
   const handleDensityChange = (next: DataTableDensity) => {
     if (controlledDensity === undefined) setInternalDensity(next);
@@ -293,7 +298,11 @@ export function DataTable<TData extends RowData>({
     },
     onColumnVisibilityChange: setColumnVisibility,
     onColumnSizingChange: setColumnSizing,
-    onRowSelectionChange: setRowSelection,
+    onRowSelectionChange: (updater) => {
+      const next = typeof updater === 'function' ? updater(rowSelection) : updater;
+      if (controlledRowSelection === undefined) setInternalRowSelection(next);
+      onRowSelectionChange?.(next);
+    },
     onGlobalFilterChange: setGlobalFilter,
     onExpandedChange: setExpanded,
   });
@@ -376,8 +385,18 @@ export function DataTable<TData extends RowData>({
                 <span className="font-medium text-foreground tabular-nums">
                   已选 {selectedRows.length} 项
                 </span>
-                {bulkActions?.(selectedRows, () => setRowSelection({}))}
-                <Button kind="quiet" className="h-6 px-2 text-xs" onClick={() => setRowSelection({})}>
+                {bulkActions?.(selectedRows, () => {
+                  if (controlledRowSelection === undefined) setInternalRowSelection({});
+                  onRowSelectionChange?.({});
+                })}
+                <Button
+                  kind="quiet"
+                  className="h-6 px-2 text-xs"
+                  onClick={() => {
+                    if (controlledRowSelection === undefined) setInternalRowSelection({});
+                    onRowSelectionChange?.({});
+                  }}
+                >
                   清除选择
                 </Button>
               </div>

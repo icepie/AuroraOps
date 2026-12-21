@@ -61,6 +61,7 @@ export const hardwareRecords = (o: Options, page: number, name: string, location
     ...(deviceId > 0 ? { deviceId } : {}),
   });
 export const saveDept = (token: string, draft: DeptRecord) => write('/dept/edit', token, draft);
+export const deleteDept = (token: string, id: number) => write('/dept/delete', token, { id });
 export const savePost = (token: string, draft: PostRecord) => write('/post/edit', token, draft);
 
 export function menuEditPayload(original: Menu, fields: Pick<Menu, 'title' | 'sort' | 'remark' | 'status'>) {

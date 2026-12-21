@@ -4,6 +4,7 @@ import { HashRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { DevicesPage } from '../features/devices/DevicesPage';
 import { DeviceDetails } from '../features/devices/DeviceDetails';
 import { DeviceContextWorkspacePage, DeviceScanPage } from '../features/devices/DeviceContextPages';
+import { BatchOperationsPage } from '../features/devices/BatchOperationsPage';
 import { EnrollmentSettingsPage } from '../features/enrollment/EnrollmentSettingsPage';
 import { LoginPage } from '../features/login/LoginPage';
 import { SessionProvider } from '../state/session';
@@ -58,6 +59,7 @@ export function App() {
                 <Route element={<RouteAccess route="devices" />}>
                   <Route path="/devices" element={<DevicesPage />} />
                   <Route path="/ops/device" element={<Navigate to="/devices" replace />} />
+                  <Route path="/ops/batch" element={<BatchOperationsPage />} />
                 </Route>
                 <Route element={<RouteAccess route="devices" detail />}>
                   <Route path="/devices/:id" element={<DeviceDetails />} />

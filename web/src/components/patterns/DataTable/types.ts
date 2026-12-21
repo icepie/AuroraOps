@@ -18,6 +18,7 @@ import {
   type ColumnDef,
   type Row,
   type RowData,
+  type RowSelectionState,
   type SortingState,
 } from '@tanstack/react-table';
 
@@ -112,6 +113,9 @@ export interface DataTableProps<TData extends RowData> {
   enableColumnResizing?: boolean;
   /** Enable row checkbox selection. */
   selectable?: boolean;
+  /** Controlled row selection state (keys are row IDs from getRowId). */
+  rowSelection?: RowSelectionState;
+  onRowSelectionChange?: (next: RowSelectionState) => void;
   /** Bulk action bar renderer shown when >= 1 rows are selected. */
   bulkActions?: (selectedRows: TData[], clearSelection: () => void) => ReactNode;
   /** Enable CSV & Excel (.xlsx) export menu with given filename (without .csv / .xlsx suffix). */

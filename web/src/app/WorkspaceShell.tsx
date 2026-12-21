@@ -166,6 +166,16 @@ export function WorkspaceShell() {
 
   const openTab = useWorkspaceTabs((state) => state.openTab);
   useEffect(() => {
+    if (location.pathname === '/ops/batch') {
+      const key = buildTabKey(location.pathname, location.search);
+      openTab({
+        key,
+        path: `${location.pathname}${location.search}`,
+        title: '批量执行',
+        pinned: false,
+      });
+      return;
+    }
     const active = auth.data?.access.navigation.find(
       (route) => location.pathname === route.path || location.pathname.startsWith(route.path + '/'),
     );

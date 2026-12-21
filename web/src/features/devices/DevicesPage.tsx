@@ -1,28 +1,59 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { Link, useLocation, useSearchParams } from 'react-router-dom';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import type { RowSelectionState } from '@tanstack/react-table';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { ApiError } from '../../api/client';
 import type { DeviceFilters, DeviceRow } from '../../api/contracts';
-import { getDeviceGroups, getDevices, getLocationOptions } from '../../api/operations';
-import { flattenLocationChoices } from '../locations/data';
-import { Badge, Button, Feedback, Icon } from '../../components/ui';
 import {
+  batchDevicePower,
+  getDeviceGroups,
+  getDevices,
+  getLocationOptions,
+  type BatchPowerAction,
+} from '../../api/operations';
+import { OsIcon } from '../../components/bb/os-icon';
+import {
+  Badge,
+  Button,
+  Card,
+  CardContent,
+  Empty,
+  Feedback,
+  Icon,
+  PendingRows,
+  SegmentedControl,
+  Tooltip,
+  appToast,
+} from '../../components/ui';
+import {
+  ConfirmDialog,
   DataTable,
   FilterBar,
   FilterDropdown,
   PageContent,
   PageHeader,
   PageShell,
+  PaginationBar,
   SearchField,
   type DataTableColumn,
 } from '../../components/patterns';
+import { flattenLocationChoices } from '../locations/data';
 import { useAccess } from '../../state/access';
 import { useSession } from '../../state/session';
+import { DeviceCardGrid } from './DeviceCardGrid';
+import { DeviceDepartmentFilter, useDeviceDepartments } from './DeviceDepartment';
+import { DeviceScopeSidebar } from './DeviceScopeSidebar';
+import { ScreenMonitorView } from './ScreenMonitorView';
+import { deviceId, missing, statusText, timeLabel } from './device-model';
 import { overlayDeviceStatuses } from './status-stream';
 import { useDeviceStatus } from './use-device-status';
-import { DeviceDepartmentFilter } from './DeviceDepartment';
-import { deviceId, missing, statusText, timeLabel } from './device-model';
+
+type DeviceViewMode = 'cards' | 'table' | 'monitor';
+type DeviceSortField = 'default' | 'name' | 'online' | 'heartbeat' | 'id';
+type DeviceSortDir = 'asc' | 'desc';
+
+const VIEW_PREF_KEY = 'auroraops.devices.view';
 
 function parsePage(value: string | null): number {
   const n = Number(value);
@@ -43,7 +74,7 @@ function readFilters(params: URLSearchParams): DeviceFilters {
   };
 }
 
-function writeFilters(filters: DeviceFilters): URLSearchParams {
+function writeFilters(filters: DeviceFilters, view?: DeviceViewMode): URLSearchParams {
   const params = new URLSearchParams();
   if (filters.name.trim()) params.set('name', filters.name.trim());
   if (filters.status) params.set('status', filters.status);
@@ -52,11 +83,51 @@ function writeFilters(filters: DeviceFilters): URLSearchParams {
   if (filters.departmentId) params.set('department', filters.departmentId);
   if (filters.page > 1) params.set('page', String(filters.page));
   if (filters.pageSize !== 20) params.set('size', String(filters.pageSize));
+  if (view && view !== 'table') params.set('view', view);
   return params;
+}
+
+function readInitialView(params: URLSearchParams): DeviceViewMode {
+  const raw = params.get('view');
+  if (raw === 'cards' || raw === 'table' || raw === 'monitor') return raw;
+  try {
+    const saved = window.localStorage.getItem(VIEW_PREF_KEY);
+    if (saved === 'cards' || saved === 'table' || saved === 'monitor') return saved;
+  } catch {
+    /* ignore */
+  }
+  return 'table';
 }
 
 function formatPlatform(device: DeviceRow) {
   return [device.osName, device.architecture].filter(Boolean).join(' · ') || '—';
+}
+
+function sortDevices(rows: DeviceRow[], field: DeviceSortField, dir: DeviceSortDir): DeviceRow[] {
+  if (field === 'default') return rows;
+  const factor = dir === 'asc' ? 1 : -1;
+  return [...rows].sort((a, b) => {
+    let cmp = 0;
+    switch (field) {
+      case 'name':
+        cmp = (a.name || a.hostname || '').localeCompare(b.name || b.hostname || '', 'zh-CN');
+        break;
+      case 'online':
+        cmp = (a.online ? 1 : 0) - (b.online ? 1 : 0);
+        break;
+      case 'heartbeat': {
+        const ta = a.heartbeatAt ? Date.parse(a.heartbeatAt) || 0 : 0;
+        const tb = b.heartbeatAt ? Date.parse(b.heartbeatAt) || 0 : 0;
+        cmp = ta - tb;
+        break;
+      }
+      case 'id':
+        cmp = a.id - b.id;
+        break;
+    }
+    if (cmp !== 0) return cmp * factor;
+    return a.id - b.id;
+  });
 }
 
 const statusFilters = [
@@ -65,20 +136,62 @@ const statusFilters = [
   { value: '2', label: '停用' },
 ];
 
+const sortFieldOptions = [
+  { value: 'default', label: '默认排序' },
+  { value: 'online', label: '在线状态' },
+  { value: 'name', label: '设备名称' },
+  { value: 'heartbeat', label: '最近心跳' },
+  { value: 'id', label: '设备编号' },
+];
+
+const POWER_META: Record<BatchPowerAction, { label: string; destructive: boolean; desc: string }> = {
+  wol: {
+    label: '批量唤醒 (WOL)',
+    destructive: false,
+    desc: '将向已选设备的登记 MAC 地址发送网络唤醒魔术包。',
+  },
+  reboot: {
+    label: '批量重启',
+    destructive: true,
+    desc: '将向已选在线设备下发重启指令，执行期间终端连接将暂时中断。',
+  },
+  shutdown: {
+    label: '批量关机',
+    destructive: true,
+    desc: '将向已选在线设备下发关机指令，设备关机后需通过物理开机或 WOL 唤醒。',
+  },
+};
+
 export function DevicesPage() {
   const { session, invalidate } = useSession();
   const [params, setParams] = useSearchParams();
+  const navigate = useNavigate();
   const { can, canDeviceDetail } = useAccess();
   const canFilterGroup = can('/opsDeviceGroup/option');
   const canFilterLocation = can('/opsLocation/option');
+  const canFilterDepartment = can('/dept/option');
+  const canBatchPower = can('/opsDevice/batchPower', 'POST');
+
   const filters = readFilters(params);
   if (!canFilterGroup) filters.groupId = '';
   if (!canFilterLocation) filters.locationId = '';
-  if (!can('/dept/option')) filters.departmentId = '';
+  if (!canFilterDepartment) filters.departmentId = '';
+
+  const [viewMode, setViewMode] = useState<DeviceViewMode>(() => readInitialView(params));
+  const [sidebarOpen, setSidebarOpen] = useState<boolean>(
+    () => canFilterLocation || canFilterDepartment,
+  );
+  const [sortField, setSortField] = useState<DeviceSortField>('default');
+  const [sortDir, setSortDir] = useState<DeviceSortDir>('desc');
+  const [rowSelection, setRowSelection] = useState<RowSelectionState>({});
+  const [watchedScreenIds, setWatchedScreenIds] = useState<number[]>([]);
+  const [pendingPowerAction, setPendingPowerAction] = useState<BatchPowerAction | null>(null);
+
   const [search, setSearch] = useState(filters.name);
   const location = useLocation();
 
   useEffect(() => setSearch(filters.name), [filters.name]);
+
   const token = session?.token;
   const devices = useQuery({
     queryKey: ['devices', session?.id, filters],
@@ -97,13 +210,24 @@ export function DevicesPage() {
     enabled: Boolean(token) && canFilterLocation,
     staleTime: 90_000,
   });
+  const depts = useDeviceDepartments(canFilterDepartment);
 
   useEffect(() => {
     if (devices.error instanceof ApiError && devices.error.code === 401) invalidate();
   }, [devices.error, invalidate]);
 
+  function handleViewChange(next: DeviceViewMode) {
+    setViewMode(next);
+    try {
+      window.localStorage.setItem(VIEW_PREF_KEY, next);
+    } catch {
+      /* ignore */
+    }
+    setParams(writeFilters(filters, next));
+  }
+
   function update(change: Partial<DeviceFilters>, keepPage = false) {
-    setParams(writeFilters({ ...filters, page: keepPage ? filters.page : 1, ...change }));
+    setParams(writeFilters({ ...filters, page: keepPage ? filters.page : 1, ...change }, viewMode));
   }
 
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -123,10 +247,46 @@ export function DevicesPage() {
     writeFilters(filters).toString(),
     baseline.map((row) => row.id),
   );
-  const rows = overlayDeviceStatuses(baseline, live);
+  const liveRows = overlayDeviceStatuses(baseline, live);
+  const rows = useMemo(
+    () => sortDevices(liveRows, sortField, sortDir),
+    [liveRows, sortField, sortDir],
+  );
+
+  const selectedIds = useMemo(
+    () =>
+      Object.entries(rowSelection)
+        .filter(([, checked]) => Boolean(checked))
+        .map(([id]) => Number(id))
+        .filter((n) => Number.isSafeInteger(n) && n > 0),
+    [rowSelection],
+  );
+
+  const powerMutation = useMutation({
+    mutationFn: (action: BatchPowerAction) => batchDevicePower(token!, action, selectedIds),
+    onSuccess: (res) => {
+      setPendingPowerAction(null);
+      const label = POWER_META[res.action].label;
+      if (res.failed === 0) {
+        appToast.success(`${label}已执行：成功 ${res.succeeded} 台。`);
+      } else {
+        const firstReason = res.results.find((r) => !r.ok)?.message;
+        appToast.warning(
+          `${label}已完成：成功 ${res.succeeded} 台，未完成 ${res.failed} 台${firstReason ? `（${firstReason}）` : ''}。`,
+        );
+      }
+    },
+    onError: (err) => {
+      setPendingPowerAction(null);
+      appToast.error(err instanceof Error ? err.message : '批量电源操作失败。');
+    },
+  });
+
   const total = page?.totalCount;
   const pageCount = page?.pageCount ?? 0;
-  const applied = Boolean(filters.name || filters.status || filters.groupId || filters.locationId || filters.departmentId);
+  const applied = Boolean(
+    filters.name || filters.status || filters.groupId || filters.locationId || filters.departmentId,
+  );
   const groupOptions = [
     { label: '全部分组', value: '' },
     ...(groups.data ?? []).map((group) => ({ label: group.label, value: String(group.value) })),
@@ -156,6 +316,15 @@ export function DevicesPage() {
 
   const canDetail = canDeviceDetail();
 
+  const toggleSingleSelect = (id: string, checked: boolean) => {
+    setRowSelection((prev) => {
+      const next = { ...prev };
+      if (checked) next[id] = true;
+      else delete next[id];
+      return next;
+    });
+  };
+
   const columns = useMemo<DataTableColumn<DeviceRow>[]>(
     () => [
       {
@@ -183,7 +352,7 @@ export function DevicesPage() {
                 aria-hidden="true"
                 className="hidden size-8 shrink-0 items-center justify-center rounded-md border border-border-seam bg-surface-raised-solid text-muted-foreground sm:flex"
               >
-                <Icon name="device" size={14} />
+                <OsIcon osName={device.osName} className="size-4" />
               </span>
               <div className="min-w-0 flex-1 space-y-0.5" title={identityTitle}>
                 <div className="truncate text-sm font-medium leading-5 text-foreground">
@@ -202,7 +371,9 @@ export function DevicesPage() {
                 {(ip || hostname) && (
                   <div className="flex min-w-0 items-center gap-1.5 font-mono text-xs leading-4">
                     {ip && (
-                      <span className="min-w-0 shrink-0 max-w-full truncate tabular-nums text-muted-foreground">{ip}</span>
+                      <span className="min-w-0 shrink-0 max-w-full truncate tabular-nums text-muted-foreground">
+                        {ip}
+                      </span>
                     )}
                     {ip && hostname && (
                       <span aria-hidden="true" className="shrink-0 text-subtle-foreground">
@@ -308,153 +479,412 @@ export function DevicesPage() {
           </Badge>
         ),
       },
+      {
+        id: 'quickActions',
+        header: '快捷操作',
+        size: 148,
+        enableSorting: false,
+        enableHiding: true,
+        meta: { label: '快捷操作', align: 'right', pin: 'right', excludeFromExport: true },
+        cell: ({ row }) => {
+          const id = deviceId(String(row.original.id));
+          if (!id) return null;
+          const labelName = row.original.name || `#${id}`;
+          return (
+            <div className="flex items-center justify-end gap-0.5">
+              <Tooltip label="桌面控制">
+                <Link
+                  to={`/ops/desktop?deviceId=${id}`}
+                  aria-label={`桌面控制 ${labelName}`}
+                  className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-state-hover hover:text-foreground"
+                >
+                  <Icon name="device" size={14} />
+                </Link>
+              </Tooltip>
+              <Tooltip label="终端控制">
+                <Link
+                  to={`/ops/terminal?deviceId=${id}`}
+                  aria-label={`终端控制 ${labelName}`}
+                  className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-state-hover hover:text-foreground"
+                >
+                  <Icon name="server" size={14} />
+                </Link>
+              </Tooltip>
+              <Tooltip label="文件管理">
+                <Link
+                  to={`/ops/files?deviceId=${id}`}
+                  aria-label={`文件管理 ${labelName}`}
+                  className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-state-hover hover:text-foreground"
+                >
+                  <Icon name="folder" size={14} />
+                </Link>
+              </Tooltip>
+              <Tooltip label="性能监控">
+                <Link
+                  to={`/ops/telemetry?deviceId=${id}`}
+                  aria-label={`性能监控 ${labelName}`}
+                  className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-state-hover hover:text-foreground"
+                >
+                  <Icon name="activity" size={14} />
+                </Link>
+              </Tooltip>
+            </div>
+          );
+        },
+      },
     ],
     [canDetail, location.search],
+  );
+
+  const filterBar = (
+    <FilterBar aria-label="筛选设备" onSubmit={submit}>
+      <div className="flex w-full min-w-0 flex-1 flex-wrap items-center gap-2 sm:flex-nowrap md:w-auto md:min-w-[240px] md:max-w-md">
+        <div className="min-w-0 flex-1">
+          <SearchField
+            value={search}
+            onChange={setSearch}
+            onClear={() => {
+              setSearch('');
+              update({ name: '' });
+            }}
+            placeholder="按名称、主机名或 IP 搜索…"
+            ariaLabel="按设备名称、主机名或 IP 搜索"
+            className="w-full min-w-0 sm:max-w-none"
+            disabled={devices.isPending}
+          />
+        </div>
+        <Button type="submit" disabled={devices.isPending}>
+          搜索
+        </Button>
+      </div>
+      <div className="flex w-full flex-wrap items-center gap-2 md:w-auto">
+        <FilterDropdown
+          label="设备启用状态"
+          value={filters.status}
+          options={statusFilters}
+          onSelect={(value) => {
+            if (value === '' || value === '1' || value === '2') update({ status: value });
+          }}
+        />
+        {canFilterGroup && groupOptions.length > 1 && (
+          <FilterDropdown
+            label="设备分组"
+            value={filters.groupId}
+            options={groupOptions}
+            onSelect={(value) => update({ groupId: value })}
+          />
+        )}
+        {canFilterLocation && locationOptions.length > 1 && (
+          <FilterDropdown
+            label="设备位置"
+            value={filters.locationId ?? ''}
+            options={locationOptions}
+            onSelect={(value) => update({ locationId: value })}
+          />
+        )}
+        <DeviceDepartmentFilter
+          value={filters.departmentId ?? ''}
+          onSelect={(departmentId) => update({ departmentId })}
+        />
+        <FilterDropdown
+          label="排序方式"
+          value={sortField}
+          options={sortFieldOptions}
+          onSelect={(value) => setSortField(value as DeviceSortField)}
+        />
+        {sortField !== 'default' && (
+          <Button
+            type="button"
+            kind="quiet"
+            size="icon"
+            aria-label={sortDir === 'asc' ? '切换为降序' : '切换为升序'}
+            onClick={() => setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'))}
+          >
+            <Icon name={sortDir === 'asc' ? 'arrowUp' : 'arrowDown'} size={14} />
+          </Button>
+        )}
+        {applied && (
+          <Button type="button" kind="quiet" onClick={clearFilters}>
+            清除筛选
+          </Button>
+        )}
+      </div>
+    </FilterBar>
+  );
+
+  const bulkActionBar = selectedIds.length > 0 && (
+    <Card
+      data-device-bulk-bar=""
+      className="border-primary/40 bg-state-active/30"
+    >
+      <CardContent className="flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2.5">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <Badge tone="info">已选 {selectedIds.length} 台设备</Badge>
+          <Button kind="quiet" onClick={() => setRowSelection({})}>
+            取消选择
+          </Button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {canBatchPower && (
+            <>
+              <Button
+                disabled={powerMutation.isPending}
+                onClick={() => setPendingPowerAction('wol')}
+              >
+                批量唤醒 (WOL)
+              </Button>
+              <Button
+                disabled={powerMutation.isPending}
+                onClick={() => setPendingPowerAction('reboot')}
+              >
+                批量重启
+              </Button>
+              <Button
+                kind="destructive"
+                disabled={powerMutation.isPending}
+                onClick={() => setPendingPowerAction('shutdown')}
+              >
+                批量关机
+              </Button>
+            </>
+          )}
+          <Button
+            kind="primary"
+            onClick={() => navigate(`/ops/batch?deviceIds=${selectedIds.join(',')}`)}
+          >
+            <Icon name="rows" size={14} />
+            批量执行
+          </Button>
+        </div>
+      </CardContent>
+    </Card>
   );
 
   return (
     <PageShell>
       <PageHeader
         title="设备目录"
-        subtitle="查看和管理已登记运维设备、在线心跳与分组状态。"
+        subtitle="按位置与部门管理受管运维终端，支持卡片、表格与多路屏幕监控切换。"
         count={total !== undefined ? `${total.toLocaleString('zh-CN')} 台` : undefined}
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <SegmentedControl<DeviceViewMode>
+              value={viewMode}
+              onChange={handleViewChange}
+              ariaLabel="设备视图切换"
+              options={[
+                { value: 'cards', label: '卡片' },
+                { value: 'table', label: '表格' },
+                { value: 'monitor', label: '屏幕监控' },
+              ]}
+            />
+          </div>
+        }
       />
 
-      <PageContent size="wide">
-        <DataTable
-          data={rows}
-          columns={columns}
-          getRowId={(row) => String(row.id)}
-          ariaLabel="设备列表"
-          storageKey="devices-table"
-          enableColumnResizing
-          exportFileName="auroraops-devices"
-          loading={devices.isPending}
-          loadingLabel="正在加载设备"
-          refreshing={devices.isFetching}
-          onRefresh={() => void devices.refetch()}
-          error={
-            devices.isError ? (
-              <Feedback
-                title={
-                  devices.error instanceof ApiError && devices.error.code === 403
-                    ? '无权查看设备'
-                    : '无法加载设备'
+      <PageContent size="wide" className="space-y-3">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
+          <DeviceScopeSidebar
+            open={sidebarOpen}
+            onToggleOpen={() => setSidebarOpen((v) => !v)}
+            canLocation={canFilterLocation}
+            canDepartment={canFilterDepartment}
+            locations={locations.data?.list}
+            departments={depts.query.data?.list}
+            locationId={filters.locationId ?? ''}
+            departmentId={filters.departmentId ?? ''}
+            onSelectLocation={(locationId) => update({ locationId })}
+            onSelectDepartment={(departmentId) => update({ departmentId })}
+          />
+
+          <div className="min-w-0 flex-1 space-y-3">
+            {bulkActionBar}
+
+            {viewMode === 'table' ? (
+              <DataTable
+                data={rows}
+                columns={columns}
+                getRowId={(row) => String(row.id)}
+                ariaLabel="设备列表"
+                storageKey="devices-table"
+                enableColumnResizing
+                selectable
+                rowSelection={rowSelection}
+                onRowSelectionChange={setRowSelection}
+                exportFileName="auroraops-devices"
+                loading={devices.isPending}
+                loadingLabel="正在加载设备"
+                refreshing={devices.isFetching}
+                onRefresh={() => void devices.refetch()}
+                error={
+                  devices.isError ? (
+                    <Feedback
+                      title={
+                        devices.error instanceof ApiError && devices.error.code === 403
+                          ? '无权查看设备'
+                          : '无法加载设备'
+                      }
+                      retry={() => void devices.refetch()}
+                    >
+                      {devices.error.message}
+                    </Feedback>
+                  ) : undefined
                 }
-                retry={() => void devices.refetch()}
-              >
-                {devices.error.message}
-              </Feedback>
-            ) : undefined
-          }
-          toolbar={
-            <FilterBar aria-label="筛选设备" onSubmit={submit}>
-              <div className="flex w-full min-w-0 flex-1 flex-wrap items-center gap-2 sm:flex-nowrap md:w-auto md:min-w-[260px] md:max-w-md">
-                <div className="min-w-0 flex-1">
-                  <SearchField
-                    value={search}
-                    onChange={setSearch}
-                    onClear={() => {
-                      setSearch('');
-                      update({ name: '' });
-                    }}
-                    placeholder="按名称、主机名或 IP 搜索…"
-                    ariaLabel="按设备名称、主机名或 IP 搜索"
-                    className="w-full min-w-0 sm:max-w-none"
-                    disabled={devices.isPending}
-                  />
-                </div>
-                <Button type="submit" disabled={devices.isPending}>
-                  搜索
-                </Button>
-              </div>
-              <div className="flex w-full flex-wrap items-center gap-2 md:w-auto">
-                <FilterDropdown
-                  label="设备启用状态"
-                  value={filters.status}
-                  options={statusFilters}
-                  onSelect={(value) => {
-                    if (value === '' || value === '1' || value === '2') update({ status: value });
-                  }}
-                />
-                {canFilterGroup && groupOptions.length > 1 && (
-                  <FilterDropdown
-                    label="设备分组"
-                    value={filters.groupId}
-                    options={groupOptions}
-                    onSelect={(value) => update({ groupId: value })}
-                  />
-                )}
-                {canFilterLocation && locationOptions.length > 1 && (
-                  <FilterDropdown
-                    label="设备位置"
-                    value={filters.locationId ?? ''}
-                    options={locationOptions}
-                    onSelect={(value) => update({ locationId: value })}
-                  />
-                )}
-                <DeviceDepartmentFilter value={filters.departmentId ?? ''} onSelect={(departmentId) => update({ departmentId })} />
-                {applied && (
-                  <Button type="button" kind="quiet" onClick={clearFilters}>
-                    清除筛选
-                  </Button>
-                )}
-              </div>
-            </FilterBar>
-          }
-          empty={{
-            title:
-              filters.page > 1
-                ? '这一页没有设备'
-                : applied
-                  ? '没有匹配的设备'
-                  : '暂无设备',
-            filtered: applied,
-            description:
-              filters.page > 1
-                ? applied
-                  ? `第 ${filters.page} 页没有符合${activeFilterSummary}的设备，可返回第一页或清除筛选。`
-                  : `第 ${filters.page} 页暂无设备记录，可能总页数已变化，请返回第一页查看。`
-                : applied
-                  ? `未找到符合${activeFilterSummary}的设备，请调整关键词或重置筛选条件后重试。`
-                  : '服务端尚未登记运维设备；设备接入并上报心跳后会自动显示在此目录中。',
-            action:
-              filters.page > 1 ? (
-                <div className="flex flex-wrap items-center justify-center gap-2">
-                  <Button type="button" onClick={() => update({ page: 1 }, true)}>
-                    返回第一页
-                  </Button>
-                  {applied && (
-                    <Button type="button" kind="quiet" onClick={clearFilters}>
-                      清除筛选
+                toolbar={filterBar}
+                empty={{
+                  title:
+                    filters.page > 1
+                      ? '这一页没有设备'
+                      : applied
+                        ? '没有匹配的设备'
+                        : '暂无设备',
+                  filtered: applied,
+                  description:
+                    filters.page > 1
+                      ? applied
+                        ? `第 ${filters.page} 页没有符合${activeFilterSummary}的设备，可返回第一页或清除筛选。`
+                        : `第 ${filters.page} 页暂无设备记录，可能总页数已变化，请返回第一页查看。`
+                      : applied
+                        ? `未找到符合${activeFilterSummary}的设备，请调整关键词或重置筛选条件后重试。`
+                        : '服务端尚未登记运维设备；设备接入并上报心跳后会自动显示在此目录中。',
+                  action:
+                    filters.page > 1 ? (
+                      <div className="flex flex-wrap items-center justify-center gap-2">
+                        <Button type="button" onClick={() => update({ page: 1 }, true)}>
+                          返回第一页
+                        </Button>
+                        {applied && (
+                          <Button type="button" kind="quiet" onClick={clearFilters}>
+                            清除筛选
+                          </Button>
+                        )}
+                      </div>
+                    ) : applied ? (
+                      <Button type="button" kind="quiet" onClick={clearFilters}>
+                        清除筛选
+                      </Button>
+                    ) : (
+                      <Button
+                        type="button"
+                        kind="quiet"
+                        onClick={() => void devices.refetch()}
+                        disabled={devices.isFetching}
+                      >
+                        刷新列表
+                      </Button>
+                    ),
+                }}
+                pagination={{
+                  page: page?.page ?? filters.page,
+                  pageCount,
+                  totalCount: total,
+                  pageSize: filters.pageSize,
+                  onPageChange: (next) => update({ page: next }, true),
+                  onPageSizeChange: (size) => update({ pageSize: size }),
+                }}
+              />
+            ) : (
+              <div className="space-y-3">
+                <Card>
+                  <CardContent className="flex flex-wrap items-center justify-between gap-2 p-3">
+                    <div className="min-w-0 flex-1">{filterBar}</div>
+                    <Button
+                      size="icon"
+                      aria-label="刷新设备列表"
+                      disabled={devices.isFetching}
+                      onClick={() => void devices.refetch()}
+                    >
+                      <Icon name="refresh" size={14} />
                     </Button>
-                  )}
-                </div>
-              ) : applied ? (
-                <Button type="button" kind="quiet" onClick={clearFilters}>
-                  清除筛选
-                </Button>
-              ) : (
-                <Button
-                  type="button"
-                  kind="quiet"
-                  onClick={() => void devices.refetch()}
-                  disabled={devices.isFetching}
-                >
-                  刷新列表
-                </Button>
-              ),
-          }}
-          pagination={{
-            page: page?.page ?? filters.page,
-            pageCount,
-            totalCount: total,
-            pageSize: filters.pageSize,
-            onPageChange: (next) => update({ page: next }, true),
-            onPageSizeChange: (size) => update({ pageSize: size }),
-          }}
-        />
+                  </CardContent>
+                </Card>
+
+                {devices.isError ? (
+                  <Feedback
+                    title={
+                      devices.error instanceof ApiError && devices.error.code === 403
+                        ? '无权查看设备'
+                        : '无法加载设备'
+                    }
+                    retry={() => void devices.refetch()}
+                  >
+                    {devices.error.message}
+                  </Feedback>
+                ) : devices.isPending ? (
+                  <Card className="p-4">
+                    <PendingRows label="正在加载设备" />
+                  </Card>
+                ) : viewMode === 'cards' ? (
+                  rows.length === 0 ? (
+                    <Card className="p-8">
+                      <Empty
+                        title={applied ? '没有匹配的设备' : '暂无设备'}
+                        text={
+                          applied
+                            ? `未找到符合${activeFilterSummary}的设备，请调整关键词或重置筛选条件。`
+                            : '服务端尚未登记运维设备；设备接入并上报心跳后会自动显示在此目录中。'
+                        }
+                        action={
+                          applied ? (
+                            <Button kind="quiet" onClick={clearFilters}>
+                              清除筛选
+                            </Button>
+                          ) : undefined
+                        }
+                      />
+                    </Card>
+                  ) : (
+                    <>
+                      <DeviceCardGrid
+                        devices={rows}
+                        selectedIds={rowSelection}
+                        onToggleSelect={toggleSingleSelect}
+                        canDetail={canDetail}
+                      />
+                      {pageCount > 1 && (
+                        <PaginationBar
+                          page={page?.page ?? filters.page}
+                          pageCount={pageCount}
+                          totalCount={total}
+                          pageSize={filters.pageSize}
+                          onPageChange={(next) => update({ page: next }, true)}
+                          onPageSizeChange={(size) => update({ pageSize: size })}
+                        />
+                      )}
+                    </>
+                  )
+                ) : (
+                  <ScreenMonitorView
+                    devices={rows}
+                    watchedIds={watchedScreenIds}
+                    onChangeWatchedIds={setWatchedScreenIds}
+                  />
+                )}
+              </div>
+            )}
+          </div>
+        </div>
       </PageContent>
+
+      <ConfirmDialog
+        open={Boolean(pendingPowerAction)}
+        title={pendingPowerAction ? `确认${POWER_META[pendingPowerAction].label}` : '确认批量操作'}
+        description={
+          pendingPowerAction
+            ? `已选择 ${selectedIds.length} 台设备。${POWER_META[pendingPowerAction].desc}`
+            : ''
+        }
+        confirmText={
+          pendingPowerAction ? `确认${POWER_META[pendingPowerAction].label}` : '确认'
+        }
+        destructive={pendingPowerAction ? POWER_META[pendingPowerAction].destructive : false}
+        pending={powerMutation.isPending}
+        onCancel={() => setPendingPowerAction(null)}
+        onConfirm={() => {
+          if (pendingPowerAction) powerMutation.mutate(pendingPowerAction);
+        }}
+      />
     </PageShell>
   );
 }

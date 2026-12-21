@@ -84,6 +84,10 @@ export {
 } from './overflow-fade';
 export { Progress, type ProgressProps, type ProgressTone } from './progress';
 export {
+  SegmentedControl,
+  type SegmentedOption,
+} from './segmented-control';
+export {
   Select,
   SelectContent,
   SelectGroup,
