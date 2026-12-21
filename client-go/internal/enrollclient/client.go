@@ -27,16 +27,16 @@ type Client struct {
 	strictStatus bool
 }
 
-// New constructs a strictly TLS-verified HTTPS client.
-// Plaintext HTTP and InsecureSkipVerify are NEVER permitted.
+// New constructs an enrollment HTTP/HTTPS client.
+// When https:// is used, TLS certificate verification is strictly enforced (InsecureSkipVerify is never enabled).
 func New(serverURL, caCertPath string) (*Client, error) {
 	trimmed := strings.TrimRight(strings.TrimSpace(serverURL), "/")
 	u, err := url.Parse(trimmed)
 	if err != nil {
 		return nil, fmt.Errorf("invalid server URL: %w", err)
 	}
-	if !strings.EqualFold(u.Scheme, "https") || u.Host == "" {
-		return nil, errors.New("server URL must use https:// with a valid host")
+	if (!strings.EqualFold(u.Scheme, "https") && !strings.EqualFold(u.Scheme, "http")) || u.Host == "" {
+		return nil, errors.New("server URL must use http:// or https:// with a valid host")
 	}
 
 	tlsCfg := &tls.Config{
@@ -69,9 +69,13 @@ func New(serverURL, caCertPath string) (*Client, error) {
 	}, nil
 }
 
-// NewMachineServiceClient uses system trust and refuses redirects, so an
-// administrator-approved enrollment origin cannot forward a privileged request.
+// NewMachineServiceClient uses system trust, requires https://, and refuses redirects,
+// so an administrator-approved enrollment origin cannot forward a privileged request.
 func NewMachineServiceClient(serverURL string) (*Client, error) {
+	u, err := url.Parse(strings.TrimSpace(serverURL))
+	if err != nil || !strings.EqualFold(u.Scheme, "https") || u.Host == "" {
+		return nil, errors.New("machine service server URL must use https:// with a valid host")
+	}
 	c, err := New(serverURL, "")
 	if err != nil {
 		return nil, err

@@ -487,7 +487,7 @@ func (a *auroraApp) refreshNearbyServers() {
 		a.failure = &onboardingFailure{
 			Kind:    "discovery_error",
 			Title:   "无法查找附近的服务端",
-			Summary: "局域网发现未能完成，你可以重新查找，或直接手动输入服务端 HTTPS 地址。",
+			Summary: "局域网发现未能完成，你可以重新查找，或直接手动输入服务端地址。",
 			Detail:  err.Error(),
 		}
 		a.mu.Unlock()
@@ -536,7 +536,7 @@ func (a *auroraApp) probeAndFetchSchema() {
 	token := strings.TrimSpace(a.tokenInput)
 	if serverURL == "" {
 		a.mu.Unlock()
-		a.toast("请输入服务端 HTTPS 地址")
+		a.toast("请输入服务端地址")
 		return
 	}
 	if token == "" {
@@ -1593,7 +1593,7 @@ func (a *auroraApp) renderManualConnectView(c *ui.Context, t *ui.Theme, showAdv,
 		ui.Text(c, "填写服务端地址与 6–20 位设备接入密码完成连接。").FontSize(12).TextColor(t.TextMuted)
 	})
 
-	a.inputField(c, t, "服务端地址", "https://ops.example.com", &a.serverInput, false)
+	a.inputField(c, t, "服务端地址", "http:// 或 https:// 服务端地址", &a.serverInput, false)
 	a.inputField(c, t, "接入密码（6–20 位）", "输入管理员设置的 6–20 位设备接入密码", &a.tokenInput, true)
 
 	btnLabel := "连接"
@@ -1641,7 +1641,7 @@ func (a *auroraApp) renderAdvancedCABox(c *ui.Context, t *ui.Theme) {
 	ui.Column(c).FillWidth().Padding(14, 16).Gap(8).Radius(10).
 		Background(t.Background).Border(1, t.Border).Children(func() {
 		a.inputField(c, t, "组织 CA 证书路径（可选，不关闭证书校验）", "/etc/auroraops/ca.pem", &a.caCertInput, false)
-		ui.Text(c, "仅支持 HTTPS 并强制校验证书链；私有 CA 请配置组织根证书。").
+		ui.Text(c, "支持内网 HTTP 及 HTTPS（HTTPS 将强制校验证书链，私有 CA 可配置根证书）。").
 			FontSize(11).TextColor(t.TextMuted)
 	})
 }
