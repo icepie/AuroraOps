@@ -320,7 +320,7 @@ func (m *Manager) serveAgentConnection(
 					onHeartbeat(context.Background(), deviceID, nil)
 				}
 			}
-		case agentproto.FrameTelemetryInspectRes, agentproto.FramePowerCommandRes, agentproto.FrameFileRes, agentproto.FrameExecCommandRes:
+		case agentproto.FrameTelemetryInspectRes, agentproto.FramePowerCommandRes, agentproto.FrameFileRes, agentproto.FrameExecCommandRes, agentproto.FrameCollectInventoryRes:
 			m.resolveRPC(frame)
 		case agentproto.FrameTermOutput, agentproto.FrameTermExit, agentproto.FrameDesktopFrame, agentproto.FrameDesktopClosed, agentproto.FrameDesktopClipboard:
 			m.routeStreamFrame(frame)

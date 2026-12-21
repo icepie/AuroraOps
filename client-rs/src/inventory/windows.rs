@@ -1193,7 +1193,12 @@ mod native {
         type GetDesc1Fn =
             unsafe extern "system" fn(*mut c_void, *mut DxgiAdapterDesc1) -> i32;
 
-        let mut gpus = Vec::new();
+        let mut hw_gpus = Vec::new();
+        let mut sw_gpus = Vec::new();
+        let mut seen_hw_counts: std::collections::HashMap<(u32, u32, u32), usize> =
+            std::collections::HashMap::new();
+        let mut seen_sw_ids: std::collections::HashSet<(u32, u32, String)> =
+            std::collections::HashSet::new();
         unsafe {
             let f_vtable = *(factory as *const *const *const c_void);
             let enum_adapters1: EnumAdapters1Fn = std::mem::transmute(*f_vtable.add(12));
@@ -1212,37 +1217,62 @@ mod native {
 
                 let mut desc: DxgiAdapterDesc1 = std::mem::zeroed();
                 if get_desc1(adapter, &mut desc) >= 0 {
-                    // Skip DXGI_ADAPTER_FLAG_SOFTWARE (2) unless it's the only display adapter
-                    let is_software = (desc.flags & 2) != 0;
                     let name = from_wide_slice(&desc.description);
-                    if !is_software && !name.is_empty() {
+                    if !name.is_empty() {
+                        // DXGI_ADAPTER_FLAG_SOFTWARE (2) or Microsoft Basic Render Driver (1414:008c)
+                        let is_software = (desc.flags & 2) != 0
+                            || (desc.vendor_id == 0x1414 && desc.device_id == 0x008c)
+                            || name.eq_ignore_ascii_case("Microsoft Basic Render Driver");
                         let vendor = extras::pci_vendor_name(&format!("{:04x}", desc.vendor_id))
                             .to_string();
-                        let gpu_key = format!(
-                            "dxgi:{:04x}:{:04x}:{:08x}{:08x}",
-                            desc.vendor_id,
-                            desc.device_id,
-                            desc.adapter_luid[1],
-                            desc.adapter_luid[0]
-                        );
-                        gpus.push(GpuInfo {
-                            gpu_key,
-                            name,
-                            vendor,
-                            memory_bytes: desc.dedicated_video_memory as u64,
-                            cores: 0,
-                            driver_version: String::new(),
-                            bus_type: "PCIe".into(),
-                            source: "win32:dxgi".into(),
-                            quality: QUALITY_OBSERVED.into(),
-                        });
+                        if is_software {
+                            if seen_sw_ids.insert((desc.vendor_id, desc.device_id, name.clone())) {
+                                sw_gpus.push(GpuInfo {
+                                    gpu_key: format!(
+                                        "dxgi:sw:{:04x}:{:04x}",
+                                        desc.vendor_id, desc.device_id
+                                    ),
+                                    name,
+                                    vendor,
+                                    memory_bytes: desc.dedicated_video_memory as u64,
+                                    cores: 0,
+                                    driver_version: String::new(),
+                                    bus_type: "Virtual".into(),
+                                    source: "win32:dxgi".into(),
+                                    quality: QUALITY_OBSERVED.into(),
+                                });
+                            }
+                        } else {
+                            let id_key = (desc.vendor_id, desc.device_id, desc.sub_sys_id);
+                            let ord = seen_hw_counts.entry(id_key).or_insert(0);
+                            let gpu_key = format!(
+                                "dxgi:{:04x}:{:04x}:{:08x}:{}",
+                                desc.vendor_id, desc.device_id, desc.sub_sys_id, *ord
+                            );
+                            *ord += 1;
+                            hw_gpus.push(GpuInfo {
+                                gpu_key,
+                                name,
+                                vendor,
+                                memory_bytes: desc.dedicated_video_memory as u64,
+                                cores: 0,
+                                driver_version: String::new(),
+                                bus_type: "PCIe".into(),
+                                source: "win32:dxgi".into(),
+                                quality: QUALITY_OBSERVED.into(),
+                            });
+                        }
                     }
                 }
                 adapter_release(adapter);
             }
             factory_release(factory);
         }
-        gpus
+        if !hw_gpus.is_empty() {
+            hw_gpus
+        } else {
+            sw_gpus
+        }
     }
 
     #[repr(C)]

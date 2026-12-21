@@ -134,6 +134,35 @@ func TestServeTCPAuthAndDisconnectTracking(t *testing.T) {
 	}
 	<-doneEcho
 
+	// Simulate client responding to a CollectInventory RPC
+	doneCollect := make(chan struct{})
+	go func() {
+		defer close(doneCollect)
+		req, err := tr.ReadFrame(2 * time.Second)
+		if err != nil || req.Type != agentproto.FrameCollectInventory {
+			return
+		}
+		resPayload, _ := json.Marshal(map[string]any{"snapshotId": "snap-1", "completeness": "complete"})
+		_ = tr.WriteFrame(agentproto.Frame{
+			Type:      agentproto.FrameCollectInventoryRes,
+			RequestID: req.RequestID,
+			Payload:   resPayload,
+		})
+	}()
+	rpcCtx2, rpcCancel2 := context.WithTimeout(context.Background(), 2*time.Second)
+	defer rpcCancel2()
+	resp2, err := mgr.SendRPC(rpcCtx2, 42, agentproto.Frame{
+		Type:   agentproto.FrameCollectInventory,
+		Action: "admin_refresh",
+	})
+	if err != nil {
+		t.Fatalf("SendRPC CollectInventory over TCP failed: %v", err)
+	}
+	if resp2.Type != agentproto.FrameCollectInventoryRes {
+		t.Fatalf("unexpected collect RPC response type: %s", resp2.Type)
+	}
+	<-doneCollect
+
 	// Close and ensure explicit disconnect is recorded
 	beforeClose := time.Now().Add(-time.Second)
 	_ = tr.Close()
