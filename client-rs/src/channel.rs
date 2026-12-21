@@ -5,29 +5,44 @@ use std::time::{Duration, Instant};
 use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use sysinfo::System;
 use tokio::sync::{mpsc, Notify};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::Message;
 
+use crate::desktop::DesktopManager;
 use crate::enroll_client::EnrollClient;
+use crate::files;
 use crate::inventory;
 use crate::state::StateStore;
+use crate::telemetry::{TelemetryCleanup, TelemetryRunner};
+use crate::terminal::TerminalManager;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
-struct AgentFrame {
+pub struct AgentFrame {
     #[serde(rename = "type")]
-    frame_type: String,
+    pub frame_type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    request_id: Option<String>,
+    pub request_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    action: Option<String>,
+    pub session_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    error: Option<String>,
+    pub interval_ms: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    payload: Option<Value>,
+    pub action: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pid: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cols: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rows: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payload: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 pub struct AgentChannel {
@@ -189,7 +204,7 @@ impl AgentChannel {
         }
 
         let (mut write, mut read) = ws_stream.split();
-        let (tx, mut rx) = mpsc::channel::<AgentFrame>(64);
+        let (tx, mut rx) = mpsc::channel::<AgentFrame>(128);
 
         let writer = tokio::spawn(async move {
             while let Some(frame) = rx.recv().await {
@@ -201,28 +216,20 @@ impl AgentChannel {
             }
         });
 
-        let mut sys = System::new();
-        sys.refresh_memory();
-        sys.refresh_cpu_all();
-
-        let _ = tx.send(build_profile_frame(&sys)).await;
-        let _ = tx.send(build_metrics_frame(&mut sys)).await;
+        let telemetry = TelemetryRunner::new();
+        telemetry.start(tx.clone());
+        let _telemetry_guard = TelemetryCleanup(telemetry.clone());
+        let desktop_mgr = DesktopManager::new();
+        let term_mgr = TerminalManager::new();
 
         let mut ping_tick = tokio::time::interval(Duration::from_secs(20));
-        let mut telemetry_tick = tokio::time::interval(Duration::from_secs(5));
         ping_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        telemetry_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
-        loop {
+        let result: anyhow::Result<()> = loop {
             tokio::select! {
                 _ = ping_tick.tick() => {
                     if tx.send(AgentFrame { frame_type: "ping".into(), ..Default::default() }).await.is_err() {
-                        break;
-                    }
-                }
-                _ = telemetry_tick.tick() => {
-                    if tx.send(build_metrics_frame(&mut sys)).await.is_err() {
-                        break;
+                        break Ok(());
                     }
                 }
                 msg = read.next() => {
@@ -233,6 +240,17 @@ impl AgentChannel {
                                     "ping" => {
                                         let _ = tx.send(AgentFrame { frame_type: "pong".into(), ..Default::default() }).await;
                                     }
+                                    "pong" => {}
+                                    "telemetry_subscribe" => {
+                                        let ms = frame.interval_ms.unwrap_or(0);
+                                        telemetry.subscribe(ms, ms > 0);
+                                    }
+                                    "telemetry_inspect" => {
+                                        let req_id = frame.request_id.clone().unwrap_or_default();
+                                        let action = frame.action.clone().unwrap_or_default();
+                                        let pid = frame.pid.unwrap_or(0);
+                                        telemetry.handle_inspect(req_id, action, pid, tx.clone());
+                                    }
                                     "exec_command" => {
                                         let tx_clone = tx.clone();
                                         tokio::spawn(async move {
@@ -240,18 +258,33 @@ impl AgentChannel {
                                             let _ = tx_clone.send(res).await;
                                         });
                                     }
-                                    "telemetry_inspect" => {
-                                        let req_id = frame.request_id.clone();
-                                        let action = frame.action.clone().unwrap_or_default();
-                                        if action == "profile" {
-                                            let prof = build_profile_value(&sys);
-                                            let _ = tx.send(AgentFrame {
-                                                frame_type: "telemetry_inspect_res".into(),
-                                                request_id: req_id,
-                                                payload: Some(json!({ "action": "profile", "profile": prof })),
+                                    "power_command" => {
+                                        let tx_clone = tx.clone();
+                                        tokio::spawn(async move {
+                                            let res = handle_power_command(frame);
+                                            let _ = tx_clone.send(res).await;
+                                        });
+                                    }
+                                    "file_req" => {
+                                        let tx_clone = tx.clone();
+                                        tokio::spawn(async move {
+                                            let res = tokio::task::spawn_blocking(move || {
+                                                files::handle_file_rpc(frame)
+                                            })
+                                            .await
+                                            .unwrap_or_else(|e| AgentFrame {
+                                                frame_type: "file_res".into(),
+                                                error: Some(e.to_string()),
                                                 ..Default::default()
-                                            }).await;
-                                        }
+                                            });
+                                            let _ = tx_clone.send(res).await;
+                                        });
+                                    }
+                                    "term_open" | "term_input" | "term_resize" | "term_close" => {
+                                        term_mgr.handle_frame(tx.clone(), frame);
+                                    }
+                                    "desktop_open" | "desktop_config" | "desktop_input" | "desktop_clipboard" | "desktop_close" => {
+                                        desktop_mgr.handle_frame(tx.clone(), frame);
                                     }
                                     _ => {}
                                 }
@@ -260,123 +293,90 @@ impl AgentChannel {
                         Some(Ok(Message::Ping(_))) => {
                             let _ = tx.send(AgentFrame { frame_type: "pong".into(), ..Default::default() }).await;
                         }
-                        Some(Ok(Message::Close(_))) | None => break,
-                        Some(Err(e)) => {
-                            writer.abort();
-                            return Err(e.into());
-                        }
+                        Some(Ok(Message::Close(_))) | None => break Ok(()),
+                        Some(Err(e)) => break Err(e.into()),
                         _ => {}
                     }
                 }
             }
-        }
+        };
+
+        desktop_mgr.close_all();
+        term_mgr.close_all();
         writer.abort();
-        Ok(())
+        result
     }
 }
 
-fn canonical_arch() -> &'static str {
-    match std::env::consts::ARCH {
-        "x86_64" => "amd64",
-        "aarch64" => "arm64",
-        other => other,
+fn handle_power_command(req: AgentFrame) -> AgentFrame {
+    let action = req
+        .action
+        .as_deref()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    let mut res = AgentFrame {
+        frame_type: "power_command_res".into(),
+        request_id: req.request_id,
+        action: req.action,
+        ..Default::default()
+    };
+    match schedule_power_action(&action) {
+        Ok(()) => {
+            res.payload = Some(json!({ "accepted": true }));
+        }
+        Err(e) => {
+            res.error = Some(e);
+        }
     }
+    res
 }
 
-fn canonical_os() -> &'static str {
-    match std::env::consts::OS {
-        "macos" => "darwin",
-        other => other,
+fn schedule_power_action(action: &str) -> Result<(), String> {
+    if action != "reboot" && action != "shutdown" {
+        return Err("unsupported power action".into());
     }
-}
-
-fn detect_os_id() -> String {
-    #[cfg(target_os = "linux")]
-    if let Ok(raw) = std::fs::read_to_string("/etc/os-release") {
-        for line in raw.lines() {
-            if let Some(val) = line.strip_prefix("ID=") {
-                let cleaned = val.trim().trim_matches('"').trim_matches('\'').to_ascii_lowercase();
-                if !cleaned.is_empty() {
-                    return cleaned;
-                }
+    let (prog, args): (&str, Vec<&str>) = {
+        #[cfg(target_os = "windows")]
+        {
+            if action == "reboot" {
+                ("shutdown", vec!["/r", "/f", "/t", "3"])
+            } else {
+                ("shutdown", vec!["/s", "/f", "/t", "3"])
             }
         }
-    }
-    canonical_os().to_string()
-}
-
-fn build_profile_value(sys: &System) -> Value {
-    let hostname = System::host_name().unwrap_or_default();
-    let os_name = System::long_os_version()
-        .or_else(System::name)
-        .unwrap_or_else(|| std::env::consts::OS.to_string());
-    let kernel = System::kernel_version().unwrap_or_default();
-    let cpu_brand = sys
-        .cpus()
-        .first()
-        .map(|c| c.brand().trim().to_string())
-        .unwrap_or_default();
-    let threads = sys.cpus().len();
-    let cores = System::physical_core_count().unwrap_or(threads);
-    json!({
-        "collectedAt": chrono::Utc::now().to_rfc3339(),
-        "hostname": hostname,
-        "clientFlavor": "rust",
-        "os": canonical_os(),
-        "osName": os_name,
-        "osId": detect_os_id(),
-        "kernel": kernel,
-        "arch": canonical_arch(),
-        "cpuModel": cpu_brand,
-        "cpuCores": cores,
-        "cpuThreads": threads,
-        "memoryTotal": sys.total_memory(),
-        "swapTotal": sys.total_swap(),
-        "bootTime": System::boot_time(),
-    })
-}
-
-fn build_profile_frame(sys: &System) -> AgentFrame {
-    AgentFrame {
-        frame_type: "telemetry_profile".into(),
-        payload: Some(build_profile_value(sys)),
-        ..Default::default()
-    }
-}
-
-fn build_metrics_frame(sys: &mut System) -> AgentFrame {
-    sys.refresh_memory();
-    sys.refresh_cpu_usage();
-    let total_mem = sys.total_memory();
-    let used_mem = sys.used_memory();
-    let mem_pct = if total_mem > 0 {
-        (used_mem as f64 / total_mem as f64) * 100.0
-    } else {
-        0.0
+        #[cfg(target_os = "macos")]
+        {
+            if action == "reboot" {
+                ("shutdown", vec!["-r", "+0"])
+            } else {
+                ("shutdown", vec!["-h", "+0"])
+            }
+        }
+        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+        {
+            if std::path::Path::new("/bin/systemctl").exists()
+                || std::path::Path::new("/usr/bin/systemctl").exists()
+            {
+                if action == "reboot" {
+                    ("systemctl", vec!["reboot"])
+                } else {
+                    ("systemctl", vec!["poweroff"])
+                }
+            } else if action == "reboot" {
+                ("shutdown", vec!["-r", "now"])
+            } else {
+                ("shutdown", vec!["-h", "now"])
+            }
+        }
     };
-    let load = System::load_average();
-    let per_core: Vec<u8> = sys
-        .cpus()
-        .iter()
-        .map(|c| c.cpu_usage().clamp(0.0, 100.0).round() as u8)
-        .collect();
-    AgentFrame {
-        frame_type: "telemetry_metrics".into(),
-        payload: Some(json!({
-            "ts": chrono::Utc::now().timestamp_millis(),
-            "uptimeSec": System::uptime(),
-            "cpu": sys.global_cpu_usage(),
-            "cpuPerCore": per_core,
-            "loadAvg": [load.one, load.five, load.fifteen],
-            "hasLoadAvg": true,
-            "memTotal": total_mem,
-            "memUsed": used_mem,
-            "memPct": mem_pct,
-            "swapTotal": sys.total_swap(),
-            "swapUsed": sys.used_swap(),
-        })),
-        ..Default::default()
-    }
+    let prog = prog.to_string();
+    let args: Vec<String> = args.into_iter().map(String::from).collect();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(500));
+        let _ = std::process::Command::new(prog).args(args).status();
+    });
+    Ok(())
 }
 
 async fn handle_exec_command(req: AgentFrame) -> AgentFrame {

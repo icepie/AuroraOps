@@ -1,12 +1,20 @@
 mod channel;
+mod desktop;
 mod discovery;
 mod enroll_client;
+mod files;
 mod gui;
 mod inventory;
 mod ipc;
 mod service;
 mod state;
 mod system_mode;
+mod telemetry;
+mod telemetry_extra;
+mod telemetry_gpu;
+mod telemetry_icons;
+mod telemetry_proc_detail;
+mod terminal;
 mod tray;
 
 use std::path::PathBuf;
