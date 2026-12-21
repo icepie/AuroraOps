@@ -116,6 +116,23 @@
   --chart-2: #229a62;
   --chart-3: #c87a19;
   --chart-4: #805ad5;
+  /* RDev light-theme ANSI palette */
+  --ansi-0: #000000;
+  --ansi-1: #a11616;
+  --ansi-2: #13704a;
+  --ansi-3: #7f6a00;
+  --ansi-4: #1f5ca6;
+  --ansi-5: #8a2f8a;
+  --ansi-6: #0b6f88;
+  --ansi-7: #3d3d3d;
+  --ansi-8: #585858;
+  --ansi-9: #d32f2f;
+  --ansi-10: #197c52;
+  --ansi-11: #a35f00;
+  --ansi-12: #2666b0;
+  --ansi-13: #9b349b;
+  --ansi-14: #0f7798;
+  --ansi-15: #1f1f1f;
   --border: #e1e1e1;
   --border-hairline: #dfdfdf;
   --border-seam: #ebebeb;
@@ -211,6 +228,23 @@
   --chart-2: #4cc38a;
   --chart-3: #e09b3d;
   --chart-4: #a78bfa;
+  /* RDev dark-theme ANSI palette */
+  --ansi-0: #858585;
+  --ansi-1: #d85e5e;
+  --ansi-2: #0dbc79;
+  --ansi-3: #e5e510;
+  --ansi-4: #3c88dc;
+  --ansi-5: #c85ac8;
+  --ansi-6: #11a8cd;
+  --ansi-7: #e5e5e5;
+  --ansi-8: #666666;
+  --ansi-9: #f14c4c;
+  --ansi-10: #23d18b;
+  --ansi-11: #f5f543;
+  --ansi-12: #589df6;
+  --ansi-13: #d670d6;
+  --ansi-14: #29b8db;
+  --ansi-15: #ffffff;
   --border: #323232;
   --border-hairline: #363636;
   --border-seam: #272727;

@@ -11,6 +11,7 @@ export type OnlineSession = {
   userId: number;
   username: string;
   realName: string;
+  avatar?: string;
   startedAt: string;
   lastSeenAt: string;
   expiresAt: string;

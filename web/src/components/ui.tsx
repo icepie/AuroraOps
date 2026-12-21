@@ -31,6 +31,8 @@ import Folder01Icon from '@hugeicons/core-free-icons/Folder01Icon';
 import GlobalIcon from '@hugeicons/core-free-icons/GlobalIcon';
 import HardDriveIcon from '@hugeicons/core-free-icons/HardDriveIcon';
 import InformationCircleIcon from '@hugeicons/core-free-icons/InformationCircleIcon';
+import LayoutBottomIcon from '@hugeicons/core-free-icons/LayoutBottomIcon';
+import LayoutRightIcon from '@hugeicons/core-free-icons/LayoutRightIcon';
 import LayoutTable01Icon from '@hugeicons/core-free-icons/LayoutTable01Icon';
 import LinkSquare02Icon from '@hugeicons/core-free-icons/LinkSquare02Icon';
 import LockIcon from '@hugeicons/core-free-icons/LockIcon';
@@ -114,6 +116,8 @@ const icons = {
   arrowDown: ArrowDown02Icon,
   sort: ArrowUpDownIcon,
   columns: LayoutTable01Icon,
+  splitRight: LayoutRightIcon,
+  splitBottom: LayoutBottomIcon,
   export: FileExportIcon,
   more: MoreHorizontalIcon,
   pin: PinIcon,

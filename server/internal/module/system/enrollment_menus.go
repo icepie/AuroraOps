@@ -21,8 +21,8 @@ func EnsureDeviceAndEnrollmentMenus(ctx context.Context, db *gorm.DB) error {
 			{Title: "设备扫描", Name: "opsDeviceScan", Path: "scan", Permissions: "GET:/opsDevice/list", Sort: 12},
 			{Title: "桌面控制", Name: "opsDeviceDesktop", Path: "desktop", Permissions: "GET:/opsDevice/view", Sort: 14},
 			{Title: "终端控制", Name: "opsDeviceTerminal", Path: "terminal", Permissions: "GET:/opsDevice/view", Sort: 15},
-			{Title: "文件管理", Name: "opsDeviceFiles", Path: "files", Permissions: "GET:/opsDevice/view", Sort: 16},
-			{Title: "性能监控", Name: "opsDeviceTelemetry", Path: "telemetry", Permissions: "GET:/opsDevice/view", Sort: 17},
+			{Title: "文件管理", Name: "opsDeviceFiles", Path: "files", Permissions: "GET:/opsDevice/view", Sort: 16, Hidden: 1},
+			{Title: "性能监控", Name: "opsDeviceTelemetry", Path: "telemetry", Permissions: "GET:/opsDevice/view", Sort: 17, Hidden: 1},
 		}); err != nil {
 			return err
 		}

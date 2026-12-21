@@ -49,9 +49,9 @@ const KIND_META: Record<
   },
 };
 
-const WORKSPACE_LINKS: { kind: DeviceContextKind; path: string; label: string; icon: 'device' | 'server' | 'folder' | 'activity' }[] = [
+const WORKSPACE_LINKS: { kind: DeviceContextKind; path: string; label: string; icon: 'device' | 'terminal' | 'folder' | 'activity' }[] = [
   { kind: 'desktop', path: '/ops/desktop', label: '桌面控制', icon: 'device' },
-  { kind: 'terminal', path: '/ops/terminal', label: '终端控制', icon: 'server' },
+  { kind: 'terminal', path: '/ops/terminal', label: '终端控制', icon: 'terminal' },
   { kind: 'files', path: '/ops/files', label: '文件管理', icon: 'folder' },
   { kind: 'telemetry', path: '/ops/telemetry', label: '性能监控', icon: 'activity' },
 ];

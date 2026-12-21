@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { AccountAvatar } from '../../components/AccountAvatar';
 import {
   AlertBanner,
   Badge,
@@ -438,9 +439,7 @@ export function OnlineUsersPage() {
           const item = row.original;
           return (
             <div className="flex items-center gap-2.5">
-              <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-secondary text-xs font-semibold text-foreground">
-                {(item.realName || item.username).trim().slice(0, 1).toUpperCase() || '?'}
-              </span>
+              <AccountAvatar memberID={item.userId} avatar={item.avatar} />
               <div className="min-w-0">
                 <div className="truncate font-medium text-foreground">
                   {item.realName || item.username}

@@ -22,6 +22,7 @@ func EnsureInventoryMenus(ctx context.Context, db *gorm.DB) error {
 				Component:   "/ops/hardware/index",
 				Permissions: "GET:/opsHardware/overview",
 				Sort:        20,
+				Hidden:      1,
 			},
 		}); err != nil {
 			return err

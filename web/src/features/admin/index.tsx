@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError } from '../../api/client';
+import { AccountAvatar } from '../../components/AccountAvatar';
 import {
   AlertBanner,
   Badge,
@@ -19,9 +20,11 @@ import {
   TableHeader,
   TableRow,
   Textarea,
+  cn,
 } from '../../components/ui';
 import {
   DataTable,
+  FilterBar,
   FormField,
   PageContent,
   PageHeader,
@@ -513,8 +516,30 @@ export function UserAdminPage() {
   const hasFilters = Boolean(permitted.username || permitted.email || permitted.mobile || permitted.status || permitted.roleId || permitted.deptId);
   const canToggle = Boolean(session && access.isSuper && can('/member/status', 'POST'));
   const hasActions = canEdit || canDelete || canToggle;
+  const [deptTreeOpen, setDeptTreeOpen] = useState(true);
+  const deptTreeNodes = departments.data?.list ?? [];
+  const hasDeptSidebar = canReadDepartments && deptTreeNodes.length > 0;
   function updateFilter<K extends keyof api.AccountFilters>(key: K, value: api.AccountFilters[K]) {
     setDraftFilters((prev) => ({ ...prev, [key]: value }));
+  }
+  function applyFilterNow<K extends keyof api.AccountFilters>(key: K, value: api.AccountFilters[K]) {
+    setDraftFilters((prev) => {
+      const next = { ...prev, [key]: value };
+      setFilters({
+        ...next,
+        username: next.username.trim(),
+        email: next.email?.trim(),
+        mobile: next.mobile?.trim(),
+      });
+      return next;
+    });
+    setPage(1);
+  }
+  function clearAllFilters() {
+    const clean = { username: '', roleId: 0, deptId: 0 };
+    setDraftFilters(clean);
+    setPage(1);
+    setFilters(clean);
   }
   function completeStatus(target: api.AccountStatus) {
     setStatusTarget(null);
@@ -522,8 +547,44 @@ export function UserAdminPage() {
     if (page > 1 && rows.length === 1 && permitted.status) setPage(page - 1);
     else void result.refetch();
   }
+  const roleSelectOptions: SingleSelectOption<number>[] = [
+    { value: 0, label: '全部角色' },
+    ...(roles.data ?? []).map((role) => ({ value: role.id, label: role.name })),
+  ];
+  const deptSelectOptions: SingleSelectOption<number>[] = [
+    { value: 0, label: '全部部门' },
+    ...api.flatten(deptTreeNodes).map(({ item, depth }) => ({
+      value: item.value,
+      label: `${'　'.repeat(depth)}${item.label}`,
+    })),
+  ];
+  const renderDeptBranch = (nodes: api.Department[], depth = 0) =>
+    nodes.map((node) => {
+      const selected = filters.deptId === node.value;
+      return (
+        <div key={node.value}>
+          <button
+            type="button"
+            onClick={() => applyFilterNow('deptId', selected ? 0 : node.value)}
+            style={{ paddingLeft: `${8 + Math.min(depth, 5) * 14}px` }}
+            className={cn(
+              'flex w-full cursor-pointer items-center gap-1.5 rounded-md py-1.5 pr-2 text-left text-xs transition-colors',
+              selected
+                ? 'bg-state-active font-medium text-foreground'
+                : 'text-muted-foreground hover:bg-state-hover hover:text-foreground',
+            )}
+          >
+            <Icon name="folder" size={13} className="shrink-0 opacity-75" />
+            <span className="min-w-0 flex-1 truncate">{node.label}</span>
+            {selected && <Icon name="check" size={12} className="shrink-0" />}
+          </button>
+          {node.children && node.children.length > 0 && renderDeptBranch(node.children, depth + 1)}
+        </div>
+      );
+    });
+
   return <Panel title="用户管理" subtitle="查看组织账户、状态和所属角色。"
-    actions={allowed && canEdit && <Button kind="primary" onClick={() => { setDeleting(null); setStatusTarget(null); setEditing(newAccount); setNotice(''); }}>新建用户</Button>}>
+    actions={allowed && canEdit && <Button kind="primary" onClick={() => { setDeleting(null); setStatusTarget(null); setEditing(newAccount); setNotice(''); }}><Icon name="plus" size={14} />新建用户</Button>}>
     {!allowed ? <Unavailable /> : <>
       {notice && <AlertBanner tone="success" icon={<Icon name="check" size={14} />}>{notice}</AlertBanner>}
       {editing && canEdit && (roles.error || !roles.data ?
@@ -544,54 +605,48 @@ export function UserAdminPage() {
       {statusTarget && session && api.mayToggleAccountStatus(access, session.id, statusTarget) &&
         <AccountStatusDialog key={statusTarget.id} member={statusTarget} token={session.token}
           cancel={() => setStatusTarget(null)} done={completeStatus} />}
-      <form className="admin-search ao-account-search" aria-label="筛选用户" onSubmit={(event) => {
-        event.preventDefault(); setPage(1);
-        setFilters({ ...draftFilters, username: draftFilters.username.trim(), email: draftFilters.email?.trim(), mobile: draftFilters.mobile?.trim() });
-      }}>
-        <label>用户名或姓名<input type="search" value={draftFilters.username} maxLength={64} onChange={(e) => updateFilter('username', e.target.value)} /></label>
-        <label>邮箱<input type="search" value={draftFilters.email ?? ''} maxLength={128} onChange={(e) => updateFilter('email', e.target.value)} /></label>
-        <label>手机号<input type="search" inputMode="tel" value={draftFilters.mobile ?? ''} maxLength={32} onChange={(e) => updateFilter('mobile', e.target.value)} /></label>
-        <SingleSelect
-          label="账号状态"
-          value={draftFilters.status ?? 0}
-          options={FILTER_STATUS_OPTIONS}
-          onValueChange={(selected) => {
-            updateFilter('status', selected === 1 || selected === 2 ? selected : undefined);
-          }}
-        />
-        {can('/role/list') && roles.data && (
-          <SingleSelect
-            label="角色"
-            value={draftFilters.roleId}
-            options={[
-              { value: 0, label: '全部角色' },
-              ...roles.data.map((role) => ({ value: role.id, label: role.name })),
-            ]}
-            onValueChange={(roleId) => updateFilter('roleId', roleId)}
-          />
+      {canReadDepartments && departments.error && (
+        <AlertBanner tone="warning" icon={<Icon name="alert" size={14} />}
+          action={<Button kind="quiet" onClick={() => void departments.refetch()}>重试</Button>}>
+          暂时无法获取部门选项。
+        </AlertBanner>
+      )}
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
+        {hasDeptSidebar && deptTreeOpen && (
+          <aside className="w-full shrink-0 overflow-hidden rounded-lg border border-border bg-card lg:sticky lg:top-4 lg:w-60 xl:w-64">
+            <div className="flex items-center justify-between gap-2 border-b border-border-seam px-3 py-2.5">
+              <div className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
+                <Icon name="users" size={14} className="text-muted-foreground" />
+                <span>部门筛选</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDeptTreeOpen(false)}
+                className="cursor-pointer rounded px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-state-hover hover:text-foreground"
+              >
+                收起
+              </button>
+            </div>
+            <div className="max-h-[calc(100vh-20rem)] space-y-0.5 overflow-y-auto p-2">
+              <button
+                type="button"
+                onClick={() => applyFilterNow('deptId', 0)}
+                className={cn(
+                  'flex w-full cursor-pointer items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-xs transition-colors',
+                  filters.deptId === 0
+                    ? 'bg-state-active font-medium text-foreground'
+                    : 'text-muted-foreground hover:bg-state-hover hover:text-foreground',
+                )}
+              >
+                <Icon name="overview" size={13} className="shrink-0 opacity-75" />
+                <span className="flex-1">全部部门</span>
+                {filters.deptId === 0 && <Icon name="check" size={12} className="shrink-0" />}
+              </button>
+              {renderDeptBranch(deptTreeNodes)}
+            </div>
+          </aside>
         )}
-        {canReadDepartments && departments.data && (
-          <SingleSelect
-            label="部门"
-            value={draftFilters.deptId}
-            options={[
-              { value: 0, label: '全部部门' },
-              ...api.flatten(departments.data.list).map(({ item, depth }) => ({
-                value: item.value,
-                label: `${'　'.repeat(depth)}${item.label}`,
-              })),
-            ]}
-            onValueChange={(deptId) => updateFilter('deptId', deptId)}
-          />
-        )}
-        <Button type="submit">查询</Button>
-        {hasFilters && <Button onClick={() => {
-          const clean = { username: '', roleId: 0, deptId: 0 };
-          setDraftFilters(clean); setPage(1); setFilters(clean);
-        }}>清除筛选</Button>}
-      </form>
-      {canReadDepartments && departments.error && <div className="admin-actions" role="status">暂时无法获取部门选项。
-        <Button onClick={() => void departments.refetch()}>重试</Button></div>}
+        <div className="min-w-0 flex-1">
       <DataTable
         data={rows}
         columns={(() => {
@@ -609,10 +664,23 @@ export function UserAdminPage() {
               cell: ({ row }) => {
                 const r = row.original;
                 return (
-                  <div className="ao-account-profile">
-                    <strong>{r.realName || r.username}</strong>
-                    {r.realName && <small>{r.username}</small>}
-                    {r.id === session?.id && <small>当前账号</small>}
+                  <div className="flex items-center gap-2.5">
+                    <AccountAvatar memberID={r.id} avatar={r.avatar} />
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="truncate font-medium text-foreground">
+                          {r.realName || r.username}
+                        </span>
+                        {r.id === session?.id && (
+                          <Badge pill tone="info">当前账号</Badge>
+                        )}
+                      </div>
+                      {r.realName && (
+                        <div className="truncate font-mono text-[11px] text-subtle-foreground">
+                          {r.username}
+                        </div>
+                      )}
+                    </div>
                   </div>
                 );
               },
@@ -625,12 +693,12 @@ export function UserAdminPage() {
               cell: ({ row }) => {
                 const r = row.original;
                 return r.email || r.mobile ? (
-                  <>
-                    {r.email && <span>{r.email}</span>}
-                    {r.mobile && <span>{r.mobile}</span>}
-                  </>
+                  <div className="space-y-0.5 text-xs">
+                    {r.email && <div className="truncate text-foreground">{r.email}</div>}
+                    {r.mobile && <div className="truncate font-mono text-[11px] text-muted-foreground">{r.mobile}</div>}
+                  </div>
                 ) : (
-                  '—'
+                  <span className="text-muted-foreground">—</span>
                 );
               },
             },
@@ -639,7 +707,10 @@ export function UserAdminPage() {
               accessorFn: (r) => roleNames.get(r.roleId) ?? String(r.roleId || ''),
               header: '角色',
               meta: { label: '角色' },
-              cell: ({ row }) => roleNames.get(row.original.roleId) ?? (row.original.roleId || '—'),
+              cell: ({ row }) => {
+                const roleLabel = roleNames.get(row.original.roleId) ?? (row.original.roleId ? `#${row.original.roleId}` : '');
+                return roleLabel ? <Badge tone="neutral">{roleLabel}</Badge> : <span className="text-muted-foreground">—</span>;
+              },
             },
             {
               id: 'dept',
@@ -692,7 +763,98 @@ export function UserAdminPage() {
         refreshing={result.isFetching}
         onRefresh={() => void result.refetch()}
         error={result.error ? <Failed error={result.error} retry={() => void result.refetch()} /> : undefined}
-        empty={{ title: '暂无用户', description: '没有符合条件的用户。' }}
+        empty={{ title: '暂无用户', filtered: hasFilters, description: hasFilters ? '没有符合当前筛选条件的用户。' : '点击右上角「新建用户」创建首个组织账号。' }}
+        toolbar={
+          <FilterBar
+            aria-label="筛选用户"
+            onSubmit={(event) => {
+              event.preventDefault();
+              setPage(1);
+              setFilters({
+                ...draftFilters,
+                username: draftFilters.username.trim(),
+                email: draftFilters.email?.trim(),
+                mobile: draftFilters.mobile?.trim(),
+              });
+            }}
+          >
+            {hasDeptSidebar && !deptTreeOpen && (
+              <Button
+                type="button"
+                kind="secondary"
+                onClick={() => setDeptTreeOpen(true)}
+                aria-expanded={false}
+              >
+                <Icon name="filter" size={14} />
+                <span>部门树</span>
+                {filters.deptId > 0 && <Badge pill tone="info">1</Badge>}
+              </Button>
+            )}
+            <SearchField
+              value={draftFilters.username}
+              onChange={(value) => updateFilter('username', value)}
+              onClear={() => applyFilterNow('username', '')}
+              placeholder="用户名或姓名…"
+              ariaLabel="用户名或姓名"
+              className="w-44 sm:w-48"
+            />
+            <Input
+              type="search"
+              value={draftFilters.email ?? ''}
+              maxLength={128}
+              onChange={(e) => updateFilter('email', e.target.value)}
+              placeholder="邮箱"
+              aria-label="邮箱"
+              className="h-8 w-36 text-xs"
+            />
+            <Input
+              type="search"
+              inputMode="tel"
+              value={draftFilters.mobile ?? ''}
+              maxLength={32}
+              onChange={(e) => updateFilter('mobile', e.target.value)}
+              placeholder="手机号"
+              aria-label="手机号"
+              className="h-8 w-32 text-xs"
+            />
+            <SingleSelect
+              label="账号状态"
+              layout="inline"
+              size="compact"
+              value={draftFilters.status ?? 0}
+              options={FILTER_STATUS_OPTIONS}
+              onValueChange={(selected) =>
+                applyFilterNow('status', selected === 1 || selected === 2 ? selected : undefined)
+              }
+            />
+            {can('/role/list') && roles.data && (
+              <SingleSelect
+                label="角色"
+                layout="inline"
+                size="compact"
+                value={draftFilters.roleId}
+                options={roleSelectOptions}
+                onValueChange={(roleId) => applyFilterNow('roleId', roleId)}
+              />
+            )}
+            {canReadDepartments && departments.data && (
+              <SingleSelect
+                label="部门"
+                layout="inline"
+                size="compact"
+                value={draftFilters.deptId}
+                options={deptSelectOptions}
+                onValueChange={(deptId) => applyFilterNow('deptId', deptId)}
+              />
+            )}
+            <Button type="submit">查询</Button>
+            {hasFilters && (
+              <Button type="button" kind="quiet" onClick={clearAllFilters}>
+                清除筛选
+              </Button>
+            )}
+          </FilterBar>
+        }
         toolbarActions={
           <SingleSelect
             label="每页条数"
@@ -718,6 +880,8 @@ export function UserAdminPage() {
             : undefined
         }
       />
+        </div>
+      </div>
     </>}
   </Panel>;
 }

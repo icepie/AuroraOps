@@ -87,7 +87,7 @@ export interface PageContentProps extends React.HTMLAttributes<HTMLDivElement> {
 
 const widthMap: Record<'full' | 'wide' | 'narrow', string> = {
   full: 'w-full',
-  wide: 'mx-auto w-full max-w-[1380px]',
+  wide: 'w-full',
   narrow: 'mx-auto w-full max-w-5xl',
 };
 

@@ -145,6 +145,7 @@ type onlineSession struct {
 	UserID     int64     `json:"userId"`
 	Username   string    `json:"username"`
 	RealName   string    `json:"realName"`
+	Avatar     string    `json:"avatar,omitempty"`
 	StartedAt  time.Time `json:"startedAt"`
 	LastSeenAt time.Time `json:"lastSeenAt"`
 	ExpiresAt  time.Time `json:"expiresAt"`
@@ -170,7 +171,7 @@ func (s *SessionStore) online(ctx context.Context, current string, page, size in
 		return nil, 0, err
 	}
 	list := make([]onlineSession, 0)
-	err := query.Select(sess + ".id, " + sess + ".user_id, m.username, m.real_name, " +
+	err := query.Select(sess + ".id, " + sess + ".user_id, m.username, m.real_name, m.avatar, " +
 		sess + ".started_at, " + sess + ".last_seen_at, " + sess + ".expires_at").
 		Order(sess + ".last_seen_at DESC, " + sess + ".id ASC").Offset((page - 1) * size).Limit(size).Scan(&list).Error
 	for n := range list {
