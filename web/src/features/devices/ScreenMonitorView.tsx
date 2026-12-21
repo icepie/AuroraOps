@@ -33,12 +33,57 @@ const GRID_CLASS: Record<Exclude<ScreenGridPreset, 'auto'>, string> = {
   '8x4': 'grid-cols-2 sm:grid-cols-4 xl:grid-cols-8',
 };
 
+function autoGridCols(count: number): 1 | 2 | 3 | 4 | 8 {
+  if (count <= 1) return 1;
+  if (count <= 4) return 2;
+  if (count <= 9) return 3;
+  if (count <= 16) return 4;
+  return 8;
+}
+
 function autoGridClass(count: number): string {
-  if (count <= 1) return 'grid-cols-1';
-  if (count <= 4) return 'grid-cols-1 sm:grid-cols-2';
-  if (count <= 9) return 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3';
-  if (count <= 16) return 'grid-cols-2 lg:grid-cols-4';
+  const cols = autoGridCols(count);
+  if (cols === 1) return 'grid-cols-1';
+  if (cols === 2) return 'grid-cols-1 sm:grid-cols-2';
+  if (cols === 3) return 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3';
+  if (cols === 4) return 'grid-cols-2 lg:grid-cols-4';
   return 'grid-cols-2 sm:grid-cols-4 xl:grid-cols-8';
+}
+
+function presetCols(preset: ScreenGridPreset, count: number): 1 | 2 | 3 | 4 | 8 {
+  if (preset === 'auto') return autoGridCols(count);
+  if (preset === '2x2') return 2;
+  if (preset === '3x3') return 3;
+  if (preset === '4x4') return 4;
+  return 8;
+}
+
+function tileStreamProfile(cols: 1 | 2 | 3 | 4 | 8, focused: boolean): { fps: string; quality: string; maxWidth: string } {
+  if (focused || cols === 1) {
+    return { fps: '6', quality: '84', maxWidth: '1920' };
+  }
+  if (cols === 2) {
+    return { fps: '2', quality: '78', maxWidth: '1280' };
+  }
+  if (cols === 3) {
+    return { fps: '2', quality: '74', maxWidth: '960' };
+  }
+  if (cols === 4) {
+    return { fps: '1', quality: '70', maxWidth: '720' };
+  }
+  return { fps: '1', quality: '64', maxWidth: '480' };
+}
+
+function rememberedDeviceSource(deviceId: number): string {
+  try {
+    const raw = window.localStorage.getItem('auroraops.desktop.device-sources.v1');
+    if (!raw) return '';
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const v = parsed?.[String(deviceId)];
+    return typeof v === 'string' ? v.trim() : '';
+  } catch {
+    return '';
+  }
 }
 
 const monitorApi = () => createApiClient(window.location.href);
@@ -47,14 +92,17 @@ function ScreenTileFeed({
   device,
   paused,
   focused,
+  cols,
 }: {
   device: DeviceRow;
   paused: boolean;
   focused: boolean;
+  cols: 1 | 2 | 3 | 4 | 8;
 }) {
   const { session } = useSession();
   const token = session?.token ?? '';
   const [frameSrc, setFrameSrc] = useState('');
+  const profile = tileStreamProfile(cols, focused);
 
   useEffect(() => {
     if (!token || !device.online || paused || typeof WebSocket === 'undefined') {
@@ -70,14 +118,17 @@ function ScreenTileFeed({
     })
       .then((created) => {
         if (cancelled) return;
-        const wsUrl = buildAdminWSUrl('/opsDevice/desktop/ws', {
+        const query: Record<string, string> = {
           sessionId: created.sessionId,
           token,
-          fps: focused ? '4' : '1',
-          quality: focused ? '60' : '42',
-          maxWidth: focused ? '1280' : '480',
+          fps: profile.fps,
+          quality: profile.quality,
+          maxWidth: profile.maxWidth,
           thumbnail: '1',
-        });
+        };
+        const source = rememberedDeviceSource(device.id);
+        if (source) query.source = source;
+        const wsUrl = buildAdminWSUrl('/opsDevice/desktop/ws', query);
         ws = new WebSocket(wsUrl);
         ws.addEventListener('message', (event) => {
           if (cancelled || typeof event.data !== 'string') return;
@@ -103,7 +154,7 @@ function ScreenTileFeed({
         /* ignore */
       }
     };
-  }, [token, device.id, device.online, paused, focused]);
+  }, [token, device.id, device.online, paused, profile.fps, profile.quality, profile.maxWidth]);
 
   if (frameSrc && device.online) {
     return (
@@ -258,6 +309,7 @@ export function ScreenMonitorView({
     onChangeWatchedIds([...watchedIds, ...candidates]);
   }
 
+  const activeCols = focusedDevice !== null ? 1 : presetCols(preset, watchedDevices.length);
   const gridClasses =
     focusedDevice !== null
       ? 'grid-cols-1'
@@ -426,6 +478,7 @@ export function ScreenMonitorView({
                   device={device}
                   paused={effectivePaused}
                   focused={isFocused}
+                  cols={isFocused ? 1 : activeCols}
                 />
               </Card>
             );

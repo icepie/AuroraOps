@@ -52,7 +52,7 @@ interface DesktopSettings {
 const DEFAULT_SETTINGS: DesktopSettings = {
   mode: 'auto',
   fps: 12,
-  quality: 70,
+  quality: 82,
   maxWidth: 0,
   maxHeight: 0,
   control: true,
@@ -74,7 +74,7 @@ function loadSettings(): DesktopSettings {
     return {
       mode: parsed.mode === 'manual' ? 'manual' : 'auto',
       fps: clampInt(parsed.fps ?? 12, 1, 60, 12),
-      quality: clampInt(parsed.quality ?? 70, 20, 95, 70),
+      quality: clampInt(parsed.quality ?? 82, 20, 95, 82),
       maxWidth: clampInt(parsed.maxWidth ?? 0, 0, 7680, 0),
       maxHeight: clampInt(parsed.maxHeight ?? 0, 0, 4320, 0),
       control: parsed.control !== false,
@@ -309,16 +309,39 @@ export function DesktopWorkspace({
     [meta],
   );
 
+  const [stageWidth, setStageWidth] = useState(1920);
+
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    let timer: number | undefined;
+    const measure = () => {
+      const w = el.clientWidth;
+      if (w > 0) {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const bucketed = Math.round((w * dpr) / 160) * 160;
+        setStageWidth(clampInt(bucketed, 1280, 3840, 1920));
+      }
+    };
+    measure();
+    const ro = new ResizeObserver(() => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(measure, 300);
+    });
+    ro.observe(el);
+    return () => {
+      window.clearTimeout(timer);
+      ro.disconnect();
+    };
+  }, []);
+
   /* Compute effective capture maxWidth/maxHeight from auto vs manual mode */
   const effectiveBounds = useMemo(() => {
     if (settings.mode === 'manual') {
       return { maxWidth: settings.maxWidth, maxHeight: settings.maxHeight };
     }
-    const stageW = stageRef.current?.clientWidth ?? 1440;
-    const dpr = typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2) : 1;
-    const targetW = clampInt(Math.round(stageW * dpr), 960, 2560, 1440);
-    return { maxWidth: targetW, maxHeight: 0 };
-  }, [settings.mode, settings.maxWidth, settings.maxHeight]);
+    return { maxWidth: stageWidth, maxHeight: 0 };
+  }, [settings.mode, settings.maxWidth, settings.maxHeight, stageWidth]);
 
   useEffect(() => {
     if (!token || !device.id || disconnected) return;

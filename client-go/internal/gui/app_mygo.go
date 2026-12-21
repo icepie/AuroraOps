@@ -258,6 +258,7 @@ func Run(opts Options) error {
 			if !enrolled {
 				app.refreshNearbyServers()
 			}
+			app.pollServiceStatus()
 		}()
 	})
 
@@ -463,6 +464,79 @@ func (a *auroraApp) refreshFromService() {
 		a.loadServerProfile()
 	}
 	a.notifyUI()
+}
+
+func publicStatusChanged(prev, next state.PublicStatus) bool {
+	return prev.Enrolled != next.Enrolled ||
+		prev.Online != next.Online ||
+		prev.ManagementConnected != next.ManagementConnected ||
+		prev.BindingState != next.BindingState ||
+		prev.DeviceID != next.DeviceID ||
+		prev.DeviceName != next.DeviceName ||
+		prev.ServerURL != next.ServerURL ||
+		prev.Location != next.Location ||
+		prev.ProfileVersion != next.ProfileVersion ||
+		prev.LastError != next.LastError ||
+		prev.PendingDiagCount != next.PendingDiagCount
+}
+
+// pollServiceStatus keeps the desktop GUI and tray icon synchronized with the
+// background client daemon (e.g. live WebSocket reconnects, CLI/IPC enrollment,
+// remote revocation, or service restarts).
+func (a *auroraApp) pollServiceStatus() {
+	ticker := time.NewTicker(3 * time.Second)
+	defer ticker.Stop()
+	for range ticker.C {
+		a.mu.Lock()
+		quitting := a.quitting
+		busy := a.busy
+		prevOnline := a.serviceOnline
+		prevStatus := a.status
+		a.mu.Unlock()
+		if quitting {
+			return
+		}
+		if busy {
+			continue
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		var st state.PublicStatus
+		err := a.ipcClient.Call(ctx, ipc.MethodGetStatus, nil, &st)
+		cancel()
+
+		if err != nil {
+			if prevOnline {
+				a.mu.Lock()
+				a.serviceOnline = false
+				a.serviceErr = err.Error()
+				a.mu.Unlock()
+				a.updateTrayStatus(false, state.PublicStatus{})
+				a.notifyUI()
+			}
+			continue
+		}
+
+		if !prevOnline || publicStatusChanged(prevStatus, st) {
+			a.mu.Lock()
+			a.serviceOnline = true
+			a.serviceErr = ""
+			a.status = st
+			if st.ServerURL != "" && a.serverInput == "" {
+				a.serverInput = st.ServerURL
+			}
+			if st.DeviceName != "" && a.deviceNameInput == "" {
+				a.deviceNameInput = st.DeviceName
+			}
+			if st.Location != "" && a.locationInput == "" {
+				a.locationInput = st.Location
+			}
+			a.profileVersion = st.ProfileVersion
+			a.mu.Unlock()
+			a.updateTrayStatus(true, st)
+			a.notifyUI()
+		}
+	}
 }
 
 func (a *auroraApp) refreshNearbyServers() {

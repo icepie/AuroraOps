@@ -169,7 +169,7 @@ func (dm *DesktopManager) openSession(ctx context.Context, send func(agentproto.
 			if scaled == nil || scaled.Bounds().Dx() != outW || scaled.Bounds().Dy() != outH {
 				scaled = image.NewRGBA(image.Rect(0, 0, outW, outH))
 			}
-			xdraw.ApproxBiLinear.Scale(scaled, scaled.Bounds(), img, srcBounds, xdraw.Src, nil)
+			xdraw.BiLinear.Scale(scaled, scaled.Bounds(), img, srcBounds, xdraw.Src, nil)
 			outImg = scaled
 		}
 
