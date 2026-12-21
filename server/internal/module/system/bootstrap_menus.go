@@ -40,7 +40,7 @@ func seedBootstrapMenus(tx *gorm.DB) error {
 			parent: AdminMenu{Title: "运维管理", Name: "opsManage", Path: "/ops", Icon: "ClusterOutlined", Redirect: "/ops/device", AlwaysShow: 1, Sort: 30},
 			children: []AdminMenu{
 				{Title: "设备管理", Name: "opsDevice", Path: "device", Component: "/ops/device/index", Permissions: "GET:/opsDevice/list,GET:/opsDevice/view,GET:/opsDeviceGroup/option", Sort: 10},
-				{Title: "硬件管理", Name: "opsHardware", Path: "hardware", Component: "/ops/hardware/index", Permissions: "GET:/opsHardware/overview", Sort: 20, Hidden: 1},
+				{Title: "硬件资产", Name: "opsHardware", Path: "hardware", Component: "/ops/hardware/index", Permissions: "GET:/opsHardware/overview", Sort: 20},
 			},
 		},
 		{

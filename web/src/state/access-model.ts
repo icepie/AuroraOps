@@ -29,7 +29,7 @@ const routes = {
   deviceTerminal: { name: 'opsDeviceTerminal', serverPath: '/ops/terminal', path: '/ops/terminal', title: '终端控制', section: 'operations', api: '/opsDevice/view' },
   deviceFiles: { name: 'opsDeviceFiles', serverPath: '/ops/files', path: '/ops/files', title: '文件管理', section: 'operations', api: '/opsDevice/view' },
   deviceTelemetry: { name: 'opsDeviceTelemetry', serverPath: '/ops/telemetry', path: '/ops/telemetry', title: '性能监控', section: 'operations', api: '/opsDevice/view' },
-  hardware: { name: 'opsHardware', serverPath: '/ops/hardware', path: '/ops/hardware', title: '硬件管理', section: 'operations', api: '/opsHardware/overview' },
+  hardware: { name: 'opsHardware', serverPath: '/ops/hardware', path: '/ops/hardware', title: '硬件资产', section: 'operations', api: '/opsHardware/overview' },
   locations: { name: 'opsLocation', serverPath: '/ops/location', path: '/ops/location', title: '位置管理', section: 'operations', api: '/opsLocation/list' },
   users: { name: 'user', serverPath: '/org/user', path: '/org/user', title: '后台用户', section: 'organization', api: '/member/list' },
   departments: { name: 'org_dept', serverPath: '/org/dept', path: '/org/dept', title: '部门管理', section: 'organization', api: '/dept/list' },

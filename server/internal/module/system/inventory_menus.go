@@ -16,16 +16,29 @@ func EnsureInventoryMenus(ctx context.Context, db *gorm.DB) error {
 			Component: "LAYOUT", Type: 1, Level: 1, Status: StatusEnabled, Sort: 30, AlwaysShow: 1,
 		}, []AdminMenu{
 			{
-				Title:       "硬件管理",
+				Title:       "硬件资产",
 				Name:        "opsHardware",
 				Path:        "hardware",
 				Component:   "/ops/hardware/index",
 				Permissions: "GET:/opsHardware/overview",
 				Sort:        20,
-				Hidden:      1,
 			},
 		}); err != nil {
 			return err
+		}
+
+		// Upgrade legacy installations where opsHardware was previously hidden under the old title "硬件管理".
+		var hwMenu AdminMenu
+		if err := tx.Where("name = ? AND type = ?", "opsHardware", 2).First(&hwMenu).Error; err == nil {
+			if hwMenu.Title == "硬件管理" {
+				updates := map[string]any{"title": "硬件资产"}
+				if hwMenu.Hidden == 1 {
+					updates["hidden"] = 0
+				}
+				if err := tx.Model(&hwMenu).Updates(updates).Error; err != nil {
+					return err
+				}
+			}
 		}
 
 		return ensureMenuButtonPermissions(tx, "opsHardware", []AdminMenu{

@@ -41,7 +41,7 @@ const routeIcons: Record<string, IconName> = {
 
 const routeDescriptions: Record<string, string> = {
   '/devices': '查看与管理已登记运维终端',
-  '/ops/hardware': '检索设备 CPU、GPU 与内存规格',
+  '/ops/hardware': '查看设备硬件、外设清单、手工台账与变更审计',
   '/org/user': '维护后台账号与角色绑定',
   '/org/dept': '维护组织部门层级与负责人',
   '/org/post': '管理岗位编码与状态',
