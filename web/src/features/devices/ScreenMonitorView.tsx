@@ -2,7 +2,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { DeviceRow } from '../../api/contracts';
+import { createApiClient } from '../../api/client';
+import { buildAdminWSUrl } from '../../api/telemetry';
 import { OsIcon } from '../../components/bb/os-icon';
+import { useSession } from '../../state/session';
 import {
   AlertBanner,
   Badge,
@@ -36,6 +39,137 @@ function autoGridClass(count: number): string {
   if (count <= 9) return 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3';
   if (count <= 16) return 'grid-cols-2 lg:grid-cols-4';
   return 'grid-cols-2 sm:grid-cols-4 xl:grid-cols-8';
+}
+
+const monitorApi = () => createApiClient(window.location.href);
+
+function ScreenTileFeed({
+  device,
+  paused,
+  focused,
+}: {
+  device: DeviceRow;
+  paused: boolean;
+  focused: boolean;
+}) {
+  const { session } = useSession();
+  const token = session?.token ?? '';
+  const [frameSrc, setFrameSrc] = useState('');
+
+  useEffect(() => {
+    if (!token || !device.online || paused || typeof WebSocket === 'undefined') {
+      return;
+    }
+    let cancelled = false;
+    let ws: WebSocket | null = null;
+
+    monitorApi()<{ sessionId: string }>('/opsDevice/desktop/create', {
+      token,
+      method: 'POST',
+      body: { deviceId: device.id },
+    })
+      .then((created) => {
+        if (cancelled) return;
+        const wsUrl = buildAdminWSUrl('/opsDevice/desktop/ws', {
+          sessionId: created.sessionId,
+          token,
+          fps: focused ? '4' : '1',
+          quality: focused ? '60' : '42',
+          maxWidth: focused ? '1280' : '480',
+          thumbnail: '1',
+        });
+        ws = new WebSocket(wsUrl);
+        ws.addEventListener('message', (event) => {
+          if (cancelled || typeof event.data !== 'string') return;
+          try {
+            const msg = JSON.parse(event.data) as { type?: string; data?: string };
+            if (msg.type === 'frame' && msg.data) {
+              setFrameSrc(`data:image/jpeg;base64,${msg.data}`);
+            }
+          } catch {
+            /* ignore */
+          }
+        });
+      })
+      .catch(() => {
+        /* ignore offline or permission errors in passive wall */
+      });
+
+    return () => {
+      cancelled = true;
+      try {
+        ws?.close();
+      } catch {
+        /* ignore */
+      }
+    };
+  }, [token, device.id, device.online, paused, focused]);
+
+  if (frameSrc && device.online) {
+    return (
+      <div
+        className={cn(
+          'relative flex items-center justify-center overflow-hidden bg-black',
+          focused ? 'min-h-[420px]' : 'aspect-video min-h-[140px]',
+        )}
+      >
+        <img
+          src={frameSrc}
+          alt={`${device.name} 实时画面`}
+          className="h-full w-full object-contain"
+        />
+        <div className="absolute right-2 bottom-2 flex items-center gap-1.5 opacity-85">
+          <Link
+            to={`/ops/desktop?deviceId=${device.id}`}
+            className="rounded border border-border-seam bg-card/90 px-2 py-0.5 text-[11px] text-foreground no-underline hover:bg-card"
+          >
+            远程桌面
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className={cn(
+        'flex flex-col items-center justify-center gap-2 bg-surface-recessed/70 p-4 text-center',
+        focused ? 'min-h-[420px]' : 'aspect-video min-h-[140px]',
+      )}
+    >
+      <Icon
+        name="device"
+        size={focused ? 28 : 20}
+        className="text-muted-foreground/60"
+      />
+      <div className="space-y-0.5 text-xs">
+        <div className="font-medium text-foreground">
+          {!device.online
+            ? '设备离线'
+            : paused
+              ? '画面订阅已暂停'
+              : '正在拉取实时屏幕画面…'}
+        </div>
+        <div className="font-mono text-[11px] text-muted-foreground">
+          {device.ip || device.hostname || `#${device.id}`} · {timeLabel(device.heartbeatAt)}
+        </div>
+      </div>
+      <div className="flex items-center gap-2 pt-1">
+        <Link
+          to={`/ops/desktop?deviceId=${device.id}`}
+          className="rounded-md border border-border-seam bg-card px-2 py-1 text-[11px] text-foreground no-underline hover:bg-state-hover"
+        >
+          远程桌面
+        </Link>
+        <Link
+          to={`/ops/telemetry?deviceId=${device.id}`}
+          className="rounded-md border border-border-seam bg-card px-2 py-1 text-[11px] text-muted-foreground no-underline hover:bg-state-hover hover:text-foreground"
+        >
+          性能监控
+        </Link>
+      </div>
+    </div>
+  );
 }
 
 export interface ScreenMonitorViewProps {
@@ -288,44 +422,11 @@ export function ScreenMonitorView({
                   </div>
                 </div>
 
-                <div
-                  className={cn(
-                    'flex flex-col items-center justify-center gap-2 bg-surface-recessed/70 p-4 text-center',
-                    isFocused ? 'min-h-[420px]' : 'aspect-video min-h-[140px]',
-                  )}
-                >
-                  <Icon
-                    name="device"
-                    size={isFocused ? 28 : 20}
-                    className="text-muted-foreground/60"
-                  />
-                  <div className="space-y-0.5 text-xs">
-                    <div className="font-medium text-foreground">
-                      {!device.online
-                        ? '设备离线'
-                        : effectivePaused
-                          ? '画面订阅已暂停'
-                          : '已订阅实时状态，等待屏幕帧'}
-                    </div>
-                    <div className="font-mono text-[11px] text-muted-foreground">
-                      {device.ip || device.hostname || `#${device.id}`} · {timeLabel(device.heartbeatAt)}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2 pt-1">
-                    <Link
-                      to={`/ops/desktop?deviceId=${device.id}`}
-                      className="rounded-md border border-border-seam bg-card px-2 py-1 text-[11px] text-foreground no-underline hover:bg-state-hover"
-                    >
-                      远程桌面
-                    </Link>
-                    <Link
-                      to={`/ops/telemetry?deviceId=${device.id}`}
-                      className="rounded-md border border-border-seam bg-card px-2 py-1 text-[11px] text-muted-foreground no-underline hover:bg-state-hover hover:text-foreground"
-                    >
-                      性能监控
-                    </Link>
-                  </div>
-                </div>
+                <ScreenTileFeed
+                  device={device}
+                  paused={effectivePaused}
+                  focused={isFocused}
+                />
               </Card>
             );
           })}

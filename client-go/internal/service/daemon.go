@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 
+	"auroraops-client/internal/agent"
 	"auroraops-client/internal/enrollclient"
 	"auroraops-client/internal/inventory"
 	"auroraops-client/internal/ipc"
@@ -48,6 +49,7 @@ type Daemon struct {
 	cfg        Config
 	store      *state.Store
 	ipc        *ipc.Server
+	channel    *agent.Channel
 	enrollment sync.Mutex
 }
 
@@ -82,6 +84,14 @@ func New(cfg Config) (*Daemon, error) {
 		cfg:   cfg,
 		store: store,
 	}
+	termMgr := agent.NewTerminalManager()
+	deskMgr := agent.NewDesktopManager()
+	d.channel = agent.NewChannel(agent.ChannelConfig{
+		Store:       store,
+		OnTermFrame: termMgr.HandleFrame,
+		OnFileRPC:   agent.HandleFileRPC,
+		OnDeskFrame: deskMgr.HandleFrame,
+	})
 	d.ipc = ipc.NewServer(cfg.IPCAddr, cfg.AccessPolicy, d.handleIPC)
 	return d, nil
 }
@@ -89,11 +99,23 @@ func New(cfg Config) (*Daemon, error) {
 func (d *Daemon) Store() *state.Store { return d.store }
 func (d *Daemon) IPCAddr() string     { return d.cfg.IPCAddr }
 
+func (d *Daemon) publicStatus() state.PublicStatus {
+	st := d.store.PublicStatus(d.cfg.CoreName, d.cfg.GUIName)
+	if d.channel != nil && d.channel.Connected() {
+		st.Online = true
+		st.ManagementConnected = true
+	}
+	return st
+}
+
 func (d *Daemon) Run(ctx context.Context) error {
-	return d.ipc.Serve(ctx)
+	return d.RunReady(ctx, nil)
 }
 
 func (d *Daemon) RunReady(ctx context.Context, ready func()) error {
+	if d.channel != nil {
+		go d.channel.Run(ctx)
+	}
 	return d.ipc.ServeReady(ctx, ready)
 }
 
@@ -131,9 +153,14 @@ type EnrollParams struct {
 type UpdateProfileParams struct {
 	DevicePassword  string         `json:"devicePassword"`
 	DeviceName      string         `json:"deviceName"`
+	LocationID      *uint64        `json:"locationId,omitempty"`
 	Location        string         `json:"location"`
 	ExpectedVersion int            `json:"expectedVersion"`
 	ProfileValues   map[string]any `json:"profileValues"`
+}
+
+type UnregisterParams struct {
+	DevicePassword string `json:"devicePassword"`
 }
 
 type ChangeDevicePasswordParams struct {
@@ -155,7 +182,7 @@ func (d *Daemon) handleIPC(ctx context.Context, _ ipc.CallerIdentity, req ipc.Re
 		writes := []string{
 			ipc.MethodProbeServer, ipc.MethodFetchSchema,
 			ipc.MethodEnroll, ipc.MethodFetchProfile, ipc.MethodUpdateProfile,
-			ipc.MethodChangeDevicePassword, ipc.MethodFlushDiagnostics, ipc.MethodReportInventory,
+			ipc.MethodChangeDevicePassword, ipc.MethodUnregister, ipc.MethodFlushDiagnostics, ipc.MethodReportInventory,
 		}
 		if d.cfg.ApprovedMachineOrigin == "" && !d.cfg.linuxSystemMode {
 			writes = append(writes, ipc.MethodStageImage)
@@ -171,7 +198,7 @@ func (d *Daemon) handleIPC(ctx context.Context, _ ipc.CallerIdentity, req ipc.Re
 		})
 
 	case ipc.MethodGetStatus:
-		return ipc.OKResult(d.store.PublicStatus(d.cfg.CoreName, d.cfg.GUIName))
+		return ipc.OKResult(d.publicStatus())
 
 	case ipc.MethodGetDiagnostics:
 		st := d.store.Snapshot()
@@ -314,8 +341,11 @@ func (d *Daemon) handleIPC(ctx context.Context, _ ipc.CallerIdentity, req ipc.Re
 			"core": d.cfg.CoreName,
 			"gui":  d.cfg.GUIName,
 		})
+		if d.channel != nil {
+			d.channel.NotifyStateChanged()
+		}
 		// Never return raw DeviceCredential over IPC!
-		return ipc.OKResult(d.store.PublicStatus(d.cfg.CoreName, d.cfg.GUIName))
+		return ipc.OKResult(d.publicStatus())
 
 	case ipc.MethodFetchProfile:
 		st := d.store.Snapshot()
@@ -353,6 +383,7 @@ func (d *Daemon) handleIPC(ctx context.Context, _ ipc.CallerIdentity, req ipc.Re
 		}
 		prof, err := cli.UpdateProfile(ctx, st.DeviceUUID, st.DeviceCredential, enrollclient.UpdateProfileRequest{
 			DeviceName:      strings.TrimSpace(p.DeviceName),
+			LocationID:      p.LocationID,
 			Location:        strings.TrimSpace(p.Location),
 			ExpectedVersion: p.ExpectedVersion,
 			ProfileValues:   p.ProfileValues,
@@ -364,6 +395,29 @@ func (d *Daemon) handleIPC(ctx context.Context, _ ipc.CallerIdentity, req ipc.Re
 		_ = d.store.UpdateProfile(prof.DeviceName, prof.Location, prof.BindingState, prof.ProfileVersion, prof.ProfileValues)
 		_, _ = d.store.EnqueueDiagnostic("info", "profile", fmt.Sprintf("profile updated to v%d", prof.ProfileVersion), nil)
 		return ipc.OKResult(prof)
+
+	case ipc.MethodUnregister:
+		var p UnregisterParams
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			return ipc.ErrResponse("bad_params", err.Error())
+		}
+		st := d.store.Snapshot()
+		if !st.Enrolled {
+			return ipc.ErrResponse("not_enrolled", "device is not enrolled")
+		}
+		if err := d.store.VerifyDevicePassword(p.DevicePassword); err != nil {
+			return ipc.ErrResponse("device_password_invalid", err.Error())
+		}
+		if cli, err := d.newEndpointClient(st.ServerURL, st.CACertPath); err == nil {
+			_ = cli.Unregister(ctx, st.DeviceUUID, st.DeviceCredential)
+		}
+		if err := d.store.ResetEnrollment(); err != nil {
+			return ipc.ErrResponse("state_save_failed", err.Error())
+		}
+		if d.channel != nil {
+			d.channel.NotifyStateChanged()
+		}
+		return ipc.OKResult(d.publicStatus())
 
 	case ipc.MethodChangeDevicePassword:
 		var p ChangeDevicePasswordParams

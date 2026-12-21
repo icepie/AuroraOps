@@ -1,13 +1,16 @@
 package ops
 
 import (
+	"context"
 	"fmt"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"auroraops/internal/module/system"
 	"auroraops/internal/module/tunnel"
+	"auroraops/internal/pkg/agentproto"
 	"auroraops/internal/pkg/response"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -21,6 +24,36 @@ type Handler struct {
 
 func NewHandler(db *gorm.DB, tm *tunnel.Manager) *Handler {
 	return &Handler{db: db, tunnel: tm}
+}
+
+// RecordAgentHeartbeat updates heartbeat_at (and optional host profile fields) when an enrolled agent reports in.
+func (h *Handler) RecordAgentHeartbeat(ctx context.Context, deviceID uint64, prof *agentproto.HostProfile) {
+	if h == nil || h.db == nil || deviceID == 0 {
+		return
+	}
+	now := time.Now()
+	updates := map[string]interface{}{
+		"heartbeat_at":        now,
+		"monitor_reported_at": now,
+	}
+	if prof != nil {
+		if strings.TrimSpace(prof.Hostname) != "" {
+			updates["hostname"] = strings.TrimSpace(prof.Hostname)
+		}
+		if strings.TrimSpace(prof.OSName) != "" {
+			updates["os_name"] = strings.TrimSpace(prof.OSName)
+		}
+		if strings.TrimSpace(prof.Arch) != "" {
+			updates["architecture"] = strings.TrimSpace(prof.Arch)
+		}
+		if strings.TrimSpace(prof.Kernel) != "" {
+			updates["kernel_version"] = strings.TrimSpace(prof.Kernel)
+		}
+		if len(prof.LocalIPs) > 0 && strings.TrimSpace(prof.LocalIPs[0]) != "" {
+			updates["ip"] = strings.TrimSpace(prof.LocalIPs[0])
+		}
+	}
+	_ = h.db.WithContext(ctx).Model(&OpsDevice{}).Where("id = ?", deviceID).Updates(updates).Error
 }
 
 func parsePage(c *gin.Context) (int, int) {
@@ -424,8 +457,7 @@ func (h *Handler) BatchPower(c *gin.Context) {
 				Targets:    targets,
 			})
 		case "reboot", "shutdown":
-			online := h.onlineStatus(d.ID, d.HeartbeatAt)
-			if !online {
+			if h.tunnel == nil || !h.tunnel.HasAgentChannel(d.ID) {
 				results = append(results, batchPowerItemResult{
 					DeviceID:   d.ID,
 					DeviceName: d.Name,
@@ -435,12 +467,43 @@ func (h *Handler) BatchPower(c *gin.Context) {
 				})
 				continue
 			}
+			rpcCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			resp, err := h.tunnel.SendRPC(rpcCtx, d.ID, agentproto.Frame{
+				Type:   agentproto.FramePowerCommand,
+				Action: action,
+			})
+			cancel()
+			if err != nil {
+				results = append(results, batchPowerItemResult{
+					DeviceID:   d.ID,
+					DeviceName: d.Name,
+					OK:         false,
+					Code:       "rpc_failed",
+					Message:    err.Error(),
+				})
+				continue
+			}
+			if resp.Error != "" {
+				results = append(results, batchPowerItemResult{
+					DeviceID:   d.ID,
+					DeviceName: d.Name,
+					OK:         false,
+					Code:       "rejected",
+					Message:    resp.Error,
+				})
+				continue
+			}
+			succeeded++
+			msg := "已下发重启指令"
+			if action == "shutdown" {
+				msg = "已下发关机指令"
+			}
 			results = append(results, batchPowerItemResult{
 				DeviceID:   d.ID,
 				DeviceName: d.Name,
-				OK:         false,
-				Code:       "client_command_pending",
-				Message:    "客户端远程电源控制指令通道尚未启用",
+				OK:         true,
+				Code:       "accepted",
+				Message:    msg,
 			})
 		}
 	}

@@ -517,9 +517,11 @@ export function LocationAdminPage() {
                       <span className="text-xs font-semibold text-foreground">位置层级树</span>
                       <div className="flex items-center gap-1">
                         <Button kind="quiet" onClick={expandAll}>
+                          <Icon name="arrowDown" size={13} />
                           全部展开
                         </Button>
                         <Button kind="quiet" onClick={collapseAll}>
+                          <Icon name="arrowUp" size={13} />
                           全部折叠
                         </Button>
                       </div>

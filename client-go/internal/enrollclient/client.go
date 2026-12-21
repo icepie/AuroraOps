@@ -155,20 +155,30 @@ type RegisterResponse struct {
 	EnrolledAt       string         `json:"enrolledAt"`
 }
 
+type ClientLocationNode struct {
+	ID   uint64 `json:"id"`
+	PID  uint64 `json:"pid"`
+	Name string `json:"name"`
+	Path string `json:"path"`
+}
+
 type ProfileResponse struct {
-	DeviceID       uint64            `json:"deviceId"`
-	DeviceUUID     string            `json:"deviceUuid"`
-	DeviceName     string            `json:"deviceName"`
-	Location       string            `json:"location"`
-	BindingState   string            `json:"bindingState"`
-	Online         bool              `json:"online"`
-	ProfileVersion int               `json:"profileVersion"`
-	ProfileValues  map[string]any    `json:"profileValues"`
-	Fields         []FieldDefinition `json:"fields"`
+	DeviceID       uint64               `json:"deviceId"`
+	DeviceUUID     string               `json:"deviceUuid"`
+	DeviceName     string               `json:"deviceName"`
+	LocationID     uint64               `json:"locationId"`
+	Location       string               `json:"location"`
+	LocationTree   []ClientLocationNode `json:"locationTree,omitempty"`
+	BindingState   string               `json:"bindingState"`
+	Online         bool                 `json:"online"`
+	ProfileVersion int                  `json:"profileVersion"`
+	ProfileValues  map[string]any       `json:"profileValues"`
+	Fields         []FieldDefinition    `json:"fields"`
 }
 
 type UpdateProfileRequest struct {
 	DeviceName      string         `json:"deviceName"`
+	LocationID      *uint64        `json:"locationId,omitempty"`
 	Location        string         `json:"location"`
 	ExpectedVersion int            `json:"expectedVersion"`
 	ProfileValues   map[string]any `json:"profileValues"`
@@ -275,6 +285,15 @@ func (c *Client) UpdateProfile(ctx context.Context, deviceUUID, deviceCredential
 		return nil, err
 	}
 	return &out, nil
+}
+
+func (c *Client) Unregister(ctx context.Context, deviceUUID, deviceCredential string) error {
+	headers := map[string]string{
+		"X-Device-UUID":       deviceUUID,
+		"X-Device-Credential": deviceCredential,
+	}
+	var out map[string]any
+	return c.doJSON(ctx, http.MethodPost, "/api/v1/client/unregister", map[string]any{}, headers, &out)
 }
 
 type InventoryIngestResponse struct {

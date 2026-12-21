@@ -22,6 +22,7 @@ import (
 	"auroraops/internal/module/system"
 	"auroraops/internal/module/tunnel"
 	jwtpkg "auroraops/internal/pkg/jwt"
+	"auroraops/internal/pkg/agentproto"
 	"auroraops/internal/pkg/offlineupdate"
 	"auroraops/internal/pkg/rbac"
 	"auroraops/internal/pkg/statuswire"
@@ -67,9 +68,29 @@ func New(deps Dependencies) *gin.Engine {
 		clientAPI.POST("/enrollment/register", deps.EnrollH.ClientRegister)
 		clientAPI.GET("/profile", deps.EnrollH.ClientGetProfile)
 		clientAPI.PUT("/profile", deps.EnrollH.ClientUpdateProfile)
+		clientAPI.POST("/unregister", deps.EnrollH.ClientUnregister)
 		clientAPI.POST("/diagnostics/logs", deps.EnrollH.ClientIngestDiagnostics)
 		if deps.InventoryH != nil {
 			clientAPI.POST("/inventory/snapshots", deps.InventoryH.ClientIngestSnapshot)
+		}
+		if deps.Tunnel != nil && deps.EnrollH.Service() != nil {
+			enrollSvc := deps.EnrollH.Service()
+			var heartbeatHook tunnel.DeviceHeartbeatHook
+			if deps.OpsH != nil {
+				heartbeatHook = func(ctx context.Context, deviceID uint64, prof *agentproto.HostProfile) {
+					deps.OpsH.RecordAgentHeartbeat(ctx, deviceID, prof)
+				}
+			}
+			clientAPI.GET("/channel/ws", deps.Tunnel.HandleDeviceChannelWS(
+				func(ctx context.Context, deviceUUID, credential string) (uint64, error) {
+					binding, err := enrollSvc.AuthenticateDevice(ctx, deviceUUID, credential)
+					if err != nil || binding == nil {
+						return 0, err
+					}
+					return binding.DeviceID, nil
+				},
+				heartbeatHook,
+			))
 		}
 	}
 
@@ -155,6 +176,15 @@ func New(deps Dependencies) *gin.Engine {
 				}, func(ctx context.Context, claims *jwtpkg.Claims, ids []uint64) ([]statuswire.Row, error) {
 					return deps.OpsH.DeviceStatusSnapshot(ctx, claims, ids, deps.Enforcer.SuperRoleKey())
 				}))
+		}
+		if deps.Tunnel != nil && deps.JWT != nil && deps.AuthH != nil && deps.Enforcer != nil {
+			admin.GET("/opsDevice/telemetry/ws", deps.Tunnel.TelemetryWSHandler(
+				deps.JWT.Parse,
+				deps.AuthH.CheckPrincipal,
+				func(roleKey string) (bool, error) {
+					return deps.Enforcer.Enforce(roleKey, "/opsDevice/view", http.MethodGet)
+				},
+			))
 		}
 
 		// WebSocket terminal & desktop endpoints (authenticated via JWT header or ?authorization=/?token=)
@@ -264,6 +294,21 @@ func New(deps Dependencies) *gin.Engine {
 				protected.GET("/opsDevice/option", deps.OpsH.DeviceOption)
 				protected.POST("/opsDevice/wake", deps.OpsH.DeviceWake)
 				protected.POST("/opsDevice/batchPower", deps.OpsH.BatchPower)
+				if deps.Tunnel != nil {
+					protected.GET("/opsDevice/telemetry", deps.Tunnel.TelemetrySnapshotHandler)
+					protected.GET("/opsDevice/telemetry/summary", deps.Tunnel.TelemetrySummaryHandler)
+					protected.GET("/opsDevice/telemetry/processes", deps.Tunnel.TelemetryInspectHandler("processes"))
+					protected.GET("/opsDevice/telemetry/processDetail", deps.Tunnel.TelemetryInspectHandler("process_detail"))
+					protected.POST("/opsDevice/telemetry/refresh", deps.Tunnel.TelemetryInspectHandler("profile"))
+
+					protected.GET("/opsDevice/files/home", deps.Tunnel.FileHomeHandler)
+					protected.GET("/opsDevice/files/list", deps.Tunnel.FileListHandler)
+					protected.GET("/opsDevice/files/read", deps.Tunnel.FileReadHandler)
+					protected.POST("/opsDevice/files/write", deps.Tunnel.FileWriteHandler)
+					protected.POST("/opsDevice/files/mkdir", deps.Tunnel.FileMkdirHandler)
+					protected.POST("/opsDevice/files/rename", deps.Tunnel.FileRenameHandler)
+					protected.POST("/opsDevice/files/delete", deps.Tunnel.FileDeleteHandler)
+				}
 				protected.POST("/opsDevice/terminal/create", deps.OpsH.TerminalCreate)
 				protected.POST("/opsDevice/desktop/create", deps.OpsH.DesktopCreate)
 

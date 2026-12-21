@@ -139,6 +139,16 @@ func (h *Handler) ClientUpdateProfile(c *gin.Context) {
 	response.OK(c, res)
 }
 
+func (h *Handler) ClientUnregister(c *gin.Context) {
+	deviceUUID := c.GetHeader("X-Device-UUID")
+	deviceCred := c.GetHeader("X-Device-Credential")
+	if err := h.svc.UnregisterClientDevice(c.Request.Context(), deviceUUID, deviceCred); err != nil {
+		h.writeError(c, err)
+		return
+	}
+	response.OK(c, gin.H{"unregistered": true})
+}
+
 func (h *Handler) ClientIngestDiagnostics(c *gin.Context) {
 	deviceUUID := c.GetHeader("X-Device-UUID")
 	deviceCred := c.GetHeader("X-Device-Credential")

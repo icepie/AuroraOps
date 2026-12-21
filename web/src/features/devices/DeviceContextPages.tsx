@@ -15,6 +15,9 @@ import {
 import { useSession } from '../../state/session';
 import { DeviceRail } from './DeviceRail';
 import { DeviceTelemetryMonitor } from './DeviceTelemetryMonitor';
+import { DesktopWorkspace } from './DesktopWorkspace';
+import { FilesWorkspace } from './FilesWorkspace';
+import { TerminalWorkspace } from './TerminalWorkspace';
 import { overlayDeviceStatuses } from './status-stream';
 import { useDeviceStatus } from './use-device-status';
 
@@ -174,6 +177,12 @@ export function DeviceContextWorkspacePage({ kind }: { kind: DeviceContextKind }
                   onRefresh={() => void detailQ.refetch()}
                   refreshing={detailQ.isFetching}
                 />
+              ) : kind === 'terminal' ? (
+                <TerminalWorkspace device={detailQ.data} online={selectedOnline} />
+              ) : kind === 'files' ? (
+                <FilesWorkspace device={detailQ.data} online={selectedOnline} />
+              ) : kind === 'desktop' ? (
+                <DesktopWorkspace device={detailQ.data} online={selectedOnline} />
               ) : (
                 <div className="space-y-4">
                   <Card className="overflow-hidden">

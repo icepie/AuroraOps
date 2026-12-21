@@ -12,6 +12,7 @@ import {
   getLocationOptions,
   type BatchPowerAction,
 } from '../../api/operations';
+import { getDeviceTelemetrySummaries } from '../../api/telemetry';
 import { OsIcon } from '../../components/bb/os-icon';
 import {
   Badge,
@@ -252,6 +253,14 @@ export function DevicesPage() {
     () => sortDevices(liveRows, sortField, sortDir),
     [liveRows, sortField, sortDir],
   );
+  const visibleIds = useMemo(() => rows.map((r) => r.id), [rows]);
+  const telemetrySummaryQ = useQuery({
+    queryKey: ['device-telemetry-summary', session?.id, visibleIds.join(',')],
+    enabled: Boolean(token && viewMode === 'cards' && visibleIds.length > 0),
+    queryFn: ({ signal }) => getDeviceTelemetrySummaries(token!, visibleIds, signal),
+    refetchInterval: 10_000,
+    retry: false,
+  });
 
   const selectedIds = useMemo(
     () =>
@@ -838,6 +847,7 @@ export function DevicesPage() {
                     <>
                       <DeviceCardGrid
                         devices={rows}
+                        metricsByDevice={telemetrySummaryQ.data?.metrics}
                         selectedIds={rowSelection}
                         onToggleSelect={toggleSingleSelect}
                         canDetail={canDetail}

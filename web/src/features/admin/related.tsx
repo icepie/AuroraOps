@@ -445,9 +445,11 @@ export function DeptAdminPage() {
                       <span className="text-xs font-semibold text-foreground">组织部门树</span>
                       <div className="flex items-center gap-1">
                         <Button kind="quiet" onClick={() => setCollapsed(new Set())}>
+                          <Icon name="arrowDown" size={13} />
                           全部展开
                         </Button>
                         <Button kind="quiet" onClick={() => setCollapsed(new Set(collectDeptBranchIds(filteredTree)))}>
+                          <Icon name="arrowUp" size={13} />
                           全部折叠
                         </Button>
                       </div>

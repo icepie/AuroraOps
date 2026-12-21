@@ -841,17 +841,64 @@ func (s *Service) authenticateDevice(ctx context.Context, deviceUUID, credential
 	return &binding, nil
 }
 
+type ClientLocationNode struct {
+	ID   uint64 `json:"id"`
+	PID  uint64 `json:"pid"`
+	Name string `json:"name"`
+	Path string `json:"path"`
+}
+
 type DeviceProfilePayload struct {
 	LocationID     uint64                   `json:"locationId,omitempty"`
 	DeviceID       uint64                   `json:"deviceId"`
 	DeviceUUID     string                   `json:"deviceUuid"`
 	DeviceName     string                   `json:"deviceName"`
 	Location       string                   `json:"location"`
+	LocationTree   []ClientLocationNode     `json:"locationTree,omitempty"`
 	BindingState   string                   `json:"bindingState"`
 	Online         bool                     `json:"online"`
 	ProfileVersion int                      `json:"profileVersion"`
 	ProfileValues  map[string]any           `json:"profileValues"`
 	Fields         []ProfileFieldDefinition `json:"fields"`
+}
+
+func (s *Service) listEnabledLocationTree(ctx context.Context) []ClientLocationNode {
+	var rows []ops.OpsLocation
+	if err := s.db.WithContext(ctx).Where("status = ?", ops.StatusEnabled).Order("sort ASC, id ASC").Find(&rows).Error; err != nil || len(rows) == 0 {
+		return nil
+	}
+	byID := make(map[uint64]ops.OpsLocation, len(rows))
+	for _, r := range rows {
+		byID[r.ID] = r
+	}
+	resolvePath := func(id uint64) string {
+		parts := make([]string, 0, 6)
+		seen := make(map[uint64]bool, 6)
+		cur := id
+		for cur != 0 && !seen[cur] && len(parts) < 10 {
+			seen[cur] = true
+			node, ok := byID[cur]
+			if !ok {
+				break
+			}
+			parts = append(parts, node.Name)
+			cur = node.Pid
+		}
+		for i, j := 0, len(parts)-1; i < j; i, j = i+1, j-1 {
+			parts[i], parts[j] = parts[j], parts[i]
+		}
+		return strings.Join(parts, " / ")
+	}
+	out := make([]ClientLocationNode, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, ClientLocationNode{
+			ID:   r.ID,
+			PID:  r.Pid,
+			Name: r.Name,
+			Path: resolvePath(r.ID),
+		})
+	}
+	return out
 }
 
 func (s *Service) GetClientProfile(ctx context.Context, deviceUUID, credential string) (*DeviceProfilePayload, error) {
@@ -873,6 +920,7 @@ func (s *Service) GetClientProfile(ctx context.Context, deviceUUID, credential s
 		DeviceName:     dev.Name,
 		LocationID:     dev.LocationID,
 		Location:       dev.Location,
+		LocationTree:   s.listEnabledLocationTree(ctx),
 		BindingState:   binding.BindingState,
 		Online:         s.isDeviceOnline(dev),
 		ProfileVersion: binding.ProfileVersion,
@@ -883,9 +931,38 @@ func (s *Service) GetClientProfile(ctx context.Context, deviceUUID, credential s
 
 type UpdateProfileInput struct {
 	DeviceName      string         `json:"deviceName"`
+	LocationID      *uint64        `json:"locationId,omitempty"`
 	Location        string         `json:"location"`
 	ExpectedVersion int            `json:"expectedVersion"`
 	ProfileValues   map[string]any `json:"profileValues"`
+}
+
+func (s *Service) UnregisterClientDevice(ctx context.Context, deviceUUID, credential string) error {
+	binding, err := s.authenticateDevice(ctx, deviceUUID, credential)
+	if err != nil {
+		return err
+	}
+	now := s.now().UTC()
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&DeviceEnrollment{}).Where("id = ?", binding.ID).Updates(map[string]any{
+			"binding_state":   BindingRevoked,
+			"credential_hash": "",
+			"revoked_at":      &now,
+			"updated_at":      now,
+		}).Error; err != nil {
+			return err
+		}
+		return s.writeAudit(tx, EnrollmentAuditLog{
+			Action:     "device.client_unregister",
+			ActorType:  "device",
+			ActorID:    binding.DeviceUUID,
+			DeviceID:   binding.DeviceID,
+			DeviceUUID: binding.DeviceUUID,
+			Summary:    fmt.Sprintf("Device #%d unregistered from client", binding.DeviceID),
+			DetailJSON: "{}",
+			CreatedAt:  now,
+		})
+	})
 }
 
 func (s *Service) UpdateClientProfile(ctx context.Context, deviceUUID, credential string, in UpdateProfileInput) (*DeviceProfilePayload, error) {
@@ -968,10 +1045,32 @@ func (s *Service) updateDeviceProfileInternal(ctx context.Context, deviceID uint
 			return ErrVersionConflict
 		}
 
-		if err := tx.Model(&ops.OpsDevice{}).Where("id = ?", binding.DeviceID).Updates(map[string]any{
+		devUpdates := map[string]any{
 			"name":     deviceName,
 			"location": location,
-		}).Error; err != nil {
+		}
+		if in.LocationID != nil {
+			locID := *in.LocationID
+			if locID > 0 {
+				var loc ops.OpsLocation
+				if err := tx.Where("id = ? AND status = ?", locID, ops.StatusEnabled).First(&loc).Error; err != nil {
+					return fmt.Errorf("%w: 所选位置不存在或已停用", ErrValidation)
+				}
+				devUpdates["location_id"] = locID
+				if location == "" {
+					for _, node := range s.listEnabledLocationTree(ctx) {
+						if node.ID == locID {
+							devUpdates["location"] = node.Path
+							location = node.Path
+							break
+						}
+					}
+				}
+			} else {
+				devUpdates["location_id"] = uint64(0)
+			}
+		}
+		if err := tx.Model(&ops.OpsDevice{}).Where("id = ?", binding.DeviceID).Updates(devUpdates).Error; err != nil {
 			return err
 		}
 

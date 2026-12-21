@@ -11,8 +11,6 @@ import (
 	"sync"
 	"time"
 
-	"auroraops/internal/middleware"
-	jwtpkg "auroraops/internal/pkg/jwt"
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
 )
@@ -39,23 +37,35 @@ type DeviceConn struct {
 	LastSeenAt  time.Time
 }
 
-// Manager coordinates connected devices (TCP :8099) and WebSocket terminal/desktop sessions.
+// Manager coordinates connected devices (TCP :8099 & WebSocket agent channel),
+// telemetry ring buffers, and WebSocket terminal/desktop/file sessions.
 type Manager struct {
-	mu       sync.RWMutex
-	devices  map[uint64]*DeviceConn
-	sessions map[string]*Session
-	upgrader websocket.Upgrader
+	mu         sync.RWMutex
+	devices    map[uint64]*DeviceConn
+	agents     map[uint64]*AgentConn
+	sessions   map[string]*Session
+	pendingRPC map[string]*pendingRPC
+	streams    map[string]*streamSink
+	telemetry  *TelemetryStore
+	upgrader   websocket.Upgrader
 }
 
 func NewManager() *Manager {
-	return &Manager{
-		devices:  make(map[uint64]*DeviceConn),
-		sessions: make(map[string]*Session),
+	m := &Manager{
+		devices:    make(map[uint64]*DeviceConn),
+		agents:     make(map[uint64]*AgentConn),
+		sessions:   make(map[string]*Session),
+		pendingRPC: make(map[string]*pendingRPC),
+		streams:    make(map[string]*streamSink),
 		upgrader: websocket.Upgrader{
 			CheckOrigin: func(r *http.Request) bool { return true },
 		},
 	}
+	m.telemetry = NewTelemetryStore(m)
+	return m
 }
+
+func (m *Manager) Telemetry() *TelemetryStore { return m.telemetry }
 
 func (m *Manager) RegisterDevice(deviceID uint64, conn net.Conn) {
 	now := time.Now()
@@ -83,6 +93,9 @@ func (m *Manager) UnregisterDevice(deviceID uint64, conn net.Conn) {
 func (m *Manager) IsDeviceOnline(deviceID uint64) bool {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
+	if _, ok := m.agents[deviceID]; ok {
+		return true
+	}
 	_, ok := m.devices[deviceID]
 	return ok
 }
@@ -171,69 +184,4 @@ func (m *Manager) handleDeviceConn(ctx context.Context, conn net.Conn) {
 // HandleWS upgrades terminal/desktop WebSocket sessions and bridges frames.
 func (m *Manager) HandleWS(kind SessionKind) gin.HandlerFunc {
 	return m.HandleWSWithPrincipal(kind, nil)
-}
-
-// HandleWSWithPrincipal also revokes already-upgraded terminal/desktop sessions.
-func (m *Manager) HandleWSWithPrincipal(kind SessionKind, resolve func(context.Context, *jwtpkg.Claims) (bool, error)) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		// Copy the principal: only this connection's authorization goroutine
-		// may adjust its dept field during periodic revalidation.
-		claims, _ := middleware.CurrentClaims(c)
-		if resolve != nil && claims == nil {
-			c.JSON(http.StatusUnauthorized, gin.H{"code": 401, "message": "请先登录"})
-			return
-		}
-		sessionID := c.Query("sessionId")
-		sess, ok := m.GetSession(sessionID)
-		if !ok || sess.Kind != kind {
-			c.JSON(http.StatusNotFound, gin.H{"code": 404, "message": "会话不存在或已过期"})
-			return
-		}
-		ws, err := m.upgrader.Upgrade(c.Writer, c.Request, nil)
-		if err != nil {
-			return
-		}
-		defer ws.Close()
-
-		if resolve != nil {
-			ctx, cancel := context.WithCancel(c.Request.Context())
-			defer cancel()
-			principal := *claims
-			go func() {
-				tick := time.NewTicker(5 * time.Second)
-				defer tick.Stop()
-				for {
-					select {
-					case <-ctx.Done():
-						return
-					case <-tick.C:
-						verifyCtx, finish := context.WithTimeout(ctx, 2*time.Second)
-						valid, err := resolve(verifyCtx, &principal)
-						finish()
-						if err != nil || !valid {
-							_ = ws.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "session expired"), time.Now().Add(time.Second))
-							_ = ws.Close()
-							return
-						}
-					}
-				}
-			}()
-		}
-
-		_ = ws.WriteJSON(gin.H{
-			"type":      "ready",
-			"sessionId": sess.ID,
-			"deviceId":  sess.DeviceID,
-			"online":    m.IsDeviceOnline(sess.DeviceID),
-		})
-		for {
-			msgType, payload, err := ws.ReadMessage()
-			if err != nil {
-				return
-			}
-			if msgType == websocket.PingMessage {
-				_ = ws.WriteMessage(websocket.PongMessage, payload)
-			}
-		}
-	}
 }

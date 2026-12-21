@@ -1,0 +1,280 @@
+import { createApiClient } from './client';
+
+const request = () => createApiClient(window.location.href);
+
+export interface HostGPUInfo {
+  id?: string;
+  name: string;
+  memTotalMB?: number;
+  cores?: number;
+}
+
+export interface HostProfile {
+  collectedAt?: string;
+  hostname?: string;
+  clientFlavor?: string;
+  os?: string;
+  osName?: string;
+  osId?: string;
+  kernel?: string;
+  arch?: string;
+  hostModel?: string;
+  cpuModel?: string;
+  cpuCores?: number;
+  cpuThreads?: number;
+  cpuSockets?: number;
+  memoryTotal?: number;
+  swapTotal?: number;
+  bootTime?: number;
+  timezone?: string;
+  localIps?: string[];
+  gpus?: HostGPUInfo[];
+}
+
+export interface HostDiskMetric {
+  mountpoint: string;
+  device?: string;
+  fsType?: string;
+  total: number;
+  used: number;
+  pct: number;
+  readBps?: number;
+  writeBps?: number;
+}
+
+export interface HostNetMetric {
+  name: string;
+  addrs?: string[];
+  rxBps?: number;
+  txBps?: number;
+  totalRx?: number;
+  totalTx?: number;
+}
+
+export interface HostGPUMetric {
+  id: string;
+  name: string;
+  usagePct: number;
+  rendererPct?: number;
+  tilerPct?: number;
+  encPct?: number;
+  decPct?: number;
+  cores?: number;
+  memUsedMB?: number;
+  memTotalMB?: number;
+  tempC?: number;
+  powerW?: number;
+}
+
+export interface HostBattery {
+  percent: number;
+  state?: string;
+  onAC?: boolean;
+  charging?: boolean;
+  full?: boolean;
+  cycles?: number;
+  healthPct?: number;
+  powerW?: number;
+  timeToEmptySec?: number;
+}
+
+export interface HostMetrics {
+  ts: number;
+  uptimeSec?: number;
+  cpu: number;
+  cpuBreakdown?: number[];
+  cpuPerCore?: number[];
+  loadAvg?: [number, number, number];
+  hasLoadAvg?: boolean;
+  memTotal: number;
+  memUsed: number;
+  memBuffCache?: number;
+  memPct: number;
+  swapTotal?: number;
+  swapUsed?: number;
+  diskTotal?: number;
+  diskUsed?: number;
+  diskPct?: number;
+  diskReadBps?: number;
+  diskWriteBps?: number;
+  diskReadOps?: number;
+  diskWriteOps?: number;
+  disks?: HostDiskMetric[];
+  netRxBps?: number;
+  netTxBps?: number;
+  netRxTotal?: number;
+  netTxTotal?: number;
+  netIfaces?: HostNetMetric[];
+  temperatures?: Record<string, number>;
+  batteryPct?: number;
+  batteryState?: string;
+  battery?: HostBattery;
+  powerW?: number;
+  gpus?: HostGPUMetric[];
+  clientRss?: number;
+}
+
+export interface MetricsSummary {
+  ts: number;
+  uptimeSec?: number;
+  cpu: number;
+  memPct: number;
+  diskPct: number;
+  netRxBps?: number;
+  netTxBps?: number;
+  load1?: number;
+  tempMax?: number;
+  batteryPct?: number;
+  batteryState?: string;
+  gpuPct?: number;
+  powerW?: number;
+  osName?: string;
+  osId?: string;
+  arch?: string;
+  clientFlavor?: string;
+}
+
+export interface HostProcess {
+  pid: number;
+  ppid?: number;
+  name: string;
+  appName?: string;
+  state?: string;
+  user?: string;
+  cpuPct: number;
+  gpuPct?: number;
+  memBytes: number;
+  memPct: number;
+  threads?: number;
+  command?: string;
+}
+
+export interface HostInspectResult {
+  action: string;
+  profile?: HostProfile;
+  processes?: HostProcess[];
+  icons?: Record<string, string>;
+  totalCount?: number;
+  restricted?: number;
+  error?: string;
+}
+
+export interface DeviceTelemetrySnapshot {
+  deviceId: number;
+  online: boolean;
+  profile?: HostProfile;
+  latest?: HostMetrics;
+  history: HostMetrics[];
+  liveHistory: HostMetrics[];
+}
+
+export function getDeviceTelemetry(token: string, deviceId: number | string, signal?: AbortSignal) {
+  return request()<DeviceTelemetrySnapshot>('/opsDevice/telemetry', {
+    token,
+    signal,
+    query: { id: String(deviceId) },
+  });
+}
+
+export function getDeviceTelemetrySummaries(
+  token: string,
+  deviceIds: number[],
+  signal?: AbortSignal,
+) {
+  return request()<{ metrics: Record<string, MetricsSummary> }>('/opsDevice/telemetry/summary', {
+    token,
+    signal,
+    query: deviceIds.length > 0 ? { ids: deviceIds.join(',') } : undefined,
+  });
+}
+
+export function getDeviceProcesses(token: string, deviceId: number | string, signal?: AbortSignal) {
+  return request()<HostInspectResult>('/opsDevice/telemetry/processes', {
+    token,
+    signal,
+    query: { id: String(deviceId) },
+  });
+}
+
+export function refreshDeviceProfile(token: string, deviceId: number | string) {
+  return request()<HostInspectResult>('/opsDevice/telemetry/refresh', {
+    token,
+    method: 'POST',
+    query: { id: String(deviceId) },
+  });
+}
+
+export function buildAdminWSUrl(path: `/${string}`, query?: Record<string, string>): string {
+  const url = new URL('/admin' + path, window.location.href);
+  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+  url.hash = '';
+  if (query) {
+    for (const [k, v] of Object.entries(query)) {
+      if (v) url.searchParams.set(k, v);
+    }
+  }
+  return url.toString();
+}
+
+export interface TelemetryWSHandlers {
+  onSnapshot?: (snap: DeviceTelemetrySnapshot) => void;
+  onProfile?: (prof: HostProfile) => void;
+  onMetrics?: (met: HostMetrics) => void;
+  onOffline?: () => void;
+  onStateChange?: (state: 'connecting' | 'open' | 'closed') => void;
+}
+
+export function openTelemetryWS(
+  token: string,
+  deviceId: number | string,
+  handlers: TelemetryWSHandlers,
+): () => void {
+  if (typeof WebSocket === 'undefined') return () => {};
+  let closed = false;
+  handlers.onStateChange?.('connecting');
+  const ws = new WebSocket(buildAdminWSUrl('/opsDevice/telemetry/ws', { id: String(deviceId) }));
+
+  ws.addEventListener('open', () => {
+    if (closed) {
+      ws.close();
+      return;
+    }
+    ws.send(JSON.stringify({ token }));
+    handlers.onStateChange?.('open');
+  });
+
+  ws.addEventListener('message', (event) => {
+    if (closed || typeof event.data !== 'string') return;
+    try {
+      const msg = JSON.parse(event.data) as {
+        type?: string;
+        snapshot?: DeviceTelemetrySnapshot;
+        profile?: HostProfile;
+        metrics?: HostMetrics;
+      };
+      if (msg.type === 'snapshot' && msg.snapshot) handlers.onSnapshot?.(msg.snapshot);
+      else if (msg.type === 'profile' && msg.profile) handlers.onProfile?.(msg.profile);
+      else if (msg.type === 'metrics' && msg.metrics) handlers.onMetrics?.(msg.metrics);
+      else if (msg.type === 'offline') handlers.onOffline?.();
+    } catch {
+      /* ignore malformed frame */
+    }
+  });
+
+  ws.addEventListener('close', () => {
+    if (!closed) handlers.onStateChange?.('closed');
+  });
+
+  ws.addEventListener('error', () => {
+    if (!closed) handlers.onStateChange?.('closed');
+  });
+
+  return () => {
+    closed = true;
+    try {
+      ws.close();
+    } catch {
+      /* ignore */
+    }
+  };
+}

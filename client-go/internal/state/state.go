@@ -379,6 +379,26 @@ func (s *Store) UpdateProfile(deviceName, location, bindingState string, profile
 	return s.writeLocked()
 }
 
+func (s *Store) ResetEnrollment() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.state.ServerURL = ""
+	s.state.CACertPath = ""
+	s.state.Enrolled = false
+	s.state.BindingState = "unregistered"
+	s.state.DeviceID = 0
+	s.state.DeviceName = ""
+	s.state.Location = ""
+	s.state.ProfileVersion = 0
+	s.state.ProfileValues = map[string]any{}
+	s.state.DeviceCredential = ""
+	s.state.DevicePasswordHash = ""
+	s.state.LastError = ""
+	s.failCount = 0
+	s.lockedTill = time.Time{}
+	return s.writeLocked()
+}
+
 func (s *Store) RecordError(msg string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -2,10 +2,11 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import type { DeviceRow } from '../../api/contracts';
+import type { MetricsSummary } from '../../api/telemetry';
 import { OsIcon } from '../../components/bb/os-icon';
 import { Badge, Checkbox, Icon, Tooltip, cn } from '../../components/ui';
 import { deviceId, missing, statusText, timeLabel } from './device-model';
-import { MetricMeter, StatusDot } from './monitor-primitives';
+import { MetricMeter, StatusDot, formatRate, formatUptime } from './monitor-primitives';
 
 const CARD_ROW_HEIGHT = 214;
 const CARD_ROW_GAP = 12;
@@ -20,12 +21,14 @@ function resolveColumnCount(width: number): number {
 
 const DeviceCard = memo(function DeviceCard({
   device,
+  metrics,
   selected,
   onToggleSelect,
   canDetail,
   returnSearch,
 }: {
   device: DeviceRow;
+  metrics?: MetricsSummary;
   selected: boolean;
   onToggleSelect: (id: string, checked: boolean) => void;
   canDetail: boolean;
@@ -39,6 +42,10 @@ const DeviceCard = memo(function DeviceCard({
     locText !== '—' ? locText : '',
     device.clientVersion || '',
   ].filter(Boolean);
+  const netRate =
+    metrics && (metrics.netRxBps !== undefined || metrics.netTxBps !== undefined)
+      ? `↓ ${formatRate(metrics.netRxBps)} · ↑ ${formatRate(metrics.netTxBps)}`
+      : '';
 
   return (
     <div
@@ -79,6 +86,11 @@ const DeviceCard = memo(function DeviceCard({
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
+          {metrics?.uptimeSec ? (
+            <span className="font-mono text-2xs whitespace-nowrap text-muted-foreground">
+              {formatUptime(metrics.uptimeSec)}
+            </span>
+          ) : null}
           {device.status === 2 && (
             <Badge pill tone="warning">
               {statusText(device.status)}
@@ -90,26 +102,25 @@ const DeviceCard = memo(function DeviceCard({
         </div>
       </div>
 
-      {/* RDev-style metric rows (renders real values when live metrics exist, honest dash when absent) */}
+      {/* RDev-style live metric meters */}
       <div className="space-y-1.5">
         <div className="flex items-center gap-2 text-xs">
           <span className="w-10 shrink-0 text-muted-foreground">CPU</span>
-          <MetricMeter value={null} ariaLabel="CPU" compact className="min-w-0 flex-1" />
+          <MetricMeter value={metrics?.cpu ?? null} ariaLabel="CPU" compact className="min-w-0 flex-1" />
         </div>
         <div className="flex items-center gap-2 text-xs">
           <span className="w-10 shrink-0 text-muted-foreground">内存</span>
-          <MetricMeter value={null} ariaLabel="内存" compact className="min-w-0 flex-1" />
+          <MetricMeter value={metrics?.memPct ?? null} ariaLabel="内存" compact className="min-w-0 flex-1" />
         </div>
         <div className="flex items-center gap-2 text-xs">
           <span className="w-10 shrink-0 text-muted-foreground">磁盘</span>
-          <MetricMeter value={null} warn={75} crit={90} ariaLabel="磁盘" compact className="min-w-0 flex-1" />
+          <MetricMeter value={metrics?.diskPct ?? null} warn={75} crit={90} ariaLabel="磁盘" compact className="min-w-0 flex-1" />
         </div>
       </div>
 
       <div className="flex items-center justify-between gap-2 border-t border-border-seam/70 pt-2 text-2xs text-muted-foreground">
-        <span className="truncate tabular-nums" title={`最近心跳：${timeLabel(device.heartbeatAt)}`}>
-          {device.groupName ? `${device.groupName} · ` : ''}
-          {timeLabel(device.heartbeatAt)}
+        <span className="truncate font-mono tabular-nums" title={`最近心跳：${timeLabel(device.heartbeatAt)}`}>
+          {netRate || `${device.groupName ? `${device.groupName} · ` : ''}${timeLabel(device.heartbeatAt)}`}
         </span>
 
         {id && (
@@ -171,6 +182,7 @@ const DeviceCard = memo(function DeviceCard({
 
 export interface DeviceCardGridProps {
   devices: DeviceRow[];
+  metricsByDevice?: Record<string, MetricsSummary>;
   selectedIds: Record<string, boolean>;
   onToggleSelect: (id: string, checked: boolean) => void;
   canDetail: boolean;
@@ -178,6 +190,7 @@ export interface DeviceCardGridProps {
 
 export function DeviceCardGrid({
   devices,
+  metricsByDevice,
   selectedIds,
   onToggleSelect,
   canDetail,
@@ -223,6 +236,7 @@ export function DeviceCardGrid({
           <DeviceCard
             key={device.id}
             device={device}
+            metrics={metricsByDevice?.[String(device.id)]}
             selected={Boolean(selectedIds[String(device.id)])}
             onToggleSelect={onToggleSelect}
             canDetail={canDetail}
@@ -263,6 +277,7 @@ export function DeviceCardGrid({
                 <DeviceCard
                   key={device.id}
                   device={device}
+                  metrics={metricsByDevice?.[String(device.id)]}
                   selected={Boolean(selectedIds[String(device.id)])}
                   onToggleSelect={onToggleSelect}
                   canDetail={canDetail}

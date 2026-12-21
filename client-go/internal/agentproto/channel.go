@@ -1,0 +1,47 @@
+package agentproto
+
+import "encoding/json"
+
+// Frame is the multiplexed control & data message exchanged between
+// AuroraOps server and enrolled device agents over /api/v1/client/channel/ws.
+type Frame struct {
+	Type       string          `json:"type"`
+	RequestID  string          `json:"requestId,omitempty"`
+	SessionID  string          `json:"sessionId,omitempty"`
+	IntervalMs int             `json:"intervalMs,omitempty"`
+	Action     string          `json:"action,omitempty"`
+	PID        int32           `json:"pid,omitempty"`
+	Cols       int             `json:"cols,omitempty"`
+	Rows       int             `json:"rows,omitempty"`
+	Payload    json.RawMessage `json:"payload,omitempty"`
+	Data       string          `json:"data,omitempty"` // base64 for binary payloads
+	Error      string          `json:"error,omitempty"`
+}
+
+const (
+	FramePing                = "ping"
+	FramePong                = "pong"
+	FrameTelemetryProfile    = "telemetry_profile"
+	FrameTelemetryMetrics    = "telemetry_metrics"
+	FrameTelemetrySubscribe  = "telemetry_subscribe"
+	FrameTelemetryInspect    = "telemetry_inspect"
+	FrameTelemetryInspectRes = "telemetry_inspect_res"
+	FramePowerCommand        = "power_command"
+	FramePowerCommandRes     = "power_command_res"
+
+	FrameTermOpen   = "term_open"
+	FrameTermInput  = "term_input"
+	FrameTermResize = "term_resize"
+	FrameTermClose  = "term_close"
+	FrameTermOutput = "term_output"
+	FrameTermExit   = "term_exit"
+
+	FrameFileReq = "file_req"
+	FrameFileRes = "file_res"
+
+	FrameDesktopOpen   = "desktop_open"
+	FrameDesktopInput  = "desktop_input"
+	FrameDesktopClose  = "desktop_close"
+	FrameDesktopFrame  = "desktop_frame"
+	FrameDesktopClosed = "desktop_closed"
+)

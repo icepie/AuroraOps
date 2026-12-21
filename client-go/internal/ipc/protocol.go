@@ -30,6 +30,7 @@ const (
 	MethodFetchProfile         = "fetch_profile"
 	MethodUpdateProfile        = "update_profile"
 	MethodChangeDevicePassword = "change_device_password"
+	MethodUnregister           = "unregister"
 	MethodFlushDiagnostics     = "flush_diagnostics"
 	MethodReportInventory      = "report_inventory"
 )

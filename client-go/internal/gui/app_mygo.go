@@ -24,6 +24,7 @@ import (
 	cryButton "github.com/ELY-Open-Source/CrychicUI/button"
 	cryCode "github.com/ELY-Open-Source/CrychicUI/code"
 	cryDisplay "github.com/ELY-Open-Source/CrychicUI/display"
+	cryFeedback "github.com/ELY-Open-Source/CrychicUI/feedback"
 	cryIcon "github.com/ELY-Open-Source/CrychicUI/icon"
 	cryOverlay "github.com/ELY-Open-Source/CrychicUI/overlay"
 	crySound "github.com/ELY-Open-Source/CrychicUI/sound"
@@ -142,20 +143,25 @@ type auroraApp struct {
 	themeMenuOpen bool
 	trayStyle     TrayIconStyle
 	busy          bool
-	toastText     string
-	toastUntil    time.Time
+	pendingToasts []ui.Toast
 
 	// Form inputs (preserved safely across retries/failures)
-	serverInput      string
-	caCertInput      string
-	tokenInput       string
-	deviceNameInput  string
-	locationInput    string
-	locationChoice   uint64
-	locationMenuOpen bool
-	passwordInput    string
-	passwordConfirm  string
-	editPassword     string
+	serverInput         string
+	caCertInput         string
+	tokenInput          string
+	deviceNameInput     string
+	locationInput       string
+	locationChoice      uint64
+	locationMenuOpen    bool
+	profileLocations    []enrollclient.ClientLocationNode
+	profileLocationID   uint64
+	profileLocTreeOpen  bool
+	profileLocCollapsed map[uint64]bool
+	passwordModalOpen   bool
+	passwordModalMode   string // "save_profile" | "unregister"
+	passwordInput       string
+	passwordConfirm     string
+	editPassword        string
 	oldPwdInput      string
 	newPwdInput      string
 	confirmNewPwd    string
@@ -202,9 +208,10 @@ func Run(opts Options) error {
 		page:             initialPage,
 		onboardingMode:   initialMode,
 		wizardStep:       1,
-		themeMode:        "system",
-		trayStyle:        TrayStyleColor,
-		textFieldInputs:  map[string]*string{},
+		themeMode:           "system",
+		trayStyle:           TrayStyleColor,
+		profileLocCollapsed: map[uint64]bool{},
+		textFieldInputs:     map[string]*string{},
 		multiFieldInputs: map[string]map[string]bool{},
 		regionInputs:     map[string]*regionInput{},
 		imageFieldIDs:    map[string][]string{},
@@ -366,11 +373,30 @@ func (a *auroraApp) notifyUI() {
 	}
 }
 
-func (a *auroraApp) toast(msg string) {
-	a.toastText = msg
-	a.toastUntil = time.Now().Add(4 * time.Second)
-	a.logs.Append("INFO", msg)
+func (a *auroraApp) enqueueToast(kind, title string) {
+	if kind == "" {
+		kind = "info"
+	}
+	a.mu.Lock()
+	a.pendingToasts = append(a.pendingToasts, ui.Toast{
+		Type:  kind,
+		Title: title,
+	})
+	a.mu.Unlock()
+	a.logs.Append("INFO", title)
 	a.notifyUI()
+}
+
+func (a *auroraApp) toast(msg string) {
+	kind := "info"
+	if strings.Contains(msg, "失败") || strings.Contains(msg, "错误") || strings.Contains(msg, "无效") {
+		kind = "error"
+	} else if strings.Contains(msg, "已保存") || strings.Contains(msg, "成功") || strings.Contains(msg, "已加载") || strings.Contains(msg, "已修改") || strings.Contains(msg, "已取消注册") || strings.Contains(msg, "通过") {
+		kind = "success"
+	} else if strings.Contains(msg, "请先") || strings.Contains(msg, "请输入") || strings.Contains(msg, "至少") {
+		kind = "warning"
+	}
+	a.enqueueToast(kind, msg)
 }
 
 func (a *auroraApp) setThemeMode(mode string) {
@@ -707,12 +733,23 @@ func (a *auroraApp) loadServerProfile() {
 		a.mu.Lock()
 		a.deviceNameInput = prof.DeviceName
 		a.locationInput = prof.Location
+		a.profileLocationID = prof.LocationID
+		a.profileLocations = prof.LocationTree
 		a.profileVersion = prof.ProfileVersion
 		a.profileFields = prof.Fields
 		a.ensureFieldInputsLocked(prof.Fields, prof.ProfileValues)
 		a.mu.Unlock()
 		a.toast(fmt.Sprintf("已加载服务端最新资料（v%d）", prof.ProfileVersion))
 	}()
+}
+
+func (a *auroraApp) openPasswordModal(mode string) {
+	a.mu.Lock()
+	a.editPassword = ""
+	a.passwordModalMode = mode
+	a.passwordModalOpen = true
+	a.mu.Unlock()
+	a.notifyUI()
 }
 
 func (a *auroraApp) saveProfileChanges() {
@@ -723,7 +760,7 @@ func (a *auroraApp) saveProfileChanges() {
 	}
 	if strings.TrimSpace(a.editPassword) == "" {
 		a.mu.Unlock()
-		a.toast("请先输入本机设备密码以保存资料")
+		a.toast("请输入本机设备密码")
 		return
 	}
 	values, err := a.collectProfileValuesLocked(a.profileFields)
@@ -732,14 +769,32 @@ func (a *auroraApp) saveProfileChanges() {
 		a.toast(err.Error())
 		return
 	}
+	locID := a.profileLocationID
+	locText := strings.TrimSpace(a.locationInput)
+	var locIDPtr *uint64
+	if len(a.profileLocations) > 0 {
+		locIDPtr = &locID
+		if locID == 0 {
+			locText = ""
+		} else {
+			for _, node := range a.profileLocations {
+				if node.ID == locID {
+					locText = node.Path
+					break
+				}
+			}
+		}
+	}
 	params := service.UpdateProfileParams{
 		DevicePassword:  a.editPassword,
 		DeviceName:      strings.TrimSpace(a.deviceNameInput),
-		Location:        strings.TrimSpace(a.locationInput),
+		LocationID:      locIDPtr,
+		Location:        locText,
 		ExpectedVersion: a.profileVersion,
 		ProfileValues:   values,
 	}
 	a.busy = true
+	a.passwordModalOpen = false
 	a.mu.Unlock()
 	a.notifyUI()
 
@@ -760,9 +815,61 @@ func (a *auroraApp) saveProfileChanges() {
 		}
 		a.mu.Lock()
 		a.profileVersion = prof.ProfileVersion
+		a.profileLocationID = prof.LocationID
+		a.locationInput = prof.Location
+		if len(prof.LocationTree) > 0 {
+			a.profileLocations = prof.LocationTree
+		}
 		a.editPassword = ""
 		a.mu.Unlock()
 		a.toast(fmt.Sprintf("设备资料已保存（v%d）", prof.ProfileVersion))
+		a.refreshFromService()
+	}()
+}
+
+func (a *auroraApp) unregisterDevice() {
+	a.mu.Lock()
+	if a.busy {
+		a.mu.Unlock()
+		return
+	}
+	pwd := a.editPassword
+	if strings.TrimSpace(pwd) == "" {
+		a.mu.Unlock()
+		a.toast("请输入本机设备密码以确认取消注册")
+		return
+	}
+	a.busy = true
+	a.passwordModalOpen = false
+	a.mu.Unlock()
+	a.notifyUI()
+
+	go func() {
+		defer func() {
+			a.mu.Lock()
+			a.busy = false
+			a.editPassword = ""
+			a.mu.Unlock()
+			a.notifyUI()
+		}()
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		var st state.PublicStatus
+		if err := a.ipcClient.Call(ctx, ipc.MethodUnregister, service.UnregisterParams{DevicePassword: pwd}, &st); err != nil {
+			a.logs.Append("ERROR", "取消注册失败: "+err.Error())
+			a.toast("取消注册失败: " + err.Error())
+			return
+		}
+		a.mu.Lock()
+		a.status = st
+		a.page = "home"
+		a.wizardStep = 1
+		a.onboardingMode = "nearby"
+		a.profileLocations = nil
+		a.profileLocationID = 0
+		a.locationInput = ""
+		a.mu.Unlock()
+		a.toast("已取消注册并解除本机绑定")
 		a.refreshFromService()
 	}()
 }
@@ -1001,11 +1108,16 @@ func (a *auroraApp) view(c *ui.Context) {
 	applyModernTheme(c, a.themeMode)
 	t := c.Theme()
 
-	if a.toastText != "" && time.Now().Before(a.toastUntil) {
-		c.After(500 * time.Millisecond)
-	}
-
 	a.mu.Lock()
+	if len(a.pendingToasts) > 0 {
+		batch := append([]ui.Toast(nil), a.pendingToasts...)
+		a.pendingToasts = nil
+		a.mu.Unlock()
+		for _, toast := range batch {
+			c.AddToast(toast)
+		}
+		a.mu.Lock()
+	}
 	svcOnline := a.serviceOnline
 	svcErr := a.serviceErr
 	st := a.status
@@ -1038,6 +1150,7 @@ func (a *auroraApp) view(c *ui.Context) {
 			step, mode, showAdv, showOnbDiag, busy,
 			nearbyLoading, nearbyReason, candidates, selectedID, failCopy, fields, locations,
 		)
+		cryFeedback.Toaster(c, cryFeedback.ToasterOptions{Close: "关闭"})
 		return
 	}
 
@@ -1073,7 +1186,8 @@ func (a *auroraApp) view(c *ui.Context) {
 		})
 	})
 
-	a.renderToastBanner(c, t)
+	a.renderPasswordConfirmModal(c, t, busy)
+	cryFeedback.Toaster(c, cryFeedback.ToasterOptions{Close: "关闭"})
 }
 
 func (a *auroraApp) renderBrandMark(c *ui.Context, size float32) {
@@ -1279,15 +1393,13 @@ func (a *auroraApp) renderUnregisteredShell(
 								ui.Icon(c, cryIcon.Must("check")).Size(22, 22).TextColor(ui.Hex("#16a34a"))
 							})
 							ui.Text(c, "设备已完成登记").FontSize(18).Bold().TextColor(t.Text)
-							ui.Text(c, "当前状态：已登记 · 管理连接未建立（不伪造在线状态）。").FontSize(13).TextColor(t.TextMuted)
+							ui.Text(c, "设备已成功接入服务端，正在自动建立远程运维连接。").FontSize(13).TextColor(t.TextMuted)
 						})
 					}
 				})
 			})
 		})
 	})
-
-	a.renderToastBanner(c, t)
 }
 
 func (a *auroraApp) renderStepBar(c *ui.Context, t *ui.Theme, step int) {
@@ -1789,37 +1901,240 @@ func (a *auroraApp) renderEnrolledHome(c *ui.Context, t *ui.Theme, st state.Publ
 	})
 }
 
+func (a *auroraApp) renderProfileLocationTree(c *ui.Context, t *ui.Theme, busy bool) {
+	a.mu.Lock()
+	nodes := append([]enrollclient.ClientLocationNode(nil), a.profileLocations...)
+	selectedID := a.profileLocationID
+	open := a.profileLocTreeOpen
+	a.mu.Unlock()
+
+	if len(nodes) == 0 {
+		a.inputField(c, t, "所属位置（可选）", "暂未配置位置目录，可留空或填写备注", &a.locationInput, false)
+		return
+	}
+
+	selectedLabel := "不绑定位置"
+	for _, n := range nodes {
+		if n.ID == selectedID {
+			if n.Path != "" {
+				selectedLabel = n.Path
+			} else {
+				selectedLabel = n.Name
+			}
+			break
+		}
+	}
+
+	ui.Column(c).FillWidth().Gap(6).Children(func() {
+		ui.Text(c, "所属位置").FontSize(12).Bold().TextColor(t.Text)
+		trigger := ui.Row(c.Key("profile-loc-trigger")).FillWidth().Height(36).Padding(0, 12).
+			Radius(8).Background(t.Background).Border(1, t.Border).AlignItems(ui.Center).Gap(8)
+		trigger.Children(func() {
+			txtColor := t.Text
+			if selectedID == 0 {
+				txtColor = t.TextMuted
+			}
+			ui.Text(c, selectedLabel).FontSize(13).TextColor(txtColor).Grow(1)
+			chevron := "▸"
+			if open {
+				chevron = "▾"
+			}
+			ui.Text(c, chevron).FontSize(12).TextColor(t.TextMuted)
+		})
+		if trigger.Clicked() && !busy {
+			a.mu.Lock()
+			a.profileLocTreeOpen = !a.profileLocTreeOpen
+			a.mu.Unlock()
+		}
+
+		if open {
+			byParent := make(map[uint64][]enrollclient.ClientLocationNode)
+			exists := make(map[uint64]bool, len(nodes))
+			for _, n := range nodes {
+				exists[n.ID] = true
+			}
+			for _, n := range nodes {
+				pid := n.PID
+				if pid != 0 && !exists[pid] {
+					pid = 0
+				}
+				byParent[pid] = append(byParent[pid], n)
+			}
+
+			ui.Column(c).FillWidth().Padding(6).Gap(2).Radius(8).
+				Background(t.Background).Border(1, t.Border).Children(func() {
+				// Unbind option
+				noneRow := ui.Row(c.Key("loc-tree-none")).FillWidth().Padding(6, 10).Radius(6).AlignItems(ui.Center)
+				if selectedID == 0 {
+					noneRow.Background(t.Accent.Alpha(0.14))
+				}
+				noneRow.Children(func() {
+					ui.Text(c, "不绑定位置").FontSize(12).TextColor(t.TextMuted)
+				})
+				if noneRow.Clicked() {
+					a.mu.Lock()
+					a.profileLocationID = 0
+					a.locationInput = ""
+					a.profileLocTreeOpen = false
+					a.mu.Unlock()
+				}
+
+				var walk func(pid uint64, depth int)
+				walk = func(pid uint64, depth int) {
+					if depth > 8 {
+						return
+					}
+					for _, node := range byParent[pid] {
+						children := byParent[node.ID]
+						hasChildren := len(children) > 0
+						a.mu.Lock()
+						collapsed := a.profileLocCollapsed[node.ID]
+						a.mu.Unlock()
+						isSel := node.ID == selectedID
+
+						row := ui.Row(c.Key(fmt.Sprintf("loc-node-%d", node.ID))).FillWidth().
+							Padding(5, 8, 5, float32(8+depth*16)).Gap(6).Radius(6).AlignItems(ui.Center)
+						if isSel {
+							row.Background(t.Accent.Alpha(0.16))
+						}
+						row.Children(func() {
+							if hasChildren {
+								mark := "▾"
+								if collapsed {
+									mark = "▸"
+								}
+								tog := ui.Box(c.Key(fmt.Sprintf("loc-tog-%d", node.ID))).Size(18, 18).Center().Radius(4)
+								tog.Children(func() {
+									ui.Text(c, mark).FontSize(11).TextColor(t.TextMuted)
+								})
+								if tog.Clicked() {
+									a.mu.Lock()
+									a.profileLocCollapsed[node.ID] = !collapsed
+									a.mu.Unlock()
+								}
+							} else {
+								ui.Box(c).Size(18, 18)
+							}
+							lbl := ui.Text(c, node.Name).FontSize(12).Grow(1)
+							if isSel {
+								lbl.Bold().TextColor(t.Accent)
+							} else {
+								lbl.TextColor(t.Text)
+							}
+						})
+						if row.Clicked() {
+							a.mu.Lock()
+							a.profileLocationID = node.ID
+							a.locationInput = node.Path
+							a.profileLocTreeOpen = false
+							a.mu.Unlock()
+						}
+						if hasChildren && !collapsed {
+							walk(node.ID, depth+1)
+						}
+					}
+				}
+				walk(0, 0)
+			})
+		}
+	})
+}
+
+func (a *auroraApp) renderPasswordConfirmModal(c *ui.Context, t *ui.Theme, busy bool) {
+	a.mu.Lock()
+	open := a.passwordModalOpen
+	mode := a.passwordModalMode
+	a.mu.Unlock()
+	if !open {
+		return
+	}
+
+	title := "验证设备密码"
+	desc := "请输入当前本机设备密码以保存设备资料更改。"
+	confirmLabel := "确认保存"
+	isDanger := false
+	if mode == "unregister" {
+		title = "确认取消注册"
+		desc = "取消注册后，本机将与当前管理端解除绑定并停止远程运维连接，可随时重新接入其他服务端。"
+		confirmLabel = "确认取消注册"
+		isDanger = true
+	}
+
+	openFlag := open
+	cryOverlay.Modal(c.Key("device-pwd-modal"), title, &openFlag, cryOverlay.ModalOptions{Close: "取消"}, func() {
+		ui.Column(c).FillWidth().Gap(12).Children(func() {
+			ui.Text(c, desc).FontSize(12).TextColor(t.TextMuted)
+			a.inputField(c, t, "本机设备密码", "请输入当前设备密码", &a.editPassword, true)
+			ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Padding(4, 0, 0, 0).Children(func() {
+				if cryButton.Outline(c.Key("pwd-modal-cancel"), "取消").Height(34).Padding(0, 14).Clicked() {
+					openFlag = false
+				}
+				if isDanger {
+					if cryButton.Solid(c.Key("pwd-modal-confirm"), confirmLabel).Height(34).Padding(0, 16).Clicked() && !busy {
+						a.unregisterDevice()
+					}
+				} else {
+					if cryButton.Solid(c.Key("pwd-modal-confirm"), confirmLabel).Height(34).Padding(0, 16).Clicked() && !busy {
+						a.saveProfileChanges()
+					}
+				}
+			})
+		})
+	})
+	if !openFlag {
+		a.mu.Lock()
+		a.passwordModalOpen = false
+		a.editPassword = ""
+		a.mu.Unlock()
+	}
+}
+
 func (a *auroraApp) renderProfilePage(c *ui.Context, t *ui.Theme, st state.PublicStatus, fields []enrollclient.FieldDefinition, busy bool) {
 	ui.Column(c).FillWidth().Padding(22, 24).Gap(14).Radius(12).
 		Background(t.Surface).Border(1, t.Border).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			ui.Text(c, fmt.Sprintf("设备资料（服务端版本 v%d）", a.profileVersion)).FontSize(15).Bold().Grow(1)
-			if cryButton.Outline(c.Key("btn-reload-profile"), "刷新最新资料").Height(32).Padding(0, 12).Clicked() {
+			ui.Text(c, "设备资料").FontSize(15).Bold().Grow(1)
+			if cryButton.Outline(c.Key("btn-reload-profile"), "刷新").Height(32).Padding(0, 14).Clicked() {
 				a.loadServerProfile()
 			}
 		})
 		a.inputField(c, t, "设备名称", "设备名称", &a.deviceNameInput, false)
-		a.inputField(c, t, "位置（可选）", "可留空", &a.locationInput, false)
+		a.renderProfileLocationTree(c, t, busy)
 		a.renderDynamicFields(c, t, fields)
-		a.inputField(c, t, "本机设备密码（保存前由本机服务校验）", "请输入当前设备密码", &a.editPassword, true)
 
-		if cryButton.Solid(c.Key("btn-save-profile"), "校验密码并保存资料").Height(38).Padding(0, 18).Clicked() && !busy {
-			a.saveProfileChanges()
-		}
+		ui.Row(c).FillWidth().Gap(10).Padding(4, 0, 0, 0).Children(func() {
+			if cryButton.Solid(c.Key("btn-save-profile"), "保存资料").Height(36).Padding(0, 18).Clicked() && !busy {
+				a.openPasswordModal("save_profile")
+			}
+		})
 	})
 
 	ui.Column(c).FillWidth().Padding(22, 24).Gap(12).Radius(12).
 		Background(t.Surface).Border(1, t.Border).Children(func() {
 		ui.Text(c, "修改设备密码").FontSize(15).Bold().TextColor(t.Text)
-		ui.Text(c, "仅由本机后台服务限速校验并原子保存；旧密码立即失效，不影响注册状态与管理连接凭据。").
+		ui.Text(c, "设备密码用于保护本机资料修改与取消注册操作。").
 			FontSize(12).TextColor(t.TextMuted)
-		a.inputField(c, t, "当前设备密码", "请输入旧设备密码", &a.oldPwdInput, true)
+		a.inputField(c, t, "当前设备密码", "请输入当前设备密码", &a.oldPwdInput, true)
 		a.inputField(c, t, "新设备密码（至少 6 位）", "请输入新设备密码", &a.newPwdInput, true)
 		a.inputField(c, t, "确认新设备密码", "请再次输入新设备密码", &a.confirmNewPwd, true)
 
-		if cryButton.Outline(c.Key("btn-change-device-pwd"), "修改设备密码").Height(36).Padding(0, 18).Clicked() && !busy {
+		if cryButton.Outline(c.Key("btn-change-device-pwd"), "更新密码").Height(36).Padding(0, 18).Clicked() && !busy {
 			a.changeDevicePassword()
 		}
+	})
+
+	ui.Column(c).FillWidth().Padding(22, 24).Gap(10).Radius(12).
+		Background(t.Surface).Border(1, t.Border).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
+			ui.Column(c).Grow(1).Gap(4).Children(func() {
+				ui.Text(c, "取消注册").FontSize(15).Bold().TextColor(t.Text)
+				ui.Text(c, "解除当前设备与管理服务端的绑定关系，解绑后可重新接入其他组织。").
+					FontSize(12).TextColor(t.TextMuted)
+			})
+			if cryButton.Outline(c.Key("btn-unregister-device"), "取消注册").Height(36).Padding(0, 16).Clicked() && !busy {
+				a.openPasswordModal("unregister")
+			}
+		})
 	})
 }
 
@@ -1827,18 +2142,15 @@ func (a *auroraApp) renderDiagnosticsPage(c *ui.Context, t *ui.Theme, st state.P
 	ui.Column(c).FillWidth().Padding(22, 24).Gap(12).Radius(12).
 		Background(t.Surface).Border(1, t.Border).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "诊断与本机运行信息").FontSize(15).Bold().Grow(1)
+			ui.Text(c, "诊断日志").FontSize(15).Bold().Grow(1)
 			if st.Enrolled {
-				if cryButton.Solid(c.Key("btn-flush-diag"), "立即上报待发送队列").Height(32).Padding(0, 14).Clicked() && !busy {
+				if cryButton.Solid(c.Key("btn-flush-diag"), "立即上报").Height(32).Padding(0, 14).Clicked() && !busy {
 					a.flushDiagnostics()
 				}
 			}
 		})
-		ui.Text(c, "安装实例 UUIDv4（非凭据）："+nonEmpty(st.DeviceUUID, "等待服务")).FontSize(12).TextColor(t.Text)
-		ui.Text(c, fmt.Sprintf("本地 IPC：%s · %s", ipc.TransportName, a.opts.IPCAddr)).FontSize(12).TextColor(t.TextMuted)
-		ui.Text(c, fmt.Sprintf("构建排障元数据：core=%s · gui=%s · version=%s", nonEmpty(st.Core, "go"), nonEmpty(st.GUI, "mygo"), a.opts.Version)).
-			FontSize(11).TextColor(t.TextMuted)
-		ui.Text(c, fmt.Sprintf("待发送数量：%d  ·  上次上报：%s", diag.PendingCount, nonEmpty(diag.LastDiagUploadAt, "尚未上报"))).
+		ui.Text(c, "设备标识："+nonEmpty(st.DeviceUUID, "等待服务")).FontSize(12).TextColor(t.Text)
+		ui.Text(c, fmt.Sprintf("服务版本：%s  ·  待上报 %d 条  ·  上次上报：%s", a.opts.Version, diag.PendingCount, nonEmpty(diag.LastDiagUploadAt, "尚未上报"))).
 			FontSize(12).TextColor(t.TextMuted)
 		if diag.LastError != "" {
 			ui.Text(c, "最近错误："+diag.LastError).FontSize(12).TextColor(ui.Hex("#ef4444"))
@@ -2023,14 +2335,6 @@ func (a *auroraApp) inputField(c *ui.Context, t *ui.Theme, label, placeholder st
 			inp.Password()
 		}
 	})
-}
-
-func (a *auroraApp) renderToastBanner(c *ui.Context, t *ui.Theme) {
-	if a.toastText != "" && time.Now().Before(a.toastUntil) {
-		ui.Row(c).Padding(10, 14).Radius(8).Background(t.Inverse).Children(func() {
-			ui.Text(c, a.toastText).FontSize(12).TextColor(t.InverseText)
-		})
-	}
 }
 
 func nonEmpty(v, fallback string) string {

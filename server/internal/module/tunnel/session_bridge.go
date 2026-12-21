@@ -1,0 +1,271 @@
+package tunnel
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"net/http"
+	"strconv"
+	"sync"
+	"time"
+
+	"auroraops/internal/middleware"
+	"auroraops/internal/pkg/agentproto"
+	jwtpkg "auroraops/internal/pkg/jwt"
+	"github.com/gin-gonic/gin"
+	"github.com/gorilla/websocket"
+)
+
+type browserTerminalMsg struct {
+	Type string `json:"type"` // "input" | "resize" | "ping"
+	Data string `json:"data,omitempty"`
+	Text string `json:"text,omitempty"`
+	Cols int    `json:"cols,omitempty"`
+	Rows int    `json:"rows,omitempty"`
+}
+
+// HandleWSWithPrincipal upgrades terminal/desktop WebSocket sessions, enforces session revocation,
+// and relays live bidirectional frames to/from the enrolled device's WebSocket agent channel.
+func (m *Manager) HandleWSWithPrincipal(kind SessionKind, resolve func(context.Context, *jwtpkg.Claims) (bool, error)) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		claims, _ := middleware.CurrentClaims(c)
+		if resolve != nil && claims == nil {
+			c.JSON(http.StatusUnauthorized, gin.H{"code": 401, "message": "请先登录"})
+			return
+		}
+		sessionID := c.Query("sessionId")
+		sess, ok := m.GetSession(sessionID)
+		if !ok || sess.Kind != kind {
+			c.JSON(http.StatusNotFound, gin.H{"code": 404, "message": "会话不存在或已过期"})
+			return
+		}
+		ws, err := m.upgrader.Upgrade(c.Writer, c.Request, nil)
+		if err != nil {
+			return
+		}
+		defer ws.Close()
+
+		var wsWriteMu sync.Mutex
+		writeJSON := func(v interface{}) error {
+			wsWriteMu.Lock()
+			defer wsWriteMu.Unlock()
+			_ = ws.SetWriteDeadline(time.Now().Add(15 * time.Second))
+			return ws.WriteJSON(v)
+		}
+		writeControlClose := func(reason string) {
+			wsWriteMu.Lock()
+			defer wsWriteMu.Unlock()
+			_ = ws.WriteControl(
+				websocket.CloseMessage,
+				websocket.FormatCloseMessage(websocket.ClosePolicyViolation, reason),
+				time.Now().Add(time.Second),
+			)
+		}
+
+		ctx, cancel := context.WithCancel(c.Request.Context())
+		defer cancel()
+
+		if resolve != nil {
+			principal := *claims
+			go func() {
+				tick := time.NewTicker(5 * time.Second)
+				defer tick.Stop()
+				for {
+					select {
+					case <-ctx.Done():
+						return
+					case <-tick.C:
+						verifyCtx, finish := context.WithTimeout(ctx, 2*time.Second)
+						valid, err := resolve(verifyCtx, &principal)
+						finish()
+						if err != nil || !valid {
+							writeControlClose("session expired")
+							_ = ws.Close()
+							cancel()
+							return
+						}
+					}
+				}
+			}()
+		}
+
+		online := m.IsDeviceOnline(sess.DeviceID)
+		hasAgent := m.HasAgentChannel(sess.DeviceID)
+		_ = writeJSON(gin.H{
+			"type":      "ready",
+			"sessionId": sess.ID,
+			"deviceId":  sess.DeviceID,
+			"online":    online,
+		})
+
+		if !hasAgent {
+			// Keep connection alive for legacy callers / tests until closed.
+			for {
+				msgType, payload, err := ws.ReadMessage()
+				if err != nil {
+					return
+				}
+				if msgType == websocket.PingMessage {
+					wsWriteMu.Lock()
+					_ = ws.WriteMessage(websocket.PongMessage, payload)
+					wsWriteMu.Unlock()
+				}
+			}
+		}
+
+		sinkCh := m.registerStreamSink(sess.ID, sess.DeviceID)
+		defer m.unregisterStreamSink(sess.ID)
+
+		if kind == SessionTerminal {
+			cols, _ := strconv.Atoi(c.DefaultQuery("cols", "80"))
+			rows, _ := strconv.Atoi(c.DefaultQuery("rows", "24"))
+			if cols <= 0 {
+				cols = 80
+			}
+			if rows <= 0 {
+				rows = 24
+			}
+			if err := m.SendFrame(sess.DeviceID, agentproto.Frame{
+				Type:      agentproto.FrameTermOpen,
+				SessionID: sess.ID,
+				Cols:      cols,
+				Rows:      rows,
+			}); err != nil {
+				_ = writeJSON(gin.H{"type": "exit", "error": err.Error()})
+				return
+			}
+			defer func() {
+				_ = m.SendFrame(sess.DeviceID, agentproto.Frame{
+					Type:      agentproto.FrameTermClose,
+					SessionID: sess.ID,
+				})
+			}()
+		} else if kind == SessionDesktop {
+			fps, _ := strconv.Atoi(c.DefaultQuery("fps", "8"))
+			quality, _ := strconv.Atoi(c.DefaultQuery("quality", "65"))
+			maxWidth, _ := strconv.Atoi(c.DefaultQuery("maxWidth", "1440"))
+			thumb := c.Query("thumbnail") == "1"
+			if fps <= 0 || fps > 30 {
+				fps = 8
+			}
+			if quality <= 10 || quality > 95 {
+				quality = 65
+			}
+			if maxWidth <= 0 || maxWidth > 3840 {
+				maxWidth = 1440
+			}
+			openPayload, _ := json.Marshal(map[string]interface{}{
+				"fps":       fps,
+				"quality":   quality,
+				"maxWidth":  maxWidth,
+				"thumbnail": thumb,
+			})
+			if err := m.SendFrame(sess.DeviceID, agentproto.Frame{
+				Type:      agentproto.FrameDesktopOpen,
+				SessionID: sess.ID,
+				Payload:   openPayload,
+			}); err != nil {
+				_ = writeJSON(gin.H{"type": "closed", "error": err.Error()})
+				return
+			}
+			defer func() {
+				_ = m.SendFrame(sess.DeviceID, agentproto.Frame{
+					Type:      agentproto.FrameDesktopClose,
+					SessionID: sess.ID,
+				})
+			}()
+		}
+
+		// Forward device -> browser frames.
+		go func() {
+			defer cancel()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case frame := <-sinkCh:
+					switch frame.Type {
+					case agentproto.FrameTermOutput:
+						if err := writeJSON(gin.H{"type": "output", "data": frame.Data}); err != nil {
+							return
+						}
+					case agentproto.FrameTermExit:
+						_ = writeJSON(gin.H{"type": "exit", "error": frame.Error})
+						return
+					case agentproto.FrameDesktopFrame:
+						if err := writeJSON(gin.H{
+							"type":    "frame",
+							"meta":    frame.Payload,
+							"data":    frame.Data,
+						}); err != nil {
+							return
+						}
+					case agentproto.FrameDesktopClosed:
+						_ = writeJSON(gin.H{"type": "closed", "error": frame.Error})
+						return
+					}
+				}
+			}
+		}()
+
+		// Forward browser -> device frames.
+		for {
+			msgType, payload, err := ws.ReadMessage()
+			if err != nil {
+				return
+			}
+			if msgType == websocket.PingMessage {
+				wsWriteMu.Lock()
+				_ = ws.WriteMessage(websocket.PongMessage, payload)
+				wsWriteMu.Unlock()
+				continue
+			}
+
+			if kind == SessionTerminal {
+				if msgType == websocket.BinaryMessage {
+					_ = m.SendFrame(sess.DeviceID, agentproto.Frame{
+						Type:      agentproto.FrameTermInput,
+						SessionID: sess.ID,
+						Data:      base64.StdEncoding.EncodeToString(payload),
+					})
+					continue
+				}
+				var msg browserTerminalMsg
+				if json.Unmarshal(payload, &msg) == nil && msg.Type != "" {
+					switch msg.Type {
+					case "input":
+						dataB64 := msg.Data
+						if dataB64 == "" && msg.Text != "" {
+							dataB64 = base64.StdEncoding.EncodeToString([]byte(msg.Text))
+						}
+						if dataB64 != "" {
+							_ = m.SendFrame(sess.DeviceID, agentproto.Frame{
+								Type:      agentproto.FrameTermInput,
+								SessionID: sess.ID,
+								Data:      dataB64,
+							})
+						}
+					case "resize":
+						if msg.Cols > 0 && msg.Rows > 0 {
+							_ = m.SendFrame(sess.DeviceID, agentproto.Frame{
+								Type:      agentproto.FrameTermResize,
+								SessionID: sess.ID,
+								Cols:      msg.Cols,
+								Rows:      msg.Rows,
+							})
+						}
+					case "ping":
+						_ = writeJSON(gin.H{"type": "pong"})
+					}
+				}
+			} else if kind == SessionDesktop {
+				// Forward mouse/keyboard/clipboard JSON events directly to device desktop controller.
+				_ = m.SendFrame(sess.DeviceID, agentproto.Frame{
+					Type:      agentproto.FrameDesktopInput,
+					SessionID: sess.ID,
+					Payload:   json.RawMessage(payload),
+				})
+			}
+		}
+	}
+}
