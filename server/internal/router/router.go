@@ -87,16 +87,15 @@ func New(deps Dependencies) *gin.Engine {
 					deps.OpsH.RecordAgentHeartbeat(ctx, deviceID, prof)
 				}
 			}
-			clientAPI.GET("/channel/ws", deps.Tunnel.HandleDeviceChannelWS(
-				func(ctx context.Context, deviceUUID, credential string) (uint64, error) {
-					binding, err := enrollSvc.AuthenticateDevice(ctx, deviceUUID, credential)
-					if err != nil || binding == nil {
-						return 0, err
-					}
-					return binding.DeviceID, nil
-				},
-				heartbeatHook,
-			))
+			authDevice := func(ctx context.Context, deviceUUID, credential string) (uint64, error) {
+				binding, err := enrollSvc.AuthenticateDevice(ctx, deviceUUID, credential)
+				if err != nil || binding == nil {
+					return 0, err
+				}
+				return binding.DeviceID, nil
+			}
+			clientAPI.GET("/channel/ws", deps.Tunnel.HandleDeviceChannelWS(authDevice, heartbeatHook))
+			clientAPI.GET("/gpu-desktop-tunnel", deps.Tunnel.HandleGPUDesktopTunnelWS(authDevice))
 		}
 	}
 
@@ -197,6 +196,7 @@ func New(deps Dependencies) *gin.Engine {
 		if deps.Tunnel != nil && deps.JWT != nil && deps.AuthH != nil {
 			admin.GET("/opsDevice/terminal/ws", deps.Tunnel.HandleWSFirstFrameOrHeader(tunnel.SessionTerminal, deps.JWT.Parse, deps.AuthH.CheckPrincipal))
 			admin.GET("/opsDevice/desktop/ws", deps.Tunnel.HandleWSFirstFrameOrHeader(tunnel.SessionDesktop, deps.JWT.Parse, deps.AuthH.CheckPrincipal))
+			admin.GET("/opsDevice/desktop/gpu-ws", deps.Tunnel.HandleGPUDesktopWS(deps.JWT.Parse, deps.AuthH.CheckPrincipal))
 		}
 
 		// Self settings require a fresh, active session but are not role-granted admin operations.

@@ -1,5 +1,6 @@
 mod channel;
 mod desktop;
+mod desktop_env;
 mod discovery;
 mod enroll_client;
 mod files;
@@ -16,6 +17,8 @@ mod telemetry_icons;
 mod telemetry_proc_detail;
 mod terminal;
 mod tray;
+mod weylus_service;
+mod weylus_tunnel;
 
 use std::path::PathBuf;
 use std::sync::Arc;

@@ -804,10 +804,18 @@ func (h *Handler) DesktopCreate(c *gin.Context) {
 		userID = claims.UserID
 	}
 	sess := h.tunnel.CreateSessionForUser(tunnel.SessionDesktop, req.DeviceID, userID)
+	desktopProtocol := "mjpeg"
+	gpuWsPath := ""
+	if h.tunnel.HasGPUDesktopTunnel(req.DeviceID) {
+		desktopProtocol = "weylus"
+		gpuWsPath = fmt.Sprintf("/admin/opsDevice/desktop/gpu-ws?sessionId=%s", sess.ID)
+	}
 	response.OK(c, gin.H{
-		"sessionId": sess.ID,
-		"deviceId":  sess.DeviceID,
-		"wsPath":    fmt.Sprintf("/admin/opsDevice/desktop/ws?sessionId=%s", sess.ID),
+		"sessionId":       sess.ID,
+		"deviceId":        sess.DeviceID,
+		"wsPath":          fmt.Sprintf("/admin/opsDevice/desktop/ws?sessionId=%s", sess.ID),
+		"gpuWsPath":       gpuWsPath,
+		"desktopProtocol": desktopProtocol,
 	})
 }
 

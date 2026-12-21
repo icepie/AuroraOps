@@ -48,6 +48,7 @@ type Manager struct {
 	mu             sync.RWMutex
 	devices        map[uint64]*DeviceConn
 	agents         map[uint64]*AgentConn
+	gpuTunnels     map[uint64]*gpuDesktopTunnel
 	disconnectedAt map[uint64]time.Time
 	sessions       map[string]*Session
 	pendingRPC     map[string]*pendingRPC
@@ -60,6 +61,7 @@ func NewManager() *Manager {
 	m := &Manager{
 		devices:        make(map[uint64]*DeviceConn),
 		agents:         make(map[uint64]*AgentConn),
+		gpuTunnels:     make(map[uint64]*gpuDesktopTunnel),
 		disconnectedAt: make(map[uint64]time.Time),
 		sessions:       make(map[string]*Session),
 		pendingRPC:     make(map[string]*pendingRPC),

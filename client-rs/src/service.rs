@@ -724,11 +724,20 @@ impl Daemon {
             .with_context(|| format!("bind unix IPC socket {}", addr.display()))?;
         std::fs::set_permissions(&addr, std::fs::Permissions::from_mode(0o660))?;
 
-        if !self.cfg.disable_discovery {
+        let _weylus_guard = if !self.cfg.disable_discovery {
             let channel = Arc::clone(&self.channel);
             tokio::spawn(async move {
                 channel.run().await;
             });
+
+            let weylus = crate::weylus_service::start();
+            if let Some(ref svc) = weylus {
+                let store_for_gpu = Arc::clone(&self.store);
+                let local_addr = svc.bind_addr();
+                tokio::spawn(async move {
+                    crate::weylus_tunnel::run(store_for_gpu, local_addr).await;
+                });
+            }
 
             let store = Arc::clone(&self.store);
             let version = self.cfg.version.clone();
@@ -748,7 +757,10 @@ impl Daemon {
                 )
                 .await;
             });
-        }
+            weylus
+        } else {
+            None
+        };
 
         let slots = Arc::new(tokio::sync::Semaphore::new(32));
         loop {
@@ -828,11 +840,20 @@ impl Daemon {
             .create(&addr)
             .with_context(|| format!("create Windows Named Pipe {addr}"))?;
 
-        if !self.cfg.disable_discovery {
+        let _weylus_guard = if !self.cfg.disable_discovery {
             let channel = Arc::clone(&self.channel);
             tokio::spawn(async move {
                 channel.run().await;
             });
+
+            let weylus = crate::weylus_service::start();
+            if let Some(ref svc) = weylus {
+                let store_for_gpu = Arc::clone(&self.store);
+                let local_addr = svc.bind_addr();
+                tokio::spawn(async move {
+                    crate::weylus_tunnel::run(store_for_gpu, local_addr).await;
+                });
+            }
 
             let store = Arc::clone(&self.store);
             let version = self.cfg.version.clone();
@@ -852,7 +873,10 @@ impl Daemon {
                 )
                 .await;
             });
-        }
+            weylus
+        } else {
+            None
+        };
 
         let slots = Arc::new(tokio::sync::Semaphore::new(32));
         loop {
