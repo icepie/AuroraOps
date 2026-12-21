@@ -140,6 +140,7 @@ checksum = "ee2b2e91eb5db869ce567ad25f44ac14e1e3d1017d9866214b4314c108909860"
 dependencies = [
  "cfg-if",
  "const-random",
+ "getrandom 0.3.4",
  "getrandom 0.4.4",
  "once_cell",
  "serde",
@@ -853,7 +854,7 @@ dependencies = [
 [[package]]
 name = "cpui"
 version = "0.4.3"
-source = "git+https://github.com/icepie/cpui.git?branch=dev#182ff4dea40c8888365ec7142099c85336b5e73d"
+source = "git+https://github.com/icepie/cpui.git?branch=dev#279242e734482cae4ffc0085843acba2d36267f0"
 dependencies = [
  "accesskit",
  "accesskit_winit",
@@ -885,12 +886,12 @@ dependencies = [
 [[package]]
 name = "cpui-icons"
 version = "0.4.3"
-source = "git+https://github.com/icepie/cpui.git?branch=dev#182ff4dea40c8888365ec7142099c85336b5e73d"
+source = "git+https://github.com/icepie/cpui.git?branch=dev#279242e734482cae4ffc0085843acba2d36267f0"
 
 [[package]]
 name = "cpui-render"
 version = "0.4.3"
-source = "git+https://github.com/icepie/cpui.git?branch=dev#182ff4dea40c8888365ec7142099c85336b5e73d"
+source = "git+https://github.com/icepie/cpui.git?branch=dev#279242e734482cae4ffc0085843acba2d36267f0"
 dependencies = [
  "fontconfig",
  "harfrust",
@@ -1501,7 +1502,7 @@ dependencies = [
  "js-sys",
  "log",
  "wasm-bindgen",
- "windows-core 0.62.2",
+ "windows-core 0.61.2",
 ]
 
 [[package]]
@@ -3379,7 +3380,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.4",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix 1.1.6",
  "windows-sys 0.61.2",
