@@ -19,7 +19,6 @@ import {
   DescriptionGrid,
   DescriptionItem,
   Icon,
-  Input,
   SegmentedControl,
   Table,
   TableBody,
@@ -49,6 +48,7 @@ import {
   formatUptime,
   type ChartPoint,
 } from './monitor-primitives';
+import { ProcessesPanel } from './ProcessesPanel';
 
 export type MonitorTimeRange = '2m' | '15m' | '1h';
 export type MonitorDisplayMode = 'default' | 'tabs';
@@ -133,10 +133,11 @@ export function DeviceTelemetryMonitor({
   const [refreshingProfile, setRefreshingProfile] = useState(false);
 
   const [processes, setProcesses] = useState<HostProcess[] | null>(null);
+  const [procIcons, setProcIcons] = useState<Record<string, string> | null>(null);
   const [procTotal, setProcTotal] = useState(0);
+  const [procRestricted, setProcRestricted] = useState(0);
   const [procLoading, setProcLoading] = useState(false);
   const [procError, setProcError] = useState('');
-  const [procQuery, setProcQuery] = useState('');
 
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
@@ -152,6 +153,9 @@ export function DeviceTelemetryMonitor({
     setHistory([]);
     setLiveHistory([]);
     setProcesses(null);
+    setProcIcons(null);
+    setProcTotal(0);
+    setProcRestricted(0);
     setProcError('');
     if (!token || !device.id) return;
 
@@ -217,7 +221,9 @@ export function DeviceTelemetryMonitor({
         setProcError(res.error);
       } else {
         setProcesses(res.processes ?? []);
+        setProcIcons(res.icons ?? null);
         setProcTotal(res.totalCount ?? (res.processes?.length ?? 0));
+        setProcRestricted(res.restricted ?? 0);
       }
     } catch (err) {
       setProcError(err instanceof Error ? err.message : '获取进程列表失败');
@@ -566,19 +572,6 @@ export function DeviceTelemetryMonitor({
 
   const gridClass = grid ? 'grid grid-cols-1 gap-3.5 xl:grid-cols-2' : 'grid grid-cols-1 gap-3.5';
 
-  const visibleProcesses = useMemo(() => {
-    if (!processes) return [];
-    const q = procQuery.trim().toLocaleLowerCase();
-    if (!q) return processes;
-    return processes.filter(
-      (p) =>
-        p.name.toLocaleLowerCase().includes(q) ||
-        String(p.pid).includes(q) ||
-        (p.user ?? '').toLocaleLowerCase().includes(q) ||
-        (p.command ?? '').toLocaleLowerCase().includes(q),
-    );
-  }, [processes, procQuery]);
-
   return (
     <div className="min-w-0 space-y-4">
       {/* RDev-style MonitorInfoBar */}
@@ -714,7 +707,7 @@ export function DeviceTelemetryMonitor({
                 to={`/ops/terminal?deviceId=${device.id}`}
                 className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground no-underline transition-colors hover:bg-state-hover hover:text-foreground"
               >
-                <Icon name="server" size={13} />
+                <Icon name="terminal" size={13} />
                 终端
               </Link>
               <Link
@@ -770,18 +763,18 @@ export function DeviceTelemetryMonitor({
         </Tabs>
       )}
 
-      {/* Detail Tabs: Disks / Network / Processes / Hardware */}
-      <Tabs value={detailTab} onValueChange={setDetailTab}>
-        <TabsList>
-          <TabsTrigger value="disks">磁盘分区</TabsTrigger>
-          <TabsTrigger value="network">网络接口</TabsTrigger>
-          <TabsTrigger value="processes">运行进程</TabsTrigger>
-          <TabsTrigger value="hardware">硬件配置与观测</TabsTrigger>
-        </TabsList>
+      {/* Detail Tabs: Disks / Network / Top Processes / Hardware (RDev unified Card layout) */}
+      <Card>
+        <CardContent className="p-4">
+          <Tabs value={detailTab} onValueChange={setDetailTab}>
+            <TabsList>
+              <TabsTrigger value="disks">磁盘分区</TabsTrigger>
+              <TabsTrigger value="network">网络接口</TabsTrigger>
+              <TabsTrigger value="processes">Top 进程</TabsTrigger>
+              <TabsTrigger value="hardware">硬件详情</TabsTrigger>
+            </TabsList>
 
-        <TabsContent value="disks" className="mt-3">
-          <Card>
-            <CardContent className="p-3">
+            <TabsContent value="disks" className="mt-4">
               {latest?.disks && latest.disks.length > 0 ? (
                 <div className="overflow-x-auto">
                   <Table>
@@ -814,13 +807,9 @@ export function DeviceTelemetryMonitor({
               ) : (
                 <div className="py-8 text-center text-xs text-muted-foreground">{waitingText}</div>
               )}
-            </CardContent>
-          </Card>
-        </TabsContent>
+            </TabsContent>
 
-        <TabsContent value="network" className="mt-3 space-y-3">
-          <Card>
-            <CardContent className="p-3">
+            <TabsContent value="network" className="mt-4">
               {latest?.netIfaces && latest.netIfaces.length > 0 ? (
                 <div className="overflow-x-auto">
                   <Table>
@@ -860,97 +849,42 @@ export function DeviceTelemetryMonitor({
                   <DescriptionItem label="最近心跳" value={timeLabel(device.heartbeatAt)} />
                 </DescriptionGrid>
               )}
-            </CardContent>
-          </Card>
-        </TabsContent>
+            </TabsContent>
 
-        <TabsContent value="processes" className="mt-3">
-          <Card>
-            <CardContent className="space-y-3 p-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <Input
-                    value={procQuery}
-                    onChange={(e) => setProcQuery(e.target.value)}
-                    placeholder="按进程名、PID、用户或命令行筛选…"
-                    className="w-64"
+            <TabsContent value="processes" className="mt-4">
+              <ProcessesPanel
+                token={token}
+                deviceId={device.id}
+                processes={processes}
+                icons={procIcons}
+                totalCount={procTotal}
+                restricted={procRestricted}
+                loading={procLoading}
+                error={procError}
+                online={streamOnline}
+                onLoad={() => void loadProcesses()}
+              />
+            </TabsContent>
+
+            <TabsContent value="hardware" className="mt-4 space-y-3">
+              {profile && (
+                <DescriptionGrid columns={3}>
+                  <DescriptionItem label="处理器型号" value={profile.cpuModel || '未知'} />
+                  <DescriptionItem
+                    label="核心 / 线程"
+                    value={profile.cpuCores ? `${profile.cpuCores} 核 / ${profile.cpuThreads ?? profile.cpuCores} 线程` : '—'}
                   />
-                  {procTotal > 0 && (
-                    <span className="text-xs text-muted-foreground tabular-nums">
-                      共 {procTotal} 个进程（展示前 {visibleProcesses.length} 个）
-                    </span>
-                  )}
-                </div>
-                <Button disabled={!streamOnline || procLoading} onClick={() => void loadProcesses()}>
-                  <Icon
-                    name="refresh"
-                    size={14}
-                    className={cn(procLoading && 'animate-spin motion-reduce:animate-none')}
-                  />
-                  刷新进程
-                </Button>
-              </div>
-              {procError ? (
-                <div className="py-6 text-center text-xs text-destructive-text">{procError}</div>
-              ) : procLoading && !processes ? (
-                <div className="py-8 text-center text-xs text-muted-foreground">正在采集设备进程列表…</div>
-              ) : visibleProcesses.length > 0 ? (
-                <div className="max-h-[420px] overflow-auto">
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>PID</TableHead>
-                        <TableHead>进程名称</TableHead>
-                        <TableHead>用户</TableHead>
-                        <TableHead className="text-right">CPU</TableHead>
-                        <TableHead className="text-right">内存</TableHead>
-                        <TableHead>命令行</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {visibleProcesses.slice(0, 100).map((p) => (
-                        <TableRow key={p.pid}>
-                          <TableCell className="font-mono text-xs tabular-nums text-muted-foreground">{p.pid}</TableCell>
-                          <TableCell className="text-xs font-medium text-foreground">{p.appName || p.name}</TableCell>
-                          <TableCell className="text-xs text-muted-foreground">{p.user || '—'}</TableCell>
-                          <TableCell className="text-right font-mono text-xs tabular-nums">{formatPercent(p.cpuPct)}</TableCell>
-                          <TableCell className="text-right font-mono text-xs tabular-nums">{formatBytes(p.memBytes)}</TableCell>
-                          <TableCell className="max-w-md truncate font-mono text-xs text-muted-foreground" title={p.command}>
-                            {p.command || '—'}
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </div>
-              ) : (
-                <div className="py-8 text-center text-xs text-muted-foreground">
-                  {streamOnline ? '点击「刷新进程」获取实时进程快照。' : waitingText}
-                </div>
+                  <DescriptionItem label="总内存" value={formatBytes(profile.memoryTotal)} />
+                  <DescriptionItem label="操作系统" value={profile.osName || device.osName || '未知'} />
+                  <DescriptionItem label="内核版本" value={profile.kernel || device.kernelVersion || '未知'} />
+                  <DescriptionItem label="GPU" value={profile.gpus?.map((g) => g.name).join(', ') || '未检测到独立 GPU'} />
+                </DescriptionGrid>
               )}
-            </CardContent>
-          </Card>
-        </TabsContent>
-
-        <TabsContent value="hardware" className="mt-3 space-y-3">
-          {profile && (
-            <Card className="overflow-hidden">
-              <DescriptionGrid columns={3}>
-                <DescriptionItem label="处理器型号" value={profile.cpuModel || '未知'} />
-                <DescriptionItem
-                  label="核心 / 线程"
-                  value={profile.cpuCores ? `${profile.cpuCores} 核 / ${profile.cpuThreads ?? profile.cpuCores} 线程` : '—'}
-                />
-                <DescriptionItem label="总内存" value={formatBytes(profile.memoryTotal)} />
-                <DescriptionItem label="操作系统" value={profile.osName || device.osName || '未知'} />
-                <DescriptionItem label="内核版本" value={profile.kernel || device.kernelVersion || '未知'} />
-                <DescriptionItem label="GPU" value={profile.gpus?.map((g) => g.name).join(', ') || '未检测到独立 GPU'} />
-              </DescriptionGrid>
-            </Card>
-          )}
-          <DeviceObservedInventorySection deviceId={String(device.id)} />
-        </TabsContent>
-      </Tabs>
+              <DeviceObservedInventorySection deviceId={String(device.id)} />
+            </TabsContent>
+          </Tabs>
+        </CardContent>
+      </Card>
     </div>
   );
 }

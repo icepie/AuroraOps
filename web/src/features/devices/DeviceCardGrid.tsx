@@ -6,9 +6,9 @@ import type { MetricsSummary } from '../../api/telemetry';
 import { OsIcon } from '../../components/bb/os-icon';
 import { Badge, Checkbox, Icon, Tooltip, cn } from '../../components/ui';
 import { deviceId, missing, statusText, timeLabel } from './device-model';
-import { MetricMeter, formatRate, formatUptime } from './monitor-primitives';
+import { MetricMeter, StatusDot, formatRate, formatUptime } from './monitor-primitives';
 
-const CARD_ROW_HEIGHT = 214;
+const CARD_ROW_HEIGHT = 248;
 const CARD_ROW_GAP = 12;
 const VIRTUALIZE_THRESHOLD = 24;
 const ROW_OVERSCAN = 2;
@@ -47,25 +47,26 @@ const DeviceCard = memo(function DeviceCard({
       ? `↓ ${formatRate(metrics.netRxBps)} · ↑ ${formatRate(metrics.netTxBps)}`
       : '';
 
-  const footerMeta =
+  const telemetryRate =
     netRate ||
-    [device.groupName, device.architecture, timeLabel(device.heartbeatAt) !== '—' ? timeLabel(device.heartbeatAt) : '']
+    [device.groupName, timeLabel(device.heartbeatAt) !== '—' ? timeLabel(device.heartbeatAt) : '']
       .filter(Boolean)
       .join(' · ') ||
-    '暂未上报心跳';
+    '—';
 
   return (
     <div
       data-device-card={device.id}
       className={cn(
-        'flex flex-col justify-between gap-3.5 rounded-lg border bg-card p-4 transition-colors',
+        'flex flex-col justify-between gap-3 rounded-lg border bg-card p-3.5 transition-colors',
         selected
           ? 'border-primary/60 bg-state-active/30'
           : 'border-border-seam hover:border-border',
       )}
     >
-      <div className="flex items-start justify-between gap-2.5">
-        <div className="flex min-w-0 items-center gap-2.5">
+      {/* Row 1: RDev-aligned Header */}
+      <div className="flex items-start justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2">
           <Checkbox
             aria-label={`选择设备 ${displayName}`}
             checked={selected}
@@ -73,23 +74,24 @@ const DeviceCard = memo(function DeviceCard({
           />
           <Link
             to={id ? `/ops/telemetry?deviceId=${id}` : '/devices'}
-            className="group flex min-w-0 items-center gap-2.5 text-foreground no-underline"
+            className="flex min-w-0 items-center gap-2 font-semibold text-foreground no-underline hover:underline"
           >
-            <span className="flex size-8 shrink-0 items-center justify-center rounded-md border border-border-seam bg-surface-raised">
-              <OsIcon osName={device.osName} className="size-4 shrink-0" />
-            </span>
+            <StatusDot
+              online={Boolean(device.online)}
+              pulse={Boolean(device.online)}
+              className="size-2.5"
+            />
+            <OsIcon osName={device.osName} className="size-4 shrink-0" />
             <span className="min-w-0">
-              <span className="block truncate text-sm font-semibold text-foreground group-hover:underline">
-                {displayName}
-              </span>
-              <span className="block truncate font-mono text-2xs font-normal text-muted-foreground">
+              <span className="block truncate text-sm text-foreground">{displayName}</span>
+              <span className="block truncate text-2xs font-normal text-muted-foreground">
                 {subParts.join(' · ') || `#${device.id}`}
               </span>
             </span>
           </Link>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5 pt-0.5">
+        <div className="flex shrink-0 items-center gap-1.5">
           {metrics?.uptimeSec ? (
             <span className="font-mono text-2xs whitespace-nowrap text-muted-foreground">
               {formatUptime(metrics.uptimeSec)}
@@ -100,51 +102,76 @@ const DeviceCard = memo(function DeviceCard({
               {statusText(device.status)}
             </Badge>
           )}
-          <Badge dot tone={device.online ? 'positive' : 'neutral'}>
+          <span
+            className={cn(
+              'inline-flex items-center rounded-md px-2 py-0.5 text-2xs font-medium whitespace-nowrap',
+              device.online
+                ? 'bg-surface-success text-success-foreground'
+                : 'bg-surface-warning text-warning-text',
+            )}
+          >
             {device.online ? '在线' : '离线'}
-          </Badge>
+          </span>
         </div>
       </div>
 
-      {/* RDev-style live metric meters */}
-      <div className="space-y-2">
-        <div className="flex items-center gap-2.5 text-xs">
-          <span className="w-8 shrink-0 text-muted-foreground">CPU</span>
+      {/* Row 2: RDev-aligned live metric meters (label | value | bar) */}
+      <div className="space-y-1.5">
+        <div className="flex items-center gap-2 text-xs">
+          <span className="w-12 shrink-0 text-muted-foreground">CPU</span>
           <MetricMeter value={metrics?.cpu ?? null} ariaLabel="CPU" compact className="min-w-0 flex-1" />
         </div>
-        <div className="flex items-center gap-2.5 text-xs">
-          <span className="w-8 shrink-0 text-muted-foreground">内存</span>
+        <div className="flex items-center gap-2 text-xs">
+          <span className="w-12 shrink-0 text-muted-foreground">内存</span>
           <MetricMeter value={metrics?.memPct ?? null} ariaLabel="内存" compact className="min-w-0 flex-1" />
         </div>
-        <div className="flex items-center gap-2.5 text-xs">
-          <span className="w-8 shrink-0 text-muted-foreground">磁盘</span>
+        <div className="flex items-center gap-2 text-xs">
+          <span className="w-12 shrink-0 text-muted-foreground">磁盘</span>
           <MetricMeter value={metrics?.diskPct ?? null} warn={75} crit={90} ariaLabel="磁盘" compact className="min-w-0 flex-1" />
+        </div>
+        {metrics?.gpuPct !== undefined && (
+          <div className="flex items-center gap-2 text-xs">
+            <span className="w-12 shrink-0 text-muted-foreground">GPU</span>
+            <MetricMeter value={metrics.gpuPct} ariaLabel="GPU" compact className="min-w-0 flex-1" />
+          </div>
+        )}
+      </div>
+
+      {/* Row 3: RDev-aligned Network Rate + Temp / Battery strip */}
+      <div className="flex items-center justify-between gap-2 border-t border-border-seam/70 pt-2 text-2xs text-muted-foreground tabular-nums">
+        <span className="truncate font-mono" title={`最近心跳：${timeLabel(device.heartbeatAt)}`}>
+          {telemetryRate}
+        </span>
+        <div className="flex shrink-0 items-center gap-2">
+          {metrics?.tempMax !== undefined && (
+            <span className="whitespace-nowrap">{metrics.tempMax.toFixed(0)}°C</span>
+          )}
+          {metrics?.batteryPct !== undefined && (
+            <span className="whitespace-nowrap">{metrics.batteryPct.toFixed(0)}%</span>
+          )}
         </div>
       </div>
 
-      <div className="flex items-center justify-between gap-2 border-t border-border-seam/70 pt-2.5 text-2xs text-muted-foreground">
-        <span className="truncate font-mono tabular-nums" title={`最近心跳：${timeLabel(device.heartbeatAt)}`}>
-          {footerMeta}
-        </span>
-
-        {id && (
-          <div className="flex shrink-0 items-center gap-0.5">
-            <Tooltip label="桌面控制">
-              <Link
-                to={`/ops/desktop?deviceId=${id}`}
-                aria-label={`桌面控制 ${displayName}`}
-                className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground"
-              >
-                <Icon name="device" size={14} />
-              </Link>
-            </Tooltip>
+      {/* Row 4: RDev-aligned Dedicated Action Row */}
+      {id && (
+        <div className="flex items-center justify-between gap-1 border-t border-border-seam/70 pt-2">
+          <div className="flex items-center gap-1">
             <Tooltip label="终端控制">
               <Link
                 to={`/ops/terminal?deviceId=${id}`}
                 aria-label={`终端控制 ${displayName}`}
                 className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground"
               >
-                <Icon name="terminal" size={14} />
+                <Icon name="terminal" size={15} />
+              </Link>
+            </Tooltip>
+            <Tooltip label="桌面控制">
+              <Link
+                to={`/ops/desktop?deviceId=${id}`}
+                aria-label={`桌面控制 ${displayName}`}
+                className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground"
+              >
+                <Icon name="device" size={15} />
               </Link>
             </Tooltip>
             <Tooltip label="文件管理">
@@ -153,7 +180,7 @@ const DeviceCard = memo(function DeviceCard({
                 aria-label={`文件管理 ${displayName}`}
                 className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground"
               >
-                <Icon name="folder" size={14} />
+                <Icon name="folder" size={15} />
               </Link>
             </Tooltip>
             <Tooltip label="性能监控">
@@ -162,24 +189,24 @@ const DeviceCard = memo(function DeviceCard({
                 aria-label={`性能监控 ${displayName}`}
                 className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground"
               >
-                <Icon name="activity" size={14} />
+                <Icon name="activity" size={15} />
               </Link>
             </Tooltip>
-            {canDetail && (
-              <Tooltip label="设备详情">
-                <Link
-                  to={`/devices/${id}`}
-                  state={{ returnTo: '/devices' + returnSearch }}
-                  aria-label={`查看详情 ${displayName}`}
-                  className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground"
-                >
-                  <Icon name="info" size={14} />
-                </Link>
-              </Tooltip>
-            )}
           </div>
-        )}
-      </div>
+          {canDetail && (
+            <Tooltip label="设备详情">
+              <Link
+                to={`/devices/${id}`}
+                state={{ returnTo: '/devices' + returnSearch }}
+                aria-label={`查看详情 ${displayName}`}
+                className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground"
+              >
+                <Icon name="more" size={15} />
+              </Link>
+            </Tooltip>
+          )}
+        </div>
+      )}
     </div>
   );
 });

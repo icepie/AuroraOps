@@ -32,6 +32,7 @@
   --color-destructive-text: var(--destructive-text);
   --color-warning: var(--warning);
   --color-warning-text: var(--warning-text);
+  --color-attention: var(--warning);
   --color-success: var(--success);
   --color-success-foreground: var(--success-foreground);
   --color-timeline-accent: var(--timeline-accent);
@@ -107,6 +108,7 @@
   --destructive-text: #b42821;
   --warning: #c87a19;
   --warning-text: #8c530c;
+  --attention: var(--warning);
   --success: #2a9d63;
   --success-foreground: #176c44;
   --timeline-accent: #3d74c7;

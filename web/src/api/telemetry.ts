@@ -139,20 +139,53 @@ export interface HostProcess {
   ppid?: number;
   name: string;
   appName?: string;
+  exe?: string;
   state?: string;
   user?: string;
   cpuPct: number;
   gpuPct?: number;
   memBytes: number;
   memPct: number;
+  diskReadBps?: number;
+  diskWriteBps?: number;
+  cpuTimeSec?: number;
   threads?: number;
+  startTime?: number;
+  nice?: number;
   command?: string;
+  icon?: string;
+  iconKey?: string;
+  isHelper?: boolean;
+  restricted?: boolean;
+}
+
+export interface HostProcessConnection {
+  proto: string;
+  localAddr: string;
+  remoteAddr?: string;
+  state?: string;
+}
+
+export interface HostProcessDetail {
+  process: HostProcess;
+  parent?: HostProcess;
+  commandFull?: string;
+  cwd?: string;
+  memVms?: number;
+  diskReadTotal?: number;
+  diskWriteTotal?: number;
+  openFds?: number;
+  children?: HostProcess[];
+  connections?: HostProcessConnection[];
+  ports?: number[];
+  awakeReasons?: string[];
 }
 
 export interface HostInspectResult {
   action: string;
   profile?: HostProfile;
   processes?: HostProcess[];
+  processDetail?: HostProcessDetail;
   icons?: Record<string, string>;
   totalCount?: number;
   restricted?: number;
@@ -193,6 +226,19 @@ export function getDeviceProcesses(token: string, deviceId: number | string, sig
     token,
     signal,
     query: { id: String(deviceId) },
+  });
+}
+
+export function getDeviceProcessDetail(
+  token: string,
+  deviceId: number | string,
+  pid: number,
+  signal?: AbortSignal,
+) {
+  return request()<HostInspectResult>('/opsDevice/telemetry/processDetail', {
+    token,
+    signal,
+    query: { id: String(deviceId), pid: String(pid) },
   });
 }
 

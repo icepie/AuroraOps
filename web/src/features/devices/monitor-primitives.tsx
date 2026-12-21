@@ -87,7 +87,7 @@ export function StatusDot({
     resolved === 'success'
       ? 'bg-success'
       : resolved === 'warning'
-        ? 'bg-attention'
+        ? 'bg-warning'
         : resolved === 'destructive'
           ? 'bg-destructive'
           : 'bg-muted-foreground/45';
@@ -108,7 +108,7 @@ export function StatusDot({
 
 const BAR_COLORS: Record<MeterTone, string> = {
   good: 'bg-success',
-  warn: 'bg-attention',
+  warn: 'bg-warning',
   crit: 'bg-destructive',
 };
 
@@ -137,18 +137,27 @@ export function MetricMeter({
 }) {
   if (value === undefined || value === null || !Number.isFinite(value)) {
     return (
-      <div className={cn('flex items-center gap-2.5', compact ? 'w-24' : 'min-w-28', className)}>
-        <div className="h-1.5 min-w-8 flex-1 overflow-hidden rounded-full bg-surface-recessed" />
-        <span className="w-10 shrink-0 text-right text-xs text-muted-foreground tabular-nums">
+      <div className={cn('flex items-center gap-2', compact ? 'w-24' : 'min-w-28', className)}>
+        <span className="w-11 shrink-0 text-right text-xs text-muted-foreground tabular-nums">
           —
         </span>
+        <div className="h-1.5 min-w-8 flex-1 overflow-hidden rounded-full bg-surface-recessed" />
       </div>
     );
   }
   const clamped = Math.max(0, Math.min(100, value));
   const tone = getMeterTone(clamped, warn, crit);
   return (
-    <div className={cn('flex items-center gap-2.5', compact ? 'w-24' : 'min-w-28', className)}>
+    <div className={cn('flex items-center gap-2', compact ? 'w-24' : 'min-w-28', className)}>
+      <span
+        className={cn(
+          'w-11 shrink-0 text-right tabular-nums',
+          compact ? 'text-xs font-medium' : 'text-xs font-semibold',
+          TEXT_COLORS[tone],
+        )}
+      >
+        {label ?? `${clamped.toFixed(clamped >= 100 ? 0 : 1)}%`}
+      </span>
       <div
         className="h-1.5 min-w-8 flex-1 overflow-hidden rounded-full bg-surface-recessed"
         role="progressbar"
@@ -162,15 +171,6 @@ export function MetricMeter({
           style={{ width: `${clamped}%` }}
         />
       </div>
-      <span
-        className={cn(
-          'w-10 shrink-0 text-right tabular-nums',
-          compact ? 'text-xs font-medium' : 'text-xs font-semibold',
-          TEXT_COLORS[tone],
-        )}
-      >
-        {label ?? `${clamped.toFixed(clamped >= 100 ? 0 : 1)}%`}
-      </span>
     </div>
   );
 }
