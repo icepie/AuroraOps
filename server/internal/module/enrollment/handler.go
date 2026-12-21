@@ -37,11 +37,16 @@ func currentActor(c *gin.Context) (uint64, string) {
 // ---------- Client-facing HTTPS Enrollment & Diagnostics Endpoints ----------
 
 func (h *Handler) ClientServerInfo(c *gin.Context) {
+	accessRequired := false
+	if st, err := h.svc.GetAccessPasswordStatus(c.Request.Context()); err == nil && st != nil {
+		accessRequired = st.Enabled
+	}
 	response.OK(c, gin.H{
-		"protocolVersion":       "1",
-		"serverName":            h.svc.serverName,
-		"enrollmentRequired":    true,
-		"udpDiscoverySupported": false,
+		"protocolVersion":        "1",
+		"serverName":             h.svc.serverName,
+		"enrollmentRequired":     true,
+		"accessPasswordRequired": accessRequired,
+		"udpDiscoverySupported":  false,
 	})
 }
 

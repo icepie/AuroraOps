@@ -15,6 +15,7 @@ import (
 const (
 	accessConfigSingletonID = 1
 	accessPasswordTokenID   = "access_password"
+	openEnrollmentTokenID   = "open_enrollment"
 	MinAccessPasswordLength = 6
 	MaxAccessPasswordLength = 20
 )
@@ -157,7 +158,7 @@ func (s *Service) SaveAccessPassword(ctx context.Context, in SaveAccessPasswordI
 		if passwordUpdated && cfg.Enabled {
 			summary = "已设置并启用设备接入密码"
 		} else if !cfg.Enabled {
-			summary = "已停用设备接入密码"
+			summary = "已关闭设备接入密码（允许免密注册）"
 		}
 		if err := s.writeAudit(tx, EnrollmentAuditLog{
 			Action:    "access_password.update",
@@ -219,6 +220,36 @@ func (s *Service) matchAccessPassword(tx *gorm.DB, rawSecret string) (*Enrollmen
 		TokenID:            accessPasswordTokenID,
 		TokenHash:          hashSecret(accessPasswordTokenID + ":" + cfg.PasswordHash),
 		Label:              "设备接入密码",
+		AllowedLocationIDs: cfg.AllowedLocationIDs,
+		LocationHint:       cfg.LocationHint,
+	}, true, nil
+}
+
+// openEnrollmentToken returns a reusable virtual token when the device access
+// password toggle is turned off (or not yet configured), allowing passwordless
+// enrollment while preserving any configured location scope/hint.
+func (s *Service) openEnrollmentToken(tx *gorm.DB) (*EnrollmentToken, bool, error) {
+	var cfg EnrollmentAccessConfig
+	err := tx.Where("id = ?", accessConfigSingletonID).First(&cfg).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return &EnrollmentToken{
+			ID:        0,
+			TokenID:   openEnrollmentTokenID,
+			TokenHash: hashSecret(openEnrollmentTokenID),
+			Label:     "免密接入",
+		}, true, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	if cfg.Enabled && cfg.PasswordHash != "" {
+		return nil, false, nil
+	}
+	return &EnrollmentToken{
+		ID:                 0,
+		TokenID:            openEnrollmentTokenID,
+		TokenHash:          hashSecret(openEnrollmentTokenID),
+		Label:              "免密接入",
 		AllowedLocationIDs: cfg.AllowedLocationIDs,
 		LocationHint:       cfg.LocationHint,
 	}, true, nil

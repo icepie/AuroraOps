@@ -54,7 +54,10 @@ func TestAccessPasswordValidationAndMultiDeviceEnrollment(t *testing.T) {
 		t.Fatalf("unexpected saved status: %+v", saved)
 	}
 
-	// Wrong password fails
+	// Empty or wrong password fails when access password is enabled
+	if _, err := svc.GetEnrollmentSchema(ctx, ""); !errors.Is(err, enrollment.ErrTokenInvalid) {
+		t.Fatalf("expected ErrTokenInvalid for empty password when enabled, got %v", err)
+	}
 	if _, err := svc.GetEnrollmentSchema(ctx, "WrongPass123"); !errors.Is(err, enrollment.ErrTokenInvalid) {
 		t.Fatalf("expected ErrTokenInvalid for wrong password, got %v", err)
 	}
@@ -101,9 +104,10 @@ func TestAccessPasswordValidationAndMultiDeviceEnrollment(t *testing.T) {
 		t.Fatalf("expected rotated password accepted, got %v", err)
 	}
 
-	// Disabling rejects enrollment without clearing configured flag
+	// Disabling switches to passwordless open enrollment without clearing configured flag
 	disabled, err := svc.SaveAccessPassword(ctx, enrollment.SaveAccessPasswordInput{
 		Enabled:       false,
+		LocationHint:  "免密机房",
 		ActorUserID:   1,
 		ActorUsername: "admin",
 	})
@@ -113,7 +117,28 @@ func TestAccessPasswordValidationAndMultiDeviceEnrollment(t *testing.T) {
 	if !disabled.Configured || disabled.Enabled {
 		t.Fatalf("expected configured=true enabled=false, got %+v", disabled)
 	}
+	openSchema, err := svc.GetEnrollmentSchema(ctx, "")
+	if err != nil {
+		t.Fatalf("expected passwordless schema fetch to succeed when disabled, got %v", err)
+	}
+	if openSchema.LocationHint != "免密机房" {
+		t.Fatalf("expected location hint preserved in passwordless mode, got %q", openSchema.LocationHint)
+	}
+	openReg, err := svc.RegisterDevice(ctx, enrollment.RegisterDeviceInput{
+		EnrollmentToken: "",
+		DeviceUUID:      uuid.NewString(),
+		DeviceName:      "Kylin-Passwordless-01",
+		ClientCore:      "go",
+		ClientGUI:       "mygo",
+	})
+	if err != nil {
+		t.Fatalf("expected passwordless registration to succeed when disabled, got %v", err)
+	}
+	if openReg.DeviceID == 0 || openReg.DeviceCredential == "" {
+		t.Fatalf("invalid passwordless registration result: %+v", openReg)
+	}
+	// Unknown non-empty secrets are still rejected
 	if _, err := svc.GetEnrollmentSchema(ctx, "NewPass999"); !errors.Is(err, enrollment.ErrTokenInvalid) {
-		t.Fatalf("expected disabled access password rejected, got %v", err)
+		t.Fatalf("expected disabled access password string still rejected, got %v", err)
 	}
 }

@@ -266,15 +266,16 @@ func (d *Daemon) handleIPC(ctx context.Context, _ ipc.CallerIdentity, req ipc.Re
 		if err != nil {
 			return ipc.ErrResponse("invalid_server", err.Error())
 		}
-		if strings.TrimSpace(p.EnrollmentToken) == "" {
-			if !st.Enrolled {
-				return ipc.ErrResponse("not_enrolled", "device is not enrolled")
-			}
+		deviceUUID := ""
+		deviceCred := ""
+		if strings.TrimSpace(p.EnrollmentToken) == "" && st.Enrolled {
 			if err := d.store.VerifyDevicePassword(p.DevicePassword); err != nil {
 				return ipc.ErrResponse("device_password_invalid", err.Error())
 			}
+			deviceUUID = st.DeviceUUID
+			deviceCred = st.DeviceCredential
 		}
-		res, err := cli.StageImage(ctx, p.EnrollmentToken, st.DeviceUUID, st.DeviceCredential, p.FieldKey, p.FilePath)
+		res, err := cli.StageImage(ctx, p.EnrollmentToken, deviceUUID, deviceCred, p.FieldKey, p.FilePath)
 		if err != nil {
 			_ = d.store.RecordError(err.Error())
 			return ipc.ErrResponse("image_stage_failed", err.Error())

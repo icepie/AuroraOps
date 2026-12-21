@@ -539,11 +539,6 @@ func (a *auroraApp) probeAndFetchSchema() {
 		a.toast("请输入服务端地址")
 		return
 	}
-	if token == "" {
-		a.mu.Unlock()
-		a.toast("请输入 6 至 20 位设备接入密码")
-		return
-	}
 	a.busy = true
 	a.failure = nil
 	a.mu.Unlock()
@@ -569,6 +564,13 @@ func (a *auroraApp) probeAndFetchSchema() {
 			a.failure = makeFailureFromIPCError(err, serverURL, false)
 			a.mu.Unlock()
 			a.notifyUI()
+			return
+		}
+		if info.AccessPasswordRequired && token == "" {
+			a.mu.Lock()
+			a.serverInfo = &info
+			a.mu.Unlock()
+			a.toast("该服务端已开启设备接入密码，请输入 6 至 20 位接入密码")
 			return
 		}
 		var schema enrollclient.SchemaResponse
@@ -599,7 +601,11 @@ func (a *auroraApp) probeAndFetchSchema() {
 		a.failure = nil
 		a.wizardStep = 2
 		a.mu.Unlock()
-		a.toast("接入密码校验通过，请完善设备资料")
+		if !info.AccessPasswordRequired && token == "" {
+			a.toast("连接成功（免密接入），请完善设备资料")
+		} else {
+			a.toast("接入密码校验通过，请完善设备资料")
+		}
 	}()
 }
 
@@ -1571,7 +1577,7 @@ func (a *auroraApp) renderSelectedServerTokenView(c *ui.Context, t *ui.Theme, sh
 		ui.Text(c, "目标服务端："+serverName).FontSize(12).TextColor(t.TextMuted)
 	})
 
-	a.inputField(c, t, "接入密码（6–20 位）", "输入管理员设置的 6–20 位设备接入密码", &a.tokenInput, true)
+	a.inputField(c, t, "接入密码（关闭密码时可留空）", "若服务端开启了接入密码，请输入 6–20 位密码", &a.tokenInput, true)
 
 	btnLabel := "连接"
 	if busy {
@@ -1594,7 +1600,7 @@ func (a *auroraApp) renderManualConnectView(c *ui.Context, t *ui.Theme, showAdv,
 	})
 
 	a.inputField(c, t, "服务端地址", "http:// 或 https:// 服务端地址", &a.serverInput, false)
-	a.inputField(c, t, "接入密码（6–20 位）", "输入管理员设置的 6–20 位设备接入密码", &a.tokenInput, true)
+	a.inputField(c, t, "接入密码（关闭密码时可留空）", "若服务端开启了接入密码，请输入 6–20 位密码", &a.tokenInput, true)
 
 	btnLabel := "连接"
 	if busy {

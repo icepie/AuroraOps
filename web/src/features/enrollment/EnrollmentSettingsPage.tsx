@@ -283,10 +283,10 @@ export function EnrollmentSettingsPage() {
       setAccessDirty(false);
       setPasswordError(null);
       const msg = res.enabled
-        ? '设备接入密码已保存生效，客户端使用新密码即可注册接入。'
-        : '设备接入密码已停用，新设备暂时无法通过接入密码注册。';
+        ? '设备接入密码已开启，客户端首次注册时需输入接入密码。'
+        : '设备接入密码已关闭，新终端可直接免密注册接入。';
       setNotice(msg);
-      appToast.success(res.enabled ? '接入密码已保存' : '接入密码已停用');
+      appToast.success(res.enabled ? '已开启接入密码' : '已切换为免密接入');
       void queryClient.invalidateQueries({ queryKey: ['enrollment-access-password'] });
       void queryClient.invalidateQueries({ queryKey: ['enrollment-audits'] });
     },
@@ -589,11 +589,9 @@ export function EnrollmentSettingsPage() {
   );
 
   const accessConfigured = Boolean(accessQ.data?.configured);
-  const accessBadge = !accessConfigured
-    ? { label: '未设置', tone: 'warning' as const }
-    : accessQ.data?.enabled
-      ? { label: '已启用', tone: 'positive' as const }
-      : { label: '已停用', tone: 'neutral' as const };
+  const accessBadge = accessQ.data?.enabled
+    ? { label: '密码保护已开启', tone: 'positive' as const }
+    : { label: '免密接入', tone: 'info' as const };
 
   return (
     <PageShell>
@@ -629,7 +627,7 @@ export function EnrollmentSettingsPage() {
                 <div className="space-y-1">
                   <CardTitle>设备接入密码</CardTitle>
                   <CardDescription>
-                    设置 6 至 20 位设备接入密码。客户端首次连接服务端时输入该密码即可完成注册，无需逐台签发临时登记码。
+                    开启后，新终端首次连接服务端时需输入 6 至 20 位设备接入密码；关闭后，新终端可直接免密注册接入。
                   </CardDescription>
                 </div>
                 <Badge pill dot tone={accessBadge.tone}>
@@ -749,7 +747,7 @@ export function EnrollmentSettingsPage() {
                       setAccessEnabled(checked);
                     }}
                   />
-                  <span>启用设备接入密码（允许新终端凭此密码注册）</span>
+                  <span>启用设备接入密码（开启后新终端须凭密码注册，关闭则允许免密直接注册）</span>
                 </label>
 
                 {(canScopeLocations || allowedLocations.length > 0) && (

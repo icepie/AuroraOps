@@ -258,6 +258,11 @@ func (s *Service) ListTokens(ctx context.Context) ([]EnrollmentToken, error) {
 func (s *Service) verifyUsableToken(tx *gorm.DB, plaintext string) (*EnrollmentToken, error) {
 	plaintext = strings.TrimSpace(plaintext)
 	if plaintext == "" {
+		if openTok, allowed, err := s.openEnrollmentToken(tx); err != nil {
+			return nil, err
+		} else if allowed {
+			return openTok, nil
+		}
 		return nil, ErrTokenInvalid
 	}
 	if accessTok, matched, err := s.matchAccessPassword(tx, plaintext); err != nil {
@@ -423,7 +428,7 @@ func (s *Service) StageImage(ctx context.Context, enrollmentToken, deviceUUID, d
 	var deviceID uint64
 	var actorType, actorID string
 
-	if strings.TrimSpace(enrollmentToken) != "" {
+	if strings.TrimSpace(enrollmentToken) != "" || (strings.TrimSpace(deviceUUID) == "" && strings.TrimSpace(deviceCredential) == "") {
 		tok, err := s.verifyUsableToken(s.db.WithContext(ctx), enrollmentToken)
 		if err != nil {
 			return nil, err

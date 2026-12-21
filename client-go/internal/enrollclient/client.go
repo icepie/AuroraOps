@@ -94,10 +94,11 @@ type apiEnvelope struct {
 }
 
 type ServerInfo struct {
-	ProtocolVersion       string `json:"protocolVersion"`
-	ServerName            string `json:"serverName"`
-	EnrollmentRequired    bool   `json:"enrollmentRequired"`
-	UDPDiscoverySupported bool   `json:"udpDiscoverySupported"`
+	ProtocolVersion        string `json:"protocolVersion"`
+	ServerName             string `json:"serverName"`
+	EnrollmentRequired     bool   `json:"enrollmentRequired"`
+	AccessPasswordRequired bool   `json:"accessPasswordRequired"`
+	UDPDiscoverySupported  bool   `json:"udpDiscoverySupported"`
 }
 
 type FieldDefinition struct {
