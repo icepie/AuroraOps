@@ -555,10 +555,10 @@ export function DevicesPage() {
           kind="secondary"
           onClick={() => setSidebarOpen(true)}
           aria-expanded={false}
-          aria-label="展开位置与部门树筛选器"
+          aria-label="展开位置与部门筛选器"
         >
           <Icon name="filter" size={14} />
-          <span>树形筛选</span>
+          <span>范围筛选</span>
           {activeScopeCount > 0 && (
             <Badge pill tone="info">
               {activeScopeCount}

@@ -168,17 +168,17 @@ export function DeviceScopeSidebar({
 
   return (
     <Card
-      aria-label="位置与部门树筛选器"
+      aria-label="位置与部门筛选器"
       data-device-scope-sidebar=""
       className="flex w-full shrink-0 flex-col overflow-hidden bg-sidebar lg:w-64"
     >
       <div className="space-y-2 border-b border-border-seam p-2.5">
         <div className="flex items-center justify-between gap-2">
-          <span className="text-xs font-semibold text-foreground">树形筛选</span>
+          <span className="text-xs font-semibold text-foreground">范围筛选</span>
           <Button
             kind="quiet"
             size="icon"
-            aria-label="折叠位置与部门树筛选器"
+            aria-label="折叠位置与部门筛选器"
             aria-expanded={true}
             onClick={onToggleOpen}
           >
@@ -193,12 +193,12 @@ export function DeviceScopeSidebar({
               setTab(next);
               setQuery('');
             }}
-            ariaLabel="切换位置树与部门树"
+            ariaLabel="切换位置与部门"
             className="w-full"
             itemClassName="flex-1"
             options={[
-              { value: 'location', label: '位置树' },
-              { value: 'department', label: '部门树' },
+              { value: 'location', label: '位置' },
+              { value: 'department', label: '部门' },
             ]}
           />
         )}

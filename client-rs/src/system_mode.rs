@@ -105,6 +105,7 @@ mod linux {
             gui_name: "cpui".into(),
             access_policy: access,
             machine_origin: Some(s.approved_origin),
+            disable_discovery: true,
         })
     }
 

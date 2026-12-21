@@ -1,3 +1,4 @@
+mod discovery;
 mod enroll_client;
 mod gui;
 mod inventory;
@@ -92,6 +93,7 @@ fn main() -> Result<()> {
                     gui_name: "cpui".to_string(),
                     access_policy: ipc::AccessPolicy::default(),
                     machine_origin: None,
+                    disable_discovery: false,
                 })?);
                 eprintln!(
                     "auroraops-client-rs service listening on {} ({}) uuid={}",

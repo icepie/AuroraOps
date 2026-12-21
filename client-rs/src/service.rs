@@ -22,6 +22,7 @@ pub struct ServiceConfig {
     pub gui_name: String,
     pub access_policy: AccessPolicy,
     pub machine_origin: Option<String>,
+    pub disable_discovery: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -191,16 +192,47 @@ impl Daemon {
         }
     }
 
-    fn handle_list_nearby_servers(&self, id: String) -> Response {
-        // Never forge discovery results, load demo fixtures, or send unconfigured network probes.
-        ipc::ok_response(
-            id,
-            NearbyServersResult {
-                status: "unavailable".into(),
-                reason: "当前未启用同组织加密局域网发现，可直接手动输入服务端地址。".into(),
-                candidates: vec![],
-            },
+    async fn handle_list_nearby_servers(&self, id: String) -> Response {
+        if self.cfg.disable_discovery {
+            return ipc::ok_response(
+                id,
+                NearbyServersResult {
+                    status: "unavailable".into(),
+                    reason: "当前环境已禁用局域网发现，可直接手动输入服务端地址。".into(),
+                    candidates: vec![],
+                },
+            );
+        }
+        match crate::discovery::discover_servers(
+            crate::discovery::DEFAULT_SERVER_PORT,
+            crate::discovery::DEFAULT_PROBE_TIMEOUT,
         )
+        .await
+        {
+            Ok(candidates) => {
+                let reason = if candidates.is_empty() {
+                    "暂未在当前局域网发现 AuroraOps 服务端，请确认同网段服务端已运行或手动输入地址。".into()
+                } else {
+                    String::new()
+                };
+                ipc::ok_response(
+                    id,
+                    NearbyServersResult {
+                        status: "ready".into(),
+                        reason,
+                        candidates,
+                    },
+                )
+            }
+            Err(e) => ipc::ok_response(
+                id,
+                NearbyServersResult {
+                    status: "error".into(),
+                    reason: format!("局域网探测失败：{e}"),
+                    candidates: vec![],
+                },
+            ),
+        }
     }
 
     pub async fn handle_request(&self, req: Request) -> Response {
@@ -258,7 +290,7 @@ impl Daemon {
                 )
             }
 
-            ipc::METHOD_LIST_NEARBY_SERVERS => self.handle_list_nearby_servers(id),
+            ipc::METHOD_LIST_NEARBY_SERVERS => self.handle_list_nearby_servers(id).await,
 
             ipc::METHOD_PROBE_SERVER => {
                 let p: ProbeParams = match serde_json::from_value(req.params) {
@@ -677,6 +709,27 @@ impl Daemon {
             .with_context(|| format!("bind unix IPC socket {}", addr.display()))?;
         std::fs::set_permissions(&addr, std::fs::Permissions::from_mode(0o660))?;
 
+        if !self.cfg.disable_discovery {
+            let store = Arc::clone(&self.store);
+            let version = self.cfg.version.clone();
+            tokio::spawn(async move {
+                crate::discovery::serve_client_responder(
+                    crate::discovery::DEFAULT_CLIENT_PORT,
+                    move || {
+                        let st = store.snapshot();
+                        crate::discovery::ClientMeta {
+                            device_uuid: st.device_uuid,
+                            device_name: st.device_name,
+                            enrolled: st.enrolled,
+                            server_url: st.server_url,
+                            client_version: version.clone(),
+                        }
+                    },
+                )
+                .await;
+            });
+        }
+
         let slots = Arc::new(tokio::sync::Semaphore::new(32));
         loop {
             let (stream, _) = listener.accept().await?;
@@ -817,6 +870,7 @@ mod tests {
             gui_name: "cpui".into(),
             access_policy: AccessPolicy::default(),
             machine_origin: Some(origin.to_string()),
+            disable_discovery: true,
         };
         let unset = Daemon::new(config("")).unwrap();
         let trusted = Daemon::new(config("https://example.invalid:443/")).unwrap();
@@ -890,6 +944,7 @@ mod tests {
                 core_name: "rust".into(),
                 gui_name: "cpui".into(),
                 machine_origin: None,
+                disable_discovery: true,
                 access_policy: AccessPolicy {
                     allowed_read_uids: vec![],
                     allowed_write_uids: vec![999_999], // block write from current UID
@@ -1174,6 +1229,7 @@ mod tests {
                 gui_name: "cpui".into(),
                 access_policy: AccessPolicy::default(),
                 machine_origin: None,
+                disable_discovery: true,
             })
             .unwrap(),
         );

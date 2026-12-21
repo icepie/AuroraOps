@@ -149,8 +149,8 @@ describe('DevicesPage 3-view workspace, virtualization, 32-tile cap, and RDev mo
 
     // Collapsible dual-tree sidebar renders
     expect(container.querySelector('[data-device-scope-sidebar]')).not.toBeNull();
-    expect(container.textContent).toContain('位置树');
-    expect(container.textContent).toContain('部门树');
+    expect(container.textContent).toContain('位置');
+    expect(container.textContent).toContain('部门');
 
     // Switch to Card view (30 devices triggers virtualized grid)
     const cardBtn = Array.from(container.querySelectorAll('button')).find((b) => b.textContent === '卡片')!;
@@ -258,7 +258,7 @@ describe('DevicesPage 3-view workspace, virtualization, 32-tile cap, and RDev mo
 
     // DeptAdminPage interactive tree workspace
     expect(container.textContent).toContain('架构视图');
-    expect(container.textContent).toContain('组织部门树');
+    expect(container.textContent).toContain('组织部门');
     expect(container.textContent).toContain('技术中心');
     expect(container.textContent).toContain('运维组');
     expect(container.textContent).toContain('查看设备');

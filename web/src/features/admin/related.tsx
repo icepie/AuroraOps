@@ -459,7 +459,7 @@ export function DeptAdminPage() {
                 <Card className="flex flex-col overflow-hidden bg-sidebar">
                   <div className="space-y-2.5 border-b border-border-seam p-3">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-semibold text-foreground">组织部门树</span>
+                      <span className="text-xs font-semibold text-foreground">组织部门</span>
                       <div className="flex items-center gap-1">
                         <Button kind="quiet" onClick={() => setCollapsed(new Set())}>
                           <Icon name="arrowDown" size={13} />
@@ -483,7 +483,7 @@ export function DeptAdminPage() {
                   <div
                     className="max-h-[620px] min-h-[320px] flex-1 overflow-y-auto p-2"
                     role="tree"
-                    aria-label="组织部门树"
+                    aria-label="组织部门"
                   >
                     {filteredTree.length === 0 ? (
                       <Empty
@@ -1200,10 +1200,10 @@ export function HardwarePage() {
                       kind="secondary"
                       onClick={() => setTreeOpen(true)}
                       aria-expanded={false}
-                      aria-label="展开设备范围树"
+                      aria-label="展开设备范围"
                     >
                       <Icon name="filter" size={14} />
-                      <span>设备范围树</span>
+                      <span>设备范围</span>
                       {activeScopeFilters > 0 && (
                         <Badge pill tone="info">
                           {activeScopeFilters}

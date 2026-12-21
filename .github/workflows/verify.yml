@@ -39,7 +39,7 @@ jobs:
           cache-dependency-path: server/go.sum
       - run: SERVER_STATIC_ADMIN_DIR="$PWD/dist" ../scripts/smoke-local-server.sh
 
-  inventory-go:
+  client-go:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -47,14 +47,25 @@ jobs:
         with:
           go-version-file: client-go/go.mod
           cache-dependency-path: client-go/go.sum
-      - run: go test -count=1 ./internal/inventory
+      - run: go test -race -count=1 ./...
+        working-directory: client-go
+      - run: |
+          GOOS=linux GOARCH=arm64 go build ./...
+          GOOS=windows GOARCH=amd64 go build ./...
+          GOOS=darwin GOARCH=arm64 go build ./...
         working-directory: client-go
 
-  inventory-rust:
+  client-rust:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: cargo test --locked --no-default-features inventory
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libfontconfig1-dev libxkbcommon-dev
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: client-rs -> target
+      - run: cargo test --locked
         working-directory: client-rs
 
   client-package:

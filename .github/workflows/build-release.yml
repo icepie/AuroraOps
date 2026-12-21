@@ -1,0 +1,218 @@
+name: Build & Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Optional release label (for artifact naming)'
+        required: false
+        default: 'manual'
+
+permissions:
+  contents: write
+
+jobs:
+  build-server:
+    name: Server + Web (${{ matrix.goos }}/${{ matrix.goarch }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - goos: linux
+            goarch: amd64
+          - goos: linux
+            goarch: arm64
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.3.14'
+
+      - name: Build Web Console
+        working-directory: web
+        run: |
+          bun install --frozen-lockfile
+          bun run build
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+
+      - name: Build AuroraOps Server (${{ matrix.goos }}/${{ matrix.goarch }})
+        working-directory: server
+        env:
+          CGO_ENABLED: '0'
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          mkdir -p ../dist-artifacts/server-${{ matrix.goos }}-${{ matrix.goarch }}
+          go build -trimpath -ldflags="-s -w" -o ../dist-artifacts/server-${{ matrix.goos }}-${{ matrix.goarch }}/auroraops-server ./cmd/server
+          cp -r configs ../dist-artifacts/server-${{ matrix.goos }}-${{ matrix.goarch }}/configs
+          cp -r ../web/dist ../dist-artifacts/server-${{ matrix.goos }}-${{ matrix.goarch }}/web
+          tar -czf ../dist-artifacts/auroraops-server-${{ matrix.goos }}-${{ matrix.goarch }}.tar.gz \
+            -C ../dist-artifacts/server-${{ matrix.goos }}-${{ matrix.goarch }} .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: auroraops-server-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: dist-artifacts/auroraops-server-${{ matrix.goos }}-${{ matrix.goarch }}.tar.gz
+          if-no-files-found: error
+
+  build-client-go:
+    name: Client Go (${{ matrix.goos }}/${{ matrix.goarch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            goos: linux
+            goarch: amd64
+            ext: ''
+            ldflags: '-s -w'
+          - runner: ubuntu-24.04
+            goos: linux
+            goarch: arm64
+            ext: ''
+            ldflags: '-s -w'
+          - runner: ubuntu-24.04
+            goos: windows
+            goarch: amd64
+            ext: '.exe'
+            ldflags: '-s -w -H=windowsgui'
+          - runner: macos-15
+            goos: darwin
+            goarch: arm64
+            ext: ''
+            ldflags: '-s -w'
+          - runner: macos-15
+            goos: darwin
+            goarch: amd64
+            ext: ''
+            ldflags: '-s -w'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: client-go/go.mod
+          cache-dependency-path: client-go/go.sum
+
+      - name: Build auroraops-client (${{ matrix.goos }}/${{ matrix.goarch }})
+        working-directory: client-go
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          mkdir -p ../dist-artifacts
+          OUT="../dist-artifacts/auroraops-client-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }}"
+          go build -trimpath -ldflags="${{ matrix.ldflags }}" -o "$OUT" ./cmd/auroraops-client
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: auroraops-client-go-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: dist-artifacts/auroraops-client-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }}
+          if-no-files-found: error
+
+  build-client-rs:
+    name: Client Rust (${{ matrix.os }}/${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            os: linux
+            arch: amd64
+            target: x86_64-unknown-linux-gnu
+            ext: ''
+          - runner: ubuntu-24.04-arm
+            os: linux
+            arch: arm64
+            target: aarch64-unknown-linux-gnu
+            ext: ''
+          - runner: windows-latest
+            os: windows
+            arch: amd64
+            target: x86_64-pc-windows-msvc
+            ext: '.exe'
+          - runner: macos-15
+            os: darwin
+            arch: arm64
+            target: aarch64-apple-darwin
+            ext: ''
+          - runner: macos-15
+            os: darwin
+            arch: amd64
+            target: x86_64-apple-darwin
+            ext: ''
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux GUI build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libfontconfig1-dev libxkbcommon-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: client-rs -> target
+
+      - name: Build auroraops-client-rs (${{ matrix.os }}/${{ matrix.arch }})
+        working-directory: client-rs
+        shell: bash
+        run: |
+          cargo build --release --locked --target ${{ matrix.target }}
+          mkdir -p ../dist-artifacts
+          cp "target/${{ matrix.target }}/release/auroraops-client-rs${{ matrix.ext }}" \
+            "../dist-artifacts/auroraops-client-rs-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: auroraops-client-rs-${{ matrix.os }}-${{ matrix.arch }}
+          path: dist-artifacts/auroraops-client-rs-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+          if-no-files-found: error
+
+  publish-release:
+    name: Assemble Checksums & Publish Release
+    needs: [build-server, build-client-go, build-client-rs]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-files
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS
+        working-directory: release-files
+        run: |
+          ls -lh
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: auroraops-release-bundle
+          path: release-files/*
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: release-files/*

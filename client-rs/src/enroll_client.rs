@@ -226,8 +226,13 @@ impl EnrollClient {
     ) -> Result<Self> {
         let trimmed = server_url.trim().trim_end_matches('/').to_string();
         let parsed = Url::parse(&trimmed).with_context(|| format!("invalid URL {trimmed}"))?;
-        if parsed.scheme() != "https" || parsed.host_str().is_none() {
-            bail!("server URL must use https:// with a valid host");
+        let scheme = parsed.scheme();
+        if machine {
+            if scheme != "https" || parsed.host_str().is_none() {
+                bail!("server URL must use https:// with a valid host");
+            }
+        } else if (scheme != "https" && scheme != "http") || parsed.host_str().is_none() {
+            bail!("server URL must use http:// or https:// with a valid host");
         }
 
         let mut builder = reqwest::Client::builder()

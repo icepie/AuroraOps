@@ -296,7 +296,7 @@ export function AssetScopeTree({ scopes, rows, page, pageCount, waiting, failed,
 
   return (
     <aside
-      aria-label="设备范围树"
+      aria-label="设备范围"
       className={cn(
         'shrink-0 overflow-hidden rounded-lg border border-border bg-card text-card-foreground lg:sticky lg:top-4',
         panelOpen ? 'w-full lg:w-64 xl:w-72' : 'w-full lg:w-44',
@@ -321,7 +321,7 @@ export function AssetScopeTree({ scopes, rows, page, pageCount, waiting, failed,
               panelOpen && 'rotate-90',
             )}
           />
-          <span className="truncate text-sm font-semibold tracking-tight text-foreground">设备范围树</span>
+          <span className="truncate text-sm font-semibold tracking-tight text-foreground">设备范围</span>
           <span
             className={cn(
               'shrink-0 rounded-full px-1.5 py-0.5 text-[11px] leading-4',

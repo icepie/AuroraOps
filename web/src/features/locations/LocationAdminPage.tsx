@@ -514,7 +514,7 @@ export function LocationAdminPage() {
                 <Card className="flex flex-col overflow-hidden bg-sidebar">
                   <div className="space-y-2.5 border-b border-border-seam p-3">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-semibold text-foreground">位置层级树</span>
+                      <span className="text-xs font-semibold text-foreground">位置目录</span>
                       <div className="flex items-center gap-1">
                         <Button kind="quiet" onClick={expandAll}>
                           <Icon name="arrowDown" size={13} />
@@ -570,7 +570,7 @@ export function LocationAdminPage() {
                   <div
                     className="max-h-[620px] min-h-[320px] flex-1 overflow-y-auto p-2"
                     role="tree"
-                    aria-label="位置层级树"
+                    aria-label="位置目录"
                   >
                     {filteredTree.length === 0 ? (
                       <Empty

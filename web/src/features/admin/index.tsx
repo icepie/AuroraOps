@@ -786,7 +786,7 @@ export function UserAdminPage() {
                 aria-expanded={false}
               >
                 <Icon name="filter" size={14} />
-                <span>部门树</span>
+                <span>部门筛选</span>
                 {filters.deptId > 0 && <Badge pill tone="info">1</Badge>}
               </Button>
             )}
