@@ -102,6 +102,23 @@ export function HardwareAssetsPage() {
       ),
   });
 
+  // Keep sibling devices visible in the left scope tree when drilling into a single device
+  // so operators can switch directly between devices in one click.
+  const scopeDevicesQ = useQuery({
+    queryKey: ['admin-hardware-scope-tree', session?.id, keyword, effectiveLocationId, effectiveDepartmentId],
+    enabled: Boolean(session && allowed && exactId > 0),
+    queryFn: ({ signal }) =>
+      api.hardwareRecords(
+        { token: session!.token, signal },
+        1,
+        keyword,
+        effectiveLocationId,
+        effectiveDepartmentId,
+        0,
+      ),
+    staleTime: 30_000,
+  });
+
   const summaryQ = useQuery({
     queryKey: ['hardware-summary', session?.id, keyword, effectiveLocationId, effectiveDepartmentId, exactId],
     enabled: Boolean(session && allowed && canSummary),
@@ -566,7 +583,7 @@ export function HardwareAssetsPage() {
                       retry: () => void departments.query.refetch(),
                     },
                   }}
-                  rows={rows}
+                  rows={exactId > 0 && scopeDevicesQ.data?.list ? scopeDevicesQ.data.list : rows}
                   page={page}
                   pageCount={records.data?.pageCount}
                   waiting={records.isPending}

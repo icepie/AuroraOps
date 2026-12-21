@@ -127,4 +127,36 @@ describe('asset scope tree', () => {
     expect(emptyDirectory).toContain('暂无可用位置目录');
     expect(emptyDirectory).toContain('当前第 1 页暂无可展示的设备记录');
   });
+
+  it('renders search filter input, quick filter pills, and all-scope reset row for rich hardware rows', () => {
+    const rich: HardwareRecord = {
+      ...fixture(1, '银河麒麟-md-pc', 0),
+      ip: '192.168.200.178',
+      osName: 'Kylin V10 SP1',
+      online: true,
+      peripheralCount: 1,
+      unackedChangeCount: 2,
+    };
+    const html = renderToStaticMarkup(
+      <AssetScopeTree
+        scopes={{
+          location: { ...baseScope, tree: [] },
+          department: { ...baseScope, tree: [] },
+        }}
+        rows={[rich]}
+        page={1}
+        pageCount={1}
+        waiting={false}
+        failed={false}
+        device={null}
+        selectDevice={() => {}}
+      />,
+    );
+    expect(html).toContain('placeholder="筛选位置或设备…"');
+    expect(html).toContain('全部位置');
+    expect(html).toContain('aria-label="快捷筛选"');
+    expect(html).toContain('有外设');
+    expect(html).toContain('待核查');
+    expect(html).toContain('192.168.200.178');
+  });
 });
