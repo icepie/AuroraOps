@@ -17,10 +17,13 @@ import (
 )
 
 type desktopOpenOpts struct {
-	FPS       int  `json:"fps"`
-	Quality   int  `json:"quality"`
-	MaxWidth  int  `json:"maxWidth"`
-	Thumbnail bool `json:"thumbnail"`
+	FPS          int    `json:"fps"`
+	Quality      int    `json:"quality"`
+	MaxWidth     int    `json:"maxWidth"`
+	MaxHeight    int    `json:"maxHeight"`
+	Source       string `json:"source"`
+	InputBackend string `json:"inputBackend"`
+	Thumbnail    bool   `json:"thumbnail"`
 }
 
 type desktopSession struct {
@@ -57,21 +60,31 @@ func (dm *DesktopManager) openSession(ctx context.Context, send func(agentproto.
 	if sid == "" {
 		return
 	}
-	opts := desktopOpenOpts{FPS: 8, Quality: 65, MaxWidth: 1440}
+	opts := desktopOpenOpts{FPS: 12, Quality: 70, MaxWidth: 0, MaxHeight: 0}
 	if len(frame.Payload) > 0 {
 		_ = json.Unmarshal(frame.Payload, &opts)
 	}
-	if opts.FPS <= 0 || opts.FPS > 30 {
-		opts.FPS = 8
+	if opts.FPS <= 0 || opts.FPS > 60 {
+		opts.FPS = 12
 	}
-	if opts.Quality < 20 || opts.Quality > 95 {
-		opts.Quality = 65
+	if opts.Quality < 10 || opts.Quality > 95 {
+		opts.Quality = 70
 	}
-	if opts.MaxWidth <= 0 || opts.MaxWidth > 3840 {
+	if opts.MaxWidth < 0 || opts.MaxWidth > 7680 {
 		opts.MaxWidth = 1440
 	}
+	if opts.MaxHeight < 0 || opts.MaxHeight > 4320 {
+		opts.MaxHeight = 0
+	}
 
-	capturer, err := desktop.OpenCapturer("")
+	sources := desktop.Sources()
+	activeSource := opts.Source
+	capturer, err := desktop.OpenCapturer(activeSource)
+	if err != nil && activeSource != "" {
+		slog.Warn("requested desktop source unavailable, falling back to default", "sessionId", sid, "source", activeSource, "error", err)
+		activeSource = ""
+		capturer, err = desktop.OpenCapturer("")
+	}
 	if err != nil {
 		slog.Warn("desktop capture unavailable", "sessionId", sid, "error", err)
 		_ = send(agentproto.Frame{
@@ -84,10 +97,12 @@ func (dm *DesktopManager) openSession(ctx context.Context, send func(agentproto.
 	defer capturer.Close()
 
 	var input desktop.Input
+	inputBackendName := ""
 	if !opts.Thumbnail {
-		if in, inErr := desktop.OpenInput(""); inErr == nil {
+		if in, inErr := desktop.OpenInput(opts.InputBackend); inErr == nil {
 			in.SetBounds(capturer.Bounds())
 			input = in
+			inputBackendName = in.Backend()
 		} else {
 			slog.Info("desktop input unavailable, view-only session", "sessionId", sid, "error", inErr)
 		}
@@ -116,6 +131,7 @@ func (dm *DesktopManager) openSession(ctx context.Context, send func(agentproto.
 
 	var jpegBuf bytes.Buffer
 	var scaled *image.RGBA
+	sentSources := false
 
 	emitFrame := func() bool {
 		img, err := capturer.Capture()
@@ -130,9 +146,23 @@ func (dm *DesktopManager) openSession(ctx context.Context, send func(agentproto.
 
 		outImg := img
 		outW, outH := srcW, srcH
+		scale := 1.0
 		if opts.MaxWidth > 0 && srcW > opts.MaxWidth {
-			outW = opts.MaxWidth
-			outH = (srcH * outW) / srcW
+			if s := float64(opts.MaxWidth) / float64(srcW); s < scale {
+				scale = s
+			}
+		}
+		if opts.MaxHeight > 0 && srcH > opts.MaxHeight {
+			if s := float64(opts.MaxHeight) / float64(srcH); s < scale {
+				scale = s
+			}
+		}
+		if scale < 0.999 {
+			outW = int(float64(srcW) * scale)
+			outH = int(float64(srcH) * scale)
+			if outW < 1 {
+				outW = 1
+			}
 			if outH < 1 {
 				outH = 1
 			}
@@ -147,15 +177,22 @@ func (dm *DesktopManager) openSession(ctx context.Context, send func(agentproto.
 		if err := jpeg.Encode(&jpegBuf, outImg, &jpeg.Options{Quality: opts.Quality}); err != nil {
 			return true
 		}
-		meta, _ := json.Marshal(map[string]interface{}{
+		metaMap := map[string]interface{}{
 			"width":        outW,
 			"height":       outH,
 			"sourceWidth":  srcW,
 			"sourceHeight": srcH,
 			"format":       "jpeg",
 			"viewOnly":     input == nil,
+			"inputBackend": inputBackendName,
+			"source":       activeSource,
 			"ts":           time.Now().UnixMilli(),
-		})
+		}
+		if !sentSources {
+			metaMap["sources"] = sources
+			sentSources = true
+		}
+		meta, _ := json.Marshal(metaMap)
 		if err := send(agentproto.Frame{
 			Type:      agentproto.FrameDesktopFrame,
 			SessionID: sid,

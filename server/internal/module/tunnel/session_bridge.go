@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -141,24 +142,33 @@ func (m *Manager) HandleWSWithPrincipal(kind SessionKind, resolve func(context.C
 				})
 			}()
 		} else if kind == SessionDesktop {
-			fps, _ := strconv.Atoi(c.DefaultQuery("fps", "8"))
-			quality, _ := strconv.Atoi(c.DefaultQuery("quality", "65"))
-			maxWidth, _ := strconv.Atoi(c.DefaultQuery("maxWidth", "1440"))
+			fps, _ := strconv.Atoi(c.DefaultQuery("fps", "12"))
+			quality, _ := strconv.Atoi(c.DefaultQuery("quality", "70"))
+			maxWidth, _ := strconv.Atoi(c.DefaultQuery("maxWidth", "0"))
+			maxHeight, _ := strconv.Atoi(c.DefaultQuery("maxHeight", "0"))
+			source := strings.TrimSpace(c.Query("source"))
+			inputBackend := strings.TrimSpace(c.Query("inputBackend"))
 			thumb := c.Query("thumbnail") == "1"
-			if fps <= 0 || fps > 30 {
-				fps = 8
+			if fps <= 0 || fps > 60 {
+				fps = 12
 			}
-			if quality <= 10 || quality > 95 {
-				quality = 65
+			if quality < 10 || quality > 95 {
+				quality = 70
 			}
-			if maxWidth <= 0 || maxWidth > 3840 {
+			if maxWidth < 0 || maxWidth > 7680 {
 				maxWidth = 1440
 			}
+			if maxHeight < 0 || maxHeight > 4320 {
+				maxHeight = 0
+			}
 			openPayload, _ := json.Marshal(map[string]interface{}{
-				"fps":       fps,
-				"quality":   quality,
-				"maxWidth":  maxWidth,
-				"thumbnail": thumb,
+				"fps":          fps,
+				"quality":      quality,
+				"maxWidth":     maxWidth,
+				"maxHeight":    maxHeight,
+				"source":       source,
+				"inputBackend": inputBackend,
+				"thumbnail":    thumb,
 			})
 			if err := m.SendFrame(sess.DeviceID, agentproto.Frame{
 				Type:      agentproto.FrameDesktopOpen,
