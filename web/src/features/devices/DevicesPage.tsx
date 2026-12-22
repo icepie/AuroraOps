@@ -489,7 +489,7 @@ export function DevicesPage() {
         id: 'name',
         accessorFn: (row) => row.name || row.hostname || '',
         header: '设备',
-        size: 260,
+        size: 210,
         enableHiding: false,
         meta: {
           label: '设备',
@@ -505,7 +505,7 @@ export function DevicesPage() {
           const ip = device.ip || '';
           const identityTitle = [displayName, ip, hostname].filter(Boolean).join(' · ');
           return (
-            <div className="flex min-w-[160px] max-w-[320px] items-center gap-2.5 py-0.5 sm:min-w-[200px]">
+            <div className="flex min-w-[160px] max-w-[280px] items-center gap-2.5 py-0.5 sm:min-w-[180px]">
               <span
                 aria-hidden="true"
                 className="hidden size-8 shrink-0 items-center justify-center rounded-md border border-border-seam bg-surface-raised-solid text-muted-foreground sm:flex"
@@ -552,7 +552,7 @@ export function DevicesPage() {
         id: 'online',
         accessorFn: (row) => (row.online ? 1 : 0),
         header: '连接',
-        size: 100,
+        size: 82,
         meta: {
           label: '连接状态',
           exportValue: (row) => (row.online ? '在线' : '离线'),
@@ -567,7 +567,7 @@ export function DevicesPage() {
         id: 'platform',
         accessorFn: (row) => formatPlatform(row),
         header: '平台',
-        size: 170,
+        size: 140,
         meta: { label: '平台' },
         cell: ({ row }) => {
           const platform = formatPlatform(row.original);
@@ -582,7 +582,7 @@ export function DevicesPage() {
         id: 'groupName',
         accessorFn: (row) => row.groupName || '',
         header: '分组',
-        size: 140,
+        size: 92,
         meta: { label: '分组', exportValue: (row) => missing(row.groupName) },
         cell: ({ row }) => {
           const group = missing(row.original.groupName);
@@ -597,7 +597,7 @@ export function DevicesPage() {
         id: 'location',
         accessorFn: (row) => row.locationPath || row.locationName || row.location || '',
         header: '位置',
-        size: 180,
+        size: 96,
         meta: {
           label: '位置',
           exportValue: (row) => missing(row.locationPath || row.locationName || row.location),
@@ -617,7 +617,7 @@ export function DevicesPage() {
         id: 'heartbeatAt',
         accessorFn: (row) => row.heartbeatAt || '',
         header: '最近心跳',
-        size: 170,
+        size: 136,
         meta: { label: '最近心跳', tabular: true, exportValue: (row) => timeLabel(row.heartbeatAt) },
         cell: ({ row }) => (
           <span className="whitespace-nowrap tabular-nums">
@@ -629,7 +629,7 @@ export function DevicesPage() {
         id: 'status',
         accessorFn: (row) => row.status,
         header: '启用状态',
-        size: 110,
+        size: 100,
         meta: { label: '启用状态', exportValue: (row) => statusText(row.status) },
         cell: ({ row }) => (
           <Badge pill tone={row.original.status === 2 ? 'warning' : 'neutral'}>
@@ -640,10 +640,10 @@ export function DevicesPage() {
       {
         id: 'quickActions',
         header: '快捷操作',
-        size: canEditDevice ? 204 : 176,
+        size: canEditDevice ? 188 : 162,
         enableSorting: false,
         enableHiding: true,
-        meta: { label: '快捷操作', align: 'right', pin: 'right', excludeFromExport: true },
+        meta: { label: '快捷操作', align: 'right', excludeFromExport: true },
         cell: ({ row }) => {
           const id = deviceId(String(row.original.id));
           if (!id) return null;
