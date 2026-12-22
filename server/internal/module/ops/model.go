@@ -24,6 +24,7 @@ type OpsLocation struct {
 	Name      string         `json:"name" gorm:"column:name;size:64;not null"`
 	Code      string         `json:"code" gorm:"column:code;size:64;index;default:''"`
 	Type      string         `json:"type" gorm:"column:type;size:32;default:''"`
+	Icon      string         `json:"icon" gorm:"column:icon;size:64;default:''"`
 	Address   string         `json:"address" gorm:"column:address;size:255;default:''"`
 	Level     int            `json:"level" gorm:"column:level;default:1"`
 	Tree      string         `json:"tree" gorm:"column:tree;size:255;default:''"`

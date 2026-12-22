@@ -14,7 +14,7 @@ export type Menu = {
   permissions: string; builtin?: boolean; protected?: boolean; pid?: number; icon?: string; iconData?: string;
   frameSrc?: string; isFrame?: number; hidden?: number; affix?: number; keepAlive?: number; alwaysShow?: number; children?: Menu[] | null;
 };
-export type DeptRecord = { id: number; pid: number; name: string; code: string; type: string; leader: string; phone: string; email: string; level: number; tree: string; sort: number; status: number };
+export type DeptRecord = { id: number; pid: number; name: string; code: string; type: string; icon?: string; leader: string; phone: string; email: string; level: number; tree: string; sort: number; status: number };
 export type PostRecord = { id: number; name: string; code: string; remark: string; sort: number; status: number };
 export type HardwareRecord = {
   deviceId: number; deviceName: string; hostname: string; ip: string;
@@ -26,7 +26,7 @@ export type HardwareRecord = {
   completeness?: string; lastCollectedAt?: string | null;
   unackedChangeCount?: number; manualAssetCount?: number;
 };
-export type Department = { value: number; label: string; children?: Department[] | null };
+export type Department = { value: number; label: string; icon?: string; children?: Department[] | null };
 type Options = { token: string; signal?: AbortSignal };
 const request = () => createApiClient(window.location.href);
 const read = <T>(path: `/${string}`, o: Options, query?: Record<string, number | string>) =>

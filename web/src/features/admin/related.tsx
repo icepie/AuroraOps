@@ -24,10 +24,12 @@ import {
   ConfirmDialog,
   DataTable,
   FormField,
+  IconPicker,
   SearchField,
   SingleSelect,
   type DataTableColumn,
 } from '../../components/patterns';
+import { CatalogIcon, defaultDeptIcon } from '../../components/icon-library';
 import { StatusDot } from '../devices/monitor-primitives';
 import { useAccess } from '../../state/access';
 import { useSession } from '../../state/session';
@@ -36,7 +38,7 @@ import * as api from './data';
 import { Failed, Panel, StateField, Status, Unavailable, useExpired } from './index';
 export { HardwareAssetsPage as HardwarePage } from '../inventory/HardwareAssetsPage';
 
-const newDept: api.DeptRecord = { id: 0, pid: 0, name: '', code: '', type: '', leader: '', phone: '', email: '', level: 1, tree: '', sort: 10, status: 1 };
+const newDept: api.DeptRecord = { id: 0, pid: 0, name: '', code: '', type: '', icon: '', leader: '', phone: '', email: '', level: 1, tree: '', sort: 10, status: 1 };
 const newPost: api.PostRecord = { id: 0, name: '', code: '', remark: '', sort: 10, status: 1 };
 
 type DeptDisplayRow = { row: api.DeptRecord; depth: number; orphan: boolean };
@@ -198,10 +200,19 @@ export function DeptAdminPage() {
         cell: ({ row }) => {
           const { row: dept, depth, orphan } = row.original;
           return (
-            <span style={{ paddingInlineStart: Math.min(depth, 10) * 16 }}>
-              {depth > 0 && <span className="mr-1.5 text-subtle-foreground">└</span>}
-              {dept.name}
-              {orphan && <span className="ml-1 text-warning-text">（上级异常）</span>}
+            <span
+              className="inline-flex items-center gap-1.5"
+              style={{ paddingInlineStart: Math.min(depth, 10) * 16 }}
+            >
+              {depth > 0 && <span className="text-subtle-foreground">└</span>}
+              <CatalogIcon
+                name={dept.icon}
+                fallback={defaultDeptIcon(dept.level)}
+                size={14}
+                className="shrink-0 text-muted-foreground"
+              />
+              <span>{dept.name}</span>
+              {orphan && <span className="text-warning-text">（上级异常）</span>}
             </span>
           );
         },
@@ -312,7 +323,12 @@ export function DeptAdminPage() {
               aria-current={isSelected ? 'true' : undefined}
               className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left focus-visible:outline-none"
             >
-              <Icon name="folder" size={14} className="shrink-0 opacity-75" />
+              <CatalogIcon
+                name={dept.icon}
+                fallback={defaultDeptIcon(dept.level)}
+                size={14}
+                className="shrink-0 opacity-75"
+              />
               <span className="min-w-0 flex-1">
                 <span className="flex items-center gap-1.5">
                   <span className="truncate text-foreground">{dept.name}</span>
@@ -503,6 +519,12 @@ export function DeptAdminPage() {
                               {selectedNode.path}
                             </div>
                             <div className="flex flex-wrap items-center gap-2">
+                              <CatalogIcon
+                                name={selectedNode.dept.icon}
+                                fallback={defaultDeptIcon(selectedNode.dept.level)}
+                                size={16}
+                                className="shrink-0 text-muted-foreground"
+                              />
                               <CardTitle className="text-base">{selectedNode.dept.name}</CardTitle>
                               <Status status={selectedNode.dept.status} />
                               {selectedNode.dept.code && (
@@ -628,7 +650,12 @@ export function DeptAdminPage() {
                                 >
                                   <div className="min-w-0 space-y-1">
                                     <div className="flex items-center gap-1.5">
-                                      <Icon name="folder" size={13} className="shrink-0 text-muted-foreground" />
+                                      <CatalogIcon
+                                        name={child.dept.icon}
+                                        fallback={defaultDeptIcon(child.dept.level)}
+                                        size={13}
+                                        className="shrink-0 text-muted-foreground"
+                                      />
                                       <span className="truncate text-sm font-medium text-foreground">
                                         {child.dept.name}
                                       </span>
@@ -824,6 +851,17 @@ export function DeptEditor({
             />
           </FormField>
           <StateField value={draft.status} onChange={(status) => setDraft({ ...draft, status })} disabled={action.isPending} />
+          <div className="ao-form-full-row">
+            <IconPicker
+              title="部门图标"
+              defaultCategory="org"
+              collapsible
+              value={draft.icon ?? ''}
+              fallbackIcon={defaultDeptIcon(draft.level)}
+              disabled={action.isPending}
+              onChange={(icon) => setDraft({ ...draft, icon })}
+            />
+          </div>
         </fieldset>
         <FormActions saving={action.isPending} cancel={cancel} text="保存部门" />
       </form>

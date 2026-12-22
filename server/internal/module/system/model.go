@@ -97,6 +97,7 @@ type AdminDept struct {
 	Name      string    `json:"name" gorm:"column:name;size:64;not null"`
 	Code      string    `json:"code" gorm:"column:code;size:64;default:''"`
 	Type      string    `json:"type" gorm:"column:type;size:32;default:''"`
+	Icon      string    `json:"icon" gorm:"column:icon;size:64;default:''"`
 	Leader    string    `json:"leader" gorm:"column:leader;size:64;default:''"`
 	Phone     string    `json:"phone" gorm:"column:phone;size:32;default:''"`
 	Email     string    `json:"email" gorm:"column:email;size:128;default:''"`

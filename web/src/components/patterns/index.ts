@@ -1,6 +1,7 @@
 /* Barrel export for reusable admin page layout & CRUD pattern components. */
 export { ConfirmDialog, type ConfirmDialogProps } from './ConfirmDialog';
 export { Drawer, type DrawerProps } from './Drawer';
+export { IconPicker, type IconPickerProps } from './IconPicker';
 export {
   DataTable,
   XLSX_MIME_TYPE,

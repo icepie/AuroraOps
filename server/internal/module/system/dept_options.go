@@ -13,6 +13,7 @@ type deptOption struct {
 	ID       int64         `json:"id"`
 	Pid      int64         `json:"pid"`
 	Name     string        `json:"name"`
+	Icon     string        `json:"icon,omitempty"`
 	Label    string        `json:"label"`
 	Value    int64         `json:"value"`
 	Children []*deptOption `json:"children,omitempty"`
@@ -47,7 +48,7 @@ func (h *Handler) DeptOption(c *gin.Context) {
 
 	var departments []AdminDept
 	err := h.svc.db.WithContext(ctx).
-		Select("id", "pid", "name").
+		Select("id", "pid", "name", "icon").
 		Where("status = ?", StatusEnabled).
 		Order("sort ASC, id ASC").
 		Find(&departments).Error
@@ -79,7 +80,7 @@ func buildDeptOptions(parent int64, byParent map[int64][]AdminDept, seen map[int
 		}
 		seen[item.ID] = true
 		list = append(list, &deptOption{
-			ID: item.ID, Pid: item.Pid, Name: item.Name,
+			ID: item.ID, Pid: item.Pid, Name: item.Name, Icon: item.Icon,
 			Label: item.Name, Value: item.ID,
 			Children: buildDeptOptions(item.ID, byParent, seen),
 		})

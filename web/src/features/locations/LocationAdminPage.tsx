@@ -24,10 +24,12 @@ import {
   FilterBar,
   FilterDropdown,
   FormField,
+  IconPicker,
   SearchField,
   SingleSelect,
   type DataTableColumn,
 } from '../../components/patterns';
+import { CatalogIcon, defaultLocationIcon } from '../../components/icon-library';
 import { StatusDot } from '../devices/monitor-primitives';
 import { useAccess } from '../../state/access';
 import { useSession } from '../../state/session';
@@ -186,7 +188,12 @@ export function LocationAdminPage() {
               ) : (
                 <span className="ao-menu-indent" aria-hidden="true" />
               )}
-              <Icon name="pin" size={14} className="text-muted-foreground" />
+              <CatalogIcon
+                name={loc.icon}
+                fallback={defaultLocationIcon(loc.type)}
+                size={14}
+                className="shrink-0 text-muted-foreground"
+              />
               <span className="font-medium">{loc.name}</span>
               {loc.orphan && (
                 <Badge pill tone="warning">
@@ -378,7 +385,12 @@ export function LocationAdminPage() {
               aria-current={isSelected ? 'true' : undefined}
               className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left focus-visible:outline-none"
             >
-              <Icon name="pin" size={14} className="shrink-0 opacity-75" />
+              <CatalogIcon
+                name={loc.icon}
+                fallback={defaultLocationIcon(loc.type)}
+                size={14}
+                className="shrink-0 opacity-75"
+              />
               <span className="min-w-0 flex-1">
                 <span className="flex items-center gap-1.5">
                   <span className="truncate text-foreground">{loc.name}</span>
@@ -599,6 +611,12 @@ export function LocationAdminPage() {
                               </div>
                             )}
                             <div className="flex flex-wrap items-center gap-2">
+                              <CatalogIcon
+                                name={selectedNode.icon}
+                                fallback={defaultLocationIcon(selectedNode.type)}
+                                size={16}
+                                className="shrink-0 text-muted-foreground"
+                              />
                               <CardTitle className="text-base">{selectedNode.name}</CardTitle>
                               {api.locationTypeLabel(selectedNode.type) !== '—' && (
                                 <Badge pill tone="neutral">
@@ -747,7 +765,12 @@ export function LocationAdminPage() {
                                 >
                                   <div className="min-w-0 space-y-1">
                                     <div className="flex items-center gap-1.5">
-                                      <Icon name="pin" size={13} className="shrink-0 text-muted-foreground" />
+                                      <CatalogIcon
+                                        name={child.icon}
+                                        fallback={defaultLocationIcon(child.type)}
+                                        size={13}
+                                        className="shrink-0 text-muted-foreground"
+                                      />
                                       <span className="truncate text-sm font-medium text-foreground">
                                         {child.name}
                                       </span>
@@ -995,6 +1018,17 @@ export function LocationEditor({
               placeholder="例如：DC-EAST-A3"
             />
           </FormField>
+          <div className="ao-form-full-row">
+            <IconPicker
+              title="位置图标"
+              defaultCategory="place"
+              collapsible
+              value={draft.icon}
+              fallbackIcon={defaultLocationIcon(draft.type)}
+              disabled={action.isPending}
+              onChange={(icon) => setDraft({ ...draft, icon })}
+            />
+          </div>
           <FormField label="物理地址" htmlFor={`${formId}-address`} className="ao-form-full-row">
             <Input
               id={`${formId}-address`}

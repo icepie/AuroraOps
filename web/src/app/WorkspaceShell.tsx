@@ -25,6 +25,7 @@ import {
   type IconName,
 } from '../components/ui';
 import { PageContent, PageHeader, PageShell } from '../components/patterns';
+import { CatalogIcon, resolveCatalogIcon } from '../components/icon-library';
 import { useBranding } from '../features/settings/branding';
 import { AccessProvider, useAccess } from '../state/access';
 import { buildAccess, type AccessRouteId, type CustomNavigation } from '../state/access-model';
@@ -121,6 +122,7 @@ function NavigationIcon({
         ? (icon as MenuIconName)
         : undefined;
   if (mapped) return <Icon name={mapped} size={15} />;
+  if (resolveCatalogIcon(icon)) return <CatalogIcon name={icon} size={15} />;
   return fallback ? <Icon name={fallback} size={15} /> : null;
 }
 

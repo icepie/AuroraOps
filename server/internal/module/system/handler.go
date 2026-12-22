@@ -327,6 +327,11 @@ func (h *Handler) DeptEdit(c *gin.Context) {
 		response.Fail(c, response.CodeBadRequest, "部门名称不能为空")
 		return
 	}
+	req.Icon = strings.TrimSpace(req.Icon)
+	if !isValidBuiltinIcon(req.Icon) {
+		response.Fail(c, response.CodeBadRequest, "无效的部门图标标识")
+		return
+	}
 	if req.Status == 0 {
 		req.Status = StatusEnabled
 	}

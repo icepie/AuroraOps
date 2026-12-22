@@ -1,4 +1,5 @@
 import type { Menu } from './data';
+import { isKnownCatalogIcon } from '../../components/icon-library';
 
 export const menuIcons = {
   DashboardOutlined: { label: '仪表盘', icon: 'overview' },
@@ -54,7 +55,7 @@ export function menuPayload(original: Menu | null, draft: MenuDraft) {
     hidden: original?.protected ? 0 : draft.hidden, affix: draft.affix, keepAlive: draft.keepAlive, alwaysShow: draft.alwaysShow,
   };
   if (!original || draft.icon !== (original.icon ?? '') || draft.iconData !== (original.iconData ?? '')) {
-    if (draft.icon && !Object.hasOwn(menuIcons, draft.icon)) return input('图标无效，请重新选择。');
+    if (draft.icon && !isKnownCatalogIcon(draft.icon)) return input('图标无效，请重新选择。');
     if (draft.iconData && !/^data:image\/(?:png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(draft.iconData)) return input('图标文件无效。');
     payload.icon = draft.icon;
     payload.iconData = draft.iconData;

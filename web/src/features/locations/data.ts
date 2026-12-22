@@ -30,6 +30,7 @@ export interface LocationNode {
   name: string;
   code: string;
   type: LocationType | string;
+  icon?: string;
   address: string;
   level: number;
   tree: string;
@@ -50,6 +51,7 @@ export interface LocationDraft {
   name: string;
   code: string;
   type: LocationType;
+  icon: string;
   address: string;
   sort: number;
   remark: string;
@@ -104,6 +106,7 @@ export function newLocationDraft(pid = 0): LocationDraft {
     name: '',
     code: '',
     type: '',
+    icon: '',
     address: '',
     sort: 10,
     remark: '',
@@ -118,6 +121,7 @@ export function toLocationDraft(node: LocationNode): LocationDraft {
     name: node.name,
     code: node.code,
     type: normalizeLocationType(node.type),
+    icon: node.icon ?? '',
     address: node.address,
     sort: node.sort,
     remark: node.remark,

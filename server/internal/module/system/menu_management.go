@@ -265,7 +265,7 @@ func validateManagedMenu(next, old AdminMenu, rows map[int64]AdminMenu) (AdminMe
 			return next, adminRuleError("目录不能设置应用组件")
 		}
 	}
-	if next.Icon != old.Icon && !menuIcons[next.Icon] || next.Icon != "" && next.IconData != "" {
+	if next.Icon != old.Icon && !isValidBuiltinIcon(next.Icon) || next.Icon != "" && next.IconData != "" {
 		return next, adminRuleError("请选择图标库图标或上传图片，不能同时使用")
 	}
 	if next.IconData != old.IconData {

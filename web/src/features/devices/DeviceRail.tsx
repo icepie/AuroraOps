@@ -3,6 +3,7 @@ import { useMemo, useRef, useState } from 'react';
 import type { DeviceRow, LocationChoice } from '../../api/contracts';
 import type { Department } from '../admin/data';
 import { Icon, Input, SegmentedControl, cn } from '../../components/ui';
+import { CatalogIcon, defaultDeptIcon, defaultLocationIcon } from '../../components/icon-library';
 import { OsIcon } from '../../components/bb/os-icon';
 import { StatusDot } from './monitor-primitives';
 
@@ -14,12 +15,16 @@ export type RailGroupMode = 'location' | 'department' | 'flat';
 interface RawTreeNode {
   id: number;
   label: string;
+  icon?: string;
+  type?: string;
   children: RawTreeNode[];
 }
 
 interface ResolvedTreeNode {
   id: number;
   label: string;
+  icon?: string;
+  type?: string;
   children: ResolvedTreeNode[];
   directDevices: DeviceRow[];
   totalCount: number;
@@ -31,6 +36,8 @@ function toLocationTree(items: LocationChoice[] | null | undefined): RawTreeNode
   return (items ?? []).map((item) => ({
     id: Number(item.value),
     label: item.label || item.name,
+    icon: item.icon,
+    type: item.type,
     children: toLocationTree(item.children),
   }));
 }
@@ -39,6 +46,7 @@ function toDeptTree(items: Department[] | null | undefined): RawTreeNode[] {
   return (items ?? []).map((item) => ({
     id: Number(item.value),
     label: item.label,
+    icon: item.icon,
     children: toDeptTree(item.children),
   }));
 }
@@ -178,6 +186,8 @@ export function DeviceRail({
         out.push({
           id: n.id,
           label: n.label,
+          icon: n.icon,
+          type: n.type,
           children,
           directDevices,
           totalCount,
@@ -277,8 +287,13 @@ export function DeviceRail({
               size={11}
               className={cn('shrink-0 opacity-70', !hasChildren && 'opacity-25')}
             />
-            <Icon
-              name={effectiveMode === 'location' ? 'pin' : 'users'}
+            <CatalogIcon
+              name={node.icon}
+              fallback={
+                effectiveMode === 'location'
+                  ? defaultLocationIcon(node.type)
+                  : defaultDeptIcon(depth + 1)
+              }
               size={12}
               className="shrink-0 opacity-75"
             />

@@ -43,6 +43,7 @@ export interface LocationChoice {
   name: string;
   code?: string;
   type?: string;
+  icon?: string;
   path: string;
   label: string;
   value: number;

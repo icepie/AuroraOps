@@ -47,6 +47,7 @@ type LocationOption struct {
 	Name     string            `json:"name"`
 	Code     string            `json:"code,omitempty"`
 	Type     string            `json:"type,omitempty"`
+	Icon     string            `json:"icon,omitempty"`
 	Path     string            `json:"path"`
 	Label    string            `json:"label"`
 	Value    uint64            `json:"value"`
@@ -64,10 +65,28 @@ type locationEditReq struct {
 	Name    string `json:"name"`
 	Code    string `json:"code"`
 	Type    string `json:"type"`
+	Icon    string `json:"icon"`
 	Address string `json:"address"`
 	Sort    int    `json:"sort"`
 	Remark  string `json:"remark"`
 	Status  int    `json:"status"`
+}
+
+func isValidIconKey(raw string) bool {
+	if raw == "" {
+		return true
+	}
+	if len(raw) > 64 {
+		return false
+	}
+	for i := 0; i < len(raw); i++ {
+		c := raw[i]
+		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_' {
+			continue
+		}
+		return false
+	}
+	return (raw[0] >= 'a' && raw[0] <= 'z') || (raw[0] >= '0' && raw[0] <= '9')
 }
 
 func rejectLocationError(c *gin.Context, err error) {
@@ -222,6 +241,7 @@ func (h *Handler) saveLocation(ctx context.Context, req locationEditReq) (OpsLoc
 	name := strings.TrimSpace(req.Name)
 	code := strings.TrimSpace(req.Code)
 	locType := strings.TrimSpace(req.Type)
+	icon := strings.TrimSpace(req.Icon)
 	address := strings.TrimSpace(req.Address)
 	remark := strings.TrimSpace(req.Remark)
 	status := req.Status
@@ -237,6 +257,9 @@ func (h *Handler) saveLocation(ctx context.Context, req locationEditReq) (OpsLoc
 	}
 	if !validLocationTypes[locType] {
 		return OpsLocation{}, locationRuleError("无效的位置类型")
+	}
+	if !isValidIconKey(icon) {
+		return OpsLocation{}, locationRuleError("无效的位置图标标识")
 	}
 	if utf8.RuneCountInString(address) > 255 {
 		return OpsLocation{}, locationRuleError("物理地址不能超过 255 个字符")
@@ -310,6 +333,7 @@ func (h *Handler) saveLocation(ctx context.Context, req locationEditReq) (OpsLoc
 				Name:    name,
 				Code:    code,
 				Type:    locType,
+				Icon:    icon,
 				Address: address,
 				Level:   level,
 				Tree:    tree,
@@ -325,6 +349,7 @@ func (h *Handler) saveLocation(ctx context.Context, req locationEditReq) (OpsLoc
 		saved.Name = name
 		saved.Code = code
 		saved.Type = locType
+		saved.Icon = icon
 		saved.Address = address
 		saved.Level = level
 		saved.Tree = tree
@@ -337,6 +362,7 @@ func (h *Handler) saveLocation(ctx context.Context, req locationEditReq) (OpsLoc
 			"name":    saved.Name,
 			"code":    saved.Code,
 			"type":    saved.Type,
+			"icon":    saved.Icon,
 			"address": saved.Address,
 			"level":   saved.Level,
 			"tree":    saved.Tree,
@@ -536,6 +562,7 @@ func buildLocationOptions(parent uint64, prefix string, byParent map[uint64][]Op
 			Name:     item.Name,
 			Code:     item.Code,
 			Type:     item.Type,
+			Icon:     item.Icon,
 			Path:     path,
 			Label:    item.Name,
 			Value:    item.ID,

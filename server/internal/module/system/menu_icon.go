@@ -18,6 +18,28 @@ var menuIcons = map[string]bool{
 	"FileOutlined": true, "BellOutlined": true, "GlobeOutlined": true,
 }
 
+// isValidBuiltinIcon accepts both legacy AntD *Outlined keys and semantic kebab-case
+// catalog icon slugs (e.g. "building", "floor-plan", "server", "ai-brain").
+func isValidBuiltinIcon(icon string) bool {
+	if menuIcons[icon] {
+		return true
+	}
+	if len(icon) == 0 || len(icon) > 64 {
+		return false
+	}
+	if !((icon[0] >= 'a' && icon[0] <= 'z') || (icon[0] >= '0' && icon[0] <= '9')) {
+		return false
+	}
+	for i := 0; i < len(icon); i++ {
+		c := icon[i]
+		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
 func normalizeMenuIcon(raw string) (string, error) {
 	if raw == "" {
 		return "", nil

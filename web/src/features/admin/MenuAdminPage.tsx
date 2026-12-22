@@ -1,25 +1,27 @@
 import { useId, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertBanner, Badge, Button, cn, DialogFooter, Icon, Input, Textarea } from '../../components/ui';
-import { DataTable, FilterBar, FormField, SearchField, SingleSelect, type DataTableColumn, type SingleSelectOption } from '../../components/patterns';
+import { DataTable, FilterBar, FormField, IconPicker, SearchField, SingleSelect, type DataTableColumn, type SingleSelectOption } from '../../components/patterns';
+import { CatalogIcon, resolveCatalogIcon } from '../../components/icon-library';
 import { FilePicker } from '../../components/bb';
 import { useSession } from '../../state/session';
 import { useAccess } from '../../state/access';
 import { AdminDialog, areDraftsDifferent, FormActions } from './AdminDialog';
 import { Failed, Panel, StateField, Status, Unavailable, useExpired } from './index';
 import * as api from './data';
-import { menuDraft, menuIcons, menuPayload, readMenuIcon, visibleMenus, type MenuDraft } from './menu-model';
+import { menuDraft, menuPayload, readMenuIcon, visibleMenus, type MenuDraft } from './menu-model';
 
 type Target = { value: api.Menu | null; pid?: number; parent?: string; buttonOnly?: boolean };
 const types: Record<number, string> = { 1: '目录', 2: '页面', 3: '按钮权限' };
-const iconFor = (key?: string) => menuIcons[key as keyof typeof menuIcons];
 
 function MenuIcon({ item }: { item: { icon?: string; iconData?: string } }) {
-  const icon = iconFor(item.icon);
-  if (item.iconData && /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(item.iconData)) {
+  if (item.iconData && /^data:image\/(?:png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(item.iconData)) {
     return <img className="ao-menu-icon-preview" src={item.iconData} alt="" width={20} height={20} />;
   }
-  return <Icon name={icon?.icon ?? 'rows'} />;
+  if (resolveCatalogIcon(item.icon)) {
+    return <CatalogIcon name={item.icon} size={15} className="shrink-0 text-muted-foreground" />;
+  }
+  return <Icon name="rows" />;
 }
 
 export function MenuAdminPage() {
@@ -450,40 +452,21 @@ export function MenuEditor({ target, token, cancel, done }: { target: Target; to
       )}
 
       <fieldset className="ao-form-section ao-form-section-card ao-menu-icon-picker" disabled={busy}>
-        <div className="ao-form-section-head">
-          <h3 className="ao-form-section-title">菜单图标</h3>
-          <div className="admin-actions">
-            {draft.iconData && (
-              <span className="ao-menu-icon-current">
-                <img className="ao-menu-icon-preview" src={draft.iconData} alt="" width={18} height={18} />
-                当前：上传图标
-              </span>
-            )}
-            {(draft.icon || draft.iconData) && (
-              <Button kind="quiet" onClick={() => setDraft((prev) => ({ ...prev, icon: '', iconData: '' }))}>
-                清除图标
-              </Button>
-            )}
-          </div>
-        </div>
-        <div className="ao-menu-icon-grid">
-          {Object.entries(menuIcons).map(([key, setting]) => (
-            <Button
-              key={key}
-              kind="quiet"
-              className="ao-menu-icon-option"
-              aria-pressed={!draft.iconData && draft.icon === key}
-              onClick={() => setDraft((prev) => ({ ...prev, icon: key, iconData: '' }))}
-            >
-              <Icon name={setting.icon} size={14} />
-              {setting.label}
-            </Button>
-          ))}
-        </div>
+        <IconPicker
+          title="菜单图标"
+          defaultCategory="all"
+          value={draft.icon}
+          fallbackIcon="rows"
+          customPreviewUrl={draft.iconData || undefined}
+          clearLabel="清除图标"
+          disabled={busy}
+          onChange={(key) => setDraft((prev) => ({ ...prev, icon: key, iconData: '' }))}
+          onClearAll={() => setDraft((prev) => ({ ...prev, icon: '', iconData: '' }))}
+        />
         <FilePicker
           ariaLabel="上传菜单图标"
           accept="image/png,image/jpeg"
-          placeholder="PNG 或 JPEG，最大 128 × 128、64 KiB"
+          placeholder="或上传自定义图标（PNG/JPEG，最大 128 × 128、64 KiB）"
           statusText={draft.iconData ? '已上传图标' : undefined}
           busy={uploading}
           showReset={false}

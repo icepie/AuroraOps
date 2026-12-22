@@ -3,12 +3,15 @@ import { useMemo, useState } from 'react';
 import type { LocationChoice } from '../../api/contracts';
 import type { Department } from '../admin/data';
 import { Button, Card, Icon, Input, SegmentedControl, cn } from '../../components/ui';
+import { CatalogIcon, defaultDeptIcon, defaultLocationIcon } from '../../components/icon-library';
 
 type ScopeTab = 'location' | 'department';
 
 interface TreeNode {
   id: string;
   label: string;
+  icon?: string;
+  type?: string;
   children: TreeNode[];
 }
 
@@ -16,6 +19,8 @@ function toLocationTree(items: LocationChoice[] | null | undefined): TreeNode[] 
   return (items ?? []).map((item) => ({
     id: String(item.value),
     label: item.label || item.name,
+    icon: item.icon,
+    type: item.type,
     children: toLocationTree(item.children),
   }));
 }
@@ -24,6 +29,7 @@ function toDeptTree(items: Department[] | null | undefined): TreeNode[] {
   return (items ?? []).map((item) => ({
     id: String(item.value),
     label: item.label,
+    icon: item.icon,
     children: toDeptTree(item.children),
   }));
 }
@@ -153,8 +159,13 @@ export function DeviceScopeSidebar({
               aria-pressed={selected}
               className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 py-0.5 text-left"
             >
-              <Icon
-                name={activeTab === 'location' ? 'pin' : 'folder'}
+              <CatalogIcon
+                name={node.icon}
+                fallback={
+                  activeTab === 'location'
+                    ? defaultLocationIcon(node.type)
+                    : defaultDeptIcon(depth + 1)
+                }
                 size={13}
                 className="shrink-0 opacity-75"
               />
