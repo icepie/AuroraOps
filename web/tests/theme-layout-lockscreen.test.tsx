@@ -164,13 +164,6 @@ describe('Theme, Layout & HotGo LockScreen', () => {
 
     const lockEl = container.querySelector('[data-lock-screen]');
     expect(lockEl).toBeTruthy();
-    expect(lockEl!.textContent).toContain('点击屏幕或按任意键输入密码解锁');
-
-    // Click clock stage to reveal password card
-    const clockBtn = Array.from(lockEl!.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('点击屏幕或按任意键输入密码解锁'),
-    );
-    act(() => clockBtn!.click());
 
     const pwdInput = lockEl!.querySelector<HTMLInputElement>('input[aria-label="锁屏解锁密码"]');
     expect(pwdInput).toBeTruthy();

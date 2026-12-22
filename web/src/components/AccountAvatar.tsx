@@ -41,10 +41,23 @@ function UploadedAvatar({ src, memberID }: { src: string; memberID: number }) {
   );
 }
 
-export function AccountAvatar({ memberID, avatar }: { memberID: number; avatar?: string }) {
+export function AccountAvatar({
+  memberID,
+  avatar,
+  size,
+  rounded = false,
+}: {
+  memberID: number;
+  avatar?: string;
+  size?: number;
+  rounded?: boolean;
+}) {
   const src = uploadedAvatarSource(avatar);
+  const style = size
+    ? { width: size, height: size, flexBasis: size, borderRadius: rounded ? '9999px' : undefined }
+    : undefined;
   return (
-    <span className="user-avatar" aria-hidden="true">
+    <span className="user-avatar" style={style} aria-hidden="true">
       {src ? <UploadedAvatar key={src} src={src} memberID={memberID} /> : <FallbackAvatar memberID={memberID} />}
     </span>
   );
