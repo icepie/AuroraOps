@@ -376,3 +376,87 @@
   .button--icon { width: 36px; height: 36px; }
   .menu-row { min-height: 36px; }
 }
+
+/* Top & Mix navigation layouts (HotGo / commercial multi-layout shell) */
+@media (min-width: 851px) {
+  .workspace.workspace--top-nav {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .workspace.workspace--top-nav > .admin-sidebar {
+    display: none;
+  }
+  .workspace.workspace--mix-nav {
+    display: flex;
+    flex-direction: column;
+  }
+  .workspace-mix-body {
+    display: grid;
+    grid-template-columns: var(--bb-sidebar-width) minmax(0, 1fr);
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+  }
+  .workspace.workspace--mix-nav.workspace--compact-nav .workspace-mix-body {
+    grid-template-columns: var(--bb-sidebar-collapsed-width) minmax(0, 1fr);
+  }
+  .workspace.workspace--mix-nav .admin-sidebar {
+    top: var(--bb-app-chrome-row-height);
+    height: calc(100dvh - var(--bb-app-chrome-row-height));
+  }
+}
+.admin-top-nav {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  overflow-x: auto;
+}
+.admin-top-nav-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 0;
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  text-decoration: none;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.admin-top-nav-item:hover {
+  background: var(--state-hover);
+  color: var(--foreground);
+}
+.admin-top-nav-item[data-active='true'],
+.admin-top-nav-item[data-state='open'] {
+  background: var(--surface-selected);
+  color: var(--foreground);
+  font-weight: 600;
+}
+.admin-top-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding-right: 12px;
+  margin-right: 4px;
+  border-right: 1px solid var(--border-seam);
+  color: var(--foreground);
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  text-decoration: none;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.admin-sub-bar {
+  display: flex;
+  align-items: center;
+  min-height: 34px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--border-seam);
+  background: var(--surface-raised-solid);
+}

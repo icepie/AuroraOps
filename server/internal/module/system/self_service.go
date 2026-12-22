@@ -190,3 +190,24 @@ func (s *Service) ChangeMyPassword(ctx context.Context, id int64, oldPassword, n
 		return revoke(ctx, tx, id)
 	})
 }
+
+// VerifyMyPassword checks the current enabled user's login password (used for lockscreen unlock)
+// without logging password material or mutating sessions.
+func (s *Service) VerifyMyPassword(ctx context.Context, id int64, plain string) error {
+	if plain == "" || len(plain) > 1024 {
+		return ErrOldPassword
+	}
+	var current AdminMember
+	err := s.db.WithContext(ctx).Session(&gorm.Session{Logger: logger.Default.LogMode(logger.Silent)}).
+		Select("id", "status", "password_hash", "salt").Where("id = ?", id).Take(&current).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && current.Status != StatusEnabled) {
+		return ErrProfileInactive
+	}
+	if err != nil {
+		return err
+	}
+	if password.Verify(plain, current.Salt, current.PasswordHash) != nil {
+		return ErrOldPassword
+	}
+	return nil
+}

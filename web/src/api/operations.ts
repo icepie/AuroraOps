@@ -31,6 +31,14 @@ export function signOut(token: string) {
   return request()<null>('/site/logout', { token, method: 'POST' });
 }
 
+export function verifyOwnPassword(token: string, password: string) {
+  return request()<{ verified: boolean }>('/member/verifyPassword', {
+    token,
+    method: 'POST',
+    body: { password },
+  });
+}
+
 export function getMember(token: string, signal?: AbortSignal) {
   return request()<Member>('/member/info', { token, signal });
 }

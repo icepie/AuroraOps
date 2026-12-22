@@ -126,6 +126,11 @@ const query = new QueryClient({
 
 export function App() {
   const theme = useWorkspace((state) => state.theme);
+  const accent = useWorkspace((state) => state.accent);
+  const sidebarTone = useWorkspace((state) => state.sidebarTone);
+  const sidebarWidth = useWorkspace((state) => state.sidebarWidth);
+  const compactRows = useWorkspace((state) => state.compactRows);
+
   useLayoutEffect(() => {
     const preference = window.matchMedia('(prefers-color-scheme: dark)');
     const apply = () => {
@@ -136,6 +141,21 @@ export function App() {
     preference.addEventListener('change', apply);
     return () => preference.removeEventListener('change', apply);
   }, [theme]);
+
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    if (accent === 'graphite') delete root.dataset.accent;
+    else root.dataset.accent = accent;
+
+    if (sidebarTone === 'auto') delete root.dataset.sidebarTone;
+    else root.dataset.sidebarTone = sidebarTone;
+
+    if (sidebarWidth === 'standard') delete root.dataset.sidebarWidth;
+    else root.dataset.sidebarWidth = sidebarWidth;
+
+    if (compactRows) root.dataset.density = 'compact';
+    else delete root.dataset.density;
+  }, [accent, sidebarTone, sidebarWidth, compactRows]);
   return (
     <QueryClientProvider client={query}>
       <BrandingDocument />

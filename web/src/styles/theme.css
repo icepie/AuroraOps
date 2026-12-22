@@ -376,3 +376,110 @@
     --bb-sidebar-row-height: 2.5rem;
   }
 }
+
+/* Accent color presets (override primary / ring / active selection cleanly in light & dark modes) */
+:root[data-accent="aurora"] {
+  --primary: #2563eb;
+  --primary-foreground: #ffffff;
+  --ring: #2563eb;
+  --ao-primary-hover: #1d4ed8;
+  --surface-selected: rgba(37, 99, 235, 0.12);
+}
+:root[data-theme="dark"][data-accent="aurora"] {
+  --primary: #3b82f6;
+  --primary-foreground: #ffffff;
+  --ring: #60a5fa;
+  --ao-primary-hover: #2563eb;
+  --surface-selected: rgba(59, 130, 246, 0.2);
+}
+
+:root[data-accent="emerald"] {
+  --primary: #059669;
+  --primary-foreground: #ffffff;
+  --ring: #059669;
+  --ao-primary-hover: #047857;
+  --surface-selected: rgba(5, 150, 105, 0.12);
+}
+:root[data-theme="dark"][data-accent="emerald"] {
+  --primary: #10b981;
+  --primary-foreground: #052e16;
+  --ring: #34d399;
+  --ao-primary-hover: #059669;
+  --surface-selected: rgba(16, 185, 129, 0.2);
+}
+
+:root[data-accent="indigo"] {
+  --primary: #4f46e5;
+  --primary-foreground: #ffffff;
+  --ring: #4f46e5;
+  --ao-primary-hover: #4338ca;
+  --surface-selected: rgba(79, 70, 229, 0.12);
+}
+:root[data-theme="dark"][data-accent="indigo"] {
+  --primary: #6366f1;
+  --primary-foreground: #ffffff;
+  --ring: #818cf8;
+  --ao-primary-hover: #4f46e5;
+  --surface-selected: rgba(99, 102, 241, 0.22);
+}
+
+:root[data-accent="amber"] {
+  --primary: #d97706;
+  --primary-foreground: #ffffff;
+  --ring: #d97706;
+  --ao-primary-hover: #b45309;
+  --surface-selected: rgba(217, 119, 6, 0.13);
+}
+:root[data-theme="dark"][data-accent="amber"] {
+  --primary: #f59e0b;
+  --primary-foreground: #18181b;
+  --ring: #fbbf24;
+  --ao-primary-hover: #d97706;
+  --surface-selected: rgba(245, 158, 11, 0.2);
+}
+
+:root[data-accent="rose"] {
+  --primary: #e11d48;
+  --primary-foreground: #ffffff;
+  --ring: #e11d48;
+  --ao-primary-hover: #be123c;
+  --surface-selected: rgba(225, 29, 72, 0.12);
+}
+:root[data-theme="dark"][data-accent="rose"] {
+  --primary: #f43f5e;
+  --primary-foreground: #ffffff;
+  --ring: #fb7185;
+  --ao-primary-hover: #e11d48;
+  --surface-selected: rgba(244, 63, 94, 0.2);
+}
+
+/* Sidebar width preference */
+:root[data-sidebar-width="compact"] {
+  --bb-sidebar-width: 13rem;
+}
+:root[data-sidebar-width="wide"] {
+  --bb-sidebar-width: 16.25rem;
+}
+
+/* Compact density preference */
+:root[data-density="compact"] {
+  --bb-sidebar-row-height: 1.65rem;
+}
+:root[data-density="compact"] table td,
+:root[data-density="compact"] table th {
+  padding-top: 0.375rem;
+  padding-bottom: 0.375rem;
+}
+
+/* Classic HotGo dark sidebar surface (applies cleanly in both light & dark themes) */
+:root[data-sidebar-tone="dark"] .admin-sidebar {
+  --sidebar: #141821;
+  --sidebar-foreground: #eef2f7;
+  --foreground: #f4f6fa;
+  --muted-foreground: #a5b0c4;
+  --subtle-foreground: #7a869e;
+  --border-seam: rgba(255, 255, 255, 0.08);
+  --state-hover: rgba(255, 255, 255, 0.08);
+  --state-active: rgba(255, 255, 255, 0.15);
+  border-right-color: rgba(255, 255, 255, 0.08);
+}

@@ -106,3 +106,26 @@ func TestUserAdminFilteringAndNarrowStateUpdates(t *testing.T) {
 	list("status=9", response.CodeBadRequest)
 	status(super, 2, 1, response.CodeOK)
 }
+
+func TestVerifyOwnPasswordForLockscreen(t *testing.T) {
+	h, _ := setupTestServer(t, "verify_password")
+	ops := login(t, h, "opsuser", "ops123")
+
+	if env := doJSON(t, h, http.MethodPost, "/admin/member/verifyPassword", "", map[string]any{"password": "ops123"}); env.Code != response.CodeUnauthorized {
+		t.Fatalf("expected 401 unauthenticated, got %+v", env)
+	}
+	if env := doJSON(t, h, http.MethodPost, "/admin/member/verifyPassword", ops, map[string]any{"password": ""}); env.Code != response.CodeBadRequest {
+		t.Fatalf("expected 400 empty password, got %+v", env)
+	}
+	if env := doJSON(t, h, http.MethodPost, "/admin/member/verifyPassword", ops, map[string]any{"password": "wrong-pass"}); env.Code != response.CodeBadRequest {
+		t.Fatalf("expected 400 wrong password, got %+v", env)
+	}
+	ok := doJSON(t, h, http.MethodPost, "/admin/member/verifyPassword", ops, map[string]any{"password": "ops123"})
+	if ok.Code != response.CodeOK || ok.Data.(map[string]any)["verified"] != true {
+		t.Fatalf("expected 200 verified=true, got %+v", ok)
+	}
+	// Session must remain intact after verification
+	if info := doJSON(t, h, http.MethodGet, "/admin/member/info", ops, nil); info.Code != response.CodeOK {
+		t.Fatalf("expected session intact, got %+v", info)
+	}
+}

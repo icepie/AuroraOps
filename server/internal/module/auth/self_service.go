@@ -75,3 +75,23 @@ func (h *Handler) ChangeOwnPassword(c *gin.Context) {
 	}
 	response.OK(c, gin.H{"reauthenticate": true})
 }
+
+func (h *Handler) VerifyOwnPassword(c *gin.Context) {
+	claims, ok := middleware.CurrentClaims(c)
+	if !ok {
+		response.Fail(c, response.CodeUnauthorized, "请先登录")
+		return
+	}
+	var req struct {
+		Password string `json:"password"`
+	}
+	if !bindSelfService(c, &req) {
+		response.Fail(c, response.CodeBadRequest, "密码格式错误")
+		return
+	}
+	if err := h.sysSvc.VerifyMyPassword(c.Request.Context(), claims.UserID, req.Password); err != nil {
+		selfServiceError(c, err)
+		return
+	}
+	response.OK(c, gin.H{"verified": true})
+}

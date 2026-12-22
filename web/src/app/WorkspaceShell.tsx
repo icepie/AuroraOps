@@ -5,6 +5,8 @@ import { getDynamicRoutes, getMember } from '../api/operations';
 import { ApiError } from '../api/client';
 import { AccountAvatar } from '../components/AccountAvatar';
 import { AppTabs } from '../components/AppTabs';
+import { LockScreen, useIdleLockScreen } from '../components/LockScreen';
+import { ThemeSettingsDrawer } from '../components/ThemeSettingsDrawer';
 import { buildTabKey, useWorkspaceTabs } from '../state/tabs';
 import {
   BrandMark,
@@ -133,14 +135,29 @@ export function WorkspaceShell() {
   const { session, logout, invalidate } = useSession();
   const theme = useWorkspace((state) => state.theme);
   const setTheme = useWorkspace((state) => state.setTheme);
+  const layout = useWorkspace((state) => state.layout);
+  const showTabs = useWorkspace((state) => state.showTabs);
+  const showBreadcrumbs = useWorkspace((state) => state.showBreadcrumbs);
+  const locked = useWorkspace((state) => state.locked);
+  const lockScreen = useWorkspace((state) => state.lockScreen);
+  const unlockScreen = useWorkspace((state) => state.unlockScreen);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [open, setOpen] = useState(false);
   const [drawerAnimated, setDrawerAnimated] = useState(false);
   const desktop = useSyncExternalStore(subscribeDesktop, isDesktop, isServerDesktop);
   const compactSidebar = useWorkspace((state) => state.compactSidebar);
   const toggleSidebar = useWorkspace((state) => state.toggleSidebar);
-  const compact = desktop && compactSidebar;
+  const effectiveLayout = desktop ? layout : 'side';
+  const compact = desktop && effectiveLayout !== 'top' && compactSidebar;
   const drawerOpen = !desktop && open;
   const [folded, setFolded] = useState<Set<string>>(() => new Set());
+
+  useIdleLockScreen(Boolean(session));
+
+  const handleLogout = useCallback(() => {
+    unlockScreen();
+    logout();
+  }, [logout, unlockScreen]);
 
   const openDrawer = useCallback(() => {
     if (desktop) return;
@@ -280,29 +297,171 @@ export function WorkspaceShell() {
   const currentLink = access?.customNavigation.find((route) => route.embed && location.pathname === '/links/' + route.id);
   const onDetail = activeRoute?.path === '/devices' && location.pathname.startsWith('/devices/');
 
-  return (
-    <div className={cn('workspace', compact && 'workspace--compact-nav')}>
-      <a
-        className="skip-link"
-        href="#workspace-main"
-        onClick={(event) => {
-          event.preventDefault();
-          document.getElementById('workspace-main')?.focus();
-        }}
-      >
-        跳转到主要内容
-      </a>
-      <aside
-        className={cn('admin-sidebar', drawerOpen && 'admin-sidebar--open')}
-        id="admin-sidebar"
-        data-state={desktop ? undefined : drawerOpen ? 'open' : 'closed'}
-        data-animated={!desktop && drawerAnimated ? 'true' : undefined}
-        role={drawerOpen ? 'dialog' : undefined}
-        aria-modal={drawerOpen || undefined}
-        aria-label={drawerOpen ? '管理系统导航' : undefined}
-        aria-hidden={!desktop && !drawerOpen ? true : undefined}
-        inert={!desktop && !drawerOpen ? true : undefined}
-      >
+  const availableSections = sections
+    .map((section) => ({
+      ...section,
+      items: access?.navigation.filter((item) => item.section === section.id) ?? [],
+    }))
+    .filter((section) => section.items.length > 0);
+
+  const mixActiveSectionId =
+    activeSection?.id ?? availableSections[0]?.id ?? 'overview';
+
+  const breadcrumbsNode = (
+    <nav className="breadcrumbs" aria-label="面包屑">
+      {home ? (
+        <Link className="crumb-brand" to={home}>
+          首页
+        </Link>
+      ) : (
+        <span className="crumb-brand">{brand.name}</span>
+      )}
+      {activeSection && (
+        <>
+          <Icon name="next" size={11} />
+          <span className="breadcrumb-section">{activeSection.title}</span>
+        </>
+      )}
+      {location.pathname === '/account/settings' && (
+        <>
+          <Icon name="next" size={11} />
+          <span aria-current="page">个人设置</span>
+        </>
+      )}
+      {location.pathname === '/ops/batch' && (
+        <>
+          <Icon name="next" size={11} />
+          <Link to="/devices">设备管理</Link>
+          <Icon name="next" size={11} />
+          <span aria-current="page">批量执行</span>
+        </>
+      )}
+      {currentLink && (
+        <>
+          <Icon name="next" size={11} />
+          <span aria-current="page">{currentLink.title}</span>
+        </>
+      )}
+      {activeRoute && (
+        <>
+          <Icon name="next" size={11} />
+          {onDetail ? (
+            <>
+              <Link to={activeRoute.path}>{activeRoute.title}</Link>
+              <Icon name="next" size={11} />
+              <span aria-current="page">设备详情</span>
+            </>
+          ) : (
+            <span aria-current="page">{activeRoute.title}</span>
+          )}
+        </>
+      )}
+    </nav>
+  );
+
+  const topActionsNode = (
+    <div className="admin-top-actions">
+      <Tooltip label="锁定屏幕 (Alt+L)">
+        <Button
+          aria-label="锁定屏幕"
+          kind="quiet"
+          size="icon"
+          onClick={lockScreen}
+        >
+          <Icon name="shield" size={15} />
+        </Button>
+      </Tooltip>
+      <MenuRoot>
+        <Tooltip label="外观">
+          <MenuTrigger asChild>
+            <Button aria-label="外观" kind="quiet" size="icon">
+              <Icon name={theme === 'dark' ? 'moon' : theme === 'light' ? 'sun' : 'settings'} size={16} />
+            </Button>
+          </MenuTrigger>
+        </Tooltip>
+        <MenuContent align="end">
+          <MenuLabel className="menu-label">外观主题</MenuLabel>
+          <MenuGroup
+            value={theme}
+            onValueChange={(value) => {
+              if (value === 'system' || value === 'light' || value === 'dark') setTheme(value);
+            }}
+          >
+            <MenuRadioItem value="system">跟随系统</MenuRadioItem>
+            <MenuRadioItem value="light">浅色</MenuRadioItem>
+            <MenuRadioItem value="dark">深色</MenuRadioItem>
+          </MenuGroup>
+          <MenuSeparator className="menu-seam" />
+          <MenuItem onSelect={() => setSettingsOpen(true)}>
+            <Icon name="columns" size={14} />
+            布局与主题设置…
+          </MenuItem>
+        </MenuContent>
+      </MenuRoot>
+      <Tooltip label="布局与主题设置">
+        <Button
+          aria-label="布局与主题设置"
+          kind="quiet"
+          size="icon"
+          onClick={() => setSettingsOpen(true)}
+        >
+          <Icon name="columns" size={15} />
+        </Button>
+      </Tooltip>
+      <MenuRoot>
+        <MenuTrigger asChild>
+          <Button kind="quiet" className="account-button" aria-label={`账户菜单：${name}`}>
+            <AccountAvatar memberID={auth.data?.member.id ?? session.id} avatar={auth.data?.member.avatar} />
+            <span className="user-name">{name}</span>
+            <Icon name="down" size={12} />
+          </Button>
+        </MenuTrigger>
+        <MenuContent align="end">
+          <MenuLabel className="menu-label account-label">
+            <strong>{name}</strong>
+            {access?.isSuper && <span>超级管理员</span>}
+          </MenuLabel>
+          <MenuSeparator className="menu-seam" />
+          <MenuItem onSelect={() => navigate('/account/settings')}>
+            <Icon name="settings" size={14} />
+            个人设置
+          </MenuItem>
+          <MenuItem onSelect={() => setSettingsOpen(true)}>
+            <Icon name="columns" size={14} />
+            外观与布局
+          </MenuItem>
+          <MenuItem onSelect={lockScreen}>
+            <Icon name="shield" size={14} />
+            锁定屏幕
+          </MenuItem>
+          <MenuSeparator className="menu-seam" />
+          <MenuItem variant="destructive" onSelect={handleLogout}>
+            <Icon name="logout" size={14} />
+            退出登录
+          </MenuItem>
+        </MenuContent>
+      </MenuRoot>
+    </div>
+  );
+
+  const sidebarSections =
+    effectiveLayout === 'mix'
+      ? availableSections.filter((s) => s.id === mixActiveSectionId)
+      : availableSections;
+
+  const sidebarNode = (
+    <aside
+      className={cn('admin-sidebar', drawerOpen && 'admin-sidebar--open')}
+      id="admin-sidebar"
+      data-state={desktop ? undefined : drawerOpen ? 'open' : 'closed'}
+      data-animated={!desktop && drawerAnimated ? 'true' : undefined}
+      role={drawerOpen ? 'dialog' : undefined}
+      aria-modal={drawerOpen || undefined}
+      aria-label={drawerOpen ? '管理系统导航' : undefined}
+      aria-hidden={!desktop && !drawerOpen ? true : undefined}
+      inert={!desktop && !drawerOpen ? true : undefined}
+    >
+      {effectiveLayout !== 'mix' && (
         <div className="admin-brand">
           {home ? (
             <Link
@@ -332,288 +491,365 @@ export function WorkspaceShell() {
             <Icon name="close" size={16} />
           </Button>
         </div>
+      )}
 
-        <nav aria-label="管理系统导航" className="admin-navigation">
-          {sections.map((section) => {
-            const items = access?.navigation.filter((item) => item.section === section.id) ?? [];
-            if (items.length === 0) return null;
-            const expanded = compact || !folded.has(section.id);
-            return (
-              <div className="admin-nav-section" key={section.id}>
-                <button
-                  type="button"
-                  className="admin-nav-heading"
-                  hidden={compact}
-                  aria-expanded={expanded}
-                  aria-controls={`admin-section-${section.id}`}
-                  onClick={() =>
-                    setFolded((current) => {
-                      const next = new Set(current);
-                      if (next.has(section.id)) next.delete(section.id);
-                      else next.add(section.id);
-                      return next;
-                    })
-                  }
-                >
-                  <span className="admin-nav-heading-label">
-                    <span>{section.title}</span>
-                  </span>
-                  <Icon name="down" size={12} className="admin-nav-chevron" />
-                </button>
-                <div
-                  className="admin-nav-collapse"
-                  id={`admin-section-${section.id}`}
-                  data-state={expanded ? 'open' : 'closed'}
-                  aria-hidden={!expanded || undefined}
-                  inert={!expanded || undefined}
-                >
-                  <ul className="admin-nav-items">
-                    {items.map((route) => (
-                      <li key={route.path}>
-                        <NavLink
-                          to={route.path}
-                          title={compact ? route.title : undefined}
-                          aria-label={compact ? route.title : undefined}
-                          onClick={() => {
-                            if (drawerOpen) closeDrawer('main');
-                          }}
-                          className={({ isActive }) => cn('admin-nav-link', isActive && 'admin-nav-active')}
-                        >
-                          <NavigationIcon icon={route.icon} iconData={route.iconData} fallback={pageIcons[route.path]} />
-                          <span className="admin-nav-label" aria-hidden={compact || undefined}>
-                            {route.title}
-                          </span>
-                        </NavLink>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              </div>
-            );
-          })}
-
-          {access?.customNavigation.length ? (
-            <div className="admin-nav-section">
-              <div className="admin-nav-heading" hidden={compact}>
+      <nav aria-label="管理系统导航" className="admin-navigation">
+        {sidebarSections.map((section) => {
+          const expanded = compact || effectiveLayout === 'mix' || !folded.has(section.id);
+          return (
+            <div className="admin-nav-section" key={section.id}>
+              <button
+                type="button"
+                className="admin-nav-heading"
+                hidden={compact}
+                aria-expanded={expanded}
+                aria-controls={`admin-section-${section.id}`}
+                onClick={() =>
+                  setFolded((current) => {
+                    const next = new Set(current);
+                    if (next.has(section.id)) next.delete(section.id);
+                    else next.add(section.id);
+                    return next;
+                  })
+                }
+              >
                 <span className="admin-nav-heading-label">
-                  <span>自定义菜单</span>
+                  <span>{section.title}</span>
                 </span>
-              </div>
-              <ul className="admin-nav-items">
-                {access.customNavigation.map((item) => (
-                  <li key={item.id} title={item.directory || undefined}>
-                    {item.embed ? (
+                <Icon name="down" size={12} className="admin-nav-chevron" />
+              </button>
+              <div
+                className="admin-nav-collapse"
+                id={`admin-section-${section.id}`}
+                data-state={expanded ? 'open' : 'closed'}
+                aria-hidden={!expanded || undefined}
+                inert={!expanded || undefined}
+              >
+                <ul className="admin-nav-items">
+                  {section.items.map((route) => (
+                    <li key={route.path}>
                       <NavLink
-                        to={'/links/' + item.id}
-                        title={compact ? item.title : undefined}
-                        aria-label={compact ? item.title : undefined}
+                        to={route.path}
+                        title={compact ? route.title : undefined}
+                        aria-label={compact ? route.title : undefined}
                         onClick={() => {
                           if (drawerOpen) closeDrawer('main');
                         }}
                         className={({ isActive }) => cn('admin-nav-link', isActive && 'admin-nav-active')}
                       >
-                        <NavigationIcon icon={item.icon} iconData={item.iconData} fallback="out" />
+                        <NavigationIcon icon={route.icon} iconData={route.iconData} fallback={pageIcons[route.path]} />
                         <span className="admin-nav-label" aria-hidden={compact || undefined}>
-                          {item.title}
+                          {route.title}
                         </span>
                       </NavLink>
-                    ) : (
-                      <a
-                        className="admin-nav-link"
-                        href={item.url}
-                        title={compact ? item.title : undefined}
-                        aria-label={compact ? item.title : undefined}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        onClick={() => {
-                          if (drawerOpen) closeDrawer('main');
-                        }}
-                      >
-                        <NavigationIcon icon={item.icon} iconData={item.iconData} fallback="out" />
-                        <span className="admin-nav-label" aria-hidden={compact || undefined}>
-                          {item.title}
-                        </span>
-                        <Icon name="out" size={12} className="admin-nav-external" />
-                      </a>
-                    )}
-                  </li>
-                ))}
-              </ul>
+                    </li>
+                  ))}
+                </ul>
+              </div>
             </div>
-          ) : null}
-        </nav>
+          );
+        })}
 
-        <div className="admin-sidebar-foot">
-          <span aria-hidden={compact || undefined}>运维管理平台</span>
-          <Tooltip label={compact ? '展开侧栏' : '折叠侧栏'}>
-            <Button
-              className="admin-collapse-toggle"
-              kind="quiet"
-              size="icon"
-              aria-label={compact ? '展开侧栏' : '折叠侧栏'}
-              aria-expanded={!compact}
-              aria-controls="admin-sidebar"
-              onClick={toggleSidebar}
-            >
-              <Icon name="left" size={15} className="admin-collapse-chevron" />
-            </Button>
-          </Tooltip>
+        {access?.customNavigation.length ? (
+          <div className="admin-nav-section">
+            <div className="admin-nav-heading" hidden={compact}>
+              <span className="admin-nav-heading-label">
+                <span>自定义菜单</span>
+              </span>
+            </div>
+            <ul className="admin-nav-items">
+              {access.customNavigation.map((item) => (
+                <li key={item.id} title={item.directory || undefined}>
+                  {item.embed ? (
+                    <NavLink
+                      to={'/links/' + item.id}
+                      title={compact ? item.title : undefined}
+                      aria-label={compact ? item.title : undefined}
+                      onClick={() => {
+                        if (drawerOpen) closeDrawer('main');
+                      }}
+                      className={({ isActive }) => cn('admin-nav-link', isActive && 'admin-nav-active')}
+                    >
+                      <NavigationIcon icon={item.icon} iconData={item.iconData} fallback="out" />
+                      <span className="admin-nav-label" aria-hidden={compact || undefined}>
+                        {item.title}
+                      </span>
+                    </NavLink>
+                  ) : (
+                    <a
+                      className="admin-nav-link"
+                      href={item.url}
+                      title={compact ? item.title : undefined}
+                      aria-label={compact ? item.title : undefined}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => {
+                        if (drawerOpen) closeDrawer('main');
+                      }}
+                    >
+                      <NavigationIcon icon={item.icon} iconData={item.iconData} fallback="out" />
+                      <span className="admin-nav-label" aria-hidden={compact || undefined}>
+                        {item.title}
+                      </span>
+                      <Icon name="out" size={12} className="admin-nav-external" />
+                    </a>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+      </nav>
+
+      <div className="admin-sidebar-foot">
+        <span aria-hidden={compact || undefined}>运维管理平台</span>
+        <Tooltip label={compact ? '展开侧栏' : '折叠侧栏'}>
+          <Button
+            className="admin-collapse-toggle"
+            kind="quiet"
+            size="icon"
+            aria-label={compact ? '展开侧栏' : '折叠侧栏'}
+            aria-expanded={!compact}
+            aria-controls="admin-sidebar"
+            onClick={toggleSidebar}
+          >
+            <Icon name="left" size={15} className="admin-collapse-chevron" />
+          </Button>
+        </Tooltip>
+      </div>
+    </aside>
+  );
+
+  const mainContentNode = (
+    <main className="workspace-main" id="workspace-main" tabIndex={-1}>
+      {auth.isPending ? (
+        <div className="admin-access-state" role="status" aria-label="正在读取访问权限">
+          <PendingRows label="正在读取访问权限" />
         </div>
-      </aside>
-
-      {!desktop && (
-        <button
-          type="button"
-          tabIndex={-1}
-          className="admin-nav-scrim"
-          data-state={drawerOpen ? 'open' : 'closed'}
-          data-animated={drawerAnimated ? 'true' : undefined}
-          aria-label="关闭导航"
-          aria-hidden={!drawerOpen || undefined}
-          disabled={!drawerOpen}
-          inert={!drawerOpen || undefined}
-          onClick={() => closeDrawer('toggle')}
-        />
+      ) : !access ? (
+        <div className="admin-access-state">
+          <Feedback title="无法加载访问权限" retry={() => void auth.refetch()}>
+            出于安全考虑，暂时不会显示管理页面。
+          </Feedback>
+        </div>
+      ) : (
+        <AccessProvider access={access}>
+          <div className="admin-page-transition" key={location.pathname}>
+            <Outlet />
+          </div>
+        </AccessProvider>
       )}
+    </main>
+  );
 
-      <div className="workspace-body" inert={drawerOpen || undefined}>
-        <header className="topbar">
-          <div className="admin-top-left">
-            <Button
-              id="navigation-toggle"
-              className="admin-nav-toggle"
-              size="icon"
-              kind="quiet"
-              aria-label={drawerOpen ? '关闭导航' : '打开导航'}
-              aria-controls="admin-sidebar"
-              aria-expanded={drawerOpen}
-              onClick={() => (drawerOpen ? closeDrawer('toggle') : openDrawer())}
-            >
-              <Icon name="menu" size={18} />
-            </Button>
-            <nav className="breadcrumbs" aria-label="面包屑">
-              {home ? (
-                <Link className="crumb-brand" to={home}>
-                  首页
-                </Link>
-              ) : (
-                <span className="crumb-brand">{brand.name}</span>
-              )}
-              {activeSection && (
-                <>
-                  <Icon name="next" size={11} />
-                  <span className="breadcrumb-section">{activeSection.title}</span>
-                </>
-              )}
-              {location.pathname === '/account/settings' && (
-                <>
-                  <Icon name="next" size={11} />
-                  <span aria-current="page">个人设置</span>
-                </>
-              )}
-              {location.pathname === '/ops/batch' && (
-                <>
-                  <Icon name="next" size={11} />
-                  <Link to="/devices">设备管理</Link>
-                  <Icon name="next" size={11} />
-                  <span aria-current="page">批量执行</span>
-                </>
-              )}
-              {currentLink && (
-                <>
-                  <Icon name="next" size={11} />
-                  <span aria-current="page">{currentLink.title}</span>
-                </>
-              )}
-              {activeRoute && (
-                <>
-                  <Icon name="next" size={11} />
-                  {onDetail ? (
+  const topBrandNode = home ? (
+    <Link to={home} className="admin-top-brand" aria-label={`${brand.name} 首页`}>
+      <BrandMark size={22} src={brand.logoUrl} />
+      <span>{brand.name}</span>
+    </Link>
+  ) : (
+    <div className="admin-top-brand">
+      <BrandMark size={22} src={brand.logoUrl} />
+      <span>{brand.name}</span>
+    </div>
+  );
+
+  const horizontalNavNode = (
+    <nav className="admin-top-nav no-scrollbar" aria-label="顶部导航">
+      {effectiveLayout === 'top'
+        ? availableSections.map((section) => {
+            const isSectionActive = activeSection?.id === section.id;
+            if (section.items.length === 1) {
+              const only = section.items[0];
+              return (
+                <NavLink
+                  key={section.id}
+                  to={only.path}
+                  data-active={isSectionActive ? 'true' : undefined}
+                  className="admin-top-nav-item"
+                >
+                  <Icon name={section.icon} size={14} />
+                  <span>{section.title}</span>
+                </NavLink>
+              );
+            }
+            return (
+              <MenuRoot key={section.id}>
+                <MenuTrigger asChild>
+                  <button
+                    type="button"
+                    data-active={isSectionActive ? 'true' : undefined}
+                    className="admin-top-nav-item"
+                  >
+                    <Icon name={section.icon} size={14} />
+                    <span>{section.title}</span>
+                    <Icon name="down" size={11} />
+                  </button>
+                </MenuTrigger>
+                <MenuContent align="start">
+                  {section.items.map((route) => (
+                    <MenuItem key={route.path} onSelect={() => navigate(route.path)}>
+                      <NavigationIcon icon={route.icon} iconData={route.iconData} fallback={pageIcons[route.path]} />
+                      <span>{route.title}</span>
+                    </MenuItem>
+                  ))}
+                </MenuContent>
+              </MenuRoot>
+            );
+          })
+        : availableSections.map((section) => {
+            const isSectionActive = mixActiveSectionId === section.id;
+            return (
+              <button
+                key={section.id}
+                type="button"
+                data-active={isSectionActive ? 'true' : undefined}
+                onClick={() => {
+                  const first = section.items[0];
+                  if (first && activeSection?.id !== section.id) {
+                    navigate(first.path);
+                  }
+                }}
+                className="admin-top-nav-item"
+              >
+                <Icon name={section.icon} size={14} />
+                <span>{section.title}</span>
+              </button>
+            );
+          })}
+      {effectiveLayout === 'top' && access?.customNavigation.length ? (
+        <MenuRoot>
+          <MenuTrigger asChild>
+            <button type="button" className="admin-top-nav-item">
+              <Icon name="out" size={14} />
+              <span>自定义菜单</span>
+              <Icon name="down" size={11} />
+            </button>
+          </MenuTrigger>
+          <MenuContent align="start">
+            {access.customNavigation.map((item) => (
+              <MenuItem
+                key={item.id}
+                onSelect={() => {
+                  if (item.embed) navigate('/links/' + item.id);
+                  else window.open(item.url, '_blank', 'noopener,noreferrer');
+                }}
+              >
+                <NavigationIcon icon={item.icon} iconData={item.iconData} fallback="out" />
+                <span>{item.title}</span>
+              </MenuItem>
+            ))}
+          </MenuContent>
+        </MenuRoot>
+      ) : null}
+    </nav>
+  );
+
+  return (
+    <>
+      <div
+        className={cn(
+          'workspace',
+          compact && 'workspace--compact-nav',
+          effectiveLayout === 'top' && 'workspace--top-nav',
+          effectiveLayout === 'mix' && 'workspace--mix-nav',
+        )}
+        inert={locked || undefined}
+      >
+        <a
+          className="skip-link"
+          href="#workspace-main"
+          onClick={(event) => {
+            event.preventDefault();
+            document.getElementById('workspace-main')?.focus();
+          }}
+        >
+          跳转到主要内容
+        </a>
+
+        {effectiveLayout === 'mix' ? (
+          <>
+            <header className="topbar">
+              <div className="admin-top-left">
+                {topBrandNode}
+                {horizontalNavNode}
+              </div>
+              {topActionsNode}
+            </header>
+            <div className="workspace-mix-body">
+              {sidebarNode}
+              <div className="workspace-body">
+                {showBreadcrumbs && <div className="admin-sub-bar">{breadcrumbsNode}</div>}
+                {access && showTabs && <AppTabs />}
+                {mainContentNode}
+              </div>
+            </div>
+          </>
+        ) : (
+          <>
+            {sidebarNode}
+            {!desktop && (
+              <button
+                type="button"
+                tabIndex={-1}
+                className="admin-nav-scrim"
+                data-state={drawerOpen ? 'open' : 'closed'}
+                data-animated={drawerAnimated ? 'true' : undefined}
+                aria-label="关闭导航"
+                aria-hidden={!drawerOpen || undefined}
+                disabled={!drawerOpen}
+                inert={!drawerOpen || undefined}
+                onClick={() => closeDrawer('toggle')}
+              />
+            )}
+            <div className="workspace-body" inert={drawerOpen || undefined}>
+              <header className="topbar">
+                <div className="admin-top-left">
+                  <Button
+                    id="navigation-toggle"
+                    className="admin-nav-toggle"
+                    size="icon"
+                    kind="quiet"
+                    aria-label={drawerOpen ? '关闭导航' : '打开导航'}
+                    aria-controls="admin-sidebar"
+                    aria-expanded={drawerOpen}
+                    onClick={() => (drawerOpen ? closeDrawer('toggle') : openDrawer())}
+                  >
+                    <Icon name="menu" size={18} />
+                  </Button>
+                  {effectiveLayout === 'top' ? (
                     <>
-                      <Link to={activeRoute.path}>{activeRoute.title}</Link>
-                      <Icon name="next" size={11} />
-                      <span aria-current="page">设备详情</span>
+                      {topBrandNode}
+                      {horizontalNavNode}
                     </>
                   ) : (
-                    <span aria-current="page">{activeRoute.title}</span>
+                    showBreadcrumbs && breadcrumbsNode
                   )}
-                </>
+                </div>
+                {topActionsNode}
+              </header>
+
+              {effectiveLayout === 'top' && showBreadcrumbs && (
+                <div className="admin-sub-bar">{breadcrumbsNode}</div>
               )}
-            </nav>
-          </div>
-          <div className="admin-top-actions">
-            <MenuRoot>
-              <Tooltip label="外观">
-                <MenuTrigger asChild>
-                  <Button aria-label="外观" kind="quiet" size="icon">
-                    <Icon name={theme === 'dark' ? 'moon' : theme === 'light' ? 'sun' : 'settings'} size={16} />
-                  </Button>
-                </MenuTrigger>
-              </Tooltip>
-              <MenuContent align="end">
-                <MenuLabel className="menu-label">外观主题</MenuLabel>
-                <MenuGroup
-                  value={theme}
-                  onValueChange={(value) => {
-                    if (value === 'system' || value === 'light' || value === 'dark') setTheme(value);
-                  }}
-                >
-                  <MenuRadioItem value="system">跟随系统</MenuRadioItem>
-                  <MenuRadioItem value="light">浅色</MenuRadioItem>
-                  <MenuRadioItem value="dark">深色</MenuRadioItem>
-                </MenuGroup>
-              </MenuContent>
-            </MenuRoot>
-            <MenuRoot>
-              <MenuTrigger asChild>
-                <Button kind="quiet" className="account-button" aria-label={`账户菜单：${name}`}>
-                  <AccountAvatar memberID={auth.data?.member.id ?? session.id} avatar={auth.data?.member.avatar} />
-                  <span className="user-name">{name}</span>
-                  <Icon name="down" size={12} />
-                </Button>
-              </MenuTrigger>
-              <MenuContent align="end">
-                <MenuLabel className="menu-label account-label">
-                  <strong>{name}</strong>
-                  {access?.isSuper && <span>超级管理员</span>}
-                </MenuLabel>
-                <MenuSeparator className="menu-seam" />
-                <MenuItem onSelect={() => navigate('/account/settings')}>
-                  <Icon name="settings" size={14} />
-                  个人设置
-                </MenuItem>
-                <MenuItem variant="destructive" onSelect={logout}>
-                  <Icon name="logout" size={14} />
-                  退出登录
-                </MenuItem>
-              </MenuContent>
-            </MenuRoot>
-          </div>
-        </header>
-
-        {access && <AppTabs />}
-
-        <main className="workspace-main" id="workspace-main" tabIndex={-1}>
-          {auth.isPending ? (
-            <div className="admin-access-state" role="status" aria-label="正在读取访问权限">
-              <PendingRows label="正在读取访问权限" />
+              {access && showTabs && <AppTabs />}
+              {mainContentNode}
             </div>
-          ) : !access ? (
-            <div className="admin-access-state">
-              <Feedback title="无法加载访问权限" retry={() => void auth.refetch()}>
-                出于安全考虑，暂时不会显示管理页面。
-              </Feedback>
-            </div>
-          ) : (
-            <AccessProvider access={access}>
-              <div className="admin-page-transition" key={location.pathname}>
-                <Outlet />
-              </div>
-            </AccessProvider>
-          )}
-        </main>
+          </>
+        )}
       </div>
-    </div>
+
+      <ThemeSettingsDrawer open={settingsOpen} onOpenChange={setSettingsOpen} />
+      <LockScreen
+        memberId={auth.data?.member.id ?? session.id}
+        username={auth.data?.member.username ?? session.username}
+        realName={auth.data?.member.realName ?? ''}
+        avatar={auth.data?.member.avatar}
+        token={session.token}
+        onLogout={handleLogout}
+        onSessionExpired={invalidate}
+      />
+    </>
   );
 }
 

@@ -204,6 +204,7 @@ func New(deps Dependencies) *gin.Engine {
 		self.Use(middleware.Auth(deps.JWT), middleware.CurrentPrincipal(deps.AuthH.ResolvePrincipal))
 		self.POST("/profile", deps.AuthH.UpdateOwnProfile)
 		self.POST("/password", deps.AuthH.ChangeOwnPassword)
+		self.POST("/verifyPassword", deps.AuthH.VerifyOwnPassword)
 
 		// Protected admin endpoints (JWT + Casbin RBAC)
 		protected := admin.Group("")
