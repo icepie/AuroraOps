@@ -2,75 +2,79 @@
 
 package gui
 
-// Adapted from icepie/rdev@02b1eda (internal/clientui/theme.go) with official
-// AuroraOps violet accent (#5146ED from web/public/assets/auroraops-mark.svg).
+// AuroraOps desktop theme for MyGo 1.0 retained UI with official violet accent
+// (#5146ED / dark #6366F1) and high-contrast light/dark surfaces.
 
-import "github.com/egoist/mygo/ui"
+import (
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
 
-func applyModernTheme(c *ui.Context, mode string) {
-	switch mode {
-	case "light":
-		c.SetTheme(ui.LightTheme())
-	case "dark":
-		c.SetTheme(ui.DarkTheme())
-	}
-	t := *c.Theme()
-	t.Accent = ui.Hex("#5146ed")
-	t.AccentHover = ui.Hex("#635bff")
-	t.AccentPressed = ui.Hex("#4338ca")
-	t.AccentText = ui.Hex("#ffffff")
+func auroraLightTheme() *ui.Theme {
+	t := *ui.LightTheme()
+	t.Accent = s.Hex("#5146ed")
+	t.AccentHover = s.Hex("#635bff")
+	t.AccentPressed = s.Hex("#4338ca")
+	t.AccentText = s.Hex("#ffffff")
 	t.InactiveAccent = t.Accent
 	t.Selection = t.Accent.Alpha(0.20)
 	t.Focus = t.Accent
 	t.Radius = 9
-	if t.Dark {
-		t.Background = ui.Hex("#111216")
-		t.Surface = ui.Hex("#1a1b20")
-		t.SurfaceHover = ui.Hex("#25262e")
-		t.SurfacePressed = ui.Hex("#2f313b")
-		t.Border = ui.Hex("#343642")
-		t.Text = ui.Hex("#f9fafb")
-		t.TextMuted = ui.Hex("#c6cad4")
-		t.Accent = ui.Hex("#6366f1")
-		t.InactiveAccent = t.Accent
-		t.Inverse = ui.Hex("#0f0f12")
-		t.InverseText = ui.Hex("#f4f4f5")
-	} else {
-		t.Background = ui.Hex("#f5f6fa")
-		t.Surface = ui.Hex("#ffffff")
-		t.SurfaceHover = ui.Hex("#eef0f6")
-		t.SurfacePressed = ui.Hex("#e4e7f0")
-		t.Border = ui.Hex("#d5dae6")
-		t.Text = ui.Hex("#0f172a")
-		t.TextMuted = ui.Hex("#475569")
-		t.Inverse = ui.Hex("#111827")
-		t.InverseText = ui.Hex("#ffffff")
-	}
-	c.SetTheme(&t)
+	t.Background = s.Hex("#f5f6fa")
+	t.Surface = s.Hex("#ffffff")
+	t.SurfaceHover = s.Hex("#eef0f6")
+	t.SurfacePressed = s.Hex("#e4e7f0")
+	t.Border = s.Hex("#d5dae6")
+	t.Text = s.Hex("#0f172a")
+	t.TextMuted = s.Hex("#475569")
+	t.Inverse = s.Hex("#111827")
+	t.InverseText = s.Hex("#ffffff")
+	return &t
 }
 
-func bindingStatusColor(bindingState string, online bool, dark bool) ui.Color {
+func auroraDarkTheme() *ui.Theme {
+	t := *ui.DarkTheme()
+	t.Accent = s.Hex("#6366f1")
+	t.AccentHover = s.Hex("#818cf8")
+	t.AccentPressed = s.Hex("#4f46e5")
+	t.AccentText = s.Hex("#ffffff")
+	t.InactiveAccent = t.Accent
+	t.Selection = t.Accent.Alpha(0.24)
+	t.Focus = t.Accent
+	t.Radius = 9
+	t.Background = s.Hex("#111216")
+	t.Surface = s.Hex("#1a1b20")
+	t.SurfaceHover = s.Hex("#25262e")
+	t.SurfacePressed = s.Hex("#2f313b")
+	t.Border = s.Hex("#343642")
+	t.Text = s.Hex("#f9fafb")
+	t.TextMuted = s.Hex("#c6cad4")
+	t.Inverse = s.Hex("#0f0f12")
+	t.InverseText = s.Hex("#f4f4f5")
+	return &t
+}
+
+func applyModernTheme(c *ui.Context, mode string) {
+	switch mode {
+	case "light":
+		c.SetTheme(auroraLightTheme())
+	case "dark":
+		c.SetTheme(auroraDarkTheme())
+	default:
+		c.SetThemes(auroraLightTheme(), auroraDarkTheme())
+	}
+}
+
+func bindingStatusColor(bindingState string, online bool) s.Color {
 	if online {
-		if dark {
-			return ui.Hex("#22c55e")
-		}
-		return ui.Hex("#16a34a")
+		return s.LightDark(s.Hex("#16a34a"), s.Hex("#22c55e"))
 	}
 	switch bindingState {
 	case "enrolled":
-		if dark {
-			return ui.Hex("#6366f1")
-		}
-		return ui.Hex("#5146ed")
+		return s.LightDark(s.Hex("#5146ed"), s.Hex("#6366f1"))
 	case "conflict", "revoked":
-		if dark {
-			return ui.Hex("#ef4444")
-		}
-		return ui.Hex("#dc2626")
+		return s.LightDark(s.Hex("#dc2626"), s.Hex("#ef4444"))
 	default:
-		if dark {
-			return ui.Hex("#71717a")
-		}
-		return ui.Hex("#9ca3af")
+		return s.LightDark(s.Hex("#9ca3af"), s.Hex("#71717a"))
 	}
 }

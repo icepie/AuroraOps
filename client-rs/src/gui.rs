@@ -1,6 +1,6 @@
 #[cfg(feature = "gui")]
 mod native {
-    //! Native cross-platform CPU-rendered GUI using `cpui 0.3.0` (`AuroraOps 性能版`).
+    //! Native cross-platform CPU-rendered GUI using `cpui 0.4.3` (`AuroraOps 性能版`).
     //! Visual and functional parity with the Go/MyGo (`稳定版`) client:
     //! - Single official AuroraOps logo (top bar only, never duplicated inside cards)
     //! - Icon-only theme picker (system / light / dark) with tooltip & keyboard focus

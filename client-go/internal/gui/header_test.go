@@ -69,11 +69,62 @@ func TestWindowHeaderRespectsNativeControlInsets(t *testing.T) {
 				if !ok || drag.W < 24 || drag.X < tc.bar.Left || drag.X+drag.W > actions.X+1 {
 					t.Fatalf("missing usable drag area: drag=%+v actions=%+v", drag, actions)
 				}
-				themeBtn, ok := tt.Access("主题：浅色")
+				themeBtn, ok := tt.AccessNamed("主题：浅色")
 				if !ok || themeBtn.Bounds.H != 34 || themeBtn.Bounds.X+themeBtn.Bounds.W > 920-tc.bar.Right+1 {
 					t.Fatalf("theme button must sit cleanly inside header next to native controls: ok=%v btn=%+v", ok, themeBtn)
 				}
 			})
 		}
+	}
+}
+
+func TestMyGo1InteractiveSmoke(t *testing.T) {
+	app := &auroraApp{
+		themeMode:      "light",
+		onboardingMode: "nearby",
+		wizardStep:     1,
+		page:           "home",
+		logs:           NewLogRing(16, nil),
+	}
+	app.status.Enrolled = true
+	app.status.DeviceName = "测试终端-01"
+	app.status.ServerURL = "https://ops.example.com"
+	app.serviceOnline = true
+
+	tt := ui.NewTester(app.view, 920, 640)
+	if !tt.HasText("测试终端-01") {
+		t.Fatalf("expected enrolled device name on home page, got %q", tt.Texts())
+	}
+
+	// Switch to diagnostics tab and verify CrychicUI Terminal renders
+	if err := tt.Click("诊断日志"); err != nil {
+		t.Fatalf("click diagnostics nav: %v", err)
+	}
+	if !tt.HasText("auroraops · diagnostics") {
+		t.Fatalf("expected diagnostics terminal header, got %q", tt.Texts())
+	}
+
+	// Switch theme via popover picker
+	if err := tt.Click("主题：浅色"); err != nil {
+		t.Fatalf("click theme trigger: %v", err)
+	}
+	if err := tt.Click("深色"); err != nil {
+		t.Fatalf("click dark theme option: %v", err)
+	}
+	if app.themeModeSig.Peek() != "dark" {
+		t.Fatalf("themeMode = %q, want dark", app.themeModeSig.Peek())
+	}
+
+	// Open & close password modal via CrychicUI Modal
+	app.openPasswordModal("save_profile")
+	tt.Frame()
+	if !tt.HasText("验证设备密码") {
+		t.Fatalf("expected password modal, got %q", tt.Texts())
+	}
+	if err := tt.Click("取消"); err != nil {
+		t.Fatalf("click modal cancel: %v", err)
+	}
+	if app.pwdModalOpenSig.Peek() {
+		t.Fatalf("expected password modal closed after cancel")
 	}
 }
