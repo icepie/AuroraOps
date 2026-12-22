@@ -49,7 +49,7 @@ if [ "$TARGET_OS" == "linux" ]; then
             https://github.com/FFmpeg/nv-codec-headers.git
     fi
     if [ "${ENABLE_VAAPI:-n}" = "y" ]; then
-        clone_repo libva 2.22.0 https://github.com/intel/libva
+        clone_repo libva 2.24.0 https://github.com/intel/libva
     fi
 fi
 if [ "$TARGET_OS" == "windows" ] && [ "${ENABLE_NVENC:-n}" = "y" ]; then

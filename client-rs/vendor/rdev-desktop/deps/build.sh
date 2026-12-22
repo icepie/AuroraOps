@@ -46,6 +46,12 @@ if [ "$TARGET_OS" == "windows" ]; then
         export MINGW_HOST="x86_64-w64-mingw32"
     fi
 
+    if [ "$ENABLE_NVENC" == "y" ]; then
+        WINDOWS_NVENC_ARGS="--enable-nvenc --enable-ffnvcodec"
+    else
+        WINDOWS_NVENC_ARGS="--disable-nvenc --disable-ffnvcodec"
+    fi
+
     if [ "$HOST_OS" == "linux" ]; then
         export CROSS_COMPILE="$MINGW_PREFIX"
         export CC="$MINGW_CC"
@@ -61,7 +67,7 @@ if [ "$TARGET_OS" == "windows" ]; then
             rm -f /tmp/rdev-mingw-crt-test.o
         fi
         export FFMPEG_EXTRA_ARGS="--arch=$MINGW_ARCH --target-os=mingw64 \
-            --enable-cross-compile $MINGW_DISABLE_ASM --disable-nvenc --disable-ffnvcodec \
+            --enable-cross-compile $MINGW_DISABLE_ASM $WINDOWS_NVENC_ARGS \
             --enable-mediafoundation --enable-d3d11va --pkg-config=pkg-config \
             --cc=$MINGW_CC --cxx=$MINGW_CXX --ld=$MINGW_CC \
             --ar=llvm-ar --ranlib=llvm-ranlib --nm=llvm-nm --strip=llvm-strip"
@@ -79,12 +85,12 @@ if [ "$TARGET_OS" == "windows" ]; then
             --ar=llvm-ar --ranlib=llvm-ranlib --nm=llvm-nm --strip=llvm-strip"
         if [ "$TARGET_ARCH" == "aarch64" ]; then
             export FFMPEG_EXTRA_ARGS="--arch=aarch64 --target-os=win64 \
-                --disable-asm --disable-nvenc --disable-ffnvcodec \
+                --disable-asm $WINDOWS_NVENC_ARGS \
                 --enable-mediafoundation --enable-d3d11va $FFMPEG_LLVM_ARGS"
             export X264_EXTRA_ARGS="--host=aarch64-w64-mingw32 --disable-asm"
         else
             export FFMPEG_EXTRA_ARGS="--arch=x86_64 --target-os=mingw64 \
-                --disable-nvenc --disable-ffnvcodec \
+                $WINDOWS_NVENC_ARGS \
                 --enable-mediafoundation --pkg-config=pkg-config --enable-d3d11va \
                 $FFMPEG_LLVM_ARGS"
         fi
@@ -93,7 +99,7 @@ if [ "$TARGET_OS" == "windows" ]; then
     elif [ "$TARGET_ARCH" == "aarch64" ]; then
         export CC="clang-cl --target=aarch64-pc-windows-msvc"
         export FFMPEG_EXTRA_ARGS="--toolchain=msvc --arch=aarch64 --target-os=win64 \
-            --enable-cross-compile --disable-asm --disable-nvenc --disable-ffnvcodec \
+            --enable-cross-compile --disable-asm $WINDOWS_NVENC_ARGS \
             --enable-mediafoundation --enable-d3d11va"
         export FFMPEG_CFLAGS="-I$DIST/include"
         export FFMPEG_LIBRARY_PATH="-LIBPATH:$DIST/lib"
@@ -103,7 +109,7 @@ if [ "$TARGET_OS" == "windows" ]; then
         export X264_EXTRA_ARGS="--host=aarch64-w64-mingw32 --disable-asm"
     else
         export CC="cl"
-        export FFMPEG_EXTRA_ARGS="--toolchain=msvc --disable-nvenc --disable-ffnvcodec \
+        export FFMPEG_EXTRA_ARGS="--toolchain=msvc $WINDOWS_NVENC_ARGS \
             --enable-mediafoundation --enable-d3d11va"
         export FFMPEG_CFLAGS="-I$DIST/include"
         export FFMPEG_LIBRARY_PATH="-LIBPATH:$DIST/lib"
@@ -135,6 +141,7 @@ else
         HOST_ARCH="$(uname -m)"
         if [ "$TARGET_ARCH" == "aarch64" ] && [ "$HOST_ARCH" != "aarch64" ]; then
             export CC="${CC:-aarch64-linux-gnu-gcc}"
+            export CXX="${CXX:-aarch64-linux-gnu-g++}"
             export AR="${AR:-aarch64-linux-gnu-ar}"
             export RANLIB="${RANLIB:-aarch64-linux-gnu-ranlib}"
             export STRIP="${STRIP:-aarch64-linux-gnu-strip}"
@@ -142,6 +149,7 @@ else
                 --arch=aarch64 --target-os=linux --enable-cross-compile \
                 --cross-prefix=aarch64-linux-gnu-"
             export X264_EXTRA_ARGS="--host=aarch64-linux-gnu --cross-prefix=aarch64-linux-gnu- --disable-cli"
+            export LIBVA_EXTRA_ARGS="--host=aarch64-linux-gnu"
         fi
     fi
     if [ "$TARGET_OS" == "macos" ]; then
@@ -197,6 +205,8 @@ if [ "$TARGET_OS" == "linux" ]; then
     if [ "$ENABLE_VAAPI" == "y" ]; then
         ./libva.sh
     fi
+elif [ "$TARGET_OS" == "windows" ] && [ "$ENABLE_NVENC" == "y" ]; then
+    ./nv-codec-headers.sh
 fi
 ./ffmpeg.sh
 

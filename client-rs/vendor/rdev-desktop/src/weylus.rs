@@ -31,9 +31,9 @@ impl Weylus {
             #[cfg(not(all(target_os = "linux", feature = "vaapi")))]
             try_vaapi: false,
 
-            #[cfg(any(target_os = "linux", target_os = "windows"))]
+            #[cfg(all(any(target_os = "linux", target_os = "windows"), feature = "nvenc"))]
             try_nvenc: config.try_nvenc,
-            #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+            #[cfg(not(all(any(target_os = "linux", target_os = "windows"), feature = "nvenc")))]
             try_nvenc: false,
 
             #[cfg(all(target_os = "linux", feature = "vulkan-video"))]

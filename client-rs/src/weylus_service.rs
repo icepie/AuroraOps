@@ -54,8 +54,11 @@ pub fn start() -> Option<WeylusService> {
 
     for bind_addr in candidate_bind_addrs(requested_addr) {
         let cfg = build_config(bind_addr, &hints);
+        let hw_summary = format_hw_summary(&cfg);
         if let Some(weylus) = start_on_thread(cfg) {
-            eprintln!("auroraops-client-rs embedded Weylus GPU desktop listening on {bind_addr}");
+            eprintln!(
+                "auroraops-client-rs embedded Weylus GPU desktop listening on {bind_addr} ({hw_summary})"
+            );
             return Some(WeylusService {
                 _weylus: weylus,
                 bind_addr,
@@ -88,6 +91,16 @@ fn build_config(
     hints: &crate::desktop_env::DesktopEnvHints,
 ) -> rdev_desktop::DesktopServiceConfig {
     let _ = hints;
+    #[cfg(target_os = "linux")]
+    let try_vaapi = env_bool("AURORAOPS_WEYLUS_VAAPI")
+        .unwrap_or(cfg!(feature = "embedded-rdev-desktop-vaapi"));
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    let try_nvenc = env_bool("AURORAOPS_WEYLUS_NVENC")
+        .unwrap_or(cfg!(feature = "embedded-rdev-desktop-nvenc"));
+    #[cfg(target_os = "macos")]
+    let try_videotoolbox = env_bool("AURORAOPS_WEYLUS_VIDEOTOOLBOX").unwrap_or(true);
+    #[cfg(target_os = "windows")]
+    let try_mediafoundation = env_bool("AURORAOPS_WEYLUS_MEDIAFOUNDATION").unwrap_or(true);
     rdev_desktop::DesktopServiceConfig {
         bind_addr,
         no_gui: true,
@@ -96,16 +109,60 @@ fn build_config(
         #[cfg(target_os = "linux")]
         kms_support: hints.kms_support,
         #[cfg(target_os = "linux")]
-        try_vaapi: cfg!(feature = "embedded-rdev-desktop-vaapi"),
+        try_vaapi,
         #[cfg(any(target_os = "linux", target_os = "windows"))]
-        try_nvenc: cfg!(feature = "embedded-rdev-desktop-hw"),
+        try_nvenc,
         #[cfg(target_os = "macos")]
-        try_videotoolbox: true,
+        try_videotoolbox,
         #[cfg(target_os = "windows")]
-        try_mediafoundation: true,
+        try_mediafoundation,
         #[cfg(target_os = "windows")]
         windows_capture_source: "auto".into(),
         ..Default::default()
+    }
+}
+
+#[cfg(feature = "embedded-rdev-desktop")]
+fn format_hw_summary(cfg: &rdev_desktop::DesktopServiceConfig) -> String {
+    let mut parts: Vec<&'static str> = Vec::new();
+    #[cfg(target_os = "linux")]
+    {
+        if cfg.try_vaapi {
+            parts.push("vaapi");
+        }
+        if cfg.try_nvenc {
+            parts.push("nvenc");
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if cfg.try_mediafoundation {
+            parts.push("mediafoundation");
+        }
+        if cfg.try_nvenc {
+            parts.push("nvenc");
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if cfg.try_videotoolbox {
+            parts.push("videotoolbox");
+        }
+    }
+    if parts.is_empty() {
+        "hw=off, software=libx264".into()
+    } else {
+        format!("hw={}, fallback=libx264", parts.join("+"))
+    }
+}
+
+#[cfg(feature = "embedded-rdev-desktop")]
+fn env_bool(key: &str) -> Option<bool> {
+    let val = std::env::var(key).ok()?;
+    match val.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" | "yes" | "on" => Some(true),
+        "0" | "false" | "no" | "off" => Some(false),
+        _ => None,
     }
 }
 

@@ -31,7 +31,44 @@ pub fn prepare() -> DesktopEnvHints {
     if current_uid() == Some(0) {
         hints.kms_support = true;
     }
+    configure_vaapi_env();
     hints
+}
+
+#[cfg(target_os = "linux")]
+fn configure_vaapi_env() {
+    if std::env::var_os("LIBVA_DRIVERS_PATH").is_some() {
+        return;
+    }
+    if let Some(path) = default_vaapi_drivers_path() {
+        std::env::set_var("LIBVA_DRIVERS_PATH", &path);
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn default_vaapi_drivers_path() -> Option<String> {
+    #[cfg(target_arch = "aarch64")]
+    const CANDIDATES: &[&str] = &[
+        "/usr/lib/aarch64-linux-gnu/dri",
+        "/usr/lib64/dri",
+        "/usr/lib/dri",
+    ];
+    #[cfg(not(target_arch = "aarch64"))]
+    const CANDIDATES: &[&str] = &[
+        "/usr/lib/x86_64-linux-gnu/dri",
+        "/usr/lib64/dri",
+        "/usr/lib/dri",
+    ];
+    let existing: Vec<&str> = CANDIDATES
+        .iter()
+        .copied()
+        .filter(|dir| std::path::Path::new(dir).is_dir())
+        .collect();
+    if existing.is_empty() {
+        None
+    } else {
+        Some(existing.join(":"))
+    }
 }
 
 #[cfg(not(target_os = "linux"))]
