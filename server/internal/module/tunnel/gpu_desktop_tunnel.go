@@ -165,12 +165,33 @@ func (t *gpuDesktopTunnel) dispatch(streamID uint64, msgType int, payload []byte
 		st.buffered -= len(cp)
 		st.mu.Unlock()
 	default:
-		// Drop oldest video frame on backpressure instead of blocking the device read loop.
+		// Drop oldest binary video frames on backpressure while preserving text control frames.
 		if msgType == websocket.BinaryMessage {
-			select {
-			case old := <-st.msgs:
-				st.buffered -= len(old.data)
-			default:
+			var keptText []gpuStreamMsg
+			dropped := false
+			for {
+				select {
+				case old := <-st.msgs:
+					st.buffered -= len(old.data)
+					if old.msgType == websocket.TextMessage {
+						keptText = append(keptText, old)
+					} else {
+						dropped = true
+					}
+				default:
+					goto drained
+				}
+				if dropped {
+					break
+				}
+			}
+		drained:
+			for _, tm := range keptText {
+				select {
+				case st.msgs <- tm:
+					st.buffered += len(tm.data)
+				default:
+				}
 			}
 			select {
 			case st.msgs <- gpuStreamMsg{msgType: msgType, data: cp}:
@@ -181,7 +202,9 @@ func (t *gpuDesktopTunnel) dispatch(streamID uint64, msgType int, payload []byte
 		}
 		st.buffered -= len(cp)
 		st.mu.Unlock()
-		t.sendClose(streamID)
+		if msgType != websocket.BinaryMessage {
+			t.sendClose(streamID)
+		}
 	}
 }
 
@@ -466,19 +489,48 @@ func (m *Manager) HandleGPUDesktopWS(
 		}
 		defer tun.sendClose(stream.id)
 
+		lifeRemaining := time.Until(sess.CreatedAt.Add(sessionMaxLifetime))
+		if lifeRemaining <= 0 {
+			writeControlClose(websocket.ClosePolicyViolation, "session lifetime exceeded")
+			return
+		}
+
+		ws.SetPongHandler(func(string) error {
+			return ws.SetReadDeadline(time.Now().Add(gpuTunnelReadWait))
+		})
+		_ = ws.SetReadDeadline(time.Now().Add(gpuTunnelReadWait))
+
 		ctx, cancel := context.WithCancel(c.Request.Context())
 		defer cancel()
 
-		if resolve != nil && claims != nil {
-			principal := *claims
-			go func() {
-				tick := time.NewTicker(5 * time.Second)
-				defer tick.Stop()
-				for {
-					select {
-					case <-ctx.Done():
+		go func() {
+			recheck := time.NewTicker(5 * time.Second)
+			defer recheck.Stop()
+			pingTick := time.NewTicker(gpuTunnelPingPeriod)
+			defer pingTick.Stop()
+			lifeTimer := time.NewTimer(lifeRemaining)
+			defer lifeTimer.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-lifeTimer.C:
+					writeControlClose(websocket.ClosePolicyViolation, "session lifetime exceeded")
+					_ = ws.Close()
+					cancel()
+					return
+				case <-pingTick.C:
+					wsWriteMu.Lock()
+					err := ws.WriteControl(websocket.PingMessage, []byte("keepalive"), time.Now().Add(gpuTunnelWriteWait))
+					wsWriteMu.Unlock()
+					if err != nil {
+						_ = ws.Close()
+						cancel()
 						return
-					case <-tick.C:
+					}
+				case <-recheck.C:
+					if resolve != nil && claims != nil {
+						principal := *claims
 						verifyCtx, finish := context.WithTimeout(ctx, 2*time.Second)
 						valid, err := resolve(verifyCtx, &principal)
 						finish()
@@ -490,8 +542,8 @@ func (m *Manager) HandleGPUDesktopWS(
 						}
 					}
 				}
-			}()
-		}
+			}
+		}()
 
 		// Forward device Weylus frames -> browser WebSocket.
 		go func() {
@@ -520,6 +572,7 @@ func (m *Manager) HandleGPUDesktopWS(
 
 		// Forward browser Weylus messages -> device tunnel.
 		for {
+			_ = ws.SetReadDeadline(time.Now().Add(gpuTunnelReadWait))
 			msgType, payload, err := ws.ReadMessage()
 			if err != nil {
 				return

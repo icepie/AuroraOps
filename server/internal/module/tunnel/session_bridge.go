@@ -203,19 +203,48 @@ func (m *Manager) serveSessionWS(
 			)
 		}
 
+		lifeRemaining := time.Until(sess.CreatedAt.Add(sessionMaxLifetime))
+		if lifeRemaining <= 0 {
+			writeControlClose("session lifetime exceeded")
+			return
+		}
+
+		ws.SetPongHandler(func(string) error {
+			return ws.SetReadDeadline(time.Now().Add(gpuTunnelReadWait))
+		})
+		_ = ws.SetReadDeadline(time.Now().Add(gpuTunnelReadWait))
+
 		ctx, cancel := context.WithCancel(c.Request.Context())
 		defer cancel()
 
-		if resolve != nil && claims != nil {
-			principal := *claims
-			go func() {
-				tick := time.NewTicker(5 * time.Second)
-				defer tick.Stop()
-				for {
-					select {
-					case <-ctx.Done():
+		go func() {
+			recheck := time.NewTicker(5 * time.Second)
+			defer recheck.Stop()
+			pingTick := time.NewTicker(gpuTunnelPingPeriod)
+			defer pingTick.Stop()
+			lifeTimer := time.NewTimer(lifeRemaining)
+			defer lifeTimer.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-lifeTimer.C:
+					writeControlClose("session lifetime exceeded")
+					_ = ws.Close()
+					cancel()
+					return
+				case <-pingTick.C:
+					wsWriteMu.Lock()
+					err := ws.WriteControl(websocket.PingMessage, []byte("keepalive"), time.Now().Add(gpuTunnelWriteWait))
+					wsWriteMu.Unlock()
+					if err != nil {
+						_ = ws.Close()
+						cancel()
 						return
-					case <-tick.C:
+					}
+				case <-recheck.C:
+					if resolve != nil && claims != nil {
+						principal := *claims
 						verifyCtx, finish := context.WithTimeout(ctx, 2*time.Second)
 						valid, err := resolve(verifyCtx, &principal)
 						finish()
@@ -227,8 +256,8 @@ func (m *Manager) serveSessionWS(
 						}
 					}
 				}
-			}()
-		}
+			}
+		}()
 
 		online := m.IsDeviceOnline(sess.DeviceID)
 		hasAgent := m.HasAgentChannel(sess.DeviceID)
@@ -389,6 +418,7 @@ func (m *Manager) serveSessionWS(
 
 		// Forward browser -> device frames.
 		for {
+			_ = ws.SetReadDeadline(time.Now().Add(gpuTunnelReadWait))
 			msgType, payload, err := ws.ReadMessage()
 			if err != nil {
 				return

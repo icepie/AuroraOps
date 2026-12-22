@@ -386,6 +386,7 @@ export function DesktopWorkspace({
   const [fpsDisplay, setFpsDisplay] = useState(0);
   const [bpsDisplay, setBpsDisplay] = useState(0);
   const [connectSeq, setConnectSeq] = useState(0);
+  const [forceMjpeg, setForceMjpeg] = useState(false);
   const [stageWidth, setStageWidth] = useState(1920);
   const [stageHeight, setStageHeight] = useState(1080);
   const [viewerSize, setViewerSize] = useState<{ w: number; h: number }>({ w: 1280, h: 720 });
@@ -602,6 +603,7 @@ export function DesktopWorkspace({
     clipboard.stop();
     clipboard.setCapabilities(null);
     setDisconnected(false);
+    setForceMjpeg(false);
     setErrorMsg('');
     setHasFrame(false);
     setMeta(null);
@@ -1357,11 +1359,13 @@ export function DesktopWorkspace({
     })
       .then((created) => {
         if (cancelled) return;
-        const useWeylus = created.desktopProtocol === 'weylus' && Boolean(created.gpuWsPath);
+        const useWeylus =
+          !forceMjpeg && created.desktopProtocol === 'weylus' && Boolean(created.gpuWsPath);
         setProtocol(useWeylus ? 'weylus' : 'mjpeg');
         protocolRef.current = useWeylus ? 'weylus' : 'mjpeg';
 
         if (useWeylus) {
+          let weylusConfirmed = false;
           const wsUrl = buildAdminWSUrl('/opsDevice/desktop/gpu-ws', {
             sessionId: created.sessionId,
           });
@@ -1378,6 +1382,7 @@ export function DesktopWorkspace({
           ws.addEventListener('message', (event) => {
             if (cancelled || wsRef.current !== ws) return;
             if (event.data instanceof ArrayBuffer) {
+              weylusConfirmed = true;
               frameCountRef.current += 1;
               frameBytesRef.current += event.data.byteLength;
               if (videoQueueRef.current.length > 30) {
@@ -1413,8 +1418,10 @@ export function DesktopWorkspace({
                     Error?: string;
                   };
               if (msg === 'NewVideo') {
+                weylusConfirmed = true;
                 startWeylusMedia();
               } else if (msg === 'ConfigOk') {
+                weylusConfirmed = true;
                 setErrorMsg('');
                 setState('connected');
               } else if (typeof msg === 'object' && msg !== null) {
@@ -1512,11 +1519,16 @@ export function DesktopWorkspace({
             }
           });
 
-          ws.addEventListener('close', () => {
+          ws.addEventListener('close', (ev) => {
             if (!cancelled && wsRef.current === ws) {
               wsRef.current = null;
               clipboard.stop();
               clipboard.setCapabilities(null);
+              if (!weylusConfirmed && ev.code !== 1000 && ev.code !== 1008) {
+                setForceMjpeg(true);
+                appToast.message('GPU 桌面通道暂不可用，已自动切换为兼容画面模式');
+                return;
+              }
               setState((prev) => (prev === 'error' ? prev : 'closed'));
             }
           });
@@ -1698,6 +1710,7 @@ export function DesktopWorkspace({
     device.id,
     disconnected,
     connectSeq,
+    forceMjpeg,
     schedulePaint,
     startWeylusMedia,
     flushWeylusBuffer,

@@ -155,7 +155,11 @@ async fn connect_once(
     let mut streams: HashMap<u64, mpsc::Sender<Message>> = HashMap::new();
 
     let result: Result<()> = loop {
-        match read.next().await {
+        let next_item = match tokio::time::timeout(Duration::from_secs(90), read.next()).await {
+            Ok(item) => item,
+            Err(_) => break Err(anyhow::anyhow!("weylus tunnel read timed out (90s)")),
+        };
+        match next_item {
             Some(Ok(Message::Binary(data))) => {
                 let Some((frame_type, stream_id, payload)) = decode_frame(&data) else {
                     continue;
@@ -178,7 +182,19 @@ async fn connect_once(
                     FRAME_TEXT => {
                         if let Some(tx) = streams.get(&stream_id) {
                             if let Ok(text) = std::str::from_utf8(payload) {
-                                let _ = tx.try_send(Message::Text(text.to_string().into()));
+                                let msg = Message::Text(text.to_string().into());
+                                if let Err(tokio::sync::mpsc::error::TrySendError::Full(m)) =
+                                    tx.try_send(msg)
+                                {
+                                    let tx_clone = tx.clone();
+                                    tokio::spawn(async move {
+                                        let _ = tokio::time::timeout(
+                                            Duration::from_millis(500),
+                                            tx_clone.send(m),
+                                        )
+                                        .await;
+                                    });
+                                }
                             }
                         }
                     }
