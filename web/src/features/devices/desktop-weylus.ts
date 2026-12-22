@@ -1,4 +1,4 @@
-/* RDev/Weylus GPU remote desktop protocol helpers (MSE fMP4 playback + normalized input). */
+/* RDev/Weylus GPU remote desktop protocol helpers (MSE fMP4 playback + normalized input + clipboard). */
 
 export interface WeylusSelectOption {
   value: string;
@@ -19,8 +19,21 @@ export interface WeylusInputCapabilities {
   keyboardOptions?: WeylusSelectOption[];
 }
 
+export interface ClipCaps {
+  supported?: boolean;
+  read?: boolean;
+  write?: boolean;
+  formats?: string[];
+  maxBytes?: number;
+}
+
+export interface ClipItem {
+  mime: string;
+  data: string;
+}
+
 export interface WeylusClipboardEvent {
-  items?: Array<{ mime: string; data: string }>;
+  items?: ClipItem[];
   text?: string;
 }
 
@@ -157,13 +170,15 @@ export function gpuVideoContentRect({
   videoWidth,
   videoHeight,
   fit,
+  stretch = false,
 }: {
   rect: ContentRect;
   videoWidth: number;
   videoHeight: number;
   fit: 'fit' | 'actual';
+  stretch?: boolean;
 }): ContentRect {
-  if (!videoWidth || !videoHeight || !rect.width || !rect.height) return rect;
+  if (!videoWidth || !videoHeight || !rect.width || !rect.height || stretch) return rect;
   if (fit === 'actual') {
     return {
       left: rect.left + (rect.width - videoWidth) / 2,
@@ -176,10 +191,74 @@ export function gpuVideoContentRect({
   const videoRatio = videoWidth / videoHeight;
   if (containerRatio > videoRatio) {
     const width = rect.height * videoRatio;
-    return { left: rect.left + (rect.width - width) / 2, top: rect.top, width, height: rect.height };
+    return {
+      left: rect.left + (rect.width - width) / 2,
+      top: rect.top,
+      width,
+      height: rect.height,
+    };
   }
   const height = rect.width / videoRatio;
-  return { left: rect.left, top: rect.top + (rect.height - height) / 2, width: rect.width, height };
+  return {
+    left: rect.left,
+    top: rect.top + (rect.height - height) / 2,
+    width: rect.width,
+    height,
+  };
+}
+
+/**
+ * GPU sessions support native (0×0 when scale <= 0) or scaled viewer dimensions
+ * up to 15360×8640 (matching RDev `gpuDesktopMaxVideoSize`).
+ */
+export function gpuDesktopMaxVideoSize({
+  scale,
+  ratio,
+  viewer,
+  viewportWidth,
+  viewportHeight,
+}: {
+  scale: number;
+  ratio: number;
+  viewer?: { clientWidth?: number; clientHeight?: number } | null;
+  viewportWidth: number;
+  viewportHeight: number;
+}): { width: number; height: number } {
+  if (!Number.isFinite(scale) || scale <= 0) return { width: 0, height: 0 };
+  const bounded = Math.max(0.1, Math.min(4, scale));
+  const dpr = Math.min(Math.max(1, ratio || 1), 3);
+  return {
+    width: Math.max(
+      160,
+      Math.min(
+        15360,
+        Math.round(bounded * Math.max(1, viewer?.clientWidth || viewportWidth || 1920) * dpr),
+      ),
+    ),
+    height: Math.max(
+      120,
+      Math.min(
+        8640,
+        Math.round(bounded * Math.max(1, viewer?.clientHeight || viewportHeight || 1080) * dpr),
+      ),
+    ),
+  };
+}
+
+export function gpuPointerTypes({
+  enableMouse,
+  enablePen,
+  enableTouch,
+}: {
+  enableMouse: boolean;
+  enablePen: boolean;
+  enableTouch: boolean;
+}): string[] {
+  const types: string[] = [];
+  if (enableMouse) types.push('mouse');
+  if (enablePen) types.push('pen');
+  if (enableTouch) types.push('touch');
+  return types;
 }
 
 export function gpuPointerMessage(
@@ -205,16 +284,35 @@ export function gpuPointerMessage(
     rect,
     previous,
     eventType,
+    minPressure = 0,
+    point,
   }: {
     rect: ContentRect;
     previous: { x: number; y: number };
-    eventType: 'pointerdown' | 'pointerup' | 'pointermove' | 'pointercancel';
+    eventType:
+      | 'pointerdown'
+      | 'pointerup'
+      | 'pointermove'
+      | 'pointercancel'
+      | 'pointerover'
+      | 'pointerenter'
+      | 'pointerleave'
+      | 'pointerout';
+    minPressure?: number;
+    point?: { x: number; y: number };
   },
 ) {
-  const x = Math.max(0, Math.min(1, (event.clientX - rect.left) / Math.max(1, rect.width)));
-  const y = Math.max(0, Math.min(1, (event.clientY - rect.top) / Math.max(1, rect.height)));
+  const x = Math.max(
+    0,
+    Math.min(1, point?.x ?? (event.clientX - rect.left) / Math.max(1, rect.width)),
+  );
+  const y = Math.max(
+    0,
+    Math.min(1, point?.y ?? (event.clientY - rect.top) / Math.max(1, rect.height)),
+  );
   const diag = Math.max(1, Math.sqrt(rect.width * rect.width + rect.height * rect.height));
-  const pressure = event.pressure || (event.buttons ? 0.5 : 0);
+  const rawPressure = event.pressure || (event.buttons ? 0.5 : 0);
+  const pressure = Math.max(rawPressure, Number.isFinite(minPressure) ? minPressure : 0);
   return {
     PointerEvent: {
       event_type: eventType,
@@ -247,6 +345,28 @@ export function gpuWheelMessage(deltaX: number, deltaY: number) {
   };
 }
 
+/**
+ * RDev-compatible WheelEvent encoder (applies deltaMode scale, inverts dy for
+ * Weylus wheel direction, and includes microsecond timestamp).
+ */
+export function gpuWheelEventMessage(event: {
+  deltaX: number;
+  deltaY: number;
+  deltaMode?: number;
+  timeStamp?: number;
+}) {
+  let scale = 1;
+  if (event.deltaMode === 1) scale = 10;
+  else if (event.deltaMode === 2) scale = 1000;
+  return {
+    WheelEvent: {
+      dx: Math.round(scale * event.deltaX),
+      dy: -Math.round(scale * event.deltaY),
+      timestamp: Math.round((event.timeStamp || 0) * 1000),
+    },
+  };
+}
+
 export function gpuKeyMessage(
   event: {
     code: string;
@@ -271,4 +391,40 @@ export function gpuKeyMessage(
       meta: Boolean(event.metaKey),
     },
   };
+}
+
+export function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const chunk = 0x8000;
+  for (let offset = 0; offset < bytes.length; offset += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + chunk));
+  }
+  return btoa(binary);
+}
+
+export function base64ToBytes(value: string): Uint8Array {
+  const binary = atob(value || '');
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+export function normalizeClipboardItems(event: WeylusClipboardEvent): ClipItem[] {
+  const items =
+    Array.isArray(event?.items) && event.items.length
+      ? event.items
+      : event?.text
+        ? [{ mime: 'text/plain', data: bytesToBase64(new TextEncoder().encode(event.text)) }]
+        : [];
+  return items.map((item) => ({
+    mime: String(item.mime || '').split(';', 1)[0].toLowerCase(),
+    data: item.data || '',
+  }));
+}
+
+export function clipboardFingerprint(items: ClipItem[]): string {
+  return items
+    .map((item) => `${item.mime}:${item.data}`)
+    .sort()
+    .join('|');
 }

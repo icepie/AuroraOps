@@ -19,7 +19,9 @@ mod terminal;
 mod tray;
 mod weylus_service;
 mod weylus_tunnel;
+mod windows_service;
 
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -51,6 +53,35 @@ enum Commands {
     },
     /// Linux system service with protected paths and an administrator-approved origin
     SystemService,
+    /// Run Windows SCM service (LocalSystem, Session 0) with interactive SYSTEM desktop helper
+    WindowsService {
+        #[arg(long)]
+        state_dir: Option<PathBuf>,
+        #[arg(long)]
+        ipc_addr: Option<String>,
+        #[arg(long, default_value = "")]
+        ca_cert: String,
+        #[arg(long, default_value = windows_service::DEFAULT_HELPER_ADDR)]
+        helper_addr: SocketAddr,
+    },
+    /// Internal interactive-session desktop helper spawned by WindowsService
+    DesktopHelper {
+        #[arg(long, default_value = windows_service::DEFAULT_HELPER_ADDR)]
+        bind: SocketAddr,
+    },
+    /// Install & start the Windows SCM LocalSystem service (requires Administrator)
+    InstallService {
+        #[arg(long)]
+        state_dir: Option<PathBuf>,
+        #[arg(long)]
+        ipc_addr: Option<String>,
+        #[arg(long, default_value = "")]
+        ca_cert: String,
+        #[arg(long, default_value = windows_service::DEFAULT_HELPER_ADDR)]
+        helper_addr: SocketAddr,
+    },
+    /// Stop & remove the Windows SCM service (requires Administrator)
+    UninstallService,
     /// Run native CPUI desktop GUI in user session
     Gui {
         #[arg(long)]
@@ -127,6 +158,7 @@ fn main() -> Result<()> {
                     access_policy: ipc::AccessPolicy::default(),
                     machine_origin: None,
                     disable_discovery: false,
+                    external_weylus_addr: None,
                 })?);
                 eprintln!(
                     "auroraops-client-rs service listening on {} ({}) uuid={}",
@@ -144,6 +176,26 @@ fn main() -> Result<()> {
                 .build()?
                 .block_on(daemon.serve())
         }
+        Commands::WindowsService {
+            state_dir,
+            ipc_addr,
+            ca_cert,
+            helper_addr,
+        } => windows_service::run_windows_service(
+            state_dir,
+            ipc_addr,
+            ca_cert,
+            helper_addr,
+            VERSION.to_string(),
+        ),
+        Commands::DesktopHelper { bind } => windows_service::run_desktop_helper(bind),
+        Commands::InstallService {
+            state_dir,
+            ipc_addr,
+            ca_cert,
+            helper_addr,
+        } => windows_service::install_service(state_dir, ipc_addr, ca_cert, helper_addr),
+        Commands::UninstallService => windows_service::uninstall_service(),
         Commands::Gui {
             ipc_addr,
             page,
@@ -205,5 +257,23 @@ mod tests {
             "manual"
         ])
         .is_ok());
+        assert!(Cli::try_parse_from([
+            "auroraops-client-rs",
+            "windows-service",
+            "--state-dir",
+            r"C:\ProgramData\AuroraOps\service-state",
+            "--helper-addr",
+            "127.0.0.1:1701"
+        ])
+        .is_ok());
+        assert!(Cli::try_parse_from([
+            "auroraops-client-rs",
+            "desktop-helper",
+            "--bind",
+            "127.0.0.1:1701"
+        ])
+        .is_ok());
+        assert!(Cli::try_parse_from(["auroraops-client-rs", "install-service"]).is_ok());
+        assert!(Cli::try_parse_from(["auroraops-client-rs", "uninstall-service"]).is_ok());
     }
 }

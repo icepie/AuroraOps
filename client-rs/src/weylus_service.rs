@@ -39,6 +39,38 @@ pub fn candidate_bind_addrs(requested_addr: SocketAddr) -> Vec<SocketAddr> {
 }
 
 #[cfg(feature = "embedded-rdev-desktop")]
+pub fn start_exact(bind_addr: SocketAddr) -> Option<WeylusService> {
+    if std::env::var("AURORAOPS_DISABLE_WEYLUS")
+        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+        .unwrap_or(false)
+    {
+        return None;
+    }
+    let hints = crate::desktop_env::prepare();
+    let cfg = build_config(bind_addr, &hints);
+    let hw_summary = format_hw_summary(&cfg);
+    if let Some(weylus) = start_on_thread(cfg) {
+        eprintln!(
+            "auroraops-client-rs embedded Weylus GPU desktop listening on {bind_addr} ({hw_summary})"
+        );
+        return Some(WeylusService {
+            _weylus: weylus,
+            bind_addr,
+        });
+    }
+    eprintln!(
+        "auroraops-client-rs embedded Weylus GPU desktop failed to bind {bind_addr}"
+    );
+    None
+}
+
+#[cfg(not(feature = "embedded-rdev-desktop"))]
+#[allow(dead_code)]
+pub fn start_exact(_bind_addr: SocketAddr) -> Option<WeylusService> {
+    None
+}
+
+#[cfg(feature = "embedded-rdev-desktop")]
 pub fn start() -> Option<WeylusService> {
     if std::env::var("AURORAOPS_DISABLE_WEYLUS")
         .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))

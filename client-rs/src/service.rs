@@ -23,6 +23,11 @@ pub struct ServiceConfig {
     pub access_policy: AccessPolicy,
     pub machine_origin: Option<String>,
     pub disable_discovery: bool,
+    /// When set (e.g. Windows SCM Session 0 service supervising an interactive-session
+    /// `desktop-helper`), connect the Weylus GPU tunnel to this loopback address instead
+    /// of launching Weylus directly inside Session 0.
+    #[allow(dead_code)]
+    pub external_weylus_addr: Option<std::net::SocketAddr>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -830,14 +835,74 @@ impl Daemon {
     }
 
     #[cfg(windows)]
-    pub async fn serve(self: Arc<Self>) -> Result<()> {
-        use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+    fn create_windows_pipe(
+        addr: &str,
+        first: bool,
+    ) -> std::io::Result<tokio::net::windows::named_pipe::NamedPipeServer> {
+        use std::ffi::c_void;
+        use std::os::windows::ffi::OsStrExt;
+        use std::ptr::null_mut;
         use tokio::net::windows::named_pipe::ServerOptions;
+        use windows_sys::Win32::Foundation::LocalFree;
+        use windows_sys::Win32::Security::Authorization::{
+            ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+        };
+        use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
+
+        let mut opts = ServerOptions::new();
+        opts.reject_remote_clients(true);
+        if first {
+            opts.first_pipe_instance(true);
+        }
+
+        // Allow SYSTEM & Built-in Administrators full control, and local Authenticated Users
+        // read/write so the non-elevated tray GUI in the desktop session can talk to the
+        // LocalSystem Windows Service without UAC prompts.
+        let sddl: Vec<u16> = std::ffi::OsStr::new("D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;AU)")
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let mut sd: *mut c_void = null_mut();
+        let converted = unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                sddl.as_ptr(),
+                SDDL_REVISION_1,
+                &mut sd,
+                null_mut(),
+            )
+        };
+        if converted != 0 && !sd.is_null() {
+            let mut sa = SECURITY_ATTRIBUTES {
+                nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+                lpSecurityDescriptor: sd,
+                bInheritHandle: 0,
+            };
+            let res = unsafe {
+                opts.create_with_security_attributes_raw(addr, &mut sa as *mut _ as *mut c_void)
+            };
+            unsafe {
+                LocalFree(sd);
+            }
+            return res;
+        }
+        opts.create(addr)
+    }
+
+    #[cfg(windows)]
+    pub async fn serve(self: Arc<Self>) -> Result<()> {
+        let (_tx, rx) = tokio::sync::watch::channel(false);
+        self.serve_until(rx).await
+    }
+
+    #[cfg(windows)]
+    pub async fn serve_until(
+        self: Arc<Self>,
+        mut shutdown: tokio::sync::watch::Receiver<bool>,
+    ) -> Result<()> {
+        use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
         let addr = self.cfg.ipc_addr.clone();
-        let mut server = ServerOptions::new()
-            .first_pipe_instance(true)
-            .create(&addr)
+        let mut server = Self::create_windows_pipe(&addr, true)
             .with_context(|| format!("create Windows Named Pipe {addr}"))?;
 
         let _weylus_guard = if !self.cfg.disable_discovery {
@@ -846,14 +911,23 @@ impl Daemon {
                 channel.run().await;
             });
 
-            let weylus = crate::weylus_service::start();
-            if let Some(ref svc) = weylus {
+            let weylus = if let Some(external_addr) = self.cfg.external_weylus_addr {
                 let store_for_gpu = Arc::clone(&self.store);
-                let local_addr = svc.bind_addr();
                 tokio::spawn(async move {
-                    crate::weylus_tunnel::run(store_for_gpu, local_addr).await;
+                    crate::weylus_tunnel::run(store_for_gpu, external_addr).await;
                 });
-            }
+                None
+            } else {
+                let weylus = crate::weylus_service::start();
+                if let Some(ref svc) = weylus {
+                    let store_for_gpu = Arc::clone(&self.store);
+                    let local_addr = svc.bind_addr();
+                    tokio::spawn(async move {
+                        crate::weylus_tunnel::run(store_for_gpu, local_addr).await;
+                    });
+                }
+                weylus
+            };
 
             let store = Arc::clone(&self.store);
             let version = self.cfg.version.clone();
@@ -880,10 +954,19 @@ impl Daemon {
 
         let slots = Arc::new(tokio::sync::Semaphore::new(32));
         loop {
-            server.connect().await?;
+            tokio::select! {
+                _ = shutdown.changed() => {
+                    if *shutdown.borrow() {
+                        break Ok(());
+                    }
+                    continue;
+                }
+                res = server.connect() => {
+                    res?;
+                }
+            }
             let connected = server;
-            server = ServerOptions::new()
-                .create(&addr)
+            server = Self::create_windows_pipe(&addr, false)
                 .with_context(|| format!("create next Windows Named Pipe instance {addr}"))?;
 
             let Ok(slot) = Arc::clone(&slots).try_acquire_owned() else {
@@ -999,6 +1082,7 @@ mod tests {
             access_policy: AccessPolicy::default(),
             machine_origin: Some(origin.to_string()),
             disable_discovery: true,
+            external_weylus_addr: None,
         };
         let unset = Daemon::new(config("")).unwrap();
         let trusted = Daemon::new(config("https://example.invalid:443/")).unwrap();
@@ -1073,6 +1157,7 @@ mod tests {
                 gui_name: "cpui".into(),
                 machine_origin: None,
                 disable_discovery: true,
+                external_weylus_addr: None,
                 access_policy: AccessPolicy {
                     allowed_read_uids: vec![],
                     allowed_write_uids: vec![999_999], // block write from current UID
@@ -1358,6 +1443,7 @@ mod tests {
                 access_policy: AccessPolicy::default(),
                 machine_origin: None,
                 disable_discovery: true,
+                external_weylus_addr: None,
             })
             .unwrap(),
         );

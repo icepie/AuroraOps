@@ -106,6 +106,7 @@ mod linux {
             access_policy: access,
             machine_origin: Some(s.approved_origin),
             disable_discovery: true,
+            external_weylus_addr: None,
         })
     }
 

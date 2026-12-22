@@ -1,6 +1,8 @@
 /* RDev-aligned interactive Remote Desktop workspace supporting BOTH:
- * 1. Weylus GPU H.264/fMP4 streaming over /admin/opsDevice/desktop/gpu-ws (MSE <video> + full Weylus input/clipboard/encoder/backend controls) for Rust clients;
- * 2. Binary MJPEG <canvas> streaming over /admin/opsDevice/desktop/ws?binary=1 for Go clients & fallback.
+ * 1. Weylus GPU H.264/fMP4 streaming over /admin/opsDevice/desktop/gpu-ws
+ *    (MSE <video> + full RDev control/advanced/input/clipboard options) for Rust clients;
+ * 2. Binary MJPEG <canvas> streaming over /admin/opsDevice/desktop/ws?binary=1
+ *    for Go clients & fallback.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Device } from '../../api/contracts';
@@ -9,19 +11,24 @@ import { buildAdminWSUrl } from '../../api/telemetry';
 import { SingleSelect } from '../../components/patterns';
 import { Badge, Button, Card, Icon, Input, Tooltip, appToast, cn } from '../../components/ui';
 import { useSession } from '../../state/session';
+import { useDesktopClipboard, type ClipboardSyncMode } from './desktop-clipboard';
 import {
   paintBlobToCanvas,
   parseDesktopBinaryFrame,
   type DesktopFrameMeta,
   type DesktopSource,
 } from './desktop-frame';
+import { attachDesktopKeyboardLock } from './desktop-keyboard-lock';
 import {
   attachDesktopMediaSource,
   formatWeylusEncoderStatus,
+  gpuDesktopMaxVideoSize,
   gpuKeyMessage,
   gpuPointerMessage,
+  gpuPointerTypes,
   gpuVideoContentRect,
-  gpuWheelMessage,
+  gpuWheelEventMessage,
+  type ClipCaps,
   type WeylusClipboardEvent,
   type WeylusInputCapabilities,
   type WeylusRuntimeStatus,
@@ -31,7 +38,7 @@ import { formatRate } from './monitor-primitives';
 
 const request = () => createApiClient(window.location.href);
 
-const SETTINGS_STORAGE_KEY = 'auroraops.desktop.settings.v1';
+export const DESKTOP_SETTINGS_STORAGE_KEY = 'auroraops.desktop.settings.v1';
 const DEVICE_SOURCES_STORAGE_KEY = 'auroraops.desktop.device-sources.v1';
 const WEYLUS_SOURCES_STORAGE_KEY = 'auroraops.desktop.weylus-sources.v1';
 
@@ -40,7 +47,7 @@ type DesktopProtocol = 'mjpeg' | 'weylus';
 type ResolutionMode = 'auto' | 'manual';
 type ViewFitMode = 'fit' | 'actual';
 
-interface DesktopSettings {
+export interface DesktopSettings {
   mode: ResolutionMode;
   fps: number;
   quality: number;
@@ -48,14 +55,26 @@ interface DesktopSettings {
   maxHeight: number;
   control: boolean;
   showCursor: boolean;
+  pointerLock: boolean;
+  globalMouse: boolean;
+  clipboardMode: ClipboardSyncMode;
   fit: ViewFitMode;
   lowLatency: boolean;
   encoder: string;
   pointerBackend: string;
   keyboardBackend: string;
+  gpuAdvancedOpen: boolean;
+  gpuEnableVideo: boolean;
+  gpuStretch: boolean;
+  gpuEnableMouse: boolean;
+  gpuEnablePen: boolean;
+  gpuEnableTouch: boolean;
+  gpuScale: number;
+  gpuFrameRate: number;
+  gpuMinPressure: number;
 }
 
-const DEFAULT_SETTINGS: DesktopSettings = {
+export const DEFAULT_DESKTOP_SETTINGS: DesktopSettings = {
   mode: 'auto',
   fps: 30,
   quality: 82,
@@ -63,11 +82,23 @@ const DEFAULT_SETTINGS: DesktopSettings = {
   maxHeight: 0,
   control: true,
   showCursor: true,
+  pointerLock: false,
+  globalMouse: false,
+  clipboardMode: 'off',
   fit: 'fit',
   lowLatency: true,
   encoder: 'auto',
   pointerBackend: 'auto',
   keyboardBackend: 'auto',
+  gpuAdvancedOpen: false,
+  gpuEnableVideo: true,
+  gpuStretch: false,
+  gpuEnableMouse: true,
+  gpuEnablePen: true,
+  gpuEnableTouch: true,
+  gpuScale: 1.5,
+  gpuFrameRate: 60,
+  gpuMinPressure: 0,
 };
 
 function clampInt(raw: string | number, min: number, max: number, fallback: number): number {
@@ -76,19 +107,36 @@ function clampInt(raw: string | number, min: number, max: number, fallback: numb
   return Math.min(max, Math.max(min, Math.round(n)));
 }
 
-function loadSettings(): DesktopSettings {
+function clampFloat(raw: string | number, min: number, max: number, fallback: number): number {
+  const n = typeof raw === 'number' ? raw : parseFloat(raw);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, n));
+}
+
+export function loadDesktopSettings(): DesktopSettings {
   try {
-    const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
-    if (!raw) return DEFAULT_SETTINGS;
+    const raw = window.localStorage.getItem(DESKTOP_SETTINGS_STORAGE_KEY);
+    if (!raw) return DEFAULT_DESKTOP_SETTINGS;
     const parsed = JSON.parse(raw) as Partial<DesktopSettings>;
+    const clipMode =
+      parsed.clipboardMode === 'remote-to-local' ||
+      parsed.clipboardMode === 'local-to-remote' ||
+      parsed.clipboardMode === 'bidirectional'
+        ? parsed.clipboardMode
+        : 'off';
+    const pointerLock = parsed.pointerLock === true;
+    const globalMouse = !pointerLock && parsed.globalMouse === true;
     return {
       mode: parsed.mode === 'manual' ? 'manual' : 'auto',
-      fps: clampInt(parsed.fps ?? 30, 1, 60, 30),
+      fps: clampInt(parsed.fps ?? 30, 1, 240, 30),
       quality: clampInt(parsed.quality ?? 82, 20, 95, 82),
-      maxWidth: clampInt(parsed.maxWidth ?? 0, 0, 7680, 0),
-      maxHeight: clampInt(parsed.maxHeight ?? 0, 0, 4320, 0),
+      maxWidth: clampInt(parsed.maxWidth ?? 0, 0, 15360, 0),
+      maxHeight: clampInt(parsed.maxHeight ?? 0, 0, 8640, 0),
       control: parsed.control !== false,
       showCursor: parsed.showCursor !== false,
+      pointerLock,
+      globalMouse,
+      clipboardMode: clipMode,
       fit: parsed.fit === 'actual' ? 'actual' : 'fit',
       lowLatency: parsed.lowLatency !== false,
       encoder: typeof parsed.encoder === 'string' && parsed.encoder ? parsed.encoder : 'auto',
@@ -100,15 +148,24 @@ function loadSettings(): DesktopSettings {
         typeof parsed.keyboardBackend === 'string' && parsed.keyboardBackend
           ? parsed.keyboardBackend
           : 'auto',
+      gpuAdvancedOpen: parsed.gpuAdvancedOpen === true,
+      gpuEnableVideo: parsed.gpuEnableVideo !== false,
+      gpuStretch: parsed.gpuStretch === true,
+      gpuEnableMouse: parsed.gpuEnableMouse !== false,
+      gpuEnablePen: parsed.gpuEnablePen !== false,
+      gpuEnableTouch: parsed.gpuEnableTouch !== false,
+      gpuScale: clampFloat(parsed.gpuScale ?? 1.5, 0, 4, 1.5),
+      gpuFrameRate: clampInt(parsed.gpuFrameRate ?? 60, 0, 240, 60),
+      gpuMinPressure: clampFloat(parsed.gpuMinPressure ?? 0, 0, 1, 0),
     };
   } catch {
-    return DEFAULT_SETTINGS;
+    return DEFAULT_DESKTOP_SETTINGS;
   }
 }
 
-function saveSettings(next: DesktopSettings) {
+function saveDesktopSettings(next: DesktopSettings) {
   try {
-    window.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(next));
+    window.localStorage.setItem(DESKTOP_SETTINGS_STORAGE_KEY, JSON.stringify(next));
   } catch {
     /* ignore */
   }
@@ -138,19 +195,43 @@ function saveStringMap(key: string, map: Record<string, string>) {
   }
 }
 
+function isFormField(target: EventTarget | null): boolean {
+  return (
+    target instanceof HTMLInputElement ||
+    target instanceof HTMLTextAreaElement ||
+    target instanceof HTMLSelectElement
+  );
+}
+
+const GPU_MOD_CODES: Record<'ctrlKey' | 'altKey' | 'shiftKey' | 'metaKey', ReadonlySet<string>> = {
+  ctrlKey: new Set(['ControlLeft', 'ControlRight', 'Control']),
+  altKey: new Set(['AltLeft', 'AltRight', 'Alt', 'AltGraph']),
+  shiftKey: new Set(['ShiftLeft', 'ShiftRight', 'Shift']),
+  metaKey: new Set(['MetaLeft', 'MetaRight', 'Meta', 'OSLeft', 'OSRight']),
+};
+const GPU_MOD_FLAGS = ['ctrlKey', 'altKey', 'shiftKey', 'metaKey'] as const;
+
+function isGpuModifier(held: Record<string, unknown>): boolean {
+  const code = String(held.code || held.key || '');
+  return GPU_MOD_FLAGS.some((flag) => GPU_MOD_CODES[flag].has(code));
+}
+
 function InlineSwitch({
   checked,
   disabled,
   label,
+  title,
   onChange,
 }: {
   checked: boolean;
   disabled?: boolean;
   label: string;
+  title?: string;
   onChange: (next: boolean) => void;
 }) {
   return (
     <label
+      title={title}
       className={cn(
         'inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap select-none text-xs text-foreground',
         disabled && 'cursor-not-allowed opacity-50',
@@ -160,6 +241,7 @@ function InlineSwitch({
         type="button"
         role="switch"
         aria-checked={checked}
+        aria-label={label}
         disabled={disabled}
         onClick={() => onChange(!checked)}
         className={cn(
@@ -224,6 +306,8 @@ export function DesktopWorkspace({
   const token = session?.token ?? '';
   const wsRef = useRef<WebSocket | null>(null);
   const stageRef = useRef<HTMLDivElement>(null);
+  const viewerRef = useRef<HTMLDivElement>(null);
+  const overlayRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const paintingRef = useRef(false);
@@ -235,14 +319,20 @@ export function DesktopWorkspace({
   const mediaCleanupRef = useRef<(() => void) | null>(null);
   const videoUrlRef = useRef<string | null>(null);
   const videoQueueRef = useRef<ArrayBuffer[]>([]);
-  const prevPointerRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+
+  // RDev input tracking refs
+  const lastPointerByIdRef = useRef(new Map<number, { x: number; y: number }>());
+  const heldKeysRef = useRef(new Map<string, Record<string, unknown>>());
+  const composingRef = useRef(false);
+  const ignoreNextTextInputRef = useRef(false);
+  const manualClipPullRef = useRef(false);
 
   const [protocol, setProtocol] = useState<DesktopProtocol>('mjpeg');
   const protocolRef = useRef<DesktopProtocol>('mjpeg');
   protocolRef.current = protocol;
 
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settings, setSettings] = useState<DesktopSettings>(() => loadSettings());
+  const [settings, setSettings] = useState<DesktopSettings>(() => loadDesktopSettings());
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
 
@@ -253,10 +343,12 @@ export function DesktopWorkspace({
     loadStringMap(WEYLUS_SOURCES_STORAGE_KEY),
   );
 
-  const [fpsDraft, setFpsDraft] = useState(() => String(loadSettings().fps));
-  const [qualityDraft, setQualityDraft] = useState(() => String(loadSettings().quality));
-  const [maxWidthDraft, setMaxWidthDraft] = useState(() => String(loadSettings().maxWidth));
-  const [maxHeightDraft, setMaxHeightDraft] = useState(() => String(loadSettings().maxHeight));
+  const [fpsDraft, setFpsDraft] = useState(() => String(loadDesktopSettings().fps));
+  const [qualityDraft, setQualityDraft] = useState(() => String(loadDesktopSettings().quality));
+  const [maxWidthDraft, setMaxWidthDraft] = useState(() => String(loadDesktopSettings().maxWidth));
+  const [maxHeightDraft, setMaxHeightDraft] = useState(() =>
+    String(loadDesktopSettings().maxHeight),
+  );
 
   const deviceSourceKey = String(device.id);
   const selectedSource = deviceSources[deviceSourceKey] ?? '';
@@ -264,6 +356,9 @@ export function DesktopWorkspace({
   // Weylus runtime states
   const [weylusSources, setWeylusSources] = useState<string[]>([]);
   const [weylusSourceIdx, setWeylusSourceIdx] = useState<string>('');
+  const weylusSourceIdxRef = useRef<string>('');
+  weylusSourceIdxRef.current = weylusSourceIdx;
+
   const [weylusEncoders, setWeylusEncoders] = useState<WeylusSelectOption[]>([
     { value: 'auto', label: '自动' },
   ]);
@@ -275,8 +370,14 @@ export function DesktopWorkspace({
   ]);
   const [weylusRuntime, setWeylusRuntime] = useState<WeylusRuntimeStatus | null>(null);
   const [videoDims, setVideoDims] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
+  const [clipCaps, setClipCaps] = useState<ClipCaps | null>(null);
+  const [clipStatus, setClipStatus] = useState('');
+  const [pointerLocked, setPointerLocked] = useState(false);
 
   const [state, setState] = useState<DesktopState>('idle');
+  const stateRef = useRef<DesktopState>('idle');
+  stateRef.current = state;
+
   const [disconnected, setDisconnected] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [hasFrame, setHasFrame] = useState(false);
@@ -287,6 +388,7 @@ export function DesktopWorkspace({
   const [connectSeq, setConnectSeq] = useState(0);
   const [stageWidth, setStageWidth] = useState(1920);
   const [stageHeight, setStageHeight] = useState(1080);
+  const [viewerSize, setViewerSize] = useState<{ w: number; h: number }>({ w: 1280, h: 720 });
 
   const frameCountRef = useRef(0);
   const frameBytesRef = useRef(0);
@@ -296,7 +398,8 @@ export function DesktopWorkspace({
   const updateSettings = useCallback((patch: Partial<DesktopSettings>) => {
     setSettings((prev) => {
       const next = { ...prev, ...patch };
-      saveSettings(next);
+      settingsRef.current = next;
+      saveDesktopSettings(next);
       return next;
     });
   }, []);
@@ -318,6 +421,7 @@ export function DesktopWorkspace({
   const updateWeylusSource = useCallback(
     (idx: string, name?: string) => {
       setWeylusSourceIdx(idx);
+      weylusSourceIdxRef.current = idx;
       const key = String(device.id);
       const storedVal = name?.trim() || idx;
       if (storedVal) {
@@ -330,6 +434,41 @@ export function DesktopWorkspace({
     },
     [device.id],
   );
+
+  const sendRaw = useCallback((payload: unknown) => {
+    const ws = wsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify(payload));
+    }
+  }, []);
+
+  const controlling =
+    state === 'connected' && settings.control && (protocol === 'weylus' || !meta?.viewOnly);
+
+  const isInputAllowed = useCallback(() => {
+    if (stateRef.current !== 'connected' || !settingsRef.current.control) return false;
+    if (protocolRef.current !== 'weylus' && metaRef.current?.viewOnly) return false;
+    return wsRef.current?.readyState === WebSocket.OPEN;
+  }, []);
+
+  const sendInput = useCallback(
+    (payload: unknown) => {
+      if (!isInputAllowed()) return;
+      sendRaw(payload);
+    },
+    [isInputAllowed, sendRaw],
+  );
+
+  const clipboard = useDesktopClipboard({
+    active: () => stateRef.current === 'connected' && !document.hidden,
+    mode: () => settingsRef.current.clipboardMode,
+    isWeylus: () => protocolRef.current === 'weylus',
+    isOpen: () => wsRef.current?.readyState === WebSocket.OPEN,
+    sendWeylus: sendRaw,
+    sendMjpeg: sendRaw,
+    setClipStatus,
+    setCaps: setClipCaps,
+  });
 
   const closeWeylusVideo = useCallback(() => {
     mediaCleanupRef.current?.();
@@ -434,9 +573,34 @@ export function DesktopWorkspace({
     });
   }, [closeWeylusVideo, flushWeylusBuffer]);
 
+  const gpuMaxSize = useCallback(
+    (scaleOverride?: number) =>
+      gpuDesktopMaxVideoSize({
+        scale: scaleOverride ?? settingsRef.current.gpuScale,
+        ratio: Math.min(window.devicePixelRatio || 1, 3),
+        viewer: viewerRef.current ?? stageRef.current,
+        viewportWidth: viewerSize.w || window.innerWidth,
+        viewportHeight: viewerSize.h || window.innerHeight,
+      }),
+    [viewerSize.w, viewerSize.h],
+  );
+
+  const gpuScaleLabel = useMemo(() => {
+    const size = gpuDesktopMaxVideoSize({
+      scale: settings.gpuScale,
+      ratio: Math.min(window.devicePixelRatio || 1, 3),
+      viewer: viewerRef.current ?? stageRef.current,
+      viewportWidth: viewerSize.w || window.innerWidth,
+      viewportHeight: viewerSize.h || window.innerHeight,
+    });
+    return size.width === 0 || size.height === 0 ? '原生' : `${size.width}×${size.height}`;
+  }, [settings.gpuScale, viewerSize.w, viewerSize.h]);
+
   /* Clear ephemeral session state when switching to a different device */
   useEffect(() => {
     closeWeylusVideo();
+    clipboard.stop();
+    clipboard.setCapabilities(null);
     setDisconnected(false);
     setErrorMsg('');
     setHasFrame(false);
@@ -445,9 +609,10 @@ export function DesktopWorkspace({
     setSources([]);
     setWeylusSources([]);
     setWeylusSourceIdx('');
+    weylusSourceIdxRef.current = '';
     setWeylusRuntime(null);
     setVideoDims({ w: 0, h: 0 });
-  }, [device.id, closeWeylusVideo]);
+  }, [device.id, closeWeylusVideo, clipboard]);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -466,7 +631,8 @@ export function DesktopWorkspace({
     const measure = () => {
       const w = el.clientWidth;
       const h = el.clientHeight;
-      if (w > 0) {
+      if (w > 0 && h > 0) {
+        setViewerSize({ w, h });
         const dpr = Math.min(window.devicePixelRatio || 1, 2);
         const bw = Math.round((w * dpr) / 160) * 160;
         const bh = Math.round((Math.max(h, 720) * dpr) / 90) * 90;
@@ -517,27 +683,28 @@ export function DesktopWorkspace({
     (sourceIdxOverride?: string) => {
       const ws = wsRef.current;
       if (!ws || ws.readyState !== WebSocket.OPEN || protocolRef.current !== 'weylus') return;
-      const idxRaw = sourceIdxOverride ?? weylusSourceIdx;
+      const idxRaw = sourceIdxOverride ?? weylusSourceIdxRef.current;
       if (idxRaw === '') return;
       const s = settingsRef.current;
+      const size = gpuMaxSize(s.gpuScale);
       ws.send(
         JSON.stringify({
           Config: {
             capturable_id: Number(idxRaw),
             capture_cursor: s.showCursor,
-            max_width: effectiveBounds.maxWidth,
-            max_height: effectiveBounds.maxHeight,
+            max_width: size.width,
+            max_height: size.height,
             client_name: 'auroraops-browser',
-            frame_rate: s.fps,
+            frame_rate: s.gpuEnableVideo ? s.gpuFrameRate : 0,
             encoder: s.encoder || 'auto',
             pointer_backend: s.pointerBackend || 'auto',
             keyboard_backend: s.keyboardBackend || 'auto',
           },
         }),
       );
-      ws.send(JSON.stringify('ResumeVideo'));
+      ws.send(JSON.stringify(s.gpuEnableVideo ? 'ResumeVideo' : 'PauseVideo'));
     },
-    [weylusSourceIdx, effectiveBounds.maxWidth, effectiveBounds.maxHeight],
+    [gpuMaxSize],
   );
 
   /* Live reconfigure over open WebSocket without tearing down the session */
@@ -568,6 +735,7 @@ export function DesktopWorkspace({
     settings.encoder,
     settings.pointerBackend,
     settings.keyboardBackend,
+    settings.gpuEnableVideo,
     effectiveBounds.maxWidth,
     effectiveBounds.maxHeight,
     selectedSource,
@@ -575,45 +743,44 @@ export function DesktopWorkspace({
     sendWeylusConfig,
   ]);
 
-  const controlling =
-    state === 'connected' && settings.control && (protocol === 'weylus' || !meta?.viewOnly);
+  /* Restart clipboard sync timer whenever clipboardMode changes */
+  useEffect(() => {
+    clipboard.start();
+  }, [settings.clipboardMode, clipboard]);
 
-  const sendRaw = useCallback((payload: unknown) => {
-    const ws = wsRef.current;
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify(payload));
+  /* Exit pointer lock immediately if the toggle is turned off */
+  useEffect(() => {
+    if (!settings.pointerLock && document.pointerLockElement === overlayRef.current) {
+      try {
+        document.exitPointerLock?.();
+      } catch {
+        /* ignore */
+      }
     }
-  }, []);
-
-  const sendInput = useCallback(
-    (payload: unknown) => {
-      if (!settingsRef.current.control) return;
-      if (protocolRef.current !== 'weylus' && metaRef.current?.viewOnly) return;
-      sendRaw(payload);
-    },
-    [sendRaw],
-  );
+  }, [settings.pointerLock]);
 
   const releaseAllKeys = useCallback(() => {
     if (protocolRef.current === 'weylus') {
+      if (heldKeysRef.current.size > 0) {
+        for (const held of heldKeysRef.current.values()) {
+          sendRaw({
+            KeyboardEvent: {
+              ...held,
+              event_type: 'up',
+              ctrl: false,
+              alt: false,
+              shift: false,
+              meta: false,
+            },
+          });
+        }
+        heldKeysRef.current.clear();
+      }
       sendRaw('ReleaseKeyboard');
     } else {
       sendRaw({ type: 'release_all' });
     }
   }, [sendRaw]);
-
-  useEffect(() => {
-    const onBlur = () => releaseAllKeys();
-    const onVis = () => {
-      if (document.visibilityState === 'hidden') releaseAllKeys();
-    };
-    window.addEventListener('blur', onBlur);
-    document.addEventListener('visibilitychange', onVis);
-    return () => {
-      window.removeEventListener('blur', onBlur);
-      document.removeEventListener('visibilitychange', onVis);
-    };
-  }, [releaseAllKeys]);
 
   useEffect(() => {
     if (!settings.control) releaseAllKeys();
@@ -640,7 +807,8 @@ export function DesktopWorkspace({
         }
       }, 35);
     }
-    stageRef.current?.focus();
+    const target = protocol === 'weylus' ? overlayRef.current : canvasRef.current;
+    target?.focus({ preventScroll: true });
   };
 
   const handleClipboardPush = async () => {
@@ -666,6 +834,7 @@ export function DesktopWorkspace({
   };
 
   const handleClipboardPull = () => {
+    manualClipPullRef.current = true;
     if (protocol === 'weylus') {
       sendRaw('GetClipboard');
     } else {
@@ -689,6 +858,457 @@ export function DesktopWorkspace({
     },
     [],
   );
+
+  const getWeylusContentRect = useCallback(() => {
+    const overlay = overlayRef.current;
+    const video = videoRef.current;
+    const rect = overlay?.getBoundingClientRect() ?? video?.getBoundingClientRect();
+    if (!rect) return { left: 0, top: 0, width: 1, height: 1 };
+    return gpuVideoContentRect({
+      rect,
+      videoWidth: video?.videoWidth || 0,
+      videoHeight: video?.videoHeight || 0,
+      fit: settingsRef.current.fit,
+      stretch: settingsRef.current.gpuStretch,
+    });
+  }, []);
+
+  const buildWeylusPointerMsg = useCallback(
+    (
+      event: PointerEvent,
+      eventType:
+        | 'pointerdown'
+        | 'pointerup'
+        | 'pointermove'
+        | 'pointercancel'
+        | 'pointerover'
+        | 'pointerenter'
+        | 'pointerleave'
+        | 'pointerout',
+      point?: { x: number; y: number },
+    ) => {
+      const previous = lastPointerByIdRef.current.get(event.pointerId) || {
+        x: event.clientX,
+        y: event.clientY,
+      };
+      lastPointerByIdRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      return gpuPointerMessage(event, {
+        rect: getWeylusContentRect(),
+        previous,
+        eventType,
+        minPressure: settingsRef.current.gpuMinPressure,
+        point,
+      });
+    },
+    [getWeylusContentRect],
+  );
+
+  const sendWeylusTextInput = useCallback(
+    (text: string | null) => {
+      if (!text || protocolRef.current !== 'weylus' || !isInputAllowed()) return;
+      sendRaw({ TextInputEvent: { text } });
+    },
+    [isInputAllowed, sendRaw],
+  );
+
+  /* RDev-aligned Weylus overlay input wiring:
+   * - Pointer Lock with virtual normalized cursor & safe button release on Esc
+   * - Global Mouse page-wide cursor tracking
+   * - Fullscreen Keyboard Lock API
+   * - Pointer type filtering (mouse / pen / touch) + minPressure + coalesced moves
+   * - Modifier key reconciliation (prevents stuck Ctrl/Alt/Shift/Meta)
+   * - IME composition / beforeinput / paste -> TextInputEvent
+   * - Visibility pause/resume + clipboard focus polling
+   */
+  useEffect(() => {
+    const overlay = overlayRef.current;
+    const canvas = canvasRef.current;
+    const cleanups: (() => void)[] = [];
+
+    if (overlay && protocol === 'weylus') {
+      const doc = overlay.ownerDocument;
+      cleanups.push(
+        attachDesktopKeyboardLock(
+          overlay,
+          () => isInputAllowed() && doc.activeElement === overlay,
+        ),
+      );
+
+      let locked = false;
+      let virtualX = 0.5;
+      let virtualY = 0.5;
+      const lockedPoint = { x: 0.5, y: 0.5 };
+      const pressedAt = new Map<string, PointerEvent>();
+      const pressedKey = (ev: PointerEvent) => `${ev.pointerId ?? 0}:${ev.button}`;
+
+      const allowedPointerTypes = () =>
+        gpuPointerTypes({
+          enableMouse: settingsRef.current.gpuEnableMouse,
+          enablePen: settingsRef.current.gpuEnablePen,
+          enableTouch: settingsRef.current.gpuEnableTouch,
+        });
+
+      const releasePressedButtons = (point?: { x: number; y: number }, pointerId?: number) => {
+        if (!pressedAt.size) return;
+        for (const [key, ev] of Array.from(pressedAt.entries())) {
+          if (pointerId !== undefined && ev.pointerId !== pointerId) continue;
+          const msg = buildWeylusPointerMsg(ev, 'pointerup', point);
+          msg.PointerEvent.buttons = 0;
+          sendRaw(msg);
+          pressedAt.delete(key);
+        }
+      };
+
+      const onLockChange = () => {
+        const next = doc.pointerLockElement === overlay;
+        if (next === locked) return;
+        locked = next;
+        setPointerLocked(next);
+        if (locked) {
+          virtualX = 0.5;
+          virtualY = 0.5;
+          lockedPoint.x = virtualX;
+          lockedPoint.y = virtualY;
+          return;
+        }
+        releasePressedButtons({ x: virtualX, y: virtualY });
+      };
+      doc.addEventListener('pointerlockchange', onLockChange);
+      cleanups.push(() => {
+        doc.removeEventListener('pointerlockchange', onLockChange);
+        setPointerLocked(false);
+      });
+
+      const trackLockedMove = (ev: PointerEvent) => {
+        const rect = overlay.getBoundingClientRect();
+        virtualX = Math.max(
+          0,
+          Math.min(1, virtualX + (ev.movementX || 0) / Math.max(1, rect.width)),
+        );
+        virtualY = Math.max(
+          0,
+          Math.min(1, virtualY + (ev.movementY || 0) / Math.max(1, rect.height)),
+        );
+        lockedPoint.x = virtualX;
+        lockedPoint.y = virtualY;
+        return lockedPoint;
+      };
+
+      const releaseGpuMetaChords = () => {
+        for (const [id, held] of Array.from(heldKeysRef.current.entries())) {
+          if (isGpuModifier(held) || held.meta !== true) continue;
+          sendRaw({
+            KeyboardEvent: {
+              ...held,
+              event_type: 'up',
+              ctrl: false,
+              alt: false,
+              shift: false,
+              meta: false,
+            },
+          });
+          heldKeysRef.current.delete(id);
+        }
+      };
+
+      const reconcileGpuModifiers = (e: KeyboardEvent | MouseEvent, ignoreIdentity?: string) => {
+        if (!heldKeysRef.current.size) return;
+        let metaReleased = false;
+        for (const flag of GPU_MOD_FLAGS) {
+          if (e[flag]) continue;
+          for (const [id, held] of Array.from(heldKeysRef.current.entries())) {
+            if (id === ignoreIdentity) continue;
+            const code = String(held.code || held.key || '');
+            if (!GPU_MOD_CODES[flag].has(code)) continue;
+            sendRaw({
+              KeyboardEvent: {
+                ...held,
+                event_type: 'up',
+                ctrl: e.ctrlKey,
+                alt: e.altKey,
+                shift: e.shiftKey,
+                meta: e.metaKey,
+              },
+            });
+            heldKeysRef.current.delete(id);
+            if (flag === 'metaKey') metaReleased = true;
+          }
+        }
+        if (metaReleased) {
+          const stillMeta = Array.from(heldKeysRef.current.values()).some((held) =>
+            GPU_MOD_CODES.metaKey.has(String(held.code || held.key || '')),
+          );
+          if (!stillMeta) releaseGpuMetaChords();
+        }
+      };
+
+      const onOverlay = <E extends Event>(
+        type: string,
+        fn: (e: E) => void,
+        opts?: AddEventListenerOptions,
+      ) => {
+        const listener = fn as EventListener;
+        overlay.addEventListener(type, listener, opts);
+        cleanups.push(() => overlay.removeEventListener(type, listener, opts));
+      };
+
+      onOverlay('contextmenu', (e) => e.preventDefault());
+      onOverlay('auxclick', (e) => e.preventDefault());
+
+      for (const type of [
+        'pointerdown',
+        'pointermove',
+        'pointerup',
+        'pointercancel',
+        'pointerover',
+        'pointerenter',
+        'pointerleave',
+        'pointerout',
+      ] as const) {
+        onOverlay<PointerEvent>(type, (e) => {
+          if (!isInputAllowed()) return;
+          if (!allowedPointerTypes().includes(e.pointerType || 'mouse')) return;
+          if (type === 'pointerdown') overlay.focus({ preventScroll: true });
+          if (type === 'pointerdown' || type === 'pointermove' || type === 'pointerup') {
+            reconcileGpuModifiers(e);
+          }
+          const coalesced =
+            type === 'pointermove' && typeof e.getCoalescedEvents === 'function'
+              ? e.getCoalescedEvents()
+              : null;
+          const events = coalesced && coalesced.length > 0 ? coalesced : [e];
+          for (const ev of events) {
+            const point = locked && type === 'pointermove' ? trackLockedMove(ev) : undefined;
+            sendRaw(buildWeylusPointerMsg(ev, type, locked ? (point ?? lockedPoint) : undefined));
+            if (type === 'pointerdown') pressedAt.set(pressedKey(ev), ev);
+            else if (type === 'pointerup') pressedAt.delete(pressedKey(ev));
+            else if (type === 'pointercancel') {
+              for (const [key, held] of Array.from(pressedAt.entries())) {
+                if (held.pointerId === ev.pointerId) pressedAt.delete(key);
+              }
+            }
+          }
+          const canLockPointer = e.pointerType !== 'touch' && e.pointerType !== 'pen';
+          if (type === 'pointerdown' && !locked) {
+            if (
+              canLockPointer &&
+              settingsRef.current.pointerLock &&
+              typeof overlay.requestPointerLock === 'function'
+            ) {
+              try {
+                const req = overlay.requestPointerLock() as unknown as Promise<void> | undefined;
+                req?.catch?.(() => {});
+              } catch {
+                /* optional */
+              }
+            } else if (overlay.setPointerCapture) {
+              try {
+                overlay.setPointerCapture(e.pointerId);
+              } catch {
+                /* optional */
+              }
+            }
+          } else if (
+            (type === 'pointerup' || type === 'pointercancel') &&
+            !locked &&
+            overlay.hasPointerCapture?.(e.pointerId)
+          ) {
+            try {
+              overlay.releasePointerCapture(e.pointerId);
+            } catch {
+              /* ignore */
+            }
+          }
+          e.preventDefault();
+          e.stopPropagation();
+        });
+      }
+
+      onOverlay<PointerEvent>('lostpointercapture', (e) => {
+        if (!locked) {
+          releasePressedButtons(
+            undefined,
+            typeof e.pointerId === 'number' ? e.pointerId : undefined,
+          );
+        }
+      });
+
+      onOverlay<WheelEvent>(
+        'wheel',
+        (e) => {
+          if (!isInputAllowed() || !settingsRef.current.gpuEnableMouse) return;
+          reconcileGpuModifiers(e);
+          sendRaw(gpuWheelEventMessage(e));
+          e.preventDefault();
+          e.stopPropagation();
+        },
+        { passive: false },
+      );
+
+      onOverlay('blur', () => {
+        releaseAllKeys();
+        composingRef.current = false;
+        ignoreNextTextInputRef.current = false;
+      });
+
+      onOverlay<KeyboardEvent>('keydown', (e) => {
+        if (!isInputAllowed()) return;
+        if (composingRef.current || e.isComposing || e.key === 'Process' || e.keyCode === 229) {
+          e.preventDefault();
+          e.stopPropagation();
+          return;
+        }
+        const identity = `${e.code || e.key}:${e.location}`;
+        reconcileGpuModifiers(e, identity);
+        const eventType = e.repeat && heldKeysRef.current.has(identity) ? 'repeat' : 'down';
+        const msg = gpuKeyMessage(e, eventType);
+        sendRaw(msg);
+        if (eventType === 'down') heldKeysRef.current.set(identity, msg.KeyboardEvent);
+        e.preventDefault();
+        e.stopPropagation();
+      });
+
+      onOverlay<KeyboardEvent>('keyup', (e) => {
+        const identity = `${e.code || e.key}:${e.location}`;
+        if (!heldKeysRef.current.has(identity)) return;
+        reconcileGpuModifiers(e, identity);
+        const msg = gpuKeyMessage(e, 'up');
+        sendRaw(msg);
+        heldKeysRef.current.delete(identity);
+        if (GPU_MOD_CODES.metaKey.has(e.code || e.key)) {
+          const stillMeta = Array.from(heldKeysRef.current.values()).some((held) =>
+            GPU_MOD_CODES.metaKey.has(String(held.code || held.key || '')),
+          );
+          if (!stillMeta) releaseGpuMetaChords();
+        }
+        e.preventDefault();
+        e.stopPropagation();
+      });
+
+      // Global Mouse tracking for Weylus (when pointer is outside overlay)
+      const onGlobalMove = (e: PointerEvent) => {
+        if (locked || !settingsRef.current.globalMouse || !isInputAllowed()) return;
+        if (!allowedPointerTypes().includes(e.pointerType || 'mouse')) return;
+        if (e.target === overlay || overlay.contains(e.target as Node)) return;
+        const now = performance.now();
+        if (now - lastMoveSentRef.current < 16) return;
+        lastMoveSentRef.current = now;
+        sendRaw(buildWeylusPointerMsg(e, 'pointermove'));
+      };
+      window.addEventListener('pointermove', onGlobalMove);
+      cleanups.push(() => window.removeEventListener('pointermove', onGlobalMove));
+    } else if (canvas && protocol === 'mjpeg') {
+      cleanups.push(
+        attachDesktopKeyboardLock(
+          canvas,
+          () => isInputAllowed() && document.activeElement === stageRef.current,
+        ),
+      );
+      const onGlobalMoveMjpeg = (e: PointerEvent) => {
+        if (!settingsRef.current.globalMouse || !isInputAllowed()) return;
+        if (e.target === canvas) return;
+        const now = performance.now();
+        if (now - lastMoveSentRef.current < 20) return;
+        const pt = mapPointerCoords(e.clientX, e.clientY);
+        if (!pt) return;
+        lastMoveSentRef.current = now;
+        sendInput({ type: 'mouse_move', x: pt.x, y: pt.y });
+      };
+      window.addEventListener('pointermove', onGlobalMoveMjpeg);
+      cleanups.push(() => window.removeEventListener('pointermove', onGlobalMoveMjpeg));
+    }
+
+    return () => {
+      for (const fn of cleanups) fn();
+    };
+  }, [
+    protocol,
+    isInputAllowed,
+    buildWeylusPointerMsg,
+    sendRaw,
+    releaseAllKeys,
+    mapPointerCoords,
+    sendInput,
+  ]);
+
+  /* Window-level capture: focus/blur, visibility pause/resume, IME & paste */
+  useEffect(() => {
+    const ownsText = () =>
+      protocolRef.current === 'weylus' &&
+      isInputAllowed() &&
+      !document.hidden &&
+      document.activeElement === overlayRef.current;
+
+    const onFocus = () => clipboard.poll();
+    const onBlur = () => releaseAllKeys();
+    const onVis = () => {
+      if (document.hidden) {
+        releaseAllKeys();
+        if (protocolRef.current === 'weylus') sendRaw('PauseVideo');
+        return;
+      }
+      clipboard.poll();
+      if (protocolRef.current === 'weylus' && settingsRef.current.gpuEnableVideo) {
+        sendRaw('ResumeVideo');
+      }
+    };
+    const onBeforeInput = (e: InputEvent) => {
+      if (!ownsText() || isFormField(e.target)) return;
+      if (
+        e.inputType === 'insertCompositionText' ||
+        (e.inputType === 'insertText' && ignoreNextTextInputRef.current)
+      ) {
+        ignoreNextTextInputRef.current = false;
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      if (e.inputType !== 'insertText' && e.inputType !== 'insertLineBreak') return;
+      sendWeylusTextInput(e.inputType === 'insertLineBreak' ? '\n' : e.data);
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    const onPaste = (e: ClipboardEvent) => {
+      if (!ownsText() || isFormField(e.target)) return;
+      sendWeylusTextInput(e.clipboardData?.getData('text') || '');
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    const onCompStart = (e: CompositionEvent) => {
+      if (!ownsText()) return;
+      composingRef.current = true;
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    const onCompEnd = (e: CompositionEvent) => {
+      if (!ownsText()) return;
+      composingRef.current = false;
+      ignoreNextTextInputRef.current = true;
+      sendWeylusTextInput(e.data || '');
+      window.setTimeout(() => {
+        ignoreNextTextInputRef.current = false;
+      }, 0);
+      e.preventDefault();
+      e.stopPropagation();
+    };
+
+    window.addEventListener('focus', onFocus, true);
+    window.addEventListener('blur', onBlur);
+    document.addEventListener('visibilitychange', onVis, true);
+    window.addEventListener('beforeinput', onBeforeInput as EventListener, true);
+    window.addEventListener('paste', onPaste as EventListener, true);
+    window.addEventListener('compositionstart', onCompStart as EventListener, true);
+    window.addEventListener('compositionend', onCompEnd as EventListener, true);
+    return () => {
+      window.removeEventListener('focus', onFocus, true);
+      window.removeEventListener('blur', onBlur);
+      document.removeEventListener('visibilitychange', onVis, true);
+      window.removeEventListener('beforeinput', onBeforeInput as EventListener, true);
+      window.removeEventListener('paste', onPaste as EventListener, true);
+      window.removeEventListener('compositionstart', onCompStart as EventListener, true);
+      window.removeEventListener('compositionend', onCompEnd as EventListener, true);
+    };
+  }, [clipboard, isInputAllowed, releaseAllKeys, sendRaw, sendWeylusTextInput]);
 
   const schedulePaint = useCallback((blob: Blob) => {
     pendingBlobRef.current = blob;
@@ -779,6 +1399,7 @@ export function DesktopWorkspace({
                     CapturableList?: string[];
                     EncoderCapabilities?: { options?: WeylusSelectOption[] };
                     InputCapabilities?: WeylusInputCapabilities;
+                    ClipboardCapabilities?: ClipCaps;
                     ClipboardContent?: WeylusClipboardEvent;
                     RuntimeStatus?: WeylusRuntimeStatus;
                     ConfigError?: string;
@@ -815,25 +1436,25 @@ export function DesktopWorkspace({
                   }
                   const idxStr = String(idx);
                   setWeylusSourceIdx(idxStr);
-                  // Send initial Weylus Config immediately upon receiving CapturableList.
+                  weylusSourceIdxRef.current = idxStr;
                   const s = settingsRef.current;
-                  const cfg = latestStreamConfigRef.current;
+                  const size = gpuMaxSize(s.gpuScale);
                   ws.send(
                     JSON.stringify({
                       Config: {
                         capturable_id: idx,
                         capture_cursor: s.showCursor,
-                        max_width: cfg.maxWidth,
-                        max_height: cfg.maxHeight,
+                        max_width: size.width,
+                        max_height: size.height,
                         client_name: 'auroraops-browser',
-                        frame_rate: s.fps,
+                        frame_rate: s.gpuEnableVideo ? s.gpuFrameRate : 0,
                         encoder: s.encoder || 'auto',
                         pointer_backend: s.pointerBackend || 'auto',
                         keyboard_backend: s.keyboardBackend || 'auto',
                       },
                     }),
                   );
-                  ws.send(JSON.stringify('ResumeVideo'));
+                  ws.send(JSON.stringify(s.gpuEnableVideo ? 'ResumeVideo' : 'PauseVideo'));
                 } else if (msg.EncoderCapabilities) {
                   setWeylusEncoders(withAutoOption(msg.EncoderCapabilities.options));
                 } else if (msg.InputCapabilities) {
@@ -847,26 +1468,36 @@ export function DesktopWorkspace({
                       msg.InputCapabilities.keyboardOptions || msg.InputCapabilities.options,
                     ),
                   );
+                } else if (msg.ClipboardCapabilities) {
+                  clipboard.setCapabilities(msg.ClipboardCapabilities);
                 } else if (msg.RuntimeStatus) {
                   setWeylusRuntime((prev) => ({ ...prev, ...msg.RuntimeStatus }));
                 } else if (msg.ClipboardContent) {
-                  const text = msg.ClipboardContent.text || '';
-                  if (text) {
-                    if (navigator.clipboard?.writeText) {
-                      void navigator.clipboard.writeText(text).then(
-                        () => appToast.success('已获取远程剪贴板并复制到本地'),
-                        () => appToast.message(`远程剪贴板内容：${text.slice(0, 80)}`),
-                      );
+                  if (manualClipPullRef.current) {
+                    manualClipPullRef.current = false;
+                    const text = msg.ClipboardContent.text || '';
+                    if (text) {
+                      if (navigator.clipboard?.writeText) {
+                        void navigator.clipboard.writeText(text).then(
+                          () => appToast.success('已获取远程剪贴板并复制到本地'),
+                          () => appToast.message(`远程剪贴板内容：${text.slice(0, 80)}`),
+                        );
+                      } else {
+                        appToast.message(`远程剪贴板内容：${text.slice(0, 80)}`);
+                      }
                     } else {
-                      appToast.message(`远程剪贴板内容：${text.slice(0, 80)}`);
+                      appToast.message('远程剪贴板为空');
                     }
-                  } else {
-                    appToast.message('远程剪贴板为空');
                   }
+                  clipboard.handleRemote(msg.ClipboardContent);
                 } else if (msg.ConfigError) {
                   setErrorMsg(msg.ConfigError);
                 } else if (msg.Error) {
-                  setErrorMsg(msg.Error);
+                  if (String(msg.Error).startsWith('clipboard:')) {
+                    clipboard.failRemote(msg.Error);
+                  } else {
+                    setErrorMsg(msg.Error);
+                  }
                 }
               }
             } catch {
@@ -877,6 +1508,8 @@ export function DesktopWorkspace({
           ws.addEventListener('close', () => {
             if (!cancelled && wsRef.current === ws) {
               wsRef.current = null;
+              clipboard.stop();
+              clipboard.setCapabilities(null);
               setState((prev) => (prev === 'error' ? prev : 'closed'));
             }
           });
@@ -909,7 +1542,16 @@ export function DesktopWorkspace({
 
         ws.addEventListener('open', () => {
           ws.send(JSON.stringify({ type: 'auth', token }));
-          if (!cancelled) setState('connected');
+          if (!cancelled) {
+            setState('connected');
+            clipboard.setCapabilities({
+              supported: true,
+              read: true,
+              write: true,
+              formats: ['text/plain'],
+              maxBytes: 1024 * 1024,
+            });
+          }
         });
 
         ws.addEventListener('message', (event) => {
@@ -980,16 +1622,25 @@ export function DesktopWorkspace({
                 else appToast.error(msg.payload.error || '写入远程剪贴板失败');
               } else if (msg.payload.action === 'read') {
                 if (msg.payload.ok && typeof msg.payload.text === 'string') {
-                  if (navigator.clipboard?.writeText) {
-                    void navigator.clipboard.writeText(msg.payload.text).then(
-                      () => appToast.success('已获取远程剪贴板并复制到本地'),
-                      () => appToast.message(`远程剪贴板内容：${msg.payload?.text?.slice(0, 80)}`),
-                    );
-                  } else {
-                    appToast.message(`远程剪贴板内容：${msg.payload.text.slice(0, 80)}`);
+                  if (manualClipPullRef.current) {
+                    manualClipPullRef.current = false;
+                    if (navigator.clipboard?.writeText) {
+                      void navigator.clipboard.writeText(msg.payload.text).then(
+                        () => appToast.success('已获取远程剪贴板并复制到本地'),
+                        () => appToast.message(`远程剪贴板内容：${msg.payload?.text?.slice(0, 80)}`),
+                      );
+                    } else {
+                      appToast.message(`远程剪贴板内容：${msg.payload.text.slice(0, 80)}`);
+                    }
                   }
+                  clipboard.handleRemote({ text: msg.payload.text });
                 } else {
-                  appToast.error(msg.payload.error || '读取远程剪贴板失败');
+                  const err = msg.payload.error || '读取远程剪贴板失败';
+                  if (manualClipPullRef.current) {
+                    manualClipPullRef.current = false;
+                    appToast.error(err);
+                  }
+                  clipboard.failRemote(err);
                 }
               }
             } else if (msg.type === 'closed') {
@@ -1004,6 +1655,8 @@ export function DesktopWorkspace({
         ws.addEventListener('close', () => {
           if (!cancelled && wsRef.current === ws) {
             wsRef.current = null;
+            clipboard.stop();
+            clipboard.setCapabilities(null);
             setState((prev) => (prev === 'error' ? prev : 'closed'));
           }
         });
@@ -1024,6 +1677,7 @@ export function DesktopWorkspace({
 
     return () => {
       cancelled = true;
+      clipboard.stop();
       closeWeylusVideo();
       try {
         wsRef.current?.close();
@@ -1041,6 +1695,8 @@ export function DesktopWorkspace({
     startWeylusMedia,
     flushWeylusBuffer,
     closeWeylusVideo,
+    gpuMaxSize,
+    clipboard,
   ]);
 
   const handleScreenshot = () => {
@@ -1087,7 +1743,15 @@ export function DesktopWorkspace({
     if (document.fullscreenElement) {
       void document.exitFullscreen?.();
     } else {
-      void el.requestFullscreen?.();
+      void el
+        .requestFullscreen?.()
+        .then(() => {
+          const surface = protocolRef.current === 'weylus' ? overlayRef.current : canvasRef.current;
+          surface?.focus({ preventScroll: true });
+        })
+        .catch(() => {
+          /* Fullscreen may be denied by browser policy. */
+        });
     }
   };
 
@@ -1140,6 +1804,7 @@ export function DesktopWorkspace({
       const enc = formatWeylusEncoderStatus(weylusRuntime);
       if (enc) parts.push(enc);
       if (weylusRuntime?.pointerBackend) parts.push(`输入: ${weylusRuntime.pointerBackend}`);
+      if (pointerLocked) parts.push('指针已锁定 (Esc 释放)');
       return parts.join(' · ');
     }
     if (!meta) return '';
@@ -1150,30 +1815,12 @@ export function DesktopWorkspace({
       `${meta.format.toUpperCase()} · BIN`,
       meta.viewOnly ? '仅查看' : meta.inputBackend ? `输入：${meta.inputBackend}` : '键鼠可用',
     ].join(' · ');
-  }, [protocol, videoDims, weylusRuntime, meta]);
+  }, [protocol, videoDims, weylusRuntime, meta, pointerLocked]);
 
   const frameLine = state === 'connected' ? `${fpsDisplay} fps · ${formatRate(bpsDisplay)}` : '';
 
-  const sendWeylusPointer = (
-    e: React.PointerEvent<HTMLVideoElement>,
-    eventType: 'pointerdown' | 'pointerup' | 'pointermove' | 'pointercancel',
-  ) => {
-    const video = videoRef.current;
-    if (!video || !controlling) return;
-    const contentRect = gpuVideoContentRect({
-      rect: video.getBoundingClientRect(),
-      videoWidth: video.videoWidth,
-      videoHeight: video.videoHeight,
-      fit: settings.fit,
-    });
-    const msg = gpuPointerMessage(e.nativeEvent, {
-      rect: contentRect,
-      previous: prevPointerRef.current,
-      eventType,
-    });
-    prevPointerRef.current = { x: e.clientX, y: e.clientY };
-    sendInput(msg);
-  };
+  const gpuObjectFit =
+    settings.fit === 'actual' ? 'none' : settings.gpuStretch ? 'fill' : 'contain';
 
   return (
     <Card
@@ -1195,6 +1842,11 @@ export function DesktopWorkspace({
               Weylus H.264
             </Badge>
           )}
+          {protocol === 'weylus' && !settings.gpuEnableVideo && state === 'connected' && (
+            <Badge pill tone="warning">
+              视频已暂停
+            </Badge>
+          )}
           {protocol !== 'weylus' && meta?.viewOnly && (
             <Badge pill tone="warning">
               仅查看（设备未开放输入权限）
@@ -1214,7 +1866,7 @@ export function DesktopWorkspace({
             onClick={() => setSettingsOpen((v) => !v)}
           >
             <Icon name="settings" size={14} />
-            <span>控制选项</span>
+            <span>显示与控制</span>
           </Button>
           <Tooltip label="将本地剪贴板文本发送到远程设备">
             <Button
@@ -1247,6 +1899,7 @@ export function DesktopWorkspace({
               onClick={() => {
                 releaseAllKeys();
                 setDisconnected(true);
+                clipboard.stop();
                 closeWeylusVideo();
                 try {
                   wsRef.current?.close();
@@ -1271,12 +1924,16 @@ export function DesktopWorkspace({
         </div>
       </div>
 
-      {/* Row 2: RDev Collapsible Control & Quality Options Panel */}
+      {/* Row 2: RDev Collapsible Display & Control Options Panel */}
       {settingsOpen && (
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-border-seam bg-background px-3.5 py-2.5 text-xs">
+        <div
+          data-desktop-options-panel=""
+          className="flex max-h-[38vh] flex-wrap items-center gap-x-3.5 gap-y-2 overflow-auto border-b border-border-seam bg-background px-3.5 py-2.5 text-xs"
+        >
+          {/* Source selector */}
           {sourceSelectOptions.length > 0 && (
             <SingleSelect
-              label="显示源"
+              label="画面来源"
               layout="inline"
               size="compact"
               value={protocol === 'weylus' ? weylusSourceIdx : selectedSource}
@@ -1291,147 +1948,140 @@ export function DesktopWorkspace({
             />
           )}
 
+          {/* Weylus primary controls (aligned with RDev Desktop.tsx) */}
           {protocol === 'weylus' && (
             <>
               <SingleSelect
-                label="编码器"
+                label="视频编码"
                 layout="inline"
                 size="compact"
                 value={settings.encoder}
                 options={weylusEncoders}
                 onValueChange={(encoder) => updateSettings({ encoder })}
               />
-              {weylusPointerOpts.length > 1 && (
-                <SingleSelect
-                  label="指针后端"
-                  layout="inline"
-                  size="compact"
-                  value={settings.pointerBackend}
-                  options={weylusPointerOpts}
-                  onValueChange={(pointerBackend) => updateSettings({ pointerBackend })}
-                />
-              )}
-              {weylusKeyboardOpts.length > 1 && (
-                <SingleSelect
-                  label="键盘后端"
-                  layout="inline"
-                  size="compact"
-                  value={settings.keyboardBackend}
-                  options={weylusKeyboardOpts}
-                  onValueChange={(keyboardBackend) => updateSettings({ keyboardBackend })}
-                />
-              )}
+              <Button
+                kind="quiet"
+                disabled={state !== 'connected'}
+                onClick={() => sendRaw('GetCapturableList')}
+                className="h-7 px-2 text-xs"
+              >
+                <Icon name="refresh" size={12} />
+                <span>刷新来源</span>
+              </Button>
+              <Button
+                kind={settings.gpuAdvancedOpen ? 'secondary' : 'quiet'}
+                aria-expanded={settings.gpuAdvancedOpen}
+                onClick={() => updateSettings({ gpuAdvancedOpen: !settings.gpuAdvancedOpen })}
+                className="h-7 px-2 text-xs"
+              >
+                <span>高级</span>
+              </Button>
             </>
           )}
 
-          <SingleSelect
-            label="分辨率"
-            layout="inline"
-            size="compact"
-            value={settings.mode}
-            options={[
-              { value: 'auto', label: '自适应' },
-              { value: 'manual', label: '手动' },
-            ]}
-            onValueChange={(mode) => updateSettings({ mode })}
-          />
-
-          <label className="inline-flex items-center gap-1.5 whitespace-nowrap text-muted-foreground">
-            <span>帧率</span>
-            <Input
-              type="number"
-              min={1}
-              max={60}
-              value={fpsDraft}
-              onChange={(e) => setFpsDraft(e.target.value)}
-              onBlur={() => {
-                const clamped = clampInt(fpsDraft, 1, 60, settings.fps);
-                setFpsDraft(String(clamped));
-                if (clamped !== settings.fps) updateSettings({ fps: clamped });
-              }}
-              className="h-7 w-16 px-2 text-xs tabular-nums"
-            />
-          </label>
-
+          {/* Legacy MJPEG stream parameters */}
           {protocol !== 'weylus' && (
-            <label className="inline-flex items-center gap-1.5 whitespace-nowrap text-muted-foreground">
-              <span>画质</span>
-              <Input
-                type="number"
-                min={20}
-                max={95}
-                value={qualityDraft}
-                onChange={(e) => setQualityDraft(e.target.value)}
-                onBlur={() => {
-                  const clamped = clampInt(qualityDraft, 20, 95, settings.quality);
-                  setQualityDraft(String(clamped));
-                  if (clamped !== settings.quality) updateSettings({ quality: clamped });
-                }}
-                className="h-7 w-16 px-2 text-xs tabular-nums"
+            <>
+              <SingleSelect
+                label="模式"
+                layout="inline"
+                size="compact"
+                value={settings.mode}
+                options={[
+                  { value: 'auto', label: '自适应' },
+                  { value: 'manual', label: '手动' },
+                ]}
+                onValueChange={(mode) => updateSettings({ mode })}
               />
-            </label>
+              <label className="inline-flex items-center gap-1.5 whitespace-nowrap text-muted-foreground">
+                <span>帧率</span>
+                <Input
+                  type="number"
+                  min={1}
+                  max={240}
+                  value={fpsDraft}
+                  onChange={(e) => setFpsDraft(e.target.value)}
+                  onBlur={() => {
+                    const clamped = clampInt(fpsDraft, 1, 240, settings.fps);
+                    setFpsDraft(String(clamped));
+                    if (clamped !== settings.fps) updateSettings({ fps: clamped });
+                  }}
+                  className="h-7 w-16 px-2 text-xs tabular-nums"
+                />
+              </label>
+              <label className="inline-flex items-center gap-1.5 whitespace-nowrap text-muted-foreground">
+                <span>画质</span>
+                <Input
+                  type="number"
+                  min={20}
+                  max={95}
+                  value={qualityDraft}
+                  onChange={(e) => setQualityDraft(e.target.value)}
+                  onBlur={() => {
+                    const clamped = clampInt(qualityDraft, 20, 95, settings.quality);
+                    setQualityDraft(String(clamped));
+                    if (clamped !== settings.quality) updateSettings({ quality: clamped });
+                  }}
+                  className="h-7 w-16 px-2 text-xs tabular-nums"
+                />
+              </label>
+              <fieldset
+                disabled={settings.mode !== 'manual'}
+                className={cn(
+                  'm-0 flex flex-wrap items-center gap-2.5 border-0 p-0',
+                  settings.mode !== 'manual' && 'opacity-45',
+                )}
+              >
+                <label className="inline-flex items-center gap-1.5 whitespace-nowrap text-muted-foreground">
+                  <span>最大宽</span>
+                  <Input
+                    type="number"
+                    min={0}
+                    max={15360}
+                    placeholder="0"
+                    value={maxWidthDraft}
+                    onChange={(e) => setMaxWidthDraft(e.target.value)}
+                    onBlur={() => {
+                      const clamped = clampInt(maxWidthDraft, 0, 15360, settings.maxWidth);
+                      setMaxWidthDraft(String(clamped));
+                      if (clamped !== settings.maxWidth) updateSettings({ maxWidth: clamped });
+                    }}
+                    className="h-7 w-20 px-2 text-xs tabular-nums"
+                  />
+                </label>
+                <label className="inline-flex items-center gap-1.5 whitespace-nowrap text-muted-foreground">
+                  <span>最大高</span>
+                  <Input
+                    type="number"
+                    min={0}
+                    max={8640}
+                    placeholder="0"
+                    value={maxHeightDraft}
+                    onChange={(e) => setMaxHeightDraft(e.target.value)}
+                    onBlur={() => {
+                      const clamped = clampInt(maxHeightDraft, 0, 8640, settings.maxHeight);
+                      setMaxHeightDraft(String(clamped));
+                      if (clamped !== settings.maxHeight) updateSettings({ maxHeight: clamped });
+                    }}
+                    className="h-7 w-20 px-2 text-xs tabular-nums"
+                  />
+                </label>
+              </fieldset>
+            </>
           )}
 
-          <fieldset
-            disabled={settings.mode !== 'manual'}
-            className={cn(
-              'm-0 flex flex-wrap items-center gap-3 border-0 p-0',
-              settings.mode !== 'manual' && 'opacity-45',
-            )}
-          >
-            <label className="inline-flex items-center gap-1.5 whitespace-nowrap text-muted-foreground">
-              <span>最大宽</span>
-              <Input
-                type="number"
-                min={0}
-                max={7680}
-                placeholder="0"
-                value={maxWidthDraft}
-                onChange={(e) => setMaxWidthDraft(e.target.value)}
-                onBlur={() => {
-                  const clamped = clampInt(maxWidthDraft, 0, 7680, settings.maxWidth);
-                  setMaxWidthDraft(String(clamped));
-                  if (clamped !== settings.maxWidth) updateSettings({ maxWidth: clamped });
-                }}
-                className="h-7 w-20 px-2 text-xs tabular-nums"
-              />
-            </label>
-            <label className="inline-flex items-center gap-1.5 whitespace-nowrap text-muted-foreground">
-              <span>最大高</span>
-              <Input
-                type="number"
-                min={0}
-                max={4320}
-                placeholder="0"
-                value={maxHeightDraft}
-                onChange={(e) => setMaxHeightDraft(e.target.value)}
-                onBlur={() => {
-                  const clamped = clampInt(maxHeightDraft, 0, 4320, settings.maxHeight);
-                  setMaxHeightDraft(String(clamped));
-                  if (clamped !== settings.maxHeight) updateSettings({ maxHeight: clamped });
-                }}
-                className="h-7 w-20 px-2 text-xs tabular-nums"
-              />
-            </label>
-          </fieldset>
-
-          <SingleSelect
-            label="视图"
-            layout="inline"
-            size="compact"
-            value={settings.fit}
-            options={[
-              { value: 'fit', label: '适应窗口' },
-              { value: 'actual', label: '实际大小 1:1' },
-            ]}
-            onValueChange={(fit) => updateSettings({ fit })}
-          />
-
+          {/* Core RDev control switches */}
           <InlineSwitch
-            label="键鼠控制"
+            label="控制"
             checked={settings.control && (protocol === 'weylus' || !meta?.viewOnly)}
             disabled={protocol !== 'weylus' && Boolean(meta?.viewOnly)}
-            onChange={(control) => updateSettings({ control })}
+            onChange={(control) => {
+              updateSettings({ control });
+              if (control) {
+                const target = protocol === 'weylus' ? overlayRef.current : canvasRef.current;
+                target?.focus({ preventScroll: true });
+              }
+            }}
           />
 
           <InlineSwitch
@@ -1440,14 +2090,64 @@ export function DesktopWorkspace({
             onChange={(showCursor) => updateSettings({ showCursor })}
           />
 
-          {protocol === 'weylus' && (
-            <InlineSwitch
-              label="低延迟"
-              checked={settings.lowLatency}
-              onChange={(lowLatency) => updateSettings({ lowLatency })}
-            />
+          <InlineSwitch
+            label="锁定指针"
+            title="点击画布锁定指针，按 Esc 释放；远端光标跟随相对移动。"
+            checked={settings.pointerLock}
+            onChange={(pointerLock) =>
+              updateSettings({
+                pointerLock,
+                ...(pointerLock ? { globalMouse: false } : {}),
+              })
+            }
+          />
+
+          <InlineSwitch
+            label="整页鼠标"
+            title="鼠标在页面任意位置移动都会驱动远端光标，不再限制在画布内。"
+            checked={settings.globalMouse}
+            onChange={(globalMouse) =>
+              updateSettings({
+                globalMouse,
+                ...(globalMouse ? { pointerLock: false } : {}),
+              })
+            }
+          />
+
+          <SingleSelect
+            label="视图"
+            layout="inline"
+            size="compact"
+            value={settings.fit}
+            options={[
+              { value: 'fit', label: '适配' },
+              { value: 'actual', label: '原始 1:1' },
+            ]}
+            onValueChange={(fit) => updateSettings({ fit })}
+          />
+
+          <SingleSelect
+            label="剪贴板同步"
+            layout="inline"
+            size="compact"
+            disabled={!clipCaps}
+            value={settings.clipboardMode}
+            options={[
+              { value: 'off', label: '关闭' },
+              { value: 'remote-to-local', label: '远程 → 本地' },
+              { value: 'local-to-remote', label: '本地 → 远程' },
+              { value: 'bidirectional', label: '双向' },
+            ]}
+            onValueChange={(clipboardMode) => updateSettings({ clipboardMode })}
+          />
+
+          {clipStatus && (
+            <span className="max-w-56 truncate text-2xs text-muted-foreground" title={clipStatus}>
+              {clipStatus}
+            </span>
           )}
 
+          {/* Special Key Combos */}
           <div className="flex flex-wrap items-center gap-1 border-l border-border-seam pl-3">
             <span className="mr-1 text-muted-foreground">组合键</span>
             {SPECIAL_KEYS.map((combo) => (
@@ -1462,6 +2162,124 @@ export function DesktopWorkspace({
               </Button>
             ))}
           </div>
+
+          {/* RDev GPU Advanced Options Row */}
+          {protocol === 'weylus' && settings.gpuAdvancedOpen && (
+            <div
+              data-desktop-gpu-advanced=""
+              className="flex w-full flex-wrap items-center gap-x-3.5 gap-y-2 border-t border-border-seam pt-2"
+            >
+              <InlineSwitch
+                label="视频"
+                checked={settings.gpuEnableVideo}
+                onChange={(gpuEnableVideo) => updateSettings({ gpuEnableVideo })}
+              />
+              <InlineSwitch
+                label="低延迟"
+                checked={settings.lowLatency}
+                onChange={(lowLatency) => updateSettings({ lowLatency })}
+              />
+              <InlineSwitch
+                label="拉伸"
+                checked={settings.gpuStretch}
+                onChange={(gpuStretch) => updateSettings({ gpuStretch })}
+              />
+              <InlineSwitch
+                label="鼠标"
+                checked={settings.gpuEnableMouse}
+                onChange={(gpuEnableMouse) => updateSettings({ gpuEnableMouse })}
+              />
+              <InlineSwitch
+                label="手写笔"
+                checked={settings.gpuEnablePen}
+                onChange={(gpuEnablePen) => updateSettings({ gpuEnablePen })}
+              />
+              <InlineSwitch
+                label="触控"
+                checked={settings.gpuEnableTouch}
+                onChange={(gpuEnableTouch) => updateSettings({ gpuEnableTouch })}
+              />
+
+              <label className="inline-flex items-center gap-1.5 whitespace-nowrap text-muted-foreground">
+                <span>分辨率</span>
+                <input
+                  type="range"
+                  aria-label="分辨率"
+                  min={0}
+                  max={4}
+                  step={0.05}
+                  value={settings.gpuScale}
+                  onChange={(e) =>
+                    updateSettings({ gpuScale: clampFloat(e.target.value, 0, 4, 1.5) })
+                  }
+                  onPointerUp={() => sendWeylusConfig()}
+                  onKeyUp={() => sendWeylusConfig()}
+                  className="w-24 accent-primary"
+                />
+                <output className="min-w-16 font-mono text-2xs text-foreground tabular-nums">
+                  {gpuScaleLabel}
+                </output>
+              </label>
+
+              <label className="inline-flex items-center gap-1.5 whitespace-nowrap text-muted-foreground">
+                <span>帧率</span>
+                <input
+                  type="range"
+                  aria-label="GPU 帧率"
+                  min={0}
+                  max={240}
+                  step={1}
+                  value={settings.gpuFrameRate}
+                  onChange={(e) =>
+                    updateSettings({ gpuFrameRate: clampInt(e.target.value, 0, 240, 60) })
+                  }
+                  onPointerUp={() => sendWeylusConfig()}
+                  onKeyUp={() => sendWeylusConfig()}
+                  className="w-24 accent-primary"
+                />
+                <output className="min-w-10 font-mono text-2xs text-foreground tabular-nums">
+                  {settings.gpuFrameRate}
+                </output>
+              </label>
+
+              <SingleSelect
+                label="鼠标输入"
+                layout="inline"
+                size="compact"
+                value={settings.pointerBackend}
+                options={weylusPointerOpts}
+                onValueChange={(pointerBackend) => updateSettings({ pointerBackend })}
+              />
+
+              <SingleSelect
+                label="键盘输入"
+                layout="inline"
+                size="compact"
+                value={settings.keyboardBackend}
+                options={weylusKeyboardOpts}
+                onValueChange={(keyboardBackend) => updateSettings({ keyboardBackend })}
+              />
+
+              <label className="inline-flex items-center gap-1.5 whitespace-nowrap text-muted-foreground">
+                <span>最小压感</span>
+                <input
+                  type="range"
+                  aria-label="最小压感"
+                  min={0}
+                  max={1}
+                  step={0.01}
+                  value={settings.gpuMinPressure}
+                  onChange={(e) =>
+                    updateSettings({ gpuMinPressure: clampFloat(e.target.value, 0, 1, 0) })
+                  }
+                  className="w-24 accent-primary"
+                />
+                <output className="min-w-8 font-mono text-2xs text-foreground tabular-nums">
+                  {Math.round(settings.gpuMinPressure * 100)}%
+                </output>
+              </label>
+            </div>
+          )}
         </div>
       )}
 
@@ -1471,109 +2289,113 @@ export function DesktopWorkspace({
         </div>
       )}
 
-      {/* Stage: Weylus <video> (MSE H.264) OR MJPEG <canvas> */}
+      {/* Stage: Weylus <video> + input overlay OR MJPEG <canvas> */}
       <div
         ref={stageRef}
-        tabIndex={0}
+        tabIndex={protocol === 'weylus' ? -1 : 0}
         aria-label="远程桌面画布"
-        onBlur={releaseAllKeys}
-        onKeyDown={(e) => {
-          if (!controlling) return;
-          if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-          e.preventDefault();
-          if (protocol === 'weylus') {
-            sendInput(gpuKeyMessage(e.nativeEvent, e.repeat ? 'repeat' : 'down'));
-          } else {
-            sendInput({
-              type: 'key_down',
-              key: e.key,
-              code: e.code,
-              ctrlKey: e.ctrlKey,
-              altKey: e.altKey,
-              shiftKey: e.shiftKey,
-              metaKey: e.metaKey,
-            });
-          }
-        }}
-        onKeyUp={(e) => {
-          if (!controlling) return;
-          if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-          e.preventDefault();
-          if (protocol === 'weylus') {
-            sendInput(gpuKeyMessage(e.nativeEvent, 'up'));
-          } else {
-            sendInput({
-              type: 'key_up',
-              key: e.key,
-              code: e.code,
-              ctrlKey: e.ctrlKey,
-              altKey: e.altKey,
-              shiftKey: e.shiftKey,
-              metaKey: e.metaKey,
-            });
-          }
-        }}
+        onBlur={protocol === 'mjpeg' ? releaseAllKeys : undefined}
+        onKeyDown={
+          protocol === 'mjpeg'
+            ? (e) => {
+                if (!controlling) return;
+                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                e.preventDefault();
+                sendInput({
+                  type: 'key_down',
+                  key: e.key,
+                  code: e.code,
+                  ctrlKey: e.ctrlKey,
+                  altKey: e.altKey,
+                  shiftKey: e.shiftKey,
+                  metaKey: e.metaKey,
+                });
+              }
+            : undefined
+        }
+        onKeyUp={
+          protocol === 'mjpeg'
+            ? (e) => {
+                if (!controlling) return;
+                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                e.preventDefault();
+                sendInput({
+                  type: 'key_up',
+                  key: e.key,
+                  code: e.code,
+                  ctrlKey: e.ctrlKey,
+                  altKey: e.altKey,
+                  shiftKey: e.shiftKey,
+                  metaKey: e.metaKey,
+                });
+              }
+            : undefined
+        }
         className={cn(
-          'relative flex min-h-0 flex-1 select-none overflow-auto bg-surface-recessed p-2 sm:p-3 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
-          settings.fit === 'actual' ? 'items-start justify-start' : 'items-center justify-center',
+          'relative flex min-h-0 flex-1 select-none bg-surface-recessed p-2 sm:p-3 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
+          protocol === 'weylus'
+            ? 'flex-col items-stretch justify-start overflow-hidden'
+            : cn(
+                'overflow-auto',
+                settings.fit === 'actual'
+                  ? 'items-start justify-start'
+                  : 'items-center justify-center',
+              ),
         )}
       >
-        <video
-          ref={videoRef}
-          autoPlay
-          muted
-          playsInline
-          onLoadedMetadata={(e) => {
-            const v = e.currentTarget;
-            if (v.videoWidth && v.videoHeight) {
-              setVideoDims({ w: v.videoWidth, h: v.videoHeight });
-            }
-          }}
-          onResize={(e) => {
-            const v = e.currentTarget;
-            if (v.videoWidth && v.videoHeight) {
-              setVideoDims({ w: v.videoWidth, h: v.videoHeight });
-            }
-          }}
-          onContextMenu={(e) => e.preventDefault()}
-          onPointerMove={(e) => {
-            const now = performance.now();
-            if (now - lastMoveSentRef.current < 16) return;
-            lastMoveSentRef.current = now;
-            sendWeylusPointer(e, 'pointermove');
-          }}
-          onPointerDown={(e) => {
-            stageRef.current?.focus();
-            try {
-              e.currentTarget.setPointerCapture(e.pointerId);
-            } catch {
-              /* ignore */
-            }
-            sendWeylusPointer(e, 'pointerdown');
-          }}
-          onPointerUp={(e) => {
-            try {
-              if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-                e.currentTarget.releasePointerCapture(e.pointerId);
-              }
-            } catch {
-              /* ignore */
-            }
-            sendWeylusPointer(e, 'pointerup');
-          }}
-          onPointerCancel={(e) => sendWeylusPointer(e, 'pointercancel')}
-          onWheel={(e) => {
-            if (!controlling) return;
-            e.preventDefault();
-            sendInput(gpuWheelMessage(e.deltaX, e.deltaY));
-          }}
-          className={cn(
-            'rounded-lg border border-border-seam bg-black touch-none',
-            (protocol !== 'weylus' || !hasFrame) && 'hidden',
-            settings.fit === 'fit' ? 'max-h-full max-w-full object-contain' : 'max-w-none',
-            controlling ? (settings.showCursor ? 'cursor-crosshair' : 'cursor-none') : 'cursor-default',
-          )}
-        />
+        {protocol === 'weylus' && (
+          <div
+            ref={viewerRef}
+            className="relative min-h-0 w-full flex-1 overflow-hidden rounded-lg border border-border-seam bg-black"
+          >
+            <video
+              ref={videoRef}
+              autoPlay
+              muted
+              playsInline
+              onLoadedMetadata={(e) => {
+                const v = e.currentTarget;
+                if (v.videoWidth && v.videoHeight) {
+                  setVideoDims({ w: v.videoWidth, h: v.videoHeight });
+                }
+              }}
+              onResize={(e) => {
+                const v = e.currentTarget;
+                if (v.videoWidth && v.videoHeight) {
+                  setVideoDims({ w: v.videoWidth, h: v.videoHeight });
+                }
+              }}
+              className={cn('block h-full w-full bg-black', !hasFrame && 'hidden')}
+              style={{ objectFit: gpuObjectFit }}
+            />
+            <div
+              ref={overlayRef}
+              tabIndex={0}
+              aria-label="远程桌面交互层"
+              className={cn(
+                'absolute inset-0 touch-none outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
+                controlling
+                  ? settings.showCursor
+                    ? 'cursor-none'
+                    : 'cursor-crosshair'
+                  : 'cursor-default',
+              )}
+            />
+            {!hasFrame && (
+              <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 text-xs text-muted-foreground">
+                <Icon name="device" size={28} className="opacity-60" />
+                <span>
+                  {state === 'connecting'
+                    ? '正在建立远程桌面通道并等待首帧画面…'
+                    : errorMsg ||
+                      (disconnected
+                        ? '已主动断开连接，点击右上角「连接」重新接入。'
+                        : '暂无画面输出，请确认设备在线并已登录桌面会话。')}
+                </span>
+              </div>
+            )}
+          </div>
+        )}
 
         <canvas
           ref={canvasRef}
@@ -1626,11 +2448,15 @@ export function DesktopWorkspace({
             'rounded-lg border border-border-seam bg-black',
             (protocol === 'weylus' || !hasFrame) && 'hidden',
             settings.fit === 'fit' ? 'max-h-full max-w-full object-contain' : 'max-w-none',
-            controlling ? (settings.showCursor ? 'cursor-crosshair' : 'cursor-none') : 'cursor-default',
+            controlling
+              ? settings.showCursor
+                ? 'cursor-none'
+                : 'cursor-crosshair'
+              : 'cursor-default',
           )}
         />
 
-        {!hasFrame && (
+        {protocol !== 'weylus' && !hasFrame && (
           <div className="flex flex-col items-center gap-2 text-xs text-muted-foreground">
             <Icon name="device" size={28} className="opacity-60" />
             <span>
