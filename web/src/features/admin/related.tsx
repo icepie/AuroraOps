@@ -18,6 +18,7 @@ import {
   PendingRows,
   SegmentedControl,
   Textarea,
+  Tooltip,
   cn,
 } from '../../components/ui';
 import {
@@ -178,6 +179,21 @@ export function DeptAdminPage() {
     },
   });
   useExpired(deleteMutation.error);
+
+  const quickIconMutation = useMutation({
+    mutationFn: ({ dept, icon }: { dept: api.DeptRecord; icon: string }) =>
+      api.saveDept(token!, { ...dept, icon }),
+    onSuccess: () => {
+      appToast.success('部门图标已更新');
+      void query.invalidateQueries({ queryKey: ['admin-account-departments'] });
+      void query.invalidateQueries({ queryKey: ['device-department-options'] });
+      void records.refetch();
+    },
+    onError: () => {
+      appToast.error('更新部门图标失败');
+    },
+  });
+  useExpired(quickIconMutation.error);
 
   function toggleNode(id: number) {
     setCollapsed((prev) => {
@@ -469,15 +485,22 @@ export function DeptAdminPage() {
                   <div className="space-y-2.5 border-b border-border-seam p-3">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-semibold text-foreground">组织部门</span>
-                      <div className="flex items-center gap-1">
-                        <Button kind="quiet" onClick={() => setCollapsed(new Set())}>
-                          <Icon name="arrowDown" size={13} />
-                          全部展开
-                        </Button>
-                        <Button kind="quiet" onClick={() => setCollapsed(new Set(collectDeptBranchIds(filteredTree)))}>
-                          <Icon name="arrowUp" size={13} />
-                          全部折叠
-                        </Button>
+                      <div className="flex items-center gap-0.5">
+                        <Tooltip label="全部展开">
+                          <Button kind="quiet" size="icon" aria-label="全部展开" onClick={() => setCollapsed(new Set())}>
+                            <Icon name="arrowDown" size={14} />
+                          </Button>
+                        </Tooltip>
+                        <Tooltip label="全部折叠">
+                          <Button
+                            kind="quiet"
+                            size="icon"
+                            aria-label="全部折叠"
+                            onClick={() => setCollapsed(new Set(collectDeptBranchIds(filteredTree)))}
+                          >
+                            <Icon name="arrowUp" size={14} />
+                          </Button>
+                        </Tooltip>
                       </div>
                     </div>
                     <SearchField
@@ -514,24 +537,41 @@ export function DeptAdminPage() {
                     <>
                       <Card>
                         <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3 space-y-0 border-b border-border-seam pb-3">
-                          <div className="min-w-0 space-y-1">
-                            <div className="truncate text-xs text-muted-foreground">
-                              {selectedNode.path}
-                            </div>
-                            <div className="flex flex-wrap items-center gap-2">
-                              <CatalogIcon
-                                name={selectedNode.dept.icon}
-                                fallback={defaultDeptIcon(selectedNode.dept.level)}
-                                size={16}
-                                className="shrink-0 text-muted-foreground"
+                          <div className="flex min-w-0 items-center gap-3">
+                            {edit && token ? (
+                              <IconPicker
+                                variant="hero"
+                                defaultCategory="org"
+                                ariaLabel={`更换「${selectedNode.dept.name}」的图标`}
+                                value={selectedNode.dept.icon ?? ''}
+                                fallbackIcon={defaultDeptIcon(selectedNode.dept.level)}
+                                disabled={quickIconMutation.isPending}
+                                onChange={(icon) =>
+                                  quickIconMutation.mutate({ dept: selectedNode.dept, icon })
+                                }
                               />
-                              <CardTitle className="text-base">{selectedNode.dept.name}</CardTitle>
-                              <Status status={selectedNode.dept.status} />
-                              {selectedNode.dept.code && (
-                                <code className="rounded bg-surface-recessed px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
-                                  {selectedNode.dept.code}
-                                </code>
-                              )}
+                            ) : (
+                              <span className="inline-flex size-10 shrink-0 items-center justify-center rounded-xl border border-border-seam bg-surface-recessed/70 text-foreground">
+                                <CatalogIcon
+                                  name={selectedNode.dept.icon}
+                                  fallback={defaultDeptIcon(selectedNode.dept.level)}
+                                  size={20}
+                                />
+                              </span>
+                            )}
+                            <div className="min-w-0 space-y-0.5">
+                              <div className="truncate text-xs text-muted-foreground">
+                                {selectedNode.path}
+                              </div>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <CardTitle className="text-base">{selectedNode.dept.name}</CardTitle>
+                                <Status status={selectedNode.dept.status} />
+                                {selectedNode.dept.code && (
+                                  <code className="rounded bg-surface-recessed px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
+                                    {selectedNode.dept.code}
+                                  </code>
+                                )}
+                              </div>
                             </div>
                           </div>
 
@@ -787,17 +827,28 @@ export function DeptEditor({
             />
           )}
           <FormField label="部门名称" htmlFor={`${formId}-name`} required>
-            <Input
-              id={`${formId}-name`}
-              required
-              maxLength={64}
-              placeholder="例如：基础架构部"
-              value={draft.name}
-              onChange={(e) => {
-                setValidation('');
-                setDraft({ ...draft, name: e.target.value });
-              }}
-            />
+            <div className="flex items-center gap-2">
+              <IconPicker
+                variant="tile"
+                defaultCategory="org"
+                ariaLabel="选择部门图标"
+                value={draft.icon ?? ''}
+                fallbackIcon={defaultDeptIcon(draft.level)}
+                disabled={action.isPending}
+                onChange={(icon) => setDraft({ ...draft, icon })}
+              />
+              <Input
+                id={`${formId}-name`}
+                required
+                maxLength={64}
+                placeholder="例如：基础架构部"
+                value={draft.name}
+                onChange={(e) => {
+                  setValidation('');
+                  setDraft({ ...draft, name: e.target.value });
+                }}
+              />
+            </div>
           </FormField>
           <FormField label="部门编码" htmlFor={`${formId}-code`}>
             <Input
@@ -851,17 +902,6 @@ export function DeptEditor({
             />
           </FormField>
           <StateField value={draft.status} onChange={(status) => setDraft({ ...draft, status })} disabled={action.isPending} />
-          <div className="ao-form-full-row">
-            <IconPicker
-              title="部门图标"
-              defaultCategory="org"
-              collapsible
-              value={draft.icon ?? ''}
-              fallbackIcon={defaultDeptIcon(draft.level)}
-              disabled={action.isPending}
-              onChange={(icon) => setDraft({ ...draft, icon })}
-            />
-          </div>
         </fieldset>
         <FormActions saving={action.isPending} cancel={cancel} text="保存部门" />
       </form>

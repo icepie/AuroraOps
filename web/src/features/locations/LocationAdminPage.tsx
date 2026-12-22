@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import {
   AlertBanner,
+  appToast,
   Badge,
   Button,
   Card,
@@ -17,6 +18,7 @@ import {
   PendingRows,
   SegmentedControl,
   Textarea,
+  Tooltip,
   cn,
 } from '../../components/ui';
 import {
@@ -137,6 +139,20 @@ export function LocationAdminPage() {
     void query.invalidateQueries({ queryKey: ['device'] });
     void query.invalidateQueries({ queryKey: ['admin-hardware'] });
   }
+
+  const quickIconMutation = useMutation({
+    mutationFn: ({ node, icon }: { node: api.LocationNode; icon: string }) =>
+      api.saveLocation(token!, { ...api.toLocationDraft(node), icon }),
+    onSuccess: () => {
+      appToast.success('位置图标已更新');
+      void query.invalidateQueries({ queryKey: ['ops-locations'] });
+      void query.invalidateQueries({ queryKey: ['ops-location-options'] });
+    },
+    onError: () => {
+      appToast.error('更新位置图标失败');
+    },
+  });
+  useExpired(quickIconMutation.error);
 
   function expandAll() {
     setCollapsed(new Set());
@@ -527,15 +543,17 @@ export function LocationAdminPage() {
                   <div className="space-y-2.5 border-b border-border-seam p-3">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-semibold text-foreground">位置目录</span>
-                      <div className="flex items-center gap-1">
-                        <Button kind="quiet" onClick={expandAll}>
-                          <Icon name="arrowDown" size={13} />
-                          全部展开
-                        </Button>
-                        <Button kind="quiet" onClick={collapseAll}>
-                          <Icon name="arrowUp" size={13} />
-                          全部折叠
-                        </Button>
+                      <div className="flex items-center gap-0.5">
+                        <Tooltip label="全部展开">
+                          <Button kind="quiet" size="icon" aria-label="全部展开" onClick={expandAll}>
+                            <Icon name="arrowDown" size={14} />
+                          </Button>
+                        </Tooltip>
+                        <Tooltip label="全部折叠">
+                          <Button kind="quiet" size="icon" aria-label="全部折叠" onClick={collapseAll}>
+                            <Icon name="arrowUp" size={14} />
+                          </Button>
+                        </Tooltip>
                       </div>
                     </div>
                     <SearchField
@@ -604,31 +622,48 @@ export function LocationAdminPage() {
                     <>
                       <Card>
                         <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3 space-y-0 border-b border-border-seam pb-3">
-                          <div className="min-w-0 space-y-1">
-                            {selectedNode.path && (
-                              <div className="truncate text-xs text-muted-foreground">
-                                {selectedNode.path}
-                              </div>
-                            )}
-                            <div className="flex flex-wrap items-center gap-2">
-                              <CatalogIcon
-                                name={selectedNode.icon}
-                                fallback={defaultLocationIcon(selectedNode.type)}
-                                size={16}
-                                className="shrink-0 text-muted-foreground"
+                          <div className="flex min-w-0 items-center gap-3">
+                            {canEdit && token ? (
+                              <IconPicker
+                                variant="hero"
+                                defaultCategory="place"
+                                ariaLabel={`更换「${selectedNode.name}」的图标`}
+                                value={selectedNode.icon ?? ''}
+                                fallbackIcon={defaultLocationIcon(selectedNode.type)}
+                                disabled={quickIconMutation.isPending}
+                                onChange={(icon) =>
+                                  quickIconMutation.mutate({ node: selectedNode, icon })
+                                }
                               />
-                              <CardTitle className="text-base">{selectedNode.name}</CardTitle>
-                              {api.locationTypeLabel(selectedNode.type) !== '—' && (
-                                <Badge pill tone="neutral">
-                                  {api.locationTypeLabel(selectedNode.type)}
-                                </Badge>
+                            ) : (
+                              <span className="inline-flex size-10 shrink-0 items-center justify-center rounded-xl border border-border-seam bg-surface-recessed/70 text-foreground">
+                                <CatalogIcon
+                                  name={selectedNode.icon}
+                                  fallback={defaultLocationIcon(selectedNode.type)}
+                                  size={20}
+                                />
+                              </span>
+                            )}
+                            <div className="min-w-0 space-y-0.5">
+                              {selectedNode.path && (
+                                <div className="truncate text-xs text-muted-foreground">
+                                  {selectedNode.path}
+                                </div>
                               )}
-                              <Status status={selectedNode.status} />
-                              {selectedNode.code && (
-                                <code className="rounded bg-surface-recessed px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
-                                  {selectedNode.code}
-                                </code>
-                              )}
+                              <div className="flex flex-wrap items-center gap-2">
+                                <CardTitle className="text-base">{selectedNode.name}</CardTitle>
+                                {api.locationTypeLabel(selectedNode.type) !== '—' && (
+                                  <Badge pill tone="neutral">
+                                    {api.locationTypeLabel(selectedNode.type)}
+                                  </Badge>
+                                )}
+                                <Status status={selectedNode.status} />
+                                {selectedNode.code && (
+                                  <code className="rounded bg-surface-recessed px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
+                                    {selectedNode.code}
+                                  </code>
+                                )}
+                              </div>
                             </div>
                           </div>
 
@@ -963,17 +998,28 @@ export function LocationEditor({
         {action.error && <Failed error={action.error} />}
         <fieldset className="ao-form-grid" disabled={action.isPending}>
           <FormField label="位置名称" htmlFor={`${formId}-name`} required>
-            <Input
-              id={`${formId}-name`}
-              required
-              maxLength={64}
-              value={draft.name}
-              onChange={(e) => {
-                setValidation('');
-                setDraft({ ...draft, name: e.target.value });
-              }}
-              placeholder="例如：华东数据中心 / A 栋 / 3F 机房"
-            />
+            <div className="flex items-center gap-2">
+              <IconPicker
+                variant="tile"
+                defaultCategory="place"
+                ariaLabel="选择位置图标"
+                value={draft.icon}
+                fallbackIcon={defaultLocationIcon(draft.type)}
+                disabled={action.isPending}
+                onChange={(icon) => setDraft({ ...draft, icon })}
+              />
+              <Input
+                id={`${formId}-name`}
+                required
+                maxLength={64}
+                value={draft.name}
+                onChange={(e) => {
+                  setValidation('');
+                  setDraft({ ...draft, name: e.target.value });
+                }}
+                placeholder="例如：华东数据中心 / A 栋 / 3F 机房"
+              />
+            </div>
           </FormField>
           <SingleSelect
             id={`${formId}-pid`}
@@ -1018,17 +1064,6 @@ export function LocationEditor({
               placeholder="例如：DC-EAST-A3"
             />
           </FormField>
-          <div className="ao-form-full-row">
-            <IconPicker
-              title="位置图标"
-              defaultCategory="place"
-              collapsible
-              value={draft.icon}
-              fallbackIcon={defaultLocationIcon(draft.type)}
-              disabled={action.isPending}
-              onChange={(icon) => setDraft({ ...draft, icon })}
-            />
-          </div>
           <FormField label="物理地址" htmlFor={`${formId}-address`} className="ao-form-full-row">
             <Input
               id={`${formId}-address`}

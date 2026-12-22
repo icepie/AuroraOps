@@ -99,14 +99,14 @@ export interface CatalogIconEntry {
   svg: IconSvgElement;
 }
 
-export const ICON_CATEGORIES: { id: 'all' | IconCategoryId; label: string }[] = [
-  { id: 'all', label: '全部' },
-  { id: 'place', label: '建筑场地' },
-  { id: 'org', label: '组织部门' },
-  { id: 'infra', label: '机房设施' },
-  { id: 'device', label: '终端外设' },
-  { id: 'ops', label: '安全运维' },
-  { id: 'common', label: '通用文档' },
+export const ICON_CATEGORIES: { id: 'all' | IconCategoryId; label: string; fullLabel: string }[] = [
+  { id: 'all', label: '全部', fullLabel: '全部图标' },
+  { id: 'place', label: '建筑', fullLabel: '建筑场地' },
+  { id: 'org', label: '组织', fullLabel: '组织部门' },
+  { id: 'infra', label: '机房', fullLabel: '机房设施' },
+  { id: 'device', label: '终端', fullLabel: '终端外设' },
+  { id: 'ops', label: '安全', fullLabel: '安全运维' },
+  { id: 'common', label: '通用', fullLabel: '通用文档' },
 ];
 
 export const ICON_CATALOG: readonly CatalogIconEntry[] = [

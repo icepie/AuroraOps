@@ -81,7 +81,7 @@ describe('built-in icon library', () => {
     expect(bad.error).toContain('图标无效');
   });
 
-  it('supports expanding, searching, selecting, and clearing in IconPicker', () => {
+  it('opens a floating popover, searches icons, selects and auto-closes, and resets to default', () => {
     container = document.createElement('div');
     document.body.appendChild(container);
     root = createRoot(container);
@@ -90,9 +90,9 @@ describe('built-in icon library', () => {
     act(() => {
       root!.render(
         <IconPicker
-          title="位置图标"
+          variant="tile"
+          ariaLabel="选择位置图标"
           defaultCategory="place"
-          collapsible
           value=""
           fallbackIcon="building"
           onChange={onChange}
@@ -100,17 +100,21 @@ describe('built-in icon library', () => {
       );
     });
 
-    // Initially collapsed; expand button displays catalog count
-    const expandBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('选择图标'),
-    );
-    expect(expandBtn).toBeTruthy();
+    // Initially popover is closed
+    expect(document.querySelector('[data-icon-picker-popover]')).toBeNull();
+
+    const trigger = container.querySelector<HTMLButtonElement>('[data-icon-picker]');
+    expect(trigger).toBeTruthy();
     act(() => {
-      expandBtn!.click();
+      trigger!.click();
     });
 
+    // Popover opens portaled to body
+    const popover = document.querySelector('[data-icon-picker-popover]');
+    expect(popover).toBeTruthy();
+
     // Search for "机柜"
-    const searchInput = container.querySelector('input[type="search"]') as HTMLInputElement | null;
+    const searchInput = popover!.querySelector<HTMLInputElement>('input[aria-label="搜索内置图标"]');
     expect(searchInput).toBeTruthy();
     act(() => {
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
@@ -118,29 +122,34 @@ describe('built-in icon library', () => {
       searchInput!.dispatchEvent(new Event('input', { bubbles: true }));
     });
 
-    const rackBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.getAttribute('title')?.includes('(server)'),
-    );
+    const rackBtn = popover!.querySelector<HTMLButtonElement>('button[aria-label="机柜"]');
     expect(rackBtn).toBeTruthy();
     act(() => {
       rackBtn!.click();
     });
     expect(onChange).toHaveBeenCalledWith('server');
+    // Selecting an icon auto-closes the popover
+    expect(document.querySelector('[data-icon-picker-popover]')).toBeNull();
 
-    // Re-render with selected value and verify clear button resets to ""
+    // Re-render with selected value, reopen, and click "恢复默认"
     act(() => {
       root!.render(
         <IconPicker
-          title="位置图标"
+          variant="tile"
+          ariaLabel="选择位置图标"
           defaultCategory="place"
-          collapsible
           value="server"
           fallbackIcon="building"
           onChange={onChange}
         />,
       );
     });
-    const clearBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+    act(() => {
+      container!.querySelector<HTMLButtonElement>('[data-icon-picker]')!.click();
+    });
+    const reopenPopover = document.querySelector('[data-icon-picker-popover]');
+    expect(reopenPopover).toBeTruthy();
+    const clearBtn = Array.from(reopenPopover!.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('恢复默认'),
     );
     expect(clearBtn).toBeTruthy();
@@ -148,5 +157,6 @@ describe('built-in icon library', () => {
       clearBtn!.click();
     });
     expect(onChange).toHaveBeenCalledWith('');
+    expect(document.querySelector('[data-icon-picker-popover]')).toBeNull();
   });
 });

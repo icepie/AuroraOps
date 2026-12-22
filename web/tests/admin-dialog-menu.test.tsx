@@ -131,7 +131,7 @@ it('renders commercial role, menu, and position dialogs with BB controls, destru
   expect(menuHtml).toContain('role="switch"');
   expect(menuHtml).toContain('部分站点禁止嵌入，遇到拦截时改用新窗口。');
   expect(menuHtml).toContain('data-icon-picker=');
-  expect(menuHtml).toContain('搜索内置图标');
+  expect(menuHtml).toContain('aria-label="选择内置菜单图标"');
 
   const deleteHtml = renderWithProviders(
     <DeleteConfirmation kind="角色" label="值班运维" action={async () => null} cancel={() => {}} done={() => {}} />,

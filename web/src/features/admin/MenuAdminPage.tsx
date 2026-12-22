@@ -452,27 +452,44 @@ export function MenuEditor({ target, token, cancel, done }: { target: Target; to
       )}
 
       <fieldset className="ao-form-section ao-form-section-card ao-menu-icon-picker" disabled={busy}>
-        <IconPicker
-          title="菜单图标"
-          defaultCategory="all"
-          value={draft.icon}
-          fallbackIcon="rows"
-          customPreviewUrl={draft.iconData || undefined}
-          clearLabel="清除图标"
-          disabled={busy}
-          onChange={(key) => setDraft((prev) => ({ ...prev, icon: key, iconData: '' }))}
-          onClearAll={() => setDraft((prev) => ({ ...prev, icon: '', iconData: '' }))}
-        />
-        <FilePicker
-          ariaLabel="上传菜单图标"
-          accept="image/png,image/jpeg"
-          placeholder="或上传自定义图标（PNG/JPEG，最大 128 × 128、64 KiB）"
-          statusText={draft.iconData ? '已上传图标' : undefined}
-          busy={uploading}
-          showReset={false}
-          clearInputAfterSelect
-          onChange={(file) => { if (file) void upload(file); }}
-        />
+        <div className="ao-form-section-head">
+          <h3 className="ao-form-section-title">菜单图标</h3>
+          {(draft.icon || draft.iconData) && (
+            <Button
+              kind="quiet"
+              onClick={() => setDraft((prev) => ({ ...prev, icon: '', iconData: '' }))}
+            >
+              清除图标
+            </Button>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <IconPicker
+            variant="field"
+            defaultCategory="all"
+            ariaLabel="选择内置菜单图标"
+            value={draft.icon}
+            fallbackIcon="rows"
+            customPreviewUrl={draft.iconData || undefined}
+            clearLabel="清除图标"
+            disabled={busy}
+            className="min-w-44"
+            onChange={(key) => setDraft((prev) => ({ ...prev, icon: key, iconData: '' }))}
+            onClearAll={() => setDraft((prev) => ({ ...prev, icon: '', iconData: '' }))}
+          />
+          <div className="min-w-0 flex-1">
+            <FilePicker
+              ariaLabel="上传菜单图标"
+              accept="image/png,image/jpeg"
+              placeholder="或上传自定义图标（PNG / JPEG，≤ 128px）"
+              statusText={draft.iconData ? '已上传自定义图标' : undefined}
+              busy={uploading}
+              showReset={false}
+              clearInputAfterSelect
+              onChange={(file) => { if (file) void upload(file); }}
+            />
+          </div>
+        </div>
       </fieldset>
 
       <details className="ao-menu-advanced" open={Boolean(draft.remark)}>
