@@ -13,8 +13,8 @@ mod native {
     use anyhow::Result;
     use base64::Engine;
     use cpui::{
-        Align, App, AppControl, Appearance, Bitmap, Color, IconName, Options, Shortcut, Style,
-        Theme, Ui, Window,
+        Align, App, AppControl, Appearance, Bitmap, Color, FileDialog, FileDialogOutcome, IconName,
+        Options, Shortcut, Style, Theme, Ui, Window,
     };
     use cpui_desktop::{Tray, TrayEvent, TrayItem, TrayMenu};
     use cpui_notify::{Notification, Notifications};
@@ -200,6 +200,8 @@ mod native {
         support_note: String,
         show_support_bar: bool,
         chat_downloaded_paths: HashMap<u64, String>,
+        chat_thumb_cache: HashMap<u64, Bitmap>,
+        chat_staged_thumb: Option<Bitmap>,
     }
 
     impl AuroraCpuiApp {
@@ -277,6 +279,8 @@ mod native {
                 support_note: String::new(),
                 show_support_bar: false,
                 chat_downloaded_paths: HashMap::new(),
+                chat_thumb_cache: HashMap::new(),
+                chat_staged_thumb: None,
             };
             app.refresh_from_service();
             let enrolled = app.status.as_ref().map(|s| s.enrolled).unwrap_or(false);
@@ -445,6 +449,7 @@ mod native {
                     self.chat_draft.clear();
                     self.chat_staged_path.clear();
                     self.chat_staged_bytes = None;
+                    self.chat_staged_thumb = None;
                     self.refresh_chat();
                     self.toast("消息已发送");
                 }
@@ -508,12 +513,48 @@ mod native {
             ) {
                 Ok(res) => {
                     let path = res.path.clone();
+                    if let Ok(raw) = std::fs::read(&path) {
+                        if let Ok(bmp) = Bitmap::from_png(&raw) {
+                            self.chat_thumb_cache.insert(att_id, bmp);
+                        }
+                    }
                     self.chat_downloaded_paths.insert(att_id, path.clone());
                     open_path_in_os(&path);
                     self.toast(format!("已下载到: {path}"));
                 }
                 Err(e) => self.toast(format!("下载失败: {e}")),
             }
+        }
+
+        fn stage_chat_file(&mut self, path: &std::path::Path) {
+            if let Ok(meta) = std::fs::metadata(path) {
+                if meta.len() > 20 * 1024 * 1024 {
+                    self.toast("单个附件不能超过 20 MB");
+                    return;
+                }
+            }
+            self.chat_staged_path = path.to_string_lossy().into_owned();
+            self.chat_staged_bytes = None;
+            self.chat_staged_thumb = std::fs::read(path)
+                .ok()
+                .and_then(|raw| Bitmap::from_png(&raw).ok());
+            let fname = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("文件");
+            self.toast(format!("已选择待发送文件: {fname}"));
+        }
+
+        fn format_chat_time(iso: &str) -> String {
+            if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(iso.trim()) {
+                let local = dt.with_timezone(&chrono::Local);
+                let today = chrono::Local::now().date_naive();
+                if local.date_naive() == today {
+                    return local.format("%H:%M").to_string();
+                }
+                return local.format("%m-%d %H:%M").to_string();
+            }
+            iso.to_string()
         }
 
         fn clear_local_chat(&mut self) {
@@ -529,19 +570,20 @@ mod native {
         }
 
         fn render_chat_page(&mut self, ui: &mut Ui<'_>, theme: &Theme, accent: Color) {
+            if let Some(FileDialogOutcome::Chosen(paths)) = ui.file_dialog_outcome("chat_pick") {
+                if let Some(first) = paths.first() {
+                    self.stage_chat_file(first);
+                }
+            }
             let dropped: Vec<std::path::PathBuf> = ui.dropped_files().to_vec();
             if let Some(first) = dropped.first() {
-                self.chat_staged_path = first.to_string_lossy().into_owned();
-                self.chat_staged_bytes = None;
-                let fname = first
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or("文件");
-                self.toast(format!("已拖入待发送文件: {fname}"));
+                self.stage_chat_file(first);
             }
             if ui.shortcut_pressed(Shortcut::command('v')) {
                 if let Some(img) = ui.clipboard_image() {
-                    self.chat_staged_bytes = Some(("clipboard.png".into(), img.png().to_vec()));
+                    let png = img.png().to_vec();
+                    self.chat_staged_thumb = Bitmap::from_png(&png).ok();
+                    self.chat_staged_bytes = Some(("clipboard.png".into(), png));
                     self.chat_staged_path.clear();
                     self.toast("已从剪贴板粘贴截图 (clipboard.png)");
                 }
@@ -686,12 +728,11 @@ mod native {
                                 let align_fn = |ui: &mut Ui<'_>| {
                                     ui.container(
                                         Style::column()
-                                            .max_w(520)
+                                            .max_w(540)
                                             .p(12)
                                             .gap(6)
                                             .rounded(14)
-                                            .bg(bubble_bg)
-                                            .border(1, theme.border),
+                                            .bg(bubble_bg),
                                     )
                                     .children(|ui| {
                                         if m.msg_type == "support_request" {
@@ -734,6 +775,9 @@ mod native {
                                         }
 
                                         if let Some(att) = &m.attachment {
+                                            if let Some(bmp) = self.chat_thumb_cache.get(&att.id) {
+                                                ui.image(bmp).w(196.0).h(124.0);
+                                            }
                                             ui.row().gap(8).items_center().children(|ui| {
                                                 ui.text(format!(
                                                     "📎 {} ({:.1} KB)",
@@ -777,9 +821,12 @@ mod native {
                                     } else {
                                         ""
                                     };
-                                    ui.text(format!("{who}{level_tag} · {}", m.created_at))
-                                        .text_sm()
-                                        .text_color(theme.muted_foreground);
+                                    ui.text(format!(
+                                        "{who}{level_tag} · {}",
+                                        Self::format_chat_time(&m.created_at)
+                                    ))
+                                    .text_sm()
+                                    .text_color(theme.muted_foreground);
                                 };
 
                                 if is_client {
@@ -815,38 +862,59 @@ mod native {
                             .map(|(n, b)| (n.clone(), b.len()))
                         {
                             ui.row().gap(8).items_center().children(|ui| {
+                                if let Some(bmp) = &self.chat_staged_thumb {
+                                    ui.image(bmp).w(44.0).h(32.0);
+                                }
                                 ui.text(format!(
-                                    "📎 待发送截图: {name} ({:.1} KB)",
+                                    "📎 {name} ({:.1} KB)",
                                     len as f64 / 1024.0
                                 ))
                                 .text_sm()
                                 .text_color(accent);
                                 if ui.button("移除").ghost().small().clicked() {
                                     self.chat_staged_bytes = None;
+                                    self.chat_staged_thumb = None;
                                 }
                             });
                         } else if !self.chat_staged_path.trim().is_empty() {
                             let staged_path = self.chat_staged_path.clone();
                             ui.row().gap(8).items_center().children(|ui| {
-                                ui.text(format!("📎 待发送文件: {staged_path}"))
+                                if let Some(bmp) = &self.chat_staged_thumb {
+                                    ui.image(bmp).w(44.0).h(32.0);
+                                }
+                                ui.text(format!("📎 {staged_path}"))
                                     .text_sm()
                                     .text_color(accent);
                                 if ui.button("移除").ghost().small().clicked() {
                                     self.chat_staged_path.clear();
+                                    self.chat_staged_thumb = None;
                                 }
                             });
                         }
 
-                        ui.text_input(&mut self.chat_draft)
-                            .placeholder("输入消息，拖拽文件到窗口或 Ctrl+V 粘贴截图...")
-                            .w_fill();
+                        if ui
+                            .text_input(&mut self.chat_draft)
+                            .placeholder("输入消息，Enter 发送 · 支持拖拽文件或 Ctrl+V 粘贴截图...")
+                            .w_fill()
+                            .submitted()
+                        {
+                            self.send_chat_message();
+                        }
 
                         ui.row().w_fill().justify_between().items_center().children(|ui| {
                             ui.row().gap(8).children(|ui| {
-                                if ui.button("+ 粘贴剪贴板").ghost().small().clicked() {
+                                if ui.button("+ 选择文件").ghost().small().clicked() {
+                                    ui.show_file_dialog(
+                                        "chat_pick",
+                                        FileDialog::open_file().title("选择要发送的文件或图片"),
+                                    );
+                                }
+                                if ui.button("粘贴剪贴板").ghost().small().clicked() {
                                     if let Some(img) = ui.clipboard_image() {
+                                        let png = img.png().to_vec();
+                                        self.chat_staged_thumb = Bitmap::from_png(&png).ok();
                                         self.chat_staged_bytes =
-                                            Some(("clipboard.png".into(), img.png().to_vec()));
+                                            Some(("clipboard.png".into(), png));
                                         self.chat_staged_path.clear();
                                         self.toast("已粘贴剪贴板图片");
                                     } else if let Some(txt) = ui.clipboard_text() {

@@ -212,6 +212,8 @@ type auroraApp struct {
 	supportUrgency      string
 	showSupportBar      bool
 	chatDownloadedPaths map[uint64]string
+	chatThumbCache      map[uint64]*ui.Bitmap
+	chatStagedThumb     *ui.Bitmap
 	chatDraftSig        *ui.Signal[string]
 	supportNoteSig      *ui.Signal[string]
 }

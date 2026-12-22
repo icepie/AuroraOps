@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -15,8 +16,9 @@ import (
 	"auroraops-client/internal/enrollclient"
 	"auroraops-client/internal/ipc"
 	"auroraops-client/internal/state"
-	"github.com/egoist/mygo/transfer"
+	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 	cryButton "github.com/icepie/CrychicUI/button"
 )
@@ -107,21 +109,63 @@ func (a *auroraApp) refreshChat() {
 	}
 }
 
-func (a *auroraApp) handleDroppedFiles(paths []string) {
-	if len(paths) == 0 {
-		return
+func formatChatTime(iso string) string {
+	iso = strings.TrimSpace(iso)
+	if t, err := time.Parse(time.RFC3339Nano, iso); err == nil {
+		loc := t.Local()
+		now := time.Now()
+		if loc.Year() == now.Year() && loc.YearDay() == now.YearDay() {
+			return loc.Format("15:04")
+		}
+		return loc.Format("01-02 15:04")
 	}
-	first := strings.TrimSpace(paths[0])
+	return iso
+}
+
+func (a *auroraApp) stageChatFile(first string) {
+	first = strings.TrimSpace(first)
 	if first == "" {
 		return
+	}
+	if info, err := os.Stat(first); err == nil && info.Size() > 20<<20 {
+		a.enqueueToast("warn", "单个附件不能超过 20 MB")
+		a.notifyUI()
+		return
+	}
+	var thumb *ui.Bitmap
+	if raw, err := os.ReadFile(first); err == nil && len(raw) <= 20<<20 {
+		if bmp, err := ui.DecodeBitmap(raw); err == nil {
+			thumb = bmp
+		}
 	}
 	a.mu.Lock()
 	a.chatStagedPath = first
 	a.chatStagedBytes = nil
 	a.chatStagedName = ""
+	a.chatStagedThumb = thumb
 	a.mu.Unlock()
-	a.enqueueToast("info", "已拖入待发送文件: "+filepath.Base(first))
+	a.enqueueToast("info", "已选择待发送文件: "+filepath.Base(first))
 	a.notifyUI()
+}
+
+func (a *auroraApp) handleDroppedFiles(paths []string) {
+	if len(paths) == 0 {
+		return
+	}
+	a.stageChatFile(paths[0])
+}
+
+func (a *auroraApp) pickFileForChat() {
+	go func() {
+		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+			Parent: a.window,
+			Title:  "选择要发送的文件或图片",
+		})
+		if err != nil || len(paths) == 0 {
+			return
+		}
+		a.stageChatFile(paths[0])
+	}()
 }
 
 func (a *auroraApp) pasteClipboardForChat() {
@@ -131,10 +175,12 @@ func (a *auroraApp) pasteClipboardForChat() {
 	cb := a.uiCtx.Clipboard()
 	data := cb.Data(transfer.Format("image/png"))
 	if b, err := data.Read(transfer.Format("image/png")); err == nil && len(b) > 0 {
+		thumb, _ := ui.DecodeBitmap(b)
 		a.mu.Lock()
 		a.chatStagedBytes = b
 		a.chatStagedName = "clipboard.png"
 		a.chatStagedPath = ""
+		a.chatStagedThumb = thumb
 		a.mu.Unlock()
 		a.enqueueToast("info", "已从剪贴板粘贴截图 (clipboard.png)")
 		a.notifyUI()
@@ -228,6 +274,7 @@ func (a *auroraApp) sendChatMessage() {
 		a.chatStagedPath = ""
 		a.chatStagedBytes = nil
 		a.chatStagedName = ""
+		a.chatStagedThumb = nil
 		a.mu.Unlock()
 		if a.window != nil {
 			a.window.Update(func() {
@@ -327,11 +374,23 @@ func (a *auroraApp) downloadChatAttachment(attID uint64, fileName string) {
 			a.notifyUI()
 			return
 		}
+		var thumb *ui.Bitmap
+		if raw, err := os.ReadFile(res.Path); err == nil {
+			if bmp, err := ui.DecodeBitmap(raw); err == nil {
+				thumb = bmp
+			}
+		}
 		a.mu.Lock()
 		if a.chatDownloadedPaths == nil {
 			a.chatDownloadedPaths = map[uint64]string{}
 		}
+		if a.chatThumbCache == nil {
+			a.chatThumbCache = map[uint64]*ui.Bitmap{}
+		}
 		a.chatDownloadedPaths[attID] = res.Path
+		if thumb != nil {
+			a.chatThumbCache[attID] = thumb
+		}
 		a.mu.Unlock()
 		openPathInOS(res.Path)
 		a.enqueueToast("success", "已下载: "+res.Path)
@@ -372,9 +431,14 @@ func (a *auroraApp) renderChatPage() {
 	stagedPath := a.chatStagedPath
 	stagedBytesLen := len(a.chatStagedBytes)
 	stagedName := a.chatStagedName
+	stagedThumb := a.chatStagedThumb
 	downloaded := make(map[uint64]string, len(a.chatDownloadedPaths))
 	for k, v := range a.chatDownloadedPaths {
 		downloaded[k] = v
+	}
+	thumbs := make(map[uint64]*ui.Bitmap, len(a.chatThumbCache))
+	for k, v := range a.chatThumbCache {
+		thumbs[k] = v
 	}
 	a.mu.Unlock()
 
@@ -482,8 +546,8 @@ func (a *auroraApp) renderChatPage() {
 						}
 						ui.Column().Style(s.Width(s.Fill), s.Gap(3), s.Align(align)).Children(func() {
 							ui.Column().Style(
-								s.MaxWidth(520), s.Padding(10, 14), s.Gap(5), s.Radius(14),
-								s.Background(bg), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Align(s.Start),
+								s.MaxWidth(540), s.Padding(10, 14), s.Gap(5), s.Radius(14),
+								s.Background(bg), s.Align(s.Start),
 							).Children(func() {
 								if msg.MsgType == "support_request" {
 									kindLabel := "远程桌面"
@@ -525,6 +589,9 @@ func (a *auroraApp) renderChatPage() {
 
 								if msg.Attachment != nil {
 									att := *msg.Attachment
+									if bmp, ok := thumbs[att.ID]; ok && bmp != nil {
+										ui.Image(bmp).Style(s.Width(196), s.Height(124), s.Radius(8))
+									}
 									ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
 										ui.Text(fmt.Sprintf("📎 %s (%.1f KB)", att.FileName, float64(att.SizeBytes)/1024.0)).
 											Style(s.FontSize(12), s.TextColor(s.Palette.Text))
@@ -564,7 +631,7 @@ func (a *auroraApp) renderChatPage() {
 							} else if msg.Level == "warn" {
 								tag = " · 提醒"
 							}
-							ui.Text(fmt.Sprintf("%s%s · %s", who, tag, msg.CreatedAt)).
+							ui.Text(fmt.Sprintf("%s%s · %s", who, tag, formatChatTime(msg.CreatedAt))).
 								Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 						})
 					}
@@ -580,29 +647,38 @@ func (a *auroraApp) renderChatPage() {
 			).Children(func() {
 				if stagedBytesLen > 0 {
 					ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-						ui.Text(fmt.Sprintf("📎 待发送截图: %s (%.1f KB)", stagedName, float64(stagedBytesLen)/1024.0)).
+						if stagedThumb != nil {
+							ui.Image(stagedThumb).Style(s.Width(44), s.Height(32), s.Radius(6))
+						}
+						ui.Text(fmt.Sprintf("📎 %s (%.1f KB)", stagedName, float64(stagedBytesLen)/1024.0)).
 							Style(s.FontSize(12), s.TextColor(s.Palette.Accent))
 						cryButton.Outline("移除").Style(s.Height(24), s.Padding(0, 8)).OnClick(func() {
-							a.mu.Lock(); a.chatStagedBytes = nil; a.chatStagedName = ""; a.mu.Unlock(); a.bumpOnUI()
+							a.mu.Lock(); a.chatStagedBytes = nil; a.chatStagedName = ""; a.chatStagedThumb = nil; a.mu.Unlock(); a.bumpOnUI()
 						})
 					})
 				} else if stagedPath != "" {
 					ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-						ui.Text("📎 待发送文件: " + stagedPath).Style(s.FontSize(12), s.TextColor(s.Palette.Accent))
+						if stagedThumb != nil {
+							ui.Image(stagedThumb).Style(s.Width(44), s.Height(32), s.Radius(6))
+						}
+						ui.Text("📎 " + stagedPath).Style(s.FontSize(12), s.TextColor(s.Palette.Accent))
 						cryButton.Outline("移除").Style(s.Height(24), s.Padding(0, 8)).OnClick(func() {
-							a.mu.Lock(); a.chatStagedPath = ""; a.mu.Unlock(); a.bumpOnUI()
+							a.mu.Lock(); a.chatStagedPath = ""; a.chatStagedThumb = nil; a.mu.Unlock(); a.bumpOnUI()
 						})
 					})
 				}
 
 				if a.chatDraftSig != nil {
-					ui.TextInput(a.chatDraftSig).Placeholder("输入消息，拖拽文件到窗口或点击粘贴剪贴板...").Style(
+					ui.TextInput(a.chatDraftSig).Placeholder("输入消息，支持选择文件、拖拽文件或粘贴剪贴板...").Style(
 						s.Width(s.Fill), s.Height(36), s.Padding(0, 6), s.Radius(8),
 						s.Background(s.Transparent), s.BorderWidth(0),
 					)
 				}
-				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
-					cryButton.Outline("+ 粘贴剪贴板").Style(s.Height(30), s.Padding(0, 12)).OnClick(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+					cryButton.Outline("+ 选择文件").Style(s.Height(30), s.Padding(0, 12)).OnClick(func() {
+						a.pickFileForChat()
+					})
+					cryButton.Outline("粘贴剪贴板").Style(s.Height(30), s.Padding(0, 12)).OnClick(func() {
 						a.pasteClipboardForChat()
 					})
 					ui.Spacer()
