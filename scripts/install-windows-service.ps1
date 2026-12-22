@@ -98,7 +98,7 @@ if ($BinaryPath.ToLowerInvariant() -ne $TargetExe.ToLowerInvariant()) {
 # 3. Prepare machine-wide state dir & migrate existing enrollment state if needed
 Write-Host "[3/5] Preparing state directory $StateDir..." -ForegroundColor Cyan
 New-Item -ItemType Directory -Force -Path $StateDir | Out-Null
-$TargetStateFile = Join-Path $StateDir 'state.json'
+$TargetStateFile = Join-Path $StateDir 'machine-state.json'
 if (-not (Test-Path $TargetStateFile)) {
     $Candidates = @()
     if ($MigrateStateFrom) { $Candidates += $MigrateStateFrom }
@@ -108,9 +108,10 @@ if (-not (Test-Path $TargetStateFile)) {
         $Candidates += (Join-Path $ProfileDir.FullName 'AppData\Local\AuroraOps\service-state')
     }
     foreach ($Cand in $Candidates) {
-        $CandFile = Join-Path $Cand 'state.json'
-        if (Test-Path $CandFile) {
-            Write-Host "  Migrating existing device state from $CandFile" -ForegroundColor Green
+        $CandMachine = Join-Path $Cand 'machine-state.json'
+        $CandLegacy = Join-Path $Cand 'state.json'
+        if ((Test-Path $CandMachine) -or (Test-Path $CandLegacy)) {
+            Write-Host "  Migrating existing device state from $Cand" -ForegroundColor Green
             Copy-Item -Path (Join-Path $Cand '*') -Destination $StateDir -Recurse -Force -ErrorAction SilentlyContinue
             break
         }
