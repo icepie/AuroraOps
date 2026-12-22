@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { RowSelectionState } from '@tanstack/react-table';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ApiError } from '../../api/client';
 import {
   LIFECYCLE_STATUS_META,
@@ -14,6 +14,7 @@ import {
   listUnifiedAssets,
   triggerInventoryCollect,
   warrantyState,
+  type AssetLifecycleStatus,
   type InventoryManualAsset,
   type UnifiedAssetRow,
 } from '../../api/inventory';
@@ -24,8 +25,13 @@ import {
   Button,
   Icon,
   Input,
+  MenuContent,
+  MenuItem,
+  MenuLabel,
+  MenuRoot,
+  MenuSeparator,
+  MenuTrigger,
   SegmentedControl,
-  Tooltip,
   appToast,
   cn,
 } from '../../components/ui';
@@ -49,7 +55,7 @@ import { AdminDialog, FormActions } from '../admin/AdminDialog';
 import { useDeviceDepartments } from '../devices/DeviceDepartment';
 import { DeviceScopeSidebar } from '../devices/DeviceScopeSidebar';
 import { SnapshotDiffDialog } from '../inventory/HardwareChangesAuditTab';
-import { AssetDetailDrawer } from './AssetDetailDrawer';
+import { AssetDetailDrawer, type AssetDrawerTab } from './AssetDetailDrawer';
 import { AssetEditorDialog } from './AssetEditorDialog';
 import { AssetStatStrip } from './AssetStatStrip';
 
@@ -67,9 +73,35 @@ const WARRANTY_FILTER_OPTIONS = [
   { value: 'expired', label: '已过保' },
 ];
 
+function rowToEditableAsset(r: UnifiedAssetRow): Partial<InventoryManualAsset> {
+  return {
+    id: r.assetId,
+    deviceId: r.deviceId,
+    departmentId: r.departmentId,
+    locationId: r.locationId,
+    assetCode: r.assetCode,
+    assetName: r.assetName,
+    assetType: r.assetType,
+    lifecycleStatus: r.lifecycleStatus,
+    isPrimary: r.isPrimary,
+    observedItemKey: r.observedItemKey,
+    brand: r.brand,
+    model: r.model,
+    serialNo: r.serialNo,
+    specification: r.specification,
+    custodian: r.custodian,
+    supplier: r.supplier,
+    purchasePrice: r.purchasePrice,
+    purchaseDate: r.purchaseDate,
+    warrantyExpireAt: r.warrantyExpireAt,
+    remark: r.remark,
+  };
+}
+
 export function AssetLedgerPage() {
   const { session, invalidate } = useSession();
-  const { can } = useAccess();
+  const { can, canDeviceDetail } = useAccess();
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [params, setParams] = useSearchParams();
 
@@ -90,13 +122,19 @@ export function AssetLedgerPage() {
   const [page, setPage] = useState(1);
   const [rowSelection, setRowSelection] = useState<RowSelectionState>({});
 
-  const [drawerRow, setDrawerRow] = useState<UnifiedAssetRow | null>(null);
+  const [drawerState, setDrawerState] = useState<{
+    row: UnifiedAssetRow;
+    tab: AssetDrawerTab;
+  } | null>(null);
   const [editing, setEditing] = useState<Partial<InventoryManualAsset> | null>(null);
   const [deleting, setDeleting] = useState<UnifiedAssetRow | null>(null);
   const [batchModalOpen, setBatchModalOpen] = useState(false);
-  const [diffTarget, setDiffTarget] = useState<{ deviceId: number; deviceName: string } | null>(null);
+  const [diffTarget, setDiffTarget] = useState<{ deviceId: number; deviceName: string } | null>(
+    null,
+  );
 
-  const allowed = can('/opsAsset/unified') || can('/opsAsset/list') || can('/opsHardware/overview');
+  const allowed =
+    can('/opsAsset/unified') || can('/opsAsset/list') || can('/opsHardware/overview');
   const canSummary = can('/opsHardware/summary') || can('/opsAsset/summary');
   const canEdit = can('/opsAsset/edit', 'POST');
   const canDelete = can('/opsAsset/delete', 'POST');
@@ -166,28 +204,71 @@ export function AssetLedgerPage() {
 
   // Keep open drawer synchronized with refreshed table data.
   const activeDrawerRow = useMemo(() => {
-    if (!drawerRow) return null;
-    return rows.find((r) => r.rowKey === drawerRow.rowKey) ?? drawerRow;
-  }, [drawerRow, rows]);
+    if (!drawerState) return null;
+    return rows.find((r) => r.rowKey === drawerState.row.rowKey) ?? drawerState.row;
+  }, [drawerState, rows]);
+
+  function openDrawer(row: UnifiedAssetRow, tab: AssetDrawerTab = 'profile') {
+    setDrawerState({ row, tab });
+  }
 
   function invalidateAll() {
-    for (const k of ['unified-assets', 'asset-summary', 'hardware-summary', 'hardware-items', 'device-observed-inventory']) {
+    for (const k of [
+      'unified-assets',
+      'asset-summary',
+      'hardware-summary',
+      'hardware-items',
+      'device-observed-inventory',
+    ]) {
       void queryClient.invalidateQueries({ queryKey: [k] });
     }
   }
 
   const enrollMutation = useMutation({
-    mutationFn: (deviceIds: number[]) => enrollDevicesToAssets(session!.token, { deviceIds }),
-    onSuccess: (res) => {
+    mutationFn: async ({
+      deviceIds,
+      openEditorRow,
+    }: {
+      deviceIds: number[];
+      openEditorRow?: UnifiedAssetRow;
+    }) => {
+      const res = await enrollDevicesToAssets(session!.token, { deviceIds });
+      return { res, openEditorRow };
+    },
+    onSuccess: ({ res, openEditorRow }) => {
       setRowSelection({});
+      const created = res.items?.[0];
       if (res.created > 0) {
-        appToast.success(`已完成 ${res.created} 台终端自动建档${res.skipped > 0 ? `（跳过 ${res.skipped} 台已建档）` : ''}`);
+        appToast.success(
+          `已完成 ${res.created} 台终端建档${created?.assetCode ? `（${created.assetCode}）` : ''}${res.skipped > 0 ? `，跳过 ${res.skipped} 台已建档` : ''}`,
+        );
       } else {
         appToast.message('所选终端均已建档');
       }
       invalidateAll();
+      if (openEditorRow && created) {
+        setEditing({
+          ...rowToEditableAsset(openEditorRow),
+          id: created.assetId,
+          assetCode: created.assetCode,
+          assetName: created.deviceName || openEditorRow.assetName,
+          lifecycleStatus: 'in_use',
+          isPrimary: true,
+        });
+      }
     },
     onError: (err) => appToast.error(err instanceof Error ? err.message : '建档失败'),
+  });
+
+  const quickStatusMutation = useMutation({
+    mutationFn: ({ assetId, nextStatus }: { assetId: number; nextStatus: AssetLifecycleStatus }) =>
+      batchUpdateAssets(session!.token, { assetIds: [assetId], lifecycleStatus: nextStatus }),
+    onSuccess: (_res, { nextStatus }) => {
+      const label = LIFECYCLE_STATUS_META[nextStatus]?.label ?? nextStatus;
+      appToast.success(`资产状态已切换为「${label}」`);
+      invalidateAll();
+    },
+    onError: (err) => appToast.error(err instanceof Error ? err.message : '状态切换失败'),
   });
 
   const collectMutation = useMutation({
@@ -211,19 +292,26 @@ export function AssetLedgerPage() {
     onSuccess: () => {
       appToast.success('已移除资产台账记录');
       setDeleting(null);
-      if (deleting && drawerRow?.rowKey === deleting.rowKey) setDrawerRow(null);
+      if (deleting && drawerState?.row.rowKey === deleting.rowKey) setDrawerState(null);
       invalidateAll();
     },
     onError: (err) => appToast.error(err instanceof Error ? err.message : '删除资产失败'),
   });
 
   const selectedRows = useMemo(() => {
-    const keys = new Set(Object.entries(rowSelection).filter(([, v]) => v).map(([k]) => k));
+    const keys = new Set(
+      Object.entries(rowSelection)
+        .filter(([, v]) => v)
+        .map(([k]) => k),
+    );
     return rows.filter((r) => keys.has(r.rowKey));
   }, [rowSelection, rows]);
 
   const selectedUnenrolledDeviceIds = useMemo(
-    () => selectedRows.filter((r) => r.recordKind === 'device' && !r.enrolled).map((r) => r.deviceId),
+    () =>
+      selectedRows
+        .filter((r) => r.recordKind === 'device' && !r.enrolled)
+        .map((r) => r.deviceId),
     [selectedRows],
   );
   const selectedDeviceIds = useMemo(
@@ -251,25 +339,37 @@ export function AssetLedgerPage() {
         id: 'assetCode',
         accessorFn: (r) => r.assetCode || (r.enrolled ? '' : '待建档'),
         header: '资产编号',
-        size: 118,
+        size: 112,
         meta: { label: '资产编号', mono: true },
         cell: ({ row }) => {
           const r = row.original;
           if (!r.enrolled) {
             return (
-              <span className="inline-flex items-center rounded border border-dashed border-warning/60 bg-warning/10 px-1.5 py-0.5 text-[11px] font-medium text-warning-text">
+              <button
+                type="button"
+                onClick={() => openDrawer(r, 'profile')}
+                className="inline-flex items-center whitespace-nowrap rounded border border-dashed border-warning/60 bg-warning/10 px-1.5 py-0.5 text-[11px] font-medium text-warning-text hover:bg-warning/20"
+              >
                 待建档
-              </span>
+              </button>
             );
           }
-          return <code className="text-xs font-medium text-foreground">{r.assetCode || '—'}</code>;
+          return (
+            <button
+              type="button"
+              onClick={() => openDrawer(r, 'profile')}
+              className="whitespace-nowrap font-mono text-xs font-medium text-foreground hover:text-primary hover:underline"
+            >
+              {r.assetCode || '—'}
+            </button>
+          );
         },
       },
       {
         id: 'assetName',
         accessorFn: (r) => r.assetName,
         header: '资产名称',
-        size: 230,
+        size: 225,
         enableHiding: false,
         meta: { label: '资产名称', cellClassName: 'font-medium text-foreground' },
         cell: ({ row }) => {
@@ -277,7 +377,7 @@ export function AssetLedgerPage() {
           return (
             <button
               type="button"
-              onClick={() => setDrawerRow(r)}
+              onClick={() => openDrawer(r, 'profile')}
               className="group flex w-full min-w-0 items-center gap-2 text-left"
             >
               {r.recordKind === 'device' ? (
@@ -318,14 +418,61 @@ export function AssetLedgerPage() {
       },
       {
         id: 'lifecycle',
-        accessorFn: (r) => LIFECYCLE_STATUS_META[r.lifecycleStatus]?.label ?? '在用',
+        accessorFn: (r) =>
+          !r.enrolled ? '未建档' : (LIFECYCLE_STATUS_META[r.lifecycleStatus]?.label ?? '在用'),
         header: '状态',
-        size: 92,
+        size: 96,
         meta: { label: '生命周期状态' },
         cell: ({ row }) => {
-          const meta = LIFECYCLE_STATUS_META[row.original.lifecycleStatus] ?? { label: '在用', tone: 'positive' as const };
+          const r = row.original;
+          if (!r.enrolled) {
+            return (
+              <span className="inline-flex items-center whitespace-nowrap rounded-full border border-border-seam bg-surface-recessed px-2 py-0.5 text-[11px] text-muted-foreground">
+                未建档
+              </span>
+            );
+          }
+          const meta = LIFECYCLE_STATUS_META[r.lifecycleStatus] ?? {
+            label: '在用',
+            tone: 'positive' as const,
+          };
+          if (canBatchUpdate && r.assetId > 0) {
+            return (
+              <MenuRoot>
+                <MenuTrigger asChild>
+                  <button
+                    type="button"
+                    aria-label={`切换状态 ${r.assetName}`}
+                    title="点击快速切换生命周期状态"
+                    className="inline-flex items-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <Badge pill tone={meta.tone} className="whitespace-nowrap hover:opacity-85">
+                      {meta.label} ▾
+                    </Badge>
+                  </button>
+                </MenuTrigger>
+                <MenuContent align="start">
+                  <MenuLabel>快捷切换状态</MenuLabel>
+                  {LIFECYCLE_STATUS_OPTIONS.map((opt) => (
+                    <MenuItem
+                      key={opt.value}
+                      disabled={opt.value === r.lifecycleStatus || quickStatusMutation.isPending}
+                      onSelect={() =>
+                        quickStatusMutation.mutate({ assetId: r.assetId, nextStatus: opt.value })
+                      }
+                    >
+                      <span>{opt.label}</span>
+                      {opt.value === r.lifecycleStatus && (
+                        <Icon name="check" size={13} className="ml-auto text-primary" />
+                      )}
+                    </MenuItem>
+                  ))}
+                </MenuContent>
+              </MenuRoot>
+            );
+          }
           return (
-            <Badge pill tone={meta.tone}>
+            <Badge pill tone={meta.tone} className="whitespace-nowrap">
               {meta.label}
             </Badge>
           );
@@ -342,7 +489,9 @@ export function AssetLedgerPage() {
           const r = row.original;
           const primaryLine =
             r.recordKind === 'device'
-              ? [r.cpu, r.memory, r.disk].filter(Boolean).join(' · ') || r.specification || '未采集硬件配置'
+              ? [r.cpu, r.memory, r.disk].filter(Boolean).join(' · ') ||
+                r.specification ||
+                '未采集硬件配置'
               : [r.brand, r.model].filter(Boolean).join(' ') || r.specification || '—';
           return (
             <div className="min-w-0 space-y-1">
@@ -351,14 +500,28 @@ export function AssetLedgerPage() {
               </div>
               <div className="flex flex-wrap items-center gap-1">
                 {r.peripheralCount > 0 && (
-                  <Badge pill tone="info">
-                    {r.peripheralsSummary || `外设 ${r.peripheralCount}`}
-                  </Badge>
+                  <button
+                    type="button"
+                    title="点击查看关联外设并支持转入台账"
+                    onClick={() => openDrawer(r, 'peripherals')}
+                    className="rounded-full transition-opacity hover:opacity-80"
+                  >
+                    <Badge pill tone="info">
+                      {r.peripheralsSummary || `外设 ${r.peripheralCount}`}
+                    </Badge>
+                  </button>
                 )}
                 {r.unackedChangeCount > 0 && (
-                  <Badge pill tone="warning">
-                    变更待核查 {r.unackedChangeCount}
-                  </Badge>
+                  <button
+                    type="button"
+                    title="点击查看硬件变更时间线并核查"
+                    onClick={() => openDrawer(r, 'changes')}
+                    className="rounded-full transition-opacity hover:opacity-80"
+                  >
+                    <Badge pill tone="warning">
+                      变更待核查 {r.unackedChangeCount}
+                    </Badge>
+                  </button>
                 )}
                 {r.serialNo && r.recordKind === 'standalone' && (
                   <code className="text-[11px] text-muted-foreground">SN: {r.serialNo}</code>
@@ -370,9 +533,10 @@ export function AssetLedgerPage() {
       },
       {
         id: 'owner',
-        accessorFn: (r) => [r.custodian, r.locationPath || r.locationName].filter(Boolean).join(' / '),
+        accessorFn: (r) =>
+          [r.custodian, r.locationPath || r.locationName].filter(Boolean).join(' / '),
         header: '责任人 / 位置',
-        size: 170,
+        size: 165,
         meta: { label: '责任人 / 位置' },
         cell: ({ row }) => {
           const r = row.original;
@@ -390,7 +554,7 @@ export function AssetLedgerPage() {
         id: 'warranty',
         accessorFn: (r) => r.warrantyExpireAt || '',
         header: '维保到期',
-        size: 132,
+        size: 128,
         meta: { label: '维保到期', tabular: true },
         cell: ({ row }) => {
           const exp = row.original.warrantyExpireAt?.slice(0, 10) || '';
@@ -400,6 +564,7 @@ export function AssetLedgerPage() {
             <Badge
               pill
               tone={ws === 'expired' ? 'destructive' : ws === 'expiring' ? 'warning' : 'positive'}
+              className="whitespace-nowrap"
             >
               {exp}
               {ws === 'expired' ? ' 过保' : ws === 'expiring' ? ' 临期' : ''}
@@ -410,98 +575,151 @@ export function AssetLedgerPage() {
       {
         id: 'actions',
         header: '操作',
-        size: 128,
+        size: 146,
         enableSorting: false,
-        meta: { label: '操作', align: 'right' as const, pin: 'right' as const, excludeFromExport: true },
+        meta: {
+          label: '操作',
+          align: 'right' as const,
+          pin: 'right' as const,
+          excludeFromExport: true,
+        },
         cell: ({ row }) => {
           const r = row.original;
+          const isDevice = r.deviceId > 0;
           return (
-            <div className="flex items-center justify-end gap-1">
-              {!r.enrolled && r.recordKind === 'device' && canEnroll && (
-                <Tooltip label="一键自动建档">
-                  <button
-                    type="button"
-                    aria-label={`一键建档 ${r.assetName}`}
-                    disabled={enrollMutation.isPending}
-                    onClick={() => enrollMutation.mutate([r.deviceId])}
-                    className="inline-flex h-7 items-center gap-1 rounded-md border border-primary/30 bg-primary/10 px-2 text-[11px] font-medium text-primary hover:bg-primary/20 disabled:opacity-50"
-                  >
-                    <Icon name="plus" size={12} />
-                    <span>建档</span>
-                  </button>
-                </Tooltip>
-              )}
-              <Tooltip label="查看详情抽屉">
+            <div className="flex flex-nowrap items-center justify-end gap-1.5 whitespace-nowrap">
+              {!r.enrolled && r.recordKind === 'device' && canEnroll ? (
+                <button
+                  type="button"
+                  aria-label={`一键建档 ${r.assetName}`}
+                  disabled={enrollMutation.isPending}
+                  onClick={() => enrollMutation.mutate({ deviceIds: [r.deviceId] })}
+                  className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-primary/35 bg-primary/10 px-2.5 text-xs font-medium text-primary transition-colors hover:bg-primary/20 disabled:opacity-50"
+                >
+                  <Icon name="plus" size={12} />
+                  <span>建档</span>
+                </button>
+              ) : (
                 <button
                   type="button"
                   aria-label={`查看资产详情 ${r.assetName}`}
-                  onClick={() => setDrawerRow(r)}
-                  className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-state-hover hover:text-foreground"
+                  onClick={() => openDrawer(r, 'profile')}
+                  className="inline-flex h-7 shrink-0 items-center whitespace-nowrap rounded-md border border-border-seam bg-card px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-state-hover"
                 >
-                  <Icon name="eye" size={14} />
+                  详情
                 </button>
-              </Tooltip>
-              {r.enrolled && canEdit && (
-                <Tooltip label="编辑档案">
+              )}
+
+              <MenuRoot>
+                <MenuTrigger asChild>
                   <button
                     type="button"
-                    aria-label={`编辑资产 ${r.assetName}`}
-                    onClick={() =>
-                      setEditing({
-                        id: r.assetId,
-                        deviceId: r.deviceId,
-                        departmentId: r.departmentId,
-                        locationId: r.locationId,
-                        assetCode: r.assetCode,
-                        assetName: r.assetName,
-                        assetType: r.assetType,
-                        lifecycleStatus: r.lifecycleStatus,
-                        isPrimary: r.isPrimary,
-                        observedItemKey: r.observedItemKey,
-                        brand: r.brand,
-                        model: r.model,
-                        serialNo: r.serialNo,
-                        specification: r.specification,
-                        custodian: r.custodian,
-                        supplier: r.supplier,
-                        purchasePrice: r.purchasePrice,
-                        purchaseDate: r.purchaseDate,
-                        warrantyExpireAt: r.warrantyExpireAt,
-                        remark: r.remark,
-                      })
-                    }
-                    className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-state-hover hover:text-foreground"
+                    aria-label={`更多操作 ${r.assetName}`}
+                    className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground"
                   >
-                    <Icon name="edit" size={14} />
+                    <Icon name="more" size={15} />
                   </button>
-                </Tooltip>
-              )}
-              {r.enrolled && canDelete && (
-                <Tooltip label="删除台账记录">
-                  <button
-                    type="button"
-                    aria-label={`删除资产 ${r.assetName}`}
-                    onClick={() => setDeleting(r)}
-                    className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-destructive/10 hover:text-destructive-text"
-                  >
-                    <Icon name="delete" size={14} />
-                  </button>
-                </Tooltip>
-              )}
+                </MenuTrigger>
+                <MenuContent align="end" className="min-w-44">
+                  {!r.enrolled && r.recordKind === 'device' && canEnroll && canEdit && (
+                    <MenuItem
+                      disabled={enrollMutation.isPending}
+                      onSelect={() =>
+                        enrollMutation.mutate({ deviceIds: [r.deviceId], openEditorRow: r })
+                      }
+                    >
+                      <Icon name="edit" size={13} />
+                      <span>建档并补充信息…</span>
+                    </MenuItem>
+                  )}
+                  <MenuItem onSelect={() => openDrawer(r, 'profile')}>
+                    <Icon name="eye" size={13} />
+                    <span>查看档案与维保</span>
+                  </MenuItem>
+                  {r.enrolled && canEdit && (
+                    <MenuItem onSelect={() => setEditing(rowToEditableAsset(r))}>
+                      <Icon name="edit" size={13} />
+                      <span>编辑台账信息</span>
+                    </MenuItem>
+                  )}
+                  {isDevice && (
+                    <>
+                      <MenuSeparator />
+                      <MenuItem onSelect={() => openDrawer(r, 'hardware')}>
+                        <Icon name="cpu" size={13} />
+                        <span>查看硬件配置</span>
+                      </MenuItem>
+                      <MenuItem onSelect={() => openDrawer(r, 'peripherals')}>
+                        <Icon name="server" size={13} />
+                        <span>
+                          关联外设{r.peripheralCount > 0 ? ` (${r.peripheralCount})` : ''}
+                        </span>
+                      </MenuItem>
+                      <MenuItem onSelect={() => openDrawer(r, 'changes')}>
+                        <Icon name="activity" size={13} />
+                        <span>
+                          变更时间线
+                          {r.unackedChangeCount > 0 ? ` (${r.unackedChangeCount} 待核查)` : ''}
+                        </span>
+                      </MenuItem>
+                      {canCollect && (
+                        <MenuItem
+                          disabled={collectMutation.isPending}
+                          onSelect={() => collectMutation.mutate([r.deviceId])}
+                        >
+                          <Icon name="refresh" size={13} />
+                          <span>立即采集硬件</span>
+                        </MenuItem>
+                      )}
+                      {canDeviceDetail() && (
+                        <MenuItem onSelect={() => navigate(`/devices/${r.deviceId}`)}>
+                          <Icon name="device" size={13} />
+                          <span>进入终端控制台</span>
+                        </MenuItem>
+                      )}
+                    </>
+                  )}
+                  {r.enrolled && canDelete && (
+                    <>
+                      <MenuSeparator />
+                      <MenuItem
+                        className="text-destructive-text focus:text-destructive-text"
+                        onSelect={() => setDeleting(r)}
+                      >
+                        <Icon name="delete" size={13} />
+                        <span>删除台账记录</span>
+                      </MenuItem>
+                    </>
+                  )}
+                </MenuContent>
+              </MenuRoot>
             </div>
           );
         },
       },
     ],
-    [canEnroll, canEdit, canDelete, enrollMutation],
+    [
+      canEnroll,
+      canEdit,
+      canDelete,
+      canCollect,
+      canBatchUpdate,
+      canDeviceDetail,
+      enrollMutation,
+      collectMutation,
+      quickStatusMutation,
+      navigate,
+    ],
   );
 
   const summary = summaryQ.data;
   const enrolledDevCount = summary?.enrolledDeviceCount ?? 0;
-  const unenrolledDevCount = summary?.unenrolledDeviceCount ?? Math.max(0, (summary?.deviceTotal ?? 0) - enrolledDevCount);
+  const unenrolledDevCount =
+    summary?.unenrolledDeviceCount ?? Math.max(0, (summary?.deviceTotal ?? 0) - enrolledDevCount);
   const standaloneCount = summary?.standaloneAssetCount ?? 0;
   const totalAssetsDisplay = (summary?.deviceTotal ?? 0) + standaloneCount;
-  const warrantyWarnCount = (summary?.expiredWarrantyCount ?? 0) + (summary?.expiringWarrantyCount ?? 0);
+  const warrantyWarnCount =
+    (summary?.expiredWarrantyCount ?? 0) + (summary?.expiringWarrantyCount ?? 0);
 
   const showSidebar = canFilterLocation || departments.allowed;
 
@@ -509,7 +727,7 @@ export function AssetLedgerPage() {
     <PageShell>
       <PageHeader
         title="资产台账"
-        subtitle="一机一档统一管理受管终端与独立资产，支持自动发现一键建档、维保追踪与实时硬件配置核对。"
+        subtitle="一机一档统一管理受管终端与独立资产，支持勾选批量操作、一键建档、快捷切换生命周期与实时硬件核对。"
         actions={
           allowed && (
             <div className="flex flex-wrap items-center gap-2">
@@ -518,16 +736,22 @@ export function AssetLedgerPage() {
                   type="button"
                   kind="secondary"
                   disabled={enrollMutation.isPending}
-                  onClick={() => enrollMutation.mutate([])}
+                  onClick={() => enrollMutation.mutate({ deviceIds: [] })}
+                  className="whitespace-nowrap"
                 >
-                  <Icon name="shieldCheck" size={14} />
-                  <span>{enrollMutation.isPending ? '建档中…' : `一键建档全部待入账 (${unenrolledDevCount})`}</span>
+                  <Icon name="rows" size={14} />
+                  <span>
+                    {enrollMutation.isPending
+                      ? '建档中…'
+                      : `一键建档全部待入账 (${unenrolledDevCount})`}
+                  </span>
                 </Button>
               )}
               {canEdit && (
                 <Button
                   type="button"
                   kind="primary"
+                  className="whitespace-nowrap"
                   onClick={() =>
                     setEditing({
                       id: 0,
@@ -583,7 +807,7 @@ export function AssetLedgerPage() {
                     key: 'unenrolled',
                     label: '待建档终端',
                     value: unenrolledDevCount,
-                    hint: unenrolledDevCount > 0 ? '点击一键补齐档案' : '全部已入账',
+                    hint: unenrolledDevCount > 0 ? '点击筛选待入账终端' : '全部已入账',
                     icon: 'alert',
                     tone: unenrolledDevCount > 0 ? 'warning' : 'default',
                     active: recordKind === 'unenrolled',
@@ -606,7 +830,7 @@ export function AssetLedgerPage() {
                       warrantyWarnCount > 0
                         ? `过保 ${summary.expiredWarrantyCount} · 临期 ${summary.expiringWarrantyCount}`
                         : '全部正常',
-                    icon: 'shieldCheck',
+                    icon: 'check',
                     tone: warrantyWarnCount > 0 ? 'destructive' : 'positive',
                     active: warrantyStatus === 'warning',
                     onClick: () => {
@@ -645,7 +869,8 @@ export function AssetLedgerPage() {
                 {selectedRows.length > 0 && (
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-primary/30 bg-primary/5 px-3.5 py-2 text-xs">
                     <span className="font-medium text-foreground">
-                      已选择 {selectedRows.length} 项（待建档 {selectedUnenrolledDeviceIds.length} · 已建档 {selectedAssetIds.length}）
+                      已勾选 {selectedRows.length} 项（待建档 {selectedUnenrolledDeviceIds.length} ·
+                      已建档 {selectedAssetIds.length}）
                     </span>
                     <div className="flex flex-wrap items-center gap-2">
                       {canEnroll && selectedUnenrolledDeviceIds.length > 0 && (
@@ -653,7 +878,10 @@ export function AssetLedgerPage() {
                           type="button"
                           kind="primary"
                           disabled={enrollMutation.isPending}
-                          onClick={() => enrollMutation.mutate(selectedUnenrolledDeviceIds)}
+                          onClick={() =>
+                            enrollMutation.mutate({ deviceIds: selectedUnenrolledDeviceIds })
+                          }
+                          className="whitespace-nowrap"
                         >
                           <Icon name="plus" size={13} />
                           <span>批量建档 ({selectedUnenrolledDeviceIds.length})</span>
@@ -665,6 +893,7 @@ export function AssetLedgerPage() {
                           kind="secondary"
                           disabled={collectMutation.isPending}
                           onClick={() => collectMutation.mutate(selectedDeviceIds)}
+                          className="whitespace-nowrap"
                         >
                           <Icon name="refresh" size={13} />
                           <span>批量采集 ({selectedDeviceIds.length})</span>
@@ -675,6 +904,7 @@ export function AssetLedgerPage() {
                           type="button"
                           kind="secondary"
                           onClick={() => setBatchModalOpen(true)}
+                          className="whitespace-nowrap"
                         >
                           <Icon name="edit" size={13} />
                           <span>批量改状态 / 责任人 ({selectedAssetIds.length})</span>
@@ -693,11 +923,12 @@ export function AssetLedgerPage() {
                   getRowId={(r) => r.rowKey}
                   ariaLabel="统一资产台账表格"
                   storageKey="auroraops-unified-asset-ledger"
+                  selectable
                   rowSelection={rowSelection}
                   onRowSelectionChange={setRowSelection}
                   enableColumnResizing
                   exportFileName="auroraops-asset-ledger"
-                  minWidthClassName="min-w-[880px]"
+                  minWidthClassName="min-w-[920px]"
                   loading={listQ.isPending}
                   refreshing={listQ.isFetching}
                   onRefresh={() => {
@@ -710,7 +941,8 @@ export function AssetLedgerPage() {
                     ) : undefined
                   }
                   empty={{
-                    title: recordKind === 'unenrolled' ? '全部受管终端均已完成建档' : '暂无匹配资产记录',
+                    title:
+                      recordKind === 'unenrolled' ? '全部受管终端均已完成建档' : '暂无匹配资产记录',
                     description:
                       recordKind === 'unenrolled'
                         ? '您可以切换回「全部」查看完整台账，或点击右上角登记独立资产。'
@@ -739,7 +971,11 @@ export function AssetLedgerPage() {
                         options={[
                           { value: 'all', label: '全部' },
                           { value: 'device', label: '受管终端' },
-                          { value: 'unenrolled', label: unenrolledDevCount > 0 ? `待建档 (${unenrolledDevCount})` : '待建档' },
+                          {
+                            value: 'unenrolled',
+                            label:
+                              unenrolledDevCount > 0 ? `待建档 (${unenrolledDevCount})` : '待建档',
+                          },
                           { value: 'standalone', label: '独立与外设' },
                         ]}
                       />
@@ -759,7 +995,10 @@ export function AssetLedgerPage() {
                         value={lifecycleStatus}
                         options={[
                           { value: 'all', label: '全部状态' },
-                          ...LIFECYCLE_STATUS_OPTIONS.map((o) => ({ value: o.value, label: o.label })),
+                          ...LIFECYCLE_STATUS_OPTIONS.map((o) => ({
+                            value: o.value,
+                            label: o.label,
+                          })),
                         ]}
                         onSelect={(v) => {
                           setLifecycleStatus(v);
@@ -817,7 +1056,8 @@ export function AssetLedgerPage() {
 
       <AssetDetailDrawer
         row={activeDrawerRow}
-        onClose={() => setDrawerRow(null)}
+        initialTab={drawerState?.tab ?? 'profile'}
+        onClose={() => setDrawerState(null)}
         onEdit={(asset) => setEditing(asset)}
         onOpenDiff={(devId, devName) => setDiffTarget({ deviceId: devId, deviceName: devName })}
         onMutated={invalidateAll}

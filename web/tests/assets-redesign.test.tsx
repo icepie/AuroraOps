@@ -414,8 +414,14 @@ describe('Asset Management Redesign (navigation, unified ledger, drawer, periphe
     expect(document.body.textContent).toContain('3F 惠普激光打印机');
     expect(document.body.textContent).toContain('PRT-009');
 
+    // Unenrolled device shows 未建档 status instead of misleading 在用, and table has row checkboxes enabled
+    expect(document.body.textContent).toContain('未建档');
+    expect(host.querySelectorAll('input[type="checkbox"], button[role="checkbox"]').length).toBeGreaterThan(0);
+
     const enrollBtn = host.querySelector('button[aria-label="一键建档 银河麒麟-md-pc"]') as HTMLButtonElement | null;
     expect(enrollBtn).toBeTruthy();
+    expect(host.querySelector('button[aria-label="更多操作 银河麒麟-md-pc"]')).toBeTruthy();
+    expect(host.querySelector('button[aria-label="查看资产详情 3F 惠普激光打印机"]')).toBeTruthy();
     await act(async () => {
       enrollBtn!.click();
     });
@@ -426,10 +432,12 @@ describe('Asset Management Redesign (navigation, unified ledger, drawer, periphe
       ),
     ).toBe(true);
 
-    const viewBtn = host.querySelector('button[aria-label="查看资产详情 银河麒麟-md-pc"]') as HTMLButtonElement | null;
-    expect(viewBtn).toBeTruthy();
+    const nameBtn = Array.from(host.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('银河麒麟-md-pc'),
+    ) as HTMLButtonElement | undefined;
+    expect(nameBtn).toBeTruthy();
     await act(async () => {
-      viewBtn!.click();
+      nameBtn!.click();
     });
     await flush();
     expect(document.body.textContent).toContain('基础台账信息');

@@ -1,18 +1,21 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import {
   INVENTORY_CATEGORY_LABELS,
   LIFECYCLE_STATUS_META,
+  LIFECYCLE_STATUS_OPTIONS,
   MANUAL_ASSET_TYPES,
   USB_SUBCATEGORY_LABELS,
   ackInventoryChanges,
+  batchUpdateAssets,
   enrollDevicesToAssets,
   enrollObservedItemToAsset,
   formatCapacityBytes,
   getDeviceInventory,
   triggerInventoryCollect,
   warrantyState,
+  type AssetLifecycleStatus,
   type InventoryManualAsset,
   type InventoryObservedItem,
   type UnifiedAssetRow,
@@ -31,6 +34,10 @@ import {
   DescriptionItem,
   Feedback,
   Icon,
+  MenuContent,
+  MenuItem,
+  MenuRoot,
+  MenuTrigger,
   PendingRows,
   appToast,
   cn,
@@ -43,6 +50,8 @@ import { timeLabel } from '../devices/device-model';
 const ASSET_TYPE_LABELS: Record<string, string> = Object.fromEntries(
   MANUAL_ASSET_TYPES.map((t) => [t.value, t.label]),
 );
+
+export type AssetDrawerTab = 'profile' | 'hardware' | 'peripherals' | 'changes';
 
 function parseAttrs(raw?: string): Record<string, unknown> {
   if (!raw) return {};
@@ -69,11 +78,14 @@ function boolVal(obj: Record<string, unknown>, key: string): boolean {
 
 function strList(obj: Record<string, unknown>, key: string): string[] {
   const v = obj[key];
-  return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x.trim() !== '') : [];
+  return Array.isArray(v)
+    ? v.filter((x): x is string => typeof x === 'string' && x.trim() !== '')
+    : [];
 }
 
 export interface AssetDetailDrawerProps {
   row: UnifiedAssetRow | null;
+  initialTab?: AssetDrawerTab;
   onClose(): void;
   onEdit(asset: Partial<InventoryManualAsset>): void;
   onOpenDiff?(deviceId: number, deviceName: string): void;
@@ -82,6 +94,7 @@ export interface AssetDetailDrawerProps {
 
 export function AssetDetailDrawer({
   row,
+  initialTab = 'profile',
   onClose,
   onEdit,
   onOpenDiff,
@@ -91,12 +104,20 @@ export function AssetDetailDrawer({
   const { can, canDeviceDetail } = useAccess();
   const queryClient = useQueryClient();
 
-  const [tab, setTab] = useState<'profile' | 'hardware' | 'peripherals' | 'changes'>('profile');
+  const [tab, setTab] = useState<AssetDrawerTab>(initialTab);
   const [showVirtual, setShowVirtual] = useState(false);
+
+  const rowKey = row?.rowKey ?? '';
+  useEffect(() => {
+    if (rowKey) {
+      setTab(initialTab);
+    }
+  }, [rowKey, initialTab]);
 
   const deviceId = row?.deviceId ?? 0;
   const hasDevice = deviceId > 0;
   const canEdit = can('/opsAsset/edit', 'POST');
+  const canBatchUpdate = can('/opsAsset/batchUpdate', 'POST');
   const canEnroll = can('/opsAsset/enrollDevices', 'POST');
   const canEnrollItem = can('/opsAsset/enrollItem', 'POST');
   const canCollect = can('/opsAsset/collect', 'POST');
@@ -138,16 +159,57 @@ export function AssetDetailDrawer({
   });
 
   const enrollDeviceMutation = useMutation({
-    mutationFn: () => enrollDevicesToAssets(session!.token, { deviceIds: [deviceId] }),
-    onSuccess: (res) => {
+    mutationFn: async (openEditorAfter: boolean) => {
+      const res = await enrollDevicesToAssets(session!.token, { deviceIds: [deviceId] });
+      return { res, openEditorAfter };
+    },
+    onSuccess: ({ res, openEditorAfter }) => {
+      const created = res.items?.[0];
       if (res.created > 0) {
-        appToast.success(`已自动建档（${res.items?.[0]?.assetCode || '成功'}）`);
+        appToast.success(`已自动建档（${created?.assetCode || '成功'}）`);
       } else {
         appToast.message('该终端已存在主资产档案');
       }
       invalidateAll();
+      if (openEditorAfter && created && row) {
+        onEdit({
+          id: created.assetId,
+          deviceId: row.deviceId,
+          departmentId: row.departmentId,
+          locationId: row.locationId,
+          assetCode: created.assetCode,
+          assetName: created.deviceName || row.assetName,
+          assetType: row.assetType || 'host',
+          lifecycleStatus: 'in_use',
+          isPrimary: true,
+          brand: row.brand,
+          model: row.model,
+          serialNo: row.serialNo,
+          specification: row.specification,
+          custodian: row.custodian,
+          supplier: row.supplier,
+          purchasePrice: row.purchasePrice,
+          purchaseDate: row.purchaseDate,
+          warrantyExpireAt: row.warrantyExpireAt,
+          remark: row.remark,
+        });
+      }
     },
     onError: (err) => appToast.error(err instanceof Error ? err.message : '一键建档失败'),
+  });
+
+  const quickStatusMutation = useMutation({
+    mutationFn: (nextStatus: AssetLifecycleStatus) =>
+      batchUpdateAssets(session!.token, {
+        assetIds: [row!.assetId],
+        lifecycleStatus: nextStatus,
+      }),
+    onSuccess: (_res, nextStatus) => {
+      const label = LIFECYCLE_STATUS_META[nextStatus]?.label ?? nextStatus;
+      appToast.success(`资产状态已切换为「${label}」`);
+      invalidateAll();
+    },
+    onError: (err) => appToast.error(err instanceof Error ? err.message : '状态切换失败'),
   });
 
   const enrollItemMutation = useMutation({
@@ -158,7 +220,9 @@ export function AssetDetailDrawer({
         assetName: item.displayName,
       }),
     onSuccess: (res) => {
-      appToast.success(res.created ? `已转入资产台账（${res.assetCode}）` : `已存在关联台账（${res.assetCode}）`);
+      appToast.success(
+        res.created ? `已转入资产台账（${res.assetCode}）` : `已存在关联台账（${res.assetCode}）`,
+      );
       void invQ.refetch();
       invalidateAll();
     },
@@ -166,10 +230,19 @@ export function AssetDetailDrawer({
   });
 
   const ackBatchMutation = useMutation({
-    mutationFn: (snapshotId: string) =>
-      ackInventoryChanges(session!.token, { deviceId, snapshotId, note: '抽屉内快速核查确认' }),
-    onSuccess: () => {
-      appToast.success('已完成该批次变更核查');
+    mutationFn: (snapshotIds: string[]) =>
+      snapshotIds.length === 1
+        ? ackInventoryChanges(session!.token, {
+            deviceId,
+            snapshotId: snapshotIds[0],
+            note: '抽屉内快速核查确认',
+          })
+        : ackInventoryChanges(session!.token, {
+            batches: snapshotIds.map((snapshotId) => ({ deviceId, snapshotId })),
+            note: '抽屉内一键全部核查确认',
+          }),
+    onSuccess: (res) => {
+      appToast.success(`已完成 ${res.updated} 项变更核查`);
       void invQ.refetch();
       invalidateAll();
     },
@@ -206,11 +279,15 @@ export function AssetDetailDrawer({
   const disks = grouped.get('disk') ?? [];
   const gpus = grouped.get('gpu') ?? [];
   const allNics = grouped.get('nic') ?? [];
-  const nics = showVirtual ? allNics : allNics.filter((n) => !boolVal(parseAttrs(n.attributesJson), 'isVirtual'));
+  const nics = showVirtual
+    ? allNics
+    : allNics.filter((n) => !boolVal(parseAttrs(n.attributesJson), 'isVirtual'));
   const monitors = grouped.get('monitor') ?? [];
   const opticalDrives = grouped.get('optical_drive') ?? [];
   const allPrinters = grouped.get('printer') ?? [];
-  const printers = showVirtual ? allPrinters : allPrinters.filter((p) => !boolVal(parseAttrs(p.attributesJson), 'isVirtual'));
+  const printers = showVirtual
+    ? allPrinters
+    : allPrinters.filter((p) => !boolVal(parseAttrs(p.attributesJson), 'isVirtual'));
   const usbStorages = grouped.get('usb_storage') ?? [];
   const usbDevices = grouped.get('usb_device') ?? [];
 
@@ -219,7 +296,10 @@ export function AssetDetailDrawer({
     return Array.isArray(attrs.modules) ? (attrs.modules as Record<string, unknown>[]) : [];
   }, [memPhysItem?.attributesJson]);
 
-  const lifecycleMeta = LIFECYCLE_STATUS_META[row?.lifecycleStatus || 'in_use'] ?? { label: '在用', tone: 'positive' as const };
+  const lifecycleMeta = LIFECYCLE_STATUS_META[row?.lifecycleStatus || 'in_use'] ?? {
+    label: '在用',
+    tone: 'positive' as const,
+  };
   const wState = warrantyState(row?.warrantyExpireAt);
 
   const peripheralItems: InventoryObservedItem[] = [
@@ -229,6 +309,10 @@ export function AssetDetailDrawer({
     ...monitors,
     ...usbDevices,
   ];
+
+  const unackedSnapshotIds = changeBatches
+    .filter((b) => (b.unackedCount ?? b.events.filter((e) => e.ackStatus !== 'acked').length) > 0)
+    .map((b) => b.snapshotId);
 
   const unackedTotal = changeBatches.reduce(
     (sum, b) => sum + (b.unackedCount ?? b.events.filter((e) => e.ackStatus !== 'acked').length),
@@ -255,9 +339,40 @@ export function AssetDetailDrawer({
             {row.osName && <OsIcon osName={row.osName} className="size-4 shrink-0" />}
             <span className="truncate">{row.assetName}</span>
             {row.enrolled ? (
-              <Badge pill tone={lifecycleMeta.tone}>
-                {lifecycleMeta.label}
-              </Badge>
+              canBatchUpdate && row.assetId > 0 ? (
+                <MenuRoot>
+                  <MenuTrigger asChild>
+                    <button
+                      type="button"
+                      disabled={quickStatusMutation.isPending}
+                      className="inline-flex items-center gap-0.5 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      title="点击快速切换生命周期状态"
+                    >
+                      <Badge pill tone={lifecycleMeta.tone}>
+                        {lifecycleMeta.label} ▾
+                      </Badge>
+                    </button>
+                  </MenuTrigger>
+                  <MenuContent align="start">
+                    {LIFECYCLE_STATUS_OPTIONS.map((opt) => (
+                      <MenuItem
+                        key={opt.value}
+                        disabled={opt.value === row.lifecycleStatus || quickStatusMutation.isPending}
+                        onSelect={() => quickStatusMutation.mutate(opt.value)}
+                      >
+                        <span>{opt.label}</span>
+                        {opt.value === row.lifecycleStatus && (
+                          <Icon name="check" size={13} className="ml-auto text-primary" />
+                        )}
+                      </MenuItem>
+                    ))}
+                  </MenuContent>
+                </MenuRoot>
+              ) : (
+                <Badge pill tone={lifecycleMeta.tone}>
+                  {lifecycleMeta.label}
+                </Badge>
+              )
             ) : (
               <Badge pill tone="warning">
                 待建档
@@ -283,20 +398,36 @@ export function AssetDetailDrawer({
         row && (
           <div className="flex items-center gap-1.5">
             {!row.enrolled && hasDevice && canEnroll && (
-              <Button
-                type="button"
-                kind="primary"
-                disabled={enrollDeviceMutation.isPending}
-                onClick={() => enrollDeviceMutation.mutate()}
-              >
-                <Icon name="plus" size={13} />
-                <span>{enrollDeviceMutation.isPending ? '建档中…' : '一键建档'}</span>
-              </Button>
+              <>
+                <Button
+                  type="button"
+                  kind="primary"
+                  disabled={enrollDeviceMutation.isPending}
+                  onClick={() => enrollDeviceMutation.mutate(false)}
+                  className="whitespace-nowrap"
+                >
+                  <Icon name="plus" size={13} />
+                  <span>{enrollDeviceMutation.isPending ? '建档中…' : '一键建档'}</span>
+                </Button>
+                {canEdit && (
+                  <Button
+                    type="button"
+                    kind="secondary"
+                    disabled={enrollDeviceMutation.isPending}
+                    onClick={() => enrollDeviceMutation.mutate(true)}
+                    className="whitespace-nowrap"
+                  >
+                    <Icon name="edit" size={13} />
+                    <span>建档并编辑</span>
+                  </Button>
+                )}
+              </>
             )}
             {row.enrolled && canEdit && (
               <Button
                 type="button"
                 kind="secondary"
+                className="whitespace-nowrap"
                 onClick={() =>
                   onEdit({
                     id: row.assetId,
@@ -332,6 +463,7 @@ export function AssetDetailDrawer({
                 kind="quiet"
                 disabled={collectMutation.isPending}
                 onClick={() => collectMutation.mutate()}
+                className="whitespace-nowrap"
               >
                 <Icon name="refresh" size={13} />
                 <span>{collectMutation.isPending ? '采集中…' : '采集'}</span>
@@ -342,7 +474,7 @@ export function AssetDetailDrawer({
       }
     >
       {row && (
-        <Tabs value={tab} onValueChange={(v) => setTab(v as typeof tab)} variant="underline">
+        <Tabs value={tab} onValueChange={(v) => setTab(v as AssetDrawerTab)} variant="underline">
           <TabsList>
             <TabsTrigger value="profile">档案与维保</TabsTrigger>
             {hasDevice && canInv && <TabsTrigger value="hardware">硬件配置</TabsTrigger>}
@@ -372,13 +504,15 @@ export function AssetDetailDrawer({
           <TabsContent value="profile" className="mt-4 space-y-4">
             {!row.enrolled && hasDevice && (
               <AlertBanner tone="warning" icon={<Icon name="info" size={14} />}>
-                该终端已通过客户端自动纳管，但尚未正式建档。点击右上角「一键建档」即可自动生成资产编号并回填品牌、型号、序列号与硬件摘要。
+                该终端已通过客户端自动纳管，但尚未正式入账。点击右上角「一键建档」立即自动编号入账，或点击「建档并编辑」补充责任人、采购与维保信息。
               </AlertBanner>
             )}
 
             <Card className="p-4">
               <div className="mb-3 flex items-center justify-between">
-                <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">基础台账信息</h4>
+                <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  基础台账信息
+                </h4>
                 {hasDevice && canDeviceDetail() && (
                   <Link
                     to={`/devices/${row.deviceId}`}
@@ -392,32 +526,53 @@ export function AssetDetailDrawer({
               </div>
               <DescriptionGrid>
                 <DescriptionItem label="资产编号" value={<code>{row.assetCode || '未编号'}</code>} />
-                <DescriptionItem label="资产分类" value={ASSET_TYPE_LABELS[row.assetType] ?? (row.assetType || '—')} />
+                <DescriptionItem
+                  label="资产分类"
+                  value={ASSET_TYPE_LABELS[row.assetType] ?? (row.assetType || '—')}
+                />
                 <DescriptionItem
                   label="生命周期状态"
                   value={
-                    <Badge pill tone={lifecycleMeta.tone}>
-                      {lifecycleMeta.label}
-                    </Badge>
+                    row.enrolled ? (
+                      <Badge pill tone={lifecycleMeta.tone}>
+                        {lifecycleMeta.label}
+                      </Badge>
+                    ) : (
+                      <Badge pill tone="neutral">
+                        未建档
+                      </Badge>
+                    )
                   }
                 />
                 <DescriptionItem label="责任人 / 使用人" value={row.custodian || '未指定'} />
-                <DescriptionItem label="所属位置" value={row.locationPath || row.locationName || '未分配'} />
+                <DescriptionItem
+                  label="所属位置"
+                  value={row.locationPath || row.locationName || '未分配'}
+                />
                 <DescriptionItem
                   label="关联终端"
-                  value={hasDevice ? `${row.deviceName || `#${row.deviceId}`} (${row.ip || '无 IP'})` : '独立资产'}
+                  value={
+                    hasDevice ? `${row.deviceName || `#${row.deviceId}`} (${row.ip || '无 IP'})` : '独立资产'
+                  }
                 />
                 <DescriptionItem
                   label="品牌 / 型号"
                   value={[row.brand, row.model].filter(Boolean).join(' ') || '—'}
                 />
-                <DescriptionItem label="序列号 (SN)" value={<code className="text-[11px]">{row.serialNo || '—'}</code>} />
+                <DescriptionItem
+                  label="序列号 (SN)"
+                  value={<code className="text-[11px]">{row.serialNo || '—'}</code>}
+                />
               </DescriptionGrid>
               {(row.specification || row.cpu || row.memory || row.disk) && (
                 <div className="mt-3 rounded-md border border-border-seam bg-surface-recessed/50 px-3 py-2 text-xs text-muted-foreground">
                   <span className="font-medium text-foreground">配置摘要：</span>
                   {row.specification ||
-                    [row.cpu && `CPU ${row.cpu}`, row.memory && `内存 ${row.memory}`, row.disk && `磁盘 ${row.disk}`]
+                    [
+                      row.cpu && `CPU ${row.cpu}`,
+                      row.memory && `内存 ${row.memory}`,
+                      row.disk && `磁盘 ${row.disk}`,
+                    ]
                       .filter(Boolean)
                       .join(' · ')}
                 </div>
@@ -425,7 +580,9 @@ export function AssetDetailDrawer({
             </Card>
 
             <Card className="p-4">
-              <h4 className="mb-3 text-xs font-semibold uppercase tracking-wide text-muted-foreground">采购与维保信息</h4>
+              <h4 className="mb-3 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                采购与维保信息
+              </h4>
               <DescriptionGrid>
                 <DescriptionItem label="供应商" value={row.supplier || '—'} />
                 <DescriptionItem
@@ -443,10 +600,20 @@ export function AssetDetailDrawer({
                     row.warrantyExpireAt ? (
                       <Badge
                         pill
-                        tone={wState === 'expired' ? 'destructive' : wState === 'expiring' ? 'warning' : 'positive'}
+                        tone={
+                          wState === 'expired'
+                            ? 'destructive'
+                            : wState === 'expiring'
+                              ? 'warning'
+                              : 'positive'
+                        }
                       >
                         {row.warrantyExpireAt.slice(0, 10)}
-                        {wState === 'expired' ? ' (已过保)' : wState === 'expiring' ? ' (30天内到期)' : ' (在保)'}
+                        {wState === 'expired'
+                          ? ' (已过保)'
+                          : wState === 'expiring'
+                            ? ' (30天内到期)'
+                            : ' (在保)'}
                       </Badge>
                     ) : (
                       '—'
@@ -495,10 +662,18 @@ export function AssetDetailDrawer({
                               : 'warning'
                         }
                       >
-                        {latest.completeness === 'complete' ? '完整观测' : latest.completeness === 'failed' ? '采集失败' : '部分观测'}
+                        {latest.completeness === 'complete'
+                          ? '完整观测'
+                          : latest.completeness === 'failed'
+                            ? '采集失败'
+                            : '部分观测'}
                       </Badge>
-                      <span className="text-muted-foreground">快照 {latest.snapshotId.slice(0, 12)}</span>
-                      <span className="text-muted-foreground tabular-nums">· {timeLabel(latest.collectedAt)}</span>
+                      <span className="text-muted-foreground">
+                        快照 {latest.snapshotId.slice(0, 12)}
+                      </span>
+                      <span className="text-muted-foreground tabular-nums">
+                        · {timeLabel(latest.collectedAt)}
+                      </span>
                     </div>
                     <div className="flex items-center gap-2">
                       <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
@@ -520,18 +695,38 @@ export function AssetDetailDrawer({
                   {/* System / Motherboard / CPU */}
                   <Card className="p-3.5">
                     <DescriptionGrid>
-                      <DescriptionItem label="操作系统" value={osItem?.specSummary || row.osName || '—'} />
+                      <DescriptionItem
+                        label="操作系统"
+                        value={osItem?.specSummary || row.osName || '—'}
+                      />
                       <DescriptionItem
                         label="架构"
-                        value={row.architecture || strVal(parseAttrs(osItem?.attributesJson), 'architecture') || '—'}
+                        value={
+                          row.architecture ||
+                          strVal(parseAttrs(osItem?.attributesJson), 'architecture') ||
+                          '—'
+                        }
                       />
-                      <DescriptionItem label="主板 / BIOS" value={mbItem?.specSummary || mbItem?.displayName || '—'} />
+                      <DescriptionItem
+                        label="主板 / BIOS"
+                        value={mbItem?.specSummary || mbItem?.displayName || '—'}
+                      />
                       <DescriptionItem
                         label="主板序列号"
-                        value={<code className="text-[11px]">{strVal(parseAttrs(mbItem?.attributesJson), 'boardSerial') || '—'}</code>}
+                        value={
+                          <code className="text-[11px]">
+                            {strVal(parseAttrs(mbItem?.attributesJson), 'boardSerial') || '—'}
+                          </code>
+                        }
                       />
-                      <DescriptionItem label="处理器" value={cpuItem?.specSummary || cpuItem?.displayName || '—'} />
-                      <DescriptionItem label="内存总量" value={memPhysItem?.specSummary || memOsItem?.specSummary || '—'} />
+                      <DescriptionItem
+                        label="处理器"
+                        value={cpuItem?.specSummary || cpuItem?.displayName || '—'}
+                      />
+                      <DescriptionItem
+                        label="内存总量"
+                        value={memPhysItem?.specSummary || memOsItem?.specSummary || '—'}
+                      />
                     </DescriptionGrid>
                   </Card>
 
@@ -543,12 +738,21 @@ export function AssetDetailDrawer({
                       </CardHeader>
                       <div className="divide-y divide-border-seam text-xs">
                         {memModules.map((m, idx) => (
-                          <div key={idx} className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2">
+                          <div
+                            key={idx}
+                            className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2"
+                          >
                             <span className="font-medium text-foreground">
-                              {strVal(m, 'slot') || `DIMM #${idx + 1}`} · {formatCapacityBytes(numVal(m, 'sizeBytes'))}
+                              {strVal(m, 'slot') || `DIMM #${idx + 1}`} ·{' '}
+                              {formatCapacityBytes(numVal(m, 'sizeBytes'))}
                             </span>
                             <span className="text-muted-foreground">
-                              {[strVal(m, 'memoryType'), numVal(m, 'speedMhz') ? `${numVal(m, 'speedMhz')} MHz` : '', strVal(m, 'manufacturer'), strVal(m, 'serialNo')]
+                              {[
+                                strVal(m, 'memoryType'),
+                                numVal(m, 'speedMhz') ? `${numVal(m, 'speedMhz')} MHz` : '',
+                                strVal(m, 'manufacturer'),
+                                strVal(m, 'serialNo'),
+                              ]
                                 .filter(Boolean)
                                 .join(' · ') || '—'}
                             </span>
@@ -566,7 +770,10 @@ export function AssetDetailDrawer({
                       </CardHeader>
                       <div className="divide-y divide-border-seam text-xs">
                         {gpus.map((g) => (
-                          <div key={g.itemKey} className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2">
+                          <div
+                            key={g.itemKey}
+                            className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2"
+                          >
                             <span className="font-medium text-foreground">{g.displayName}</span>
                             <span className="text-muted-foreground">{g.specSummary || '—'}</span>
                           </div>
@@ -586,12 +793,19 @@ export function AssetDetailDrawer({
                           const attrs = parseAttrs(d.attributesJson);
                           const sn = strVal(attrs, 'serialNo');
                           return (
-                            <div key={d.itemKey} className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2">
+                            <div
+                              key={d.itemKey}
+                              className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2"
+                            >
                               <div>
                                 <div className="font-medium text-foreground">{d.displayName}</div>
-                                <div className="text-[11px] text-muted-foreground">{d.specSummary}</div>
+                                <div className="text-[11px] text-muted-foreground">
+                                  {d.specSummary}
+                                </div>
                               </div>
-                              {sn && <code className="text-[11px] text-muted-foreground">SN: {sn}</code>}
+                              {sn && (
+                                <code className="text-[11px] text-muted-foreground">SN: {sn}</code>
+                              )}
                             </div>
                           );
                         })}
@@ -611,11 +825,15 @@ export function AssetDetailDrawer({
                           const ips = strList(attrs, 'ipv4Addrs');
                           const mac = strVal(attrs, 'macAddress');
                           return (
-                            <div key={n.itemKey} className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2">
+                            <div
+                              key={n.itemKey}
+                              className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2"
+                            >
                               <div>
                                 <div className="font-medium text-foreground">{n.displayName}</div>
                                 <div className="text-[11px] text-muted-foreground">
-                                  {[mac, ips.join(', ')].filter(Boolean).join(' · ') || n.specSummary}
+                                  {[mac, ips.join(', ')].filter(Boolean).join(' · ') ||
+                                    n.specSummary}
                                 </div>
                               </div>
                               <Badge pill tone={boolVal(attrs, 'linkUp') ? 'positive' : 'neutral'}>
@@ -636,7 +854,9 @@ export function AssetDetailDrawer({
           {hasDevice && canInv && (
             <TabsContent value="peripherals" className="mt-4 space-y-3">
               <div className="flex items-center justify-between text-xs text-muted-foreground">
-                <span>自动发现的外设（U 盘 / 打印机 / 光驱 / 显示器 / USB）可直接一键转入资产台账。</span>
+                <span>
+                  自动发现的外设（U 盘 / 打印机 / 光驱 / 显示器 / USB）可直接一键转入资产台账。
+                </span>
                 <label className="inline-flex cursor-pointer items-center gap-1.5">
                   <Checkbox checked={showVirtual} onCheckedChange={setShowVirtual} />
                   <span>含虚拟打印机</span>
@@ -661,7 +881,10 @@ export function AssetDetailDrawer({
                         : INVENTORY_CATEGORY_LABELS[it.category] ?? it.category;
                     const linked = linkedItemKeys.get(it.itemKey);
                     return (
-                      <div key={it.itemKey} className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs">
+                      <div
+                        key={it.itemKey}
+                        className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs"
+                      >
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-1.5">
                             <Badge
@@ -676,23 +899,33 @@ export function AssetDetailDrawer({
                             >
                               {catLabel}
                             </Badge>
-                            <span className="truncate font-medium text-foreground">{it.displayName}</span>
+                            <span className="truncate font-medium text-foreground">
+                              {it.displayName}
+                            </span>
                           </div>
                           <div className="mt-0.5 truncate text-[11px] text-muted-foreground">
-                            {[it.specSummary, sn && `SN: ${sn}`].filter(Boolean).join(' · ') || it.itemKey}
+                            {[it.specSummary, sn && `SN: ${sn}`].filter(Boolean).join(' · ') ||
+                              it.itemKey}
                           </div>
                         </div>
                         <div className="shrink-0">
                           {linked ? (
-                            <Badge pill tone="positive">
-                              已入账 {linked.assetCode ? `· ${linked.assetCode}` : ''}
-                            </Badge>
+                            <button
+                              type="button"
+                              onClick={() => canEdit && onEdit(linked)}
+                              className={cn(canEdit && 'cursor-pointer hover:opacity-80')}
+                            >
+                              <Badge pill tone="positive">
+                                已入账 {linked.assetCode ? `· ${linked.assetCode}` : ''}
+                              </Badge>
+                            </button>
                           ) : canEnrollItem ? (
                             <Button
                               type="button"
                               kind="secondary"
                               disabled={enrollItemMutation.isPending}
                               onClick={() => enrollItemMutation.mutate(it)}
+                              className="whitespace-nowrap"
                             >
                               <Icon name="plus" size={12} />
                               <span>转入台账</span>
@@ -710,24 +943,43 @@ export function AssetDetailDrawer({
               {attachedAssets.length > 0 && (
                 <Card className="overflow-hidden">
                   <CardHeader className="border-b border-border-seam py-2.5">
-                    <CardTitle className="text-xs">已挂接的附属资产台账 ({attachedAssets.length})</CardTitle>
+                    <CardTitle className="text-xs">
+                      已挂接的附属资产台账 ({attachedAssets.length})
+                    </CardTitle>
                   </CardHeader>
                   <div className="divide-y divide-border-seam text-xs">
                     {attachedAssets.map((a) => (
-                      <div key={a.id} className="flex items-center justify-between gap-2 px-3.5 py-2">
+                      <div
+                        key={a.id}
+                        className="flex items-center justify-between gap-2 px-3.5 py-2"
+                      >
                         <div className="min-w-0">
                           <div className="font-medium text-foreground">
                             {a.assetName}{' '}
-                            {a.assetCode && <code className="ml-1 text-[11px] text-muted-foreground">{a.assetCode}</code>}
+                            {a.assetCode && (
+                              <code className="ml-1 text-[11px] text-muted-foreground">
+                                {a.assetCode}
+                              </code>
+                            )}
                           </div>
                           <div className="text-[11px] text-muted-foreground">
-                            {[ASSET_TYPE_LABELS[a.assetType] ?? a.assetType, a.brand, a.model, a.custodian && `责任人 ${a.custodian}`]
+                            {[
+                              ASSET_TYPE_LABELS[a.assetType] ?? a.assetType,
+                              a.brand,
+                              a.model,
+                              a.custodian && `责任人 ${a.custodian}`,
+                            ]
                               .filter(Boolean)
                               .join(' · ')}
                           </div>
                         </div>
                         {canEdit && (
-                          <Button type="button" kind="quiet" onClick={() => onEdit(a)}>
+                          <Button
+                            type="button"
+                            kind="quiet"
+                            className="whitespace-nowrap"
+                            onClick={() => onEdit(a)}
+                          >
                             编辑
                           </Button>
                         )}
@@ -742,17 +994,32 @@ export function AssetDetailDrawer({
           {/* Tab 4: Change History Timeline */}
           {hasDevice && canInv && (
             <TabsContent value="changes" className="mt-4 space-y-3">
-              {canDiff && onOpenDiff && (
-                <div className="flex justify-end">
-                  <Button
-                    type="button"
-                    kind="secondary"
-                    onClick={() => onOpenDiff(deviceId, row.deviceName || row.assetName)}
-                  >
-                    双快照硬件对比
-                  </Button>
+              {(canDiff && onOpenDiff) || (canAck && unackedSnapshotIds.length > 0) ? (
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  {canAck && unackedSnapshotIds.length > 0 && (
+                    <Button
+                      type="button"
+                      kind="primary"
+                      disabled={ackBatchMutation.isPending}
+                      onClick={() => ackBatchMutation.mutate(unackedSnapshotIds)}
+                      className="whitespace-nowrap"
+                    >
+                      <Icon name="check" size={13} />
+                      <span>全部核查确认 ({unackedTotal})</span>
+                    </Button>
+                  )}
+                  {canDiff && onOpenDiff && (
+                    <Button
+                      type="button"
+                      kind="secondary"
+                      className="whitespace-nowrap"
+                      onClick={() => onOpenDiff(deviceId, row.deviceName || row.assetName)}
+                    >
+                      双快照硬件对比
+                    </Button>
+                  )}
                 </div>
-              )}
+              ) : null}
               {invQ.isPending ? (
                 <PendingRows label="正在加载变更时间线" />
               ) : changeBatches.length === 0 ? (
@@ -762,7 +1029,9 @@ export function AssetDetailDrawer({
               ) : (
                 <div className="space-y-3">
                   {changeBatches.map((batch) => {
-                    const unacked = batch.unackedCount ?? batch.events.filter((e) => e.ackStatus !== 'acked').length;
+                    const unacked =
+                      batch.unackedCount ??
+                      batch.events.filter((e) => e.ackStatus !== 'acked').length;
                     return (
                       <Card key={batch.snapshotId} className="overflow-hidden p-3.5">
                         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -770,15 +1039,20 @@ export function AssetDetailDrawer({
                             <Badge pill tone={unacked > 0 ? 'warning' : 'positive'}>
                               {unacked > 0 ? `待核查 ${unacked}` : '已核查'}
                             </Badge>
-                            <code className="text-[11px] text-muted-foreground">{batch.snapshotId.slice(0, 14)}</code>
-                            <span className="text-muted-foreground tabular-nums">{timeLabel(batch.collectedAt)}</span>
+                            <code className="text-[11px] text-muted-foreground">
+                              {batch.snapshotId.slice(0, 14)}
+                            </code>
+                            <span className="text-muted-foreground tabular-nums">
+                              {timeLabel(batch.collectedAt)}
+                            </span>
                           </div>
                           {canAck && unacked > 0 && (
                             <Button
                               type="button"
                               kind="secondary"
                               disabled={ackBatchMutation.isPending}
-                              onClick={() => ackBatchMutation.mutate(batch.snapshotId)}
+                              onClick={() => ackBatchMutation.mutate([batch.snapshotId])}
+                              className="whitespace-nowrap"
                             >
                               <Icon name="check" size={12} />
                               <span>确认核查</span>
@@ -804,14 +1078,27 @@ export function AssetDetailDrawer({
                                       : 'warning'
                                 }
                               >
-                                {ev.changeType === 'added' ? '新增' : ev.changeType === 'removed' ? '移除' : '变更'}
+                                {ev.changeType === 'added'
+                                  ? '新增'
+                                  : ev.changeType === 'removed'
+                                    ? '移除'
+                                    : '变更'}
                               </Badge>
-                              <span className="text-[11px] text-muted-foreground">
+                              <span className="text-muted-foreground">
                                 {INVENTORY_CATEGORY_LABELS[ev.category] ?? ev.category}
                               </span>
-                              <span className="font-medium text-foreground">{ev.fieldLabel || ev.itemKey}</span>
-                              <span className="font-mono text-[11px] text-muted-foreground">
-                                {ev.beforeValue || '无'} → <strong className="text-foreground">{ev.afterValue || '已移除'}</strong>
+                              <span className="font-medium text-foreground">
+                                {ev.fieldLabel || ev.itemKey}
+                              </span>
+                              <span className="inline-flex items-center gap-1 font-mono text-[11px]">
+                                <span className="text-destructive-text line-through">
+                                  {ev.beforeValue ||
+                                    (ev.beforeState === 'none' ? '无' : '未采集')}
+                                </span>
+                                <span>→</span>
+                                <span className="font-medium text-positive-text">
+                                  {ev.afterValue || (ev.afterState === 'removed' ? '已移除' : '—')}
+                                </span>
                               </span>
                             </li>
                           ))}

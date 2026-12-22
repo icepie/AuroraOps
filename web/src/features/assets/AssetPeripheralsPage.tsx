@@ -1,5 +1,6 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { RowSelectionState } from '@tanstack/react-table';
 import {
   INVENTORY_CATEGORY_LABELS,
   USB_SUBCATEGORY_LABELS,
@@ -73,6 +74,7 @@ export function AssetPeripheralsPage() {
   const [departmentId, setDepartmentId] = useState('');
   const [treeOpen, setTreeOpen] = useState(true);
   const [page, setPage] = useState(1);
+  const [rowSelection, setRowSelection] = useState<RowSelectionState>({});
 
   const [drawerRow, setDrawerRow] = useState<UnifiedAssetRow | null>(null);
   const [editing, setEditing] = useState<Parameters<typeof AssetEditorDialog>[0]['initial'] | null>(null);
@@ -137,12 +139,49 @@ export function AssetPeripheralsPage() {
     onError: (err) => appToast.error(err instanceof Error ? err.message : '外设入账失败'),
   });
 
+  const enrollBatchMutation = useMutation({
+    mutationFn: async (items: ObservedItemRow[]) => {
+      let created = 0;
+      let skipped = 0;
+      for (const item of items) {
+        const res = await enrollObservedItemToAsset(session!.token, {
+          deviceId: item.deviceId,
+          itemKey: item.itemKey,
+          assetName: item.displayName,
+        });
+        if (res.created) created++;
+        else skipped++;
+      }
+      return { created, skipped };
+    },
+    onSuccess: ({ created, skipped }) => {
+      setRowSelection({});
+      appToast.success(
+        `已完成 ${created} 件外设入账${skipped > 0 ? `（跳过 ${skipped} 件已入账）` : ''}`,
+      );
+      for (const k of ['hardware-items', 'unified-assets', 'asset-summary', 'hardware-summary']) {
+        void queryClient.invalidateQueries({ queryKey: [k] });
+      }
+    },
+    onError: (err) => appToast.error(err instanceof Error ? err.message : '批量入账失败'),
+  });
+
   const rows = itemsQ.data?.list ?? [];
+  const itemRowId = (r: ObservedItemRow) => String(r.id || `${r.deviceId}-${r.category}-${r.itemKey}`);
+  const selectedUnenrolledItems = useMemo(() => {
+    const keys = new Set(
+      Object.entries(rowSelection)
+        .filter(([, v]) => v)
+        .map(([k]) => k),
+    );
+    return rows.filter((r) => keys.has(itemRowId(r)) && !r.linkedAssetId);
+  }, [rowSelection, rows]);
 
   function switchSection(next: SectionMode) {
     setSection(next);
     setCategory(next === 'peripherals' ? 'peripherals' : 'components');
     setPage(1);
+    setRowSelection({});
   }
 
   function inspectHost(r: ObservedItemRow) {
@@ -311,9 +350,9 @@ export function AssetPeripheralsPage() {
                   type="button"
                   disabled={enrollItemMutation.isPending}
                   onClick={() => enrollItemMutation.mutate(r)}
-                  className="inline-flex h-6 items-center gap-1 rounded-md border border-primary/30 bg-primary/10 px-2 text-[11px] font-medium text-primary hover:bg-primary/20 disabled:opacity-50"
+                  className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-primary/35 bg-primary/10 px-2.5 text-xs font-medium text-primary transition-colors hover:bg-primary/20 disabled:opacity-50"
                 >
-                  <Icon name="plus" size={11} />
+                  <Icon name="plus" size={12} />
                   <span>入账登记</span>
                 </button>
               </Tooltip>
@@ -409,12 +448,42 @@ export function AssetPeripheralsPage() {
                 ))}
               </div>
 
+              {section === 'peripherals' && canEnrollItem && selectedUnenrolledItems.length > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-primary/30 bg-primary/5 px-3.5 py-2 text-xs">
+                  <span className="font-medium text-foreground">
+                    已勾选 {selectedUnenrolledItems.length} 件待入账外设
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      type="button"
+                      kind="primary"
+                      disabled={enrollBatchMutation.isPending}
+                      onClick={() => enrollBatchMutation.mutate(selectedUnenrolledItems)}
+                      className="whitespace-nowrap"
+                    >
+                      <Icon name="plus" size={13} />
+                      <span>
+                        {enrollBatchMutation.isPending
+                          ? '批量入账中…'
+                          : `批量入账登记 (${selectedUnenrolledItems.length})`}
+                      </span>
+                    </Button>
+                    <Button type="button" kind="quiet" onClick={() => setRowSelection({})}>
+                      取消选择
+                    </Button>
+                  </div>
+                </div>
+              )}
+
               <DataTable
                 data={rows}
                 columns={columns}
-                getRowId={(r) => String(r.id || `${r.deviceId}-${r.category}-${r.itemKey}`)}
+                getRowId={itemRowId}
                 ariaLabel="外设与部件清单表格"
                 storageKey={`auroraops-asset-${section}-table`}
+                selectable={section === 'peripherals' && canEnrollItem}
+                rowSelection={rowSelection}
+                onRowSelectionChange={setRowSelection}
                 enableColumnResizing
                 exportFileName={`auroraops-${section}`}
                 minWidthClassName="min-w-[860px]"
@@ -477,6 +546,7 @@ export function AssetPeripheralsPage() {
 
       <AssetDetailDrawer
         row={drawerRow}
+        initialTab="peripherals"
         onClose={() => setDrawerRow(null)}
         onEdit={(asset) => setEditing(asset)}
         onOpenDiff={(devId, devName) => setDiffTarget({ deviceId: devId, deviceName: devName })}

@@ -568,7 +568,7 @@ export function DesktopWorkspace({
       },
       update: flushWeylusBuffer,
       error: (cause) => {
-        setErrorMsg(cause instanceof Error ? cause.message : 'Weylus H.264 解码初始化失败');
+        setErrorMsg(cause instanceof Error ? cause.message : 'H.264 视频解码初始化失败');
       },
     });
   }, [closeWeylusVideo, flushWeylusBuffer]);
@@ -1517,7 +1517,7 @@ export function DesktopWorkspace({
           ws.addEventListener('error', () => {
             if (!cancelled) {
               setState('error');
-              setErrorMsg('Weylus 远程桌面连接异常中断。');
+              setErrorMsg('远程桌面连接异常中断。');
             }
           });
           return;
@@ -1798,7 +1798,7 @@ export function DesktopWorkspace({
 
   const streamInfo = useMemo(() => {
     if (protocol === 'weylus') {
-      const parts: string[] = ['WEYLUS H.264'];
+      const parts: string[] = ['H.264'];
       if (videoDims.w > 0 && videoDims.h > 0) parts.push(`${videoDims.w}×${videoDims.h}`);
       if (weylusRuntime?.captureBackend) parts.push(`采集: ${weylusRuntime.captureBackend}`);
       const enc = formatWeylusEncoderStatus(weylusRuntime);
@@ -1839,7 +1839,7 @@ export function DesktopWorkspace({
           </span>
           {protocol === 'weylus' && state === 'connected' && (
             <Badge pill tone="info">
-              Weylus H.264
+              H.264
             </Badge>
           )}
           {protocol === 'weylus' && !settings.gpuEnableVideo && state === 'connected' && (

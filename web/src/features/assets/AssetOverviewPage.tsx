@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   INVENTORY_CATEGORY_LABELS,
   LIFECYCLE_STATUS_OPTIONS,
@@ -34,6 +34,7 @@ const ASSET_TYPE_LABELS: Record<string, string> = Object.fromEntries(
 export function AssetOverviewPage() {
   const { session } = useSession();
   const { can } = useAccess();
+  const navigate = useNavigate();
 
   const allowed = can('/opsHardware/summary') || can('/opsAsset/summary') || can('/opsHardware/overview');
   const canChanges = can('/opsAsset/changes');
@@ -106,14 +107,17 @@ export function AssetOverviewPage() {
                   value: s.deviceTotal,
                   hint: `在线 ${s.onlineCount} · 已采集 ${s.collectedCount}`,
                   icon: 'device',
+                  onClick: () => navigate('/assets/ledger?kind=device'),
                 },
                 {
                   key: 'enrolled',
                   label: '终端建档率',
                   value: `${enrollRate}%`,
                   hint: `已建档 ${enrolledCount} / 待建档 ${unenrolledCount}`,
-                  icon: 'shieldCheck',
+                  icon: 'rows',
                   tone: unenrolledCount > 0 ? 'warning' : 'positive',
+                  onClick: () =>
+                    navigate(unenrolledCount > 0 ? '/assets/ledger?kind=unenrolled' : '/assets/ledger'),
                 },
                 {
                   key: 'standalone',
@@ -121,6 +125,7 @@ export function AssetOverviewPage() {
                   value: s.standaloneAssetCount ?? 0,
                   hint: `外设入账 ${s.registeredPeripheralCount ?? 0} 件`,
                   icon: 'server',
+                  onClick: () => navigate('/assets/ledger?kind=standalone'),
                 },
                 {
                   key: 'peripherals',
@@ -129,6 +134,7 @@ export function AssetOverviewPage() {
                   hint: `U盘 ${s.usbStorageCount} · 打印机 ${s.printerCount} · 光驱 ${s.opticalDriveCount}`,
                   icon: 'cpu',
                   tone: 'info',
+                  onClick: () => navigate('/assets/peripherals'),
                 },
                 {
                   key: 'alerts',
@@ -139,7 +145,9 @@ export function AssetOverviewPage() {
                       ? `过保 ${s.expiredWarrantyCount} · 临期 ${s.expiringWarrantyCount}`
                       : '维保全部正常',
                   icon: 'alert',
-                  tone: s.unackedChangeCount > 0 || s.expiredWarrantyCount > 0 ? 'warning' : 'positive',
+                  tone:
+                    s.unackedChangeCount > 0 || s.expiredWarrantyCount > 0 ? 'warning' : 'positive',
+                  onClick: () => navigate('/assets/changes?ack=unacked'),
                 },
               ]}
             />

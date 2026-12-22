@@ -209,10 +209,13 @@ export function AssetChangesPage() {
         title="变更审计"
         subtitle="自动追踪主机硬件升级、部件替换与 U 盘/打印机/外设插拔记录，支持批量核查与跨时间点双快照对比。"
         actions={
-          allowed && canAck && selectedBatches.length > 0 && (
+          allowed &&
+          canAck &&
+          (selectedBatches.length > 0 ? (
             <Button
               type="button"
               kind="primary"
+              className="whitespace-nowrap"
               onClick={() => {
                 setAckNote('');
                 setAckTarget(selectedBatches);
@@ -221,7 +224,20 @@ export function AssetChangesPage() {
               <Icon name="check" size={14} />
               <span>批量核查确认 ({selectedBatches.length} 批次)</span>
             </Button>
-          )
+          ) : unackedSelectableBatches.length > 0 ? (
+            <Button
+              type="button"
+              kind="secondary"
+              className="whitespace-nowrap"
+              onClick={() => {
+                setAckNote('');
+                setAckTarget(unackedSelectableBatches);
+              }}
+            >
+              <Icon name="check" size={14} />
+              <span>一键核查全部待办 ({unackedSelectableBatches.length} 批)</span>
+            </Button>
+          ) : null)
         }
       />
 
