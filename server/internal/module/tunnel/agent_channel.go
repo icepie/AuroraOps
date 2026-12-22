@@ -337,6 +337,8 @@ func (m *Manager) serveAgentConnection(
 			if handler != nil {
 				go handler(context.Background(), deviceID, frame)
 			}
+		case agentproto.FrameClientUpdateRes:
+			slog.Info("device client update status", "deviceId", deviceID, "payload", string(frame.Payload))
 		}
 	}
 }

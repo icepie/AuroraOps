@@ -507,6 +507,15 @@ impl AgentChannel {
                                     "chat_cleared" => {
                                         let _ = self.store.clear_local_chat();
                                     }
+                                    "client_update" => {
+                                        if let Some(payload) = frame.payload.clone() {
+                                            let store = Arc::clone(&self.store);
+                                            let tx_upd = tx.clone();
+                                            tokio::spawn(async move {
+                                                handle_client_update(store, tx_upd, payload).await;
+                                            });
+                                        }
+                                    }
                                     _ => {}
                                 }
                             }
@@ -684,5 +693,130 @@ async fn handle_exec_command(req: AgentFrame) -> AgentFrame {
             })),
             ..Default::default()
         },
+    }
+}
+
+async fn handle_client_update(
+    store: Arc<StateStore>,
+    tx: mpsc::Sender<AgentFrame>,
+    payload: serde_json::Value,
+) {
+    let release_id = payload.get("releaseId").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let version = payload.get("version").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let expected_sha = payload.get("sha256").and_then(|v| v.as_str()).unwrap_or("").to_ascii_lowercase();
+    let download_path = payload.get("downloadPath").and_then(|v| v.as_str()).unwrap_or("").to_string();
+
+    let send_status = |status: &str, msg: &str| {
+        let tx = tx.clone();
+        let release_id = release_id.clone();
+        let version = version.clone();
+        let status = status.to_string();
+        let msg = msg.to_string();
+        async move {
+            let _ = tx
+                .send(AgentFrame {
+                    frame_type: "client_update_res".into(),
+                    payload: Some(json!({
+                        "releaseId": release_id,
+                        "version": version,
+                        "status": status,
+                        "message": msg,
+                    })),
+                    ..Default::default()
+                })
+                .await;
+        }
+    };
+
+    if download_path.is_empty() {
+        send_status("failed", "missing downloadPath").await;
+        return;
+    }
+    let st = store.snapshot();
+    if st.server_url.trim().is_empty() {
+        send_status("failed", "missing server_url").await;
+        return;
+    }
+    let ca = (!st.ca_cert_path.trim().is_empty()).then_some(st.ca_cert_path.as_str());
+    let client = match crate::enroll_client::EnrollClient::new(&st.server_url, ca) {
+        Ok(c) => c,
+        Err(e) => {
+            send_status("failed", &format!("client init failed: {e}")).await;
+            return;
+        }
+    };
+
+    send_status("downloading", "正在下载更新包").await;
+    let cur_exe = match std::env::current_exe() {
+        Ok(p) => p,
+        Err(e) => {
+            send_status("failed", &format!("current_exe failed: {e}")).await;
+            return;
+        }
+    };
+    let parent = cur_exe.parent().unwrap_or_else(|| std::path::Path::new("."));
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let staged_path = parent.join(format!("auroraops-client-rs.new.{ts}"));
+    let backup_path = parent.join(format!("auroraops-client-rs.old.{ts}"));
+
+    let bytes = match client.download_public_to_file(&download_path, &staged_path).await {
+        Ok(b) => b,
+        Err(e) => {
+            let _ = std::fs::remove_file(&staged_path);
+            send_status("failed", &format!("download failed: {e}")).await;
+            return;
+        }
+    };
+    if !expected_sha.is_empty() {
+        let digest = ring::digest::digest(&ring::digest::SHA256, &bytes);
+        let actual_sha: String = digest.as_ref().iter().map(|b| format!("{b:02x}")).collect();
+        if actual_sha != expected_sha {
+            let _ = std::fs::remove_file(&staged_path);
+            send_status("failed", &format!("sha256 mismatch: {actual_sha} != {expected_sha}")).await;
+            return;
+        }
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&staged_path, std::fs::Permissions::from_mode(0o755));
+    }
+
+    if let Err(e) = std::fs::rename(&cur_exe, &backup_path) {
+        let _ = std::fs::remove_file(&staged_path);
+        send_status("failed", &format!("backup rename failed: {e}")).await;
+        return;
+    }
+    if let Err(e) = std::fs::rename(&staged_path, &cur_exe) {
+        let _ = std::fs::rename(&backup_path, &cur_exe);
+        send_status("failed", &format!("install rename failed: {e}")).await;
+        return;
+    }
+
+    send_status("applying", "更新包已校验并替换，正在重启客户端").await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+
+    #[cfg(target_os = "windows")]
+    {
+        let _ = std::process::Command::new("cmd")
+            .args(["/C", "timeout /t 2 >nul & net stop AuroraOpsAgent & net start AuroraOpsAgent"])
+            .spawn();
+    }
+    #[cfg(unix)]
+    {
+        if std::env::var("INVOCATION_ID").is_err() {
+            let args: Vec<String> = std::env::args().skip(1).collect();
+            let _ = std::process::Command::new(&cur_exe)
+                .args(&args)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn();
+        }
+        std::process::exit(0);
     }
 }

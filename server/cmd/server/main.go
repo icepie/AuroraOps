@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"log/slog"
@@ -135,6 +136,86 @@ func main() {
 	if store != nil {
 		releaseHandler.WithArtifactStore(store)
 	}
+	releaseHandler.WithUpdatePusher(func(ctx context.Context, rel releases.ReleasePushInfo, deviceIDs []uint64) (releases.PushResult, error) {
+		res := releases.PushResult{
+			ReleaseID: rel.ID,
+			Version:   rel.Version,
+		}
+		var devs []ops.OpsDevice
+		q := gdb.WithContext(ctx)
+		if len(deviceIDs) > 0 {
+			q = q.Where("id IN ?", deviceIDs)
+		}
+		if err := q.Find(&devs).Error; err != nil {
+			return res, err
+		}
+		normArch := func(a string) string {
+			switch strings.ToLower(strings.TrimSpace(a)) {
+			case "x86_64", "amd64":
+				return "amd64"
+			case "aarch64", "arm64":
+				return "arm64"
+			default:
+				return strings.ToLower(strings.TrimSpace(a))
+			}
+		}
+		normOS := func(osName string) string {
+			s := strings.ToLower(strings.TrimSpace(osName))
+			if strings.Contains(s, "win") {
+				return "windows"
+			}
+			if strings.Contains(s, "mac") || strings.Contains(s, "darwin") {
+				return "darwin"
+			}
+			return "linux"
+		}
+		payload, _ := json.Marshal(map[string]any{
+			"releaseId":    rel.ID,
+			"version":      rel.Version,
+			"platform":     rel.Platform,
+			"arch":         rel.Arch,
+			"filename":     rel.Filename,
+			"sha256":       rel.SHA256,
+			"downloadPath": rel.DownloadURL,
+		})
+		for _, d := range devs {
+			if len(deviceIDs) == 0 && (normOS(d.OsName) != strings.ToLower(rel.Platform) || normArch(d.Architecture) != normArch(rel.Arch)) {
+				continue
+			}
+			res.Total++
+			if !tunnelMgr.HasAgentChannel(d.ID) {
+				res.Skipped++
+				res.Results = append(res.Results, releases.PushItem{
+					DeviceID:   d.ID,
+					DeviceName: d.Name,
+					OK:         false,
+					Message:    "设备当前未在线",
+				})
+				continue
+			}
+			if err := tunnelMgr.SendFrame(d.ID, agentproto.Frame{
+				Type:    agentproto.FrameClientUpdate,
+				Payload: payload,
+			}); err != nil {
+				res.Skipped++
+				res.Results = append(res.Results, releases.PushItem{
+					DeviceID:   d.ID,
+					DeviceName: d.Name,
+					OK:         false,
+					Message:    err.Error(),
+				})
+				continue
+			}
+			res.Pushed++
+			res.Results = append(res.Results, releases.PushItem{
+				DeviceID:   d.ID,
+				DeviceName: d.Name,
+				OK:         true,
+				Message:    "已推送更新指令",
+			})
+		}
+		return res, nil
+	})
 	runCtx, cancelRun := context.WithCancel(context.Background())
 	defer cancelRun()
 	monitorHandler := monitor.NewHandler(cfg.Server.ReleaseDir)

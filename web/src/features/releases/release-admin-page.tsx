@@ -36,6 +36,7 @@ import {
   getAdminReleases,
   platforms,
   publicReleasesKey,
+  pushReleaseUpdate,
   setReleasePublication,
   updateDraft,
   versionHint,
@@ -211,6 +212,26 @@ function ReleaseManager({ token }: { token: string }) {
                           >
                             {item.published ? '下架' : '发布'}
                           </Button>
+                          {item.published && (
+                            <Button
+                              kind="primary"
+                              disabled={publication.isPending || !!confirmation || showForm}
+                              onClick={async () => {
+                                try {
+                                  const res = await pushReleaseUpdate(token, item.id);
+                                  appToast.success(
+                                    res.pushed > 0
+                                      ? `已向 ${res.pushed} 台在线匹配设备推送更新`
+                                      : `未找到在线匹配设备（跳过 ${res.skipped} 台）`,
+                                  );
+                                } catch (e) {
+                                  appToast.error(e instanceof Error ? e.message : '推送失败');
+                                }
+                              }}
+                            >
+                              推送到在线设备
+                            </Button>
+                          )}
                         </div>
                       </div>
 

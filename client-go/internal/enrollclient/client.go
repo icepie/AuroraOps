@@ -472,3 +472,33 @@ func (c *Client) DownloadChatAttachment(ctx context.Context, deviceUUID, deviceC
 	n, err := io.Copy(f, io.LimitReader(resp.Body, 25<<20))
 	return n, err
 }
+
+func (c *Client) DownloadReleaseToFile(ctx context.Context, pathOrURL, destPath string) ([]byte, error) {
+	targetURL := strings.TrimSpace(pathOrURL)
+	if !strings.HasPrefix(targetURL, "http://") && !strings.HasPrefix(targetURL, "https://") {
+		targetURL = strings.TrimRight(c.baseURL, "/") + "/" + strings.TrimLeft(targetURL, "/")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("download failed: HTTP %d", resp.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 256<<20))
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(filepath.Dir(destPath), 0o755); err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(destPath, data, 0o755); err != nil {
+		return nil, err
+	}
+	return data, nil
+}

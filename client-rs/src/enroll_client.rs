@@ -409,6 +409,32 @@ impl EnrollClient {
         Ok(bytes.len())
     }
 
+    pub async fn download_public_to_file(
+        &self,
+        path_or_url: &str,
+        dest_path: &Path,
+    ) -> Result<Vec<u8>> {
+        let url = if path_or_url.starts_with("http://") || path_or_url.starts_with("https://") {
+            path_or_url.to_string()
+        } else {
+            format!(
+                "{}/{}",
+                self.base_url.trim_end_matches('/'),
+                path_or_url.trim_start_matches('/')
+            )
+        };
+        let resp = self.http.get(url).send().await?;
+        if !resp.status().is_success() {
+            anyhow::bail!("download failed: HTTP {}", resp.status());
+        }
+        let bytes = resp.bytes().await?;
+        if let Some(parent) = dest_path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(dest_path, &bytes)?;
+        Ok(bytes.to_vec())
+    }
+
     pub async fn register(&self, payload: &RegisterRequest) -> Result<RegisterResponse> {
         let resp = self
             .http

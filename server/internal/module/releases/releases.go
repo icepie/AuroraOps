@@ -74,12 +74,46 @@ type ArtifactStore interface {
 	DeleteRelease(context.Context, string) error
 }
 
+type PushItem struct {
+	DeviceID   uint64 `json:"deviceId"`
+	DeviceName string `json:"deviceName"`
+	OK         bool   `json:"ok"`
+	Message    string `json:"message"`
+}
+
+type PushResult struct {
+	ReleaseID string     `json:"releaseId"`
+	Version   string     `json:"version"`
+	Total     int        `json:"total"`
+	Pushed    int        `json:"pushed"`
+	Skipped   int        `json:"skipped"`
+	Results   []PushItem `json:"results"`
+}
+
+type ReleasePushInfo struct {
+	ID          string `json:"id"`
+	Version     string `json:"version"`
+	Platform    string `json:"platform"`
+	Arch        string `json:"arch"`
+	Filename    string `json:"filename"`
+	SHA256      string `json:"sha256"`
+	DownloadURL string `json:"downloadUrl"`
+}
+
+type UpdatePusher func(ctx context.Context, r ReleasePushInfo, deviceIDs []uint64) (PushResult, error)
+
 type Handler struct {
 	remote   ArtifactStore
 	db       *gorm.DB
 	dir      string
 	prefix   string
 	maxBytes int64
+	pusher   UpdatePusher
+}
+
+func (h *Handler) WithUpdatePusher(fn UpdatePusher) *Handler {
+	h.pusher = fn
+	return h
 }
 
 func NewHandler(db *gorm.DB, dir, adminPrefix string) (*Handler, error) {
@@ -537,4 +571,48 @@ func (h *Handler) downloadRemote(c *gin.Context, r release) {
 	if _, err := io.CopyN(c.Writer, body, r.Size); err != nil {
 		slog.Warn("release download interrupted", "id", r.ID, "error", err)
 	}
+}
+
+func (h *Handler) Push(c *gin.Context) {
+	if h.pusher == nil {
+		response.Fail(c, response.CodeInternal, "服务端未启用更新推送通道")
+		return
+	}
+	id := c.Param("id")
+	if !idPattern.MatchString(id) {
+		response.Fail(c, response.CodeBadRequest, "版本记录无效")
+		return
+	}
+	var r release
+	if err := h.db.WithContext(c.Request.Context()).First(&r, "id = ?", id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			response.Fail(c, response.CodeNotFound, "版本不存在")
+			return
+		}
+		internal(c, err)
+		return
+	}
+	if r.PublishedAt == nil {
+		response.Fail(c, response.CodeBadRequest, "请先发布该版本后再推送到设备")
+		return
+	}
+	var body struct {
+		DeviceIDs []uint64 `json:"deviceIds"`
+	}
+	_ = c.ShouldBindJSON(&body)
+	v := h.view(r)
+	res, err := h.pusher(c.Request.Context(), ReleasePushInfo{
+		ID:          v.ID,
+		Version:     v.Version,
+		Platform:    v.Platform,
+		Arch:        v.Arch,
+		Filename:    v.Filename,
+		SHA256:      v.SHA256,
+		DownloadURL: v.DownloadURL,
+	}, body.DeviceIDs)
+	if err != nil {
+		response.Fail(c, response.CodeInternal, err.Error())
+		return
+	}
+	response.OK(c, res)
 }

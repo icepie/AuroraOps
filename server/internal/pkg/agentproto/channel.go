@@ -60,4 +60,7 @@ const (
 	FrameSupportRequest = "support_request"
 	FrameSupportCancel  = "support_cancel"
 	FrameSupportStatus  = "support_status"
+
+	FrameClientUpdate    = "client_update"
+	FrameClientUpdateRes = "client_update_res"
 )

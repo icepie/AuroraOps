@@ -140,3 +140,18 @@ export async function setReleasePublication(token: string, id: string, action: R
   if (!releaseID.test(id)) throw new ApiError(0, '版本记录无效，请刷新列表后重试。');
   return releaseFrom(await api()(`/settings/releases/${id}/${action}`, { method: 'POST', token }));
 }
+export interface ReleasePushResult {
+  releaseId: string;
+  version: string;
+  total: number;
+  pushed: number;
+  skipped: number;
+}
+export async function pushReleaseUpdate(token: string, id: string, deviceIds?: number[]) {
+  if (!releaseID.test(id)) throw new ApiError(0, '版本记录无效，请刷新列表后重试。');
+  return (await api()(`/settings/releases/${id}/push`, {
+    method: 'POST',
+    token,
+    body: deviceIds ? { deviceIds } : {},
+  })) as ReleasePushResult;
+}

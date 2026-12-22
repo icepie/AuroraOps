@@ -2,8 +2,10 @@ package agent
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +15,9 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -688,6 +693,10 @@ func (c *Channel) connectAndServe(ctx context.Context, st state.MachineState) er
 			if c.cfg.Store != nil {
 				_ = c.cfg.Store.ClearLocalChat()
 			}
+		case agentproto.FrameClientUpdate:
+			if len(frame.Payload) > 0 {
+				go c.handleClientUpdate(send, frame.Payload)
+			}
 		}
 	}
 }
@@ -746,4 +755,85 @@ func (c *Channel) handlePowerCommand(send func(agentproto.Frame) error, req agen
 		res.Payload = json.RawMessage(`{"accepted":true}`)
 	}
 	_ = send(res)
+}
+
+func (c *Channel) handleClientUpdate(send func(agentproto.Frame) error, payload json.RawMessage) {
+	var p struct {
+		ReleaseID    string `json:"releaseId"`
+		Version      string `json:"version"`
+		SHA256       string `json:"sha256"`
+		DownloadPath string `json:"downloadPath"`
+	}
+	if err := json.Unmarshal(payload, &p); err != nil || strings.TrimSpace(p.DownloadPath) == "" {
+		return
+	}
+	report := func(status, msg string) {
+		raw, _ := json.Marshal(map[string]any{
+			"releaseId": p.ReleaseID,
+			"version":   p.Version,
+			"status":    status,
+			"message":   msg,
+		})
+		_ = send(agentproto.Frame{
+			Type:    agentproto.FrameClientUpdateRes,
+			Payload: raw,
+		})
+	}
+	st := c.cfg.Store.Snapshot()
+	if strings.TrimSpace(st.ServerURL) == "" {
+		report("failed", "missing serverUrl")
+		return
+	}
+	cli, err := enrollclient.New(st.ServerURL, st.CACertPath)
+	if err != nil {
+		report("failed", err.Error())
+		return
+	}
+	report("downloading", "正在下载更新包")
+	exePath, err := os.Executable()
+	if err != nil {
+		report("failed", err.Error())
+		return
+	}
+	ts := time.Now().Format("20060102150405")
+	staged := filepath.Join(filepath.Dir(exePath), fmt.Sprintf("auroraops-client.new.%s", ts))
+	backup := filepath.Join(filepath.Dir(exePath), fmt.Sprintf("auroraops-client.old.%s", ts))
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	data, err := cli.DownloadReleaseToFile(ctx, p.DownloadPath, staged)
+	if err != nil {
+		_ = os.Remove(staged)
+		report("failed", err.Error())
+		return
+	}
+	if exp := strings.ToLower(strings.TrimSpace(p.SHA256)); exp != "" {
+		sum := sha256.Sum256(data)
+		actual := hex.EncodeToString(sum[:])
+		if actual != exp {
+			_ = os.Remove(staged)
+			report("failed", fmt.Sprintf("sha256 mismatch: %s != %s", actual, exp))
+			return
+		}
+	}
+	if err := os.Rename(exePath, backup); err != nil {
+		_ = os.Remove(staged)
+		report("failed", err.Error())
+		return
+	}
+	if err := os.Rename(staged, exePath); err != nil {
+		_ = os.Rename(backup, exePath)
+		report("failed", err.Error())
+		return
+	}
+	report("applying", "更新包已校验并替换，正在重启客户端")
+	time.Sleep(400 * time.Millisecond)
+
+	if runtime.GOOS == "windows" {
+		_ = exec.Command("powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command",
+			"Start-Sleep -Seconds 2; Stop-Process -Name auroraops-client -Force -ErrorAction SilentlyContinue; Start-ScheduledTask -TaskName AuroraOpsGoService -ErrorAction SilentlyContinue; Start-ScheduledTask -TaskName AuroraOpsGoGUI -ErrorAction SilentlyContinue").Start()
+		return
+	}
+	cmd := exec.Command(exePath, os.Args[1:]...)
+	_ = cmd.Start()
+	os.Exit(0)
 }
