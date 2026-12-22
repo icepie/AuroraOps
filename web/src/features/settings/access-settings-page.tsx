@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
-import { createApiClient } from '../../api/client';
+import { useEffect, useState } from 'react';
+import { ApiError, createApiClient } from '../../api/client';
+import { useAccess } from '../../state/access';
 import { useSession } from '../../state/session';
 import {
   AlertBanner,
@@ -37,14 +38,31 @@ export function usePublicEntry() {
 }
 
 export function AccessSettingsPage() {
-  const { session } = useSession();
+  const { isSuper } = useAccess();
+  const { session, invalidate } = useSession();
   const client = useQueryClient();
   const [draft, setDraft] = useState<string>();
   const [notice, setNotice] = useState('');
   const status = useQuery({
     queryKey: statusKey,
+    enabled: Boolean(isSuper && session?.token),
     queryFn: ({ signal }) => request<AccessSettings>('/settings/access', { token: session?.token, signal }),
   });
+
+  useEffect(() => {
+    if (status.error instanceof ApiError && status.error.code === 401) invalidate();
+  }, [invalidate, status.error]);
+
+  if (!isSuper || !session) {
+    return (
+      <PageShell>
+        <PageHeader title="访问入口" subtitle="为管理后台配置独立访问路径，减少默认入口暴露。" />
+        <PageContent size="narrow">
+          <Feedback title="没有访问权限">仅超级管理员可修改后台访问入口。</Feedback>
+        </PageContent>
+      </PageShell>
+    );
+  }
   const current = window.location.pathname;
   const save = useMutation({
     mutationFn: (body: { action: 'stage' | 'confirm' | 'cancel'; path: string }) =>
@@ -156,7 +174,6 @@ export function AccessSettingsPage() {
                     maxLength={48}
                     autoComplete="off"
                     spellCheck={false}
-                    aria-describedby="admin-entry-hint"
                     required
                   />
                 </FormField>

@@ -47,6 +47,13 @@ func extractToken(c *gin.Context) string {
 	return ""
 }
 
+// SetClaims stores authenticated user claims in Gin context (used by WS handlers after first-frame auth).
+func SetClaims(c *gin.Context, claims *jwtpkg.Claims) {
+	if c != nil && claims != nil {
+		c.Set(contextClaimsKey, claims)
+	}
+}
+
 // CurrentClaims retrieves authenticated user claims from Gin context.
 func CurrentClaims(c *gin.Context) (*jwtpkg.Claims, bool) {
 	v, ok := c.Get(contextClaimsKey)

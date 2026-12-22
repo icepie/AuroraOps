@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import {
@@ -57,6 +57,9 @@ export function AssetChangesPage() {
   const [params] = useSearchParams();
 
   const [ackFilter, setAckFilter] = useState<string>(() => params.get('ack') || 'all');
+  useEffect(() => {
+    setAckFilter(params.get('ack') || 'all');
+  }, [params]);
   const [catFilter, setCatFilter] = useState<string>('all');
   const [typeFilter, setTypeFilter] = useState<string>('all');
   const [searchInput, setSearchInput] = useState('');
@@ -110,7 +113,7 @@ export function AssetChangesPage() {
     queryFn: ({ signal }) => getLocationOptions(session!.token, signal),
     staleTime: 90_000,
   });
-  const departments = useDeviceDepartments(allowed);
+  const departments = useDeviceDepartments(allowed && can('/dept/option'));
 
   const ackMutation = useMutation({
     mutationFn: ({ batches, note }: { batches: InventoryChangeBatch[]; note: string }) => {

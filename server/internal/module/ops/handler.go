@@ -1049,9 +1049,17 @@ func (h *Handler) AssetView(c *gin.Context) {
 		response.Fail(c, response.CodeBadRequest, "无效的资产ID")
 		return
 	}
+	allowed, scoped, ok := h.callerAllowedDepartments(c)
+	if !ok {
+		return
+	}
 	var a OpsAsset
 	if err := h.db.WithContext(c.Request.Context()).First(&a, id).Error; err != nil {
 		response.Fail(c, response.CodeNotFound, "资产不存在")
+		return
+	}
+	if scoped && !containsInt64(allowed, a.DepartmentID) {
+		response.Fail(c, response.CodeForbidden, "无权访问该部门资产")
 		return
 	}
 	response.OK(c, a)
@@ -1090,6 +1098,10 @@ func (h *Handler) AssetEdit(c *gin.Context) {
 		req.IsPrimary = true
 	}
 	ctx := c.Request.Context()
+	allowed, scoped, ok := h.callerAllowedDepartments(c)
+	if !ok {
+		return
+	}
 	if req.LocationID > 0 {
 		h.locationMu.Lock()
 		defer h.locationMu.Unlock()
@@ -1104,6 +1116,15 @@ func (h *Handler) AssetEdit(c *gin.Context) {
 		}
 	}
 	if req.ID == 0 {
+		if scoped {
+			if req.DepartmentID == 0 && len(allowed) == 1 {
+				req.DepartmentID = allowed[0]
+			}
+			if !containsInt64(allowed, req.DepartmentID) {
+				response.Fail(c, response.CodeForbidden, "无权在该部门下新增资产")
+				return
+			}
+		}
 		if req.IsPrimary && req.DeviceID > 0 {
 			_ = h.db.WithContext(ctx).Model(&OpsAsset{}).
 				Where("device_id = ? AND is_primary = ?", req.DeviceID, true).
@@ -1117,6 +1138,10 @@ func (h *Handler) AssetEdit(c *gin.Context) {
 		var existing OpsAsset
 		if err := h.db.WithContext(ctx).First(&existing, req.ID).Error; err != nil {
 			response.Fail(c, response.CodeNotFound, "资产不存在")
+			return
+		}
+		if scoped && (!containsInt64(allowed, existing.DepartmentID) || !containsInt64(allowed, req.DepartmentID)) {
+			response.Fail(c, response.CodeForbidden, "无权修改该部门资产")
 			return
 		}
 		if req.IsPrimary && req.DeviceID > 0 {
@@ -1162,6 +1187,21 @@ func (h *Handler) AssetDelete(c *gin.Context) {
 		response.Fail(c, response.CodeBadRequest, err.Error())
 		return
 	}
+	allowed, scoped, ok := h.callerAllowedDepartments(c)
+	if !ok {
+		return
+	}
+	if scoped {
+		var existing OpsAsset
+		if err := h.db.WithContext(c.Request.Context()).First(&existing, req.ID).Error; err != nil {
+			response.Fail(c, response.CodeNotFound, "资产不存在")
+			return
+		}
+		if !containsInt64(allowed, existing.DepartmentID) {
+			response.Fail(c, response.CodeForbidden, "无权删除该部门资产")
+			return
+		}
+	}
 	if err := h.db.WithContext(c.Request.Context()).Delete(&OpsAsset{}, req.ID).Error; err != nil {
 		response.Fail(c, response.CodeInternal, err.Error())
 		return
@@ -1180,6 +1220,21 @@ func (h *Handler) AssetStatus(c *gin.Context) {
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.Fail(c, response.CodeBadRequest, err.Error())
 		return
+	}
+	allowed, scoped, ok := h.callerAllowedDepartments(c)
+	if !ok {
+		return
+	}
+	if scoped {
+		var existing OpsAsset
+		if err := h.db.WithContext(c.Request.Context()).First(&existing, req.ID).Error; err != nil {
+			response.Fail(c, response.CodeNotFound, "资产不存在")
+			return
+		}
+		if !containsInt64(allowed, existing.DepartmentID) {
+			response.Fail(c, response.CodeForbidden, "无权更新该部门资产状态")
+			return
+		}
 	}
 	if err := h.db.WithContext(c.Request.Context()).Model(&OpsAsset{}).Where("id = ?", req.ID).Update("status", req.Status).Error; err != nil {
 		response.Fail(c, response.CodeInternal, err.Error())
@@ -1527,6 +1582,43 @@ func (h *Handler) callerAllowedDepartments(c *gin.Context) ([]int64, bool, bool)
 
 func (h *Handler) CanAccessDevice(c *gin.Context, id uint64) bool {
 	return h.checkDeviceAccessIfScoped(c, id)
+}
+
+func (h *Handler) FilterAccessibleDeviceIDs(c *gin.Context, ids []uint64) []uint64 {
+	if len(ids) == 0 {
+		return nil
+	}
+	allowed, scoped, ok := h.callerAllowedDepartments(c)
+	if !ok {
+		return nil
+	}
+	if !scoped {
+		return ids
+	}
+	if len(allowed) == 0 {
+		return nil
+	}
+	var devs []OpsDevice
+	if err := h.db.WithContext(c.Request.Context()).
+		Select("id").
+		Where("id IN ? AND department_id IN ?", ids, allowed).
+		Find(&devs).Error; err != nil {
+		return nil
+	}
+	out := make([]uint64, 0, len(devs))
+	for _, d := range devs {
+		out = append(out, d.ID)
+	}
+	return out
+}
+
+func containsInt64(list []int64, target int64) bool {
+	for _, item := range list {
+		if item == target {
+			return true
+		}
+	}
+	return false
 }
 
 func (h *Handler) checkDeviceAccessIfScoped(c *gin.Context, id uint64) bool {

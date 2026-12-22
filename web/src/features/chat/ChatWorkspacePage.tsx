@@ -8,12 +8,15 @@ import {
   Button,
   Card,
   Empty,
+  Feedback,
   Icon,
   Input,
+  PendingRows,
   Textarea,
   appToast,
   cn,
 } from '../../components/ui';
+import { useAccess } from '../../state/access';
 import { useSession } from '../../state/session';
 import { StatusDot } from '../devices/monitor-primitives';
 import {
@@ -353,10 +356,28 @@ export function ChatWorkspacePage() {
     }
   }
 
+  const { canRoute } = useAccess();
+  const canDesktop = canRoute('deviceDesktop');
+  const canTerminal = canRoute('deviceTerminal');
+
+  useEffect(() => {
+    if (!lightbox) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setLightbox(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [lightbox]);
+
   return (
     <div className="flex h-[calc(100vh-148px)] min-h-[540px] gap-3">
       {/* Left: 1:1 Device Conversations */}
-      <Card className="flex w-76 shrink-0 flex-col overflow-hidden">
+      <Card
+        className={cn(
+          'flex w-full shrink-0 flex-col overflow-hidden md:w-76',
+          selectedDeviceId > 0 ? 'hidden md:flex' : 'flex',
+        )}
+      >
         <div className="border-b border-border-seam p-3">
           <div className="mb-2 flex items-center justify-between">
             <span className="text-sm font-semibold text-foreground">设备会话</span>
@@ -370,7 +391,17 @@ export function ChatWorkspacePage() {
           />
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
-          {filteredConversations.length === 0 ? (
+          {convsQuery.isPending ? (
+            <div className="p-2">
+              <PendingRows label="正在加载会话列表…" />
+            </div>
+          ) : convsQuery.isError ? (
+            <div className="p-2">
+              <Feedback title="无法加载会话列表" retry={() => void convsQuery.refetch()}>
+                {convsQuery.error instanceof Error ? convsQuery.error.message : '请求失败，请稍后重试。'}
+              </Feedback>
+            </div>
+          ) : filteredConversations.length === 0 ? (
             <div className="p-4 text-center text-xs text-muted-foreground">暂无匹配设备</div>
           ) : (
             filteredConversations.map((c) => {
@@ -434,12 +465,19 @@ export function ChatWorkspacePage() {
 
       {/* Right: Active Device Conversation */}
       <Card
-        className="relative flex min-w-0 flex-1 flex-col overflow-hidden"
+        className={cn(
+          'relative min-w-0 flex-1 flex-col overflow-hidden',
+          selectedDeviceId > 0 ? 'flex' : 'hidden md:flex',
+        )}
         onDragOver={(e) => {
           e.preventDefault();
           setDragging(true);
         }}
-        onDragLeave={() => setDragging(false)}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+            setDragging(false);
+          }
+        }}
         onDrop={handleDrop}
       >
         {dragging && (
@@ -458,6 +496,18 @@ export function ChatWorkspacePage() {
             {/* Header */}
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-seam bg-sidebar/50 px-4 py-2.5">
               <div className="flex min-w-0 items-center gap-2.5">
+                <Button
+                  kind="quiet"
+                  size="icon"
+                  className="md:hidden"
+                  aria-label="返回会话列表"
+                  onClick={() => {
+                    setSelectedDeviceId(0);
+                    setSearchParams({});
+                  }}
+                >
+                  <Icon name="prev" size={14} />
+                </Button>
                 <OsIcon osName={activeConv.osName} className="size-4 text-muted-foreground" />
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
@@ -480,14 +530,18 @@ export function ChatWorkspacePage() {
                     开启系统通知
                   </Button>
                 )}
-                <Button onClick={() => navigate(`/ops/desktop?deviceId=${activeConv.deviceId}`)}>
-                  <Icon name="device" size={13} />
-                  桌面控制
-                </Button>
-                <Button onClick={() => navigate(`/ops/terminal?deviceId=${activeConv.deviceId}`)}>
-                  <Icon name="terminal" size={13} />
-                  终端控制
-                </Button>
+                {canDesktop && (
+                  <Button onClick={() => navigate(`/ops/desktop?deviceId=${activeConv.deviceId}`)}>
+                    <Icon name="device" size={13} />
+                    桌面控制
+                  </Button>
+                )}
+                {canTerminal && (
+                  <Button onClick={() => navigate(`/ops/terminal?deviceId=${activeConv.deviceId}`)}>
+                    <Icon name="terminal" size={13} />
+                    终端控制
+                  </Button>
+                )}
                 <Button kind="quiet" onClick={() => setClearOpen(true)}>
                   <Icon name="delete" size={13} />
                   清空会话
@@ -497,7 +551,13 @@ export function ChatWorkspacePage() {
 
             {/* Messages */}
             <div className="min-h-0 flex-1 space-y-3 overflow-y-auto bg-surface-recessed/30 p-4">
-              {messages.length === 0 ? (
+              {msgsQuery.isPending ? (
+                <PendingRows label="正在加载消息记录…" />
+              ) : msgsQuery.isError ? (
+                <Feedback title="无法加载消息记录" retry={() => void msgsQuery.refetch()}>
+                  {msgsQuery.error instanceof Error ? msgsQuery.error.message : '请求失败，请稍后重试。'}
+                </Feedback>
+              ) : messages.length === 0 ? (
                 <div className="py-16 text-center text-xs text-muted-foreground">
                   会话记录为空。可在下方输入通知、拖拽文件或粘贴截图发送给该设备。
                 </div>
@@ -691,10 +751,19 @@ export function ChatWorkspacePage() {
         <div
           role="dialog"
           aria-modal="true"
+          aria-label={lightbox.name}
           onClick={() => setLightbox(null)}
           className="fixed inset-0 z-100 flex items-center justify-center bg-black/80 p-6"
         >
-          <div className="max-h-full max-w-4xl space-y-2 text-center" onClick={(e) => e.stopPropagation()}>
+          <div className="relative max-h-full max-w-4xl space-y-2 text-center" onClick={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              aria-label="关闭预览"
+              onClick={() => setLightbox(null)}
+              className="absolute -top-3 -right-3 flex size-7 cursor-pointer items-center justify-center rounded-full bg-surface text-foreground shadow"
+            >
+              ×
+            </button>
             <img src={lightbox.url} alt={lightbox.name} className="max-h-[80vh] rounded-lg object-contain" />
             <div className="text-xs text-white/80">{lightbox.name}</div>
           </div>

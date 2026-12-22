@@ -194,22 +194,46 @@ export function WorkspaceShell() {
   }, [invalidate, auth.error]);
 
   const openTab = useWorkspaceTabs((state) => state.openTab);
+  const setHomeTab = useWorkspaceTabs((state) => state.setHomeTab);
+
   useEffect(() => {
-    if (location.pathname === '/ops/batch') {
-      const key = buildTabKey(location.pathname, location.search);
-      openTab({
-        key,
-        path: `${location.pathname}${location.search}`,
-        title: '批量执行',
-        pinned: false,
-      });
+    const access = auth.data?.access;
+    if (!access) return;
+    if (access.home && access.home !== '/dashboard') {
+      const homeRoute = access.navigation.find((r) => r.path === access.home);
+      if (homeRoute) {
+        setHomeTab({
+          key: homeRoute.path,
+          path: homeRoute.path,
+          title: homeRoute.title,
+          pinned: true,
+        });
+      }
+    }
+  }, [auth.data?.access, setHomeTab]);
+
+  useEffect(() => {
+    const key = buildTabKey(location.pathname, location.search);
+    if (location.pathname === '/account/settings') {
+      openTab({ key, path: `${location.pathname}${location.search}`, title: '个人设置', pinned: false });
+      return;
+    }
+    const linkMatch = auth.data?.access.customNavigation.find(
+      (l) => l.embed && location.pathname === `/links/${l.id}`,
+    );
+    if (linkMatch) {
+      openTab({ key, path: `${location.pathname}${location.search}`, title: linkMatch.title, pinned: false });
+      return;
+    }
+    if (location.pathname.startsWith('/devices/') && location.pathname.length > '/devices/'.length) {
+      const idPart = location.pathname.slice('/devices/'.length);
+      openTab({ key, path: `${location.pathname}${location.search}`, title: `设备详情 #${idPart}`, pinned: false });
       return;
     }
     const active = auth.data?.access.navigation.find(
       (route) => location.pathname === route.path || location.pathname.startsWith(route.path + '/'),
     );
     if (!active) return;
-    const key = buildTabKey(location.pathname, location.search);
     const params = new URLSearchParams(location.search);
     const devId = params.get('deviceId');
     const title = devId && /^[1-9][0-9]*$/.test(devId) ? `${active.title} #${devId}` : active.title;
@@ -217,9 +241,9 @@ export function WorkspaceShell() {
       key,
       path: `${location.pathname}${location.search}`,
       title,
-      pinned: active.path === '/dashboard',
+      pinned: active.path === (auth.data?.access.home || '/dashboard'),
     });
-  }, [auth.data?.access.navigation, location.pathname, location.search, openTab]);
+  }, [auth.data?.access.customNavigation, auth.data?.access.home, auth.data?.access.navigation, location.pathname, location.search, openTab]);
 
   useEffect(() => {
     setOpen(false);
@@ -333,14 +357,6 @@ export function WorkspaceShell() {
           <span aria-current="page">个人设置</span>
         </>
       )}
-      {location.pathname === '/ops/batch' && (
-        <>
-          <Icon name="next" size={11} />
-          <Link to="/devices">设备管理</Link>
-          <Icon name="next" size={11} />
-          <span aria-current="page">批量执行</span>
-        </>
-      )}
       {currentLink && (
         <>
           <Icon name="next" size={11} />
@@ -366,7 +382,7 @@ export function WorkspaceShell() {
 
   const topActionsNode = (
     <div className="admin-top-actions">
-      <ChatNotificationBell />
+      {access?.canRoute('deviceChat') && <ChatNotificationBell />}
       <Tooltip label="锁定屏幕 (Alt+L)">
         <Button
           aria-label="锁定屏幕"
@@ -504,26 +520,34 @@ export function WorkspaceShell() {
           const expanded = compact || effectiveLayout === 'mix' || !folded.has(section.id);
           return (
             <div className="admin-nav-section" key={section.id}>
-              <button
-                type="button"
-                className="admin-nav-heading"
-                hidden={compact}
-                aria-expanded={expanded}
-                aria-controls={`admin-section-${section.id}`}
-                onClick={() =>
-                  setFolded((current) => {
-                    const next = new Set(current);
-                    if (next.has(section.id)) next.delete(section.id);
-                    else next.add(section.id);
-                    return next;
-                  })
-                }
-              >
-                <span className="admin-nav-heading-label">
-                  <span>{section.title}</span>
-                </span>
-                <Icon name="down" size={12} className="admin-nav-chevron" />
-              </button>
+              {effectiveLayout === 'mix' ? (
+                <div className="admin-nav-heading" hidden={compact}>
+                  <span className="admin-nav-heading-label">
+                    <span>{section.title}</span>
+                  </span>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  className="admin-nav-heading"
+                  hidden={compact}
+                  aria-expanded={expanded}
+                  aria-controls={`admin-section-${section.id}`}
+                  onClick={() =>
+                    setFolded((current) => {
+                      const next = new Set(current);
+                      if (next.has(section.id)) next.delete(section.id);
+                      else next.add(section.id);
+                      return next;
+                    })
+                  }
+                >
+                  <span className="admin-nav-heading-label">
+                    <span>{section.title}</span>
+                  </span>
+                  <Icon name="down" size={12} className="admin-nav-chevron" />
+                </button>
+              )}
               <div
                 className="admin-nav-collapse"
                 id={`admin-section-${section.id}`}

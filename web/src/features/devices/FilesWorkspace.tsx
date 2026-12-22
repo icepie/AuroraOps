@@ -130,6 +130,7 @@ export function FilesWorkspace({
   const [newDirOpen, setNewDirOpen] = useState(false);
   const [newDirName, setNewDirName] = useState('');
   const [deleting, setDeleting] = useState<RemoteFileEntry | null>(null);
+  const [closingTab, setClosingTab] = useState<OpenFileTab | null>(null);
 
   const activeTab = useMemo(
     () => tabs.find((t) => t.path === activePath) ?? null,
@@ -252,13 +253,7 @@ export function FilesWorkspace({
     [loadDir, fetchAndOpenFile],
   );
 
-  const closeTab = (path: string) => {
-    const target = tabs.find((t) => t.path === path);
-    if (target && target.isText && target.content !== target.savedContent) {
-      if (!window.confirm(`文件「${target.name}」有未保存的修改，确定放弃并关闭吗？`)) {
-        return;
-      }
-    }
+  const forceCloseTab = (path: string) => {
     setTabs((prev) => {
       const idx = prev.findIndex((t) => t.path === path);
       if (idx === -1) return prev;
@@ -269,6 +264,15 @@ export function FilesWorkspace({
       }
       return next;
     });
+  };
+
+  const closeTab = (path: string) => {
+    const target = tabs.find((t) => t.path === path);
+    if (target && target.isText && target.content !== target.savedContent) {
+      setClosingTab(target);
+      return;
+    }
+    forceCloseTab(path);
   };
 
   const handleDownload = useCallback(
@@ -979,6 +983,18 @@ export function FilesWorkspace({
         destructive
         onCancel={() => setDeleting(null)}
         onConfirm={() => void handleDelete()}
+      />
+      <ConfirmDialog
+        open={Boolean(closingTab)}
+        title={`关闭未保存文件：${closingTab?.name ?? ''}`}
+        description="该文件有未保存的修改，确定放弃修改并关闭标签吗？"
+        confirmText="放弃并关闭"
+        destructive
+        onCancel={() => setClosingTab(null)}
+        onConfirm={() => {
+          if (closingTab) forceCloseTab(closingTab.path);
+          setClosingTab(null);
+        }}
       />
     </div>
   );

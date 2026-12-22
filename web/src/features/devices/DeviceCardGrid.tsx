@@ -9,7 +9,7 @@ import { deviceId, missing, statusText, timeLabel } from './device-model';
 import { DeviceActionMenu, type DeviceSingleActionHandlers } from './DeviceActionMenu';
 import { MetricMeter, StatusDot, formatRate, formatUptime } from './monitor-primitives';
 
-const CARD_ROW_HEIGHT = 248;
+const CARD_ROW_HEIGHT = 276;
 const CARD_ROW_GAP = 12;
 const VIRTUALIZE_THRESHOLD = 24;
 const ROW_OVERSCAN = 2;

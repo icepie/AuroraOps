@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"auroraops/internal/middleware"
 	jwtpkg "auroraops/internal/pkg/jwt"
 	"auroraops/internal/pkg/response"
 	"github.com/gin-gonic/gin"
@@ -36,6 +37,12 @@ func (m *Manager) TelemetrySummaryHandler(c *gin.Context) {
 				ids = append(ids, n)
 			}
 		}
+	}
+	m.mu.RLock()
+	filterFn := m.deviceSummaryFilter
+	m.mu.RUnlock()
+	if filterFn != nil {
+		ids = filterFn(c, ids)
 	}
 	summaries := m.telemetry.Summaries(ids)
 	// Stringify keys for clean JSON map lookup in JS/TS.
@@ -127,6 +134,14 @@ func (m *Manager) TelemetryWSHandler(
 				_ = ws.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "forbidden"), time.Now().Add(time.Second))
 				return
 			}
+		}
+		middleware.SetClaims(c, claims)
+		m.mu.RLock()
+		accessFn := m.deviceAccess
+		m.mu.RUnlock()
+		if accessFn != nil && !accessFn(c, id) {
+			_ = ws.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "forbidden"), time.Now().Add(time.Second))
+			return
 		}
 		_ = ws.SetReadDeadline(time.Time{})
 

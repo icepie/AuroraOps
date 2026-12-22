@@ -38,10 +38,12 @@ export function Drawer({
               <DialogPrimitive.Title className="truncate text-base font-semibold tracking-tight text-foreground">
                 {title}
               </DialogPrimitive.Title>
-              {subtitle && (
+              {subtitle ? (
                 <DialogPrimitive.Description className="mt-0.5 text-xs text-muted-foreground">
                   {subtitle}
                 </DialogPrimitive.Description>
+              ) : (
+                <DialogPrimitive.Description className="sr-only">{title}</DialogPrimitive.Description>
               )}
             </div>
             <div className="flex shrink-0 items-center gap-1.5">

@@ -20,8 +20,10 @@ import {
   CardContent,
   CardHeader,
   CardTitle,
+  Feedback,
   Icon,
   Input,
+  PendingRows,
   SegmentedControl,
   appToast,
   cn,
@@ -130,11 +132,13 @@ export function BatchOperationsPage() {
   }, [allDevices, filterText]);
 
   function updateIds(next: number[]) {
+    const nextParams = new URLSearchParams(params);
     if (next.length === 0) {
-      setParams({});
+      nextParams.delete('deviceIds');
     } else {
-      setParams({ deviceIds: next.join(',') });
+      nextParams.set('deviceIds', next.join(','));
     }
+    setParams(nextParams);
   }
 
   function toggleDevice(id: number) {
@@ -325,7 +329,14 @@ export function BatchOperationsPage() {
                 aria-label="筛选目标设备"
               />
               <div className="max-h-[420px] space-y-1 overflow-y-auto pr-1">
-                {filteredDevices.map((d) => {
+                {devicesQ.isPending && <PendingRows label="正在加载设备列表…" />}
+                {devicesQ.isError && (
+                  <Feedback title="无法加载设备列表" retry={() => void devicesQ.refetch()}>
+                    {devicesQ.error instanceof Error ? devicesQ.error.message : '请求失败，请稍后重试。'}
+                  </Feedback>
+                )}
+                {!devicesQ.isError &&
+                  filteredDevices.map((d) => {
                   const checked = selectedIds.includes(d.id);
                   return (
                     <button
@@ -350,7 +361,7 @@ export function BatchOperationsPage() {
                     </button>
                   );
                 })}
-                {filteredDevices.length === 0 && !devicesQ.isPending && (
+                {!devicesQ.isError && filteredDevices.length === 0 && !devicesQ.isPending && (
                   <div className="py-8 text-center text-xs text-muted-foreground">暂无匹配设备</div>
                 )}
               </div>
@@ -431,9 +442,9 @@ export function BatchOperationsPage() {
                         <Input
                           type="number"
                           min={5}
-                          max={120}
+                          max={300}
                           value={timeoutSec}
-                          onChange={(e) => setTimeoutSec(Math.min(120, Math.max(5, Number(e.target.value) || 30)))}
+                          onChange={(e) => setTimeoutSec(Math.min(300, Math.max(5, Number(e.target.value) || 30)))}
                           className="h-7 w-20 text-xs tabular-nums"
                         />
                       </label>

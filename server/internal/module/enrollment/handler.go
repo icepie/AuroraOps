@@ -14,14 +14,25 @@ import (
 )
 
 type Handler struct {
-	svc              *Service
-	tcpAddress       string
-	kcpAddress       string
-	channelEndpoints []string
+	svc                   *Service
+	tcpAddress            string
+	kcpAddress            string
+	channelEndpoints      []string
+	deviceAccess          func(c *gin.Context, deviceID uint64) bool
+	filterAccessibleIDs   func(c *gin.Context, ids []uint64) []uint64
 }
 
 func NewHandler(svc *Service) *Handler {
 	return &Handler{svc: svc}
+}
+
+func (h *Handler) WithDeviceScope(
+	canAccess func(c *gin.Context, deviceID uint64) bool,
+	filterIDs func(c *gin.Context, ids []uint64) []uint64,
+) *Handler {
+	h.deviceAccess = canAccess
+	h.filterAccessibleIDs = filterIDs
+	return h
 }
 
 func (h *Handler) WithChannelConfig(tcpAddr, kcpAddr string, explicit []string) *Handler {
@@ -419,6 +430,23 @@ func (h *Handler) AdminListDevices(c *gin.Context) {
 		response.Fail(c, response.CodeInternal, err.Error())
 		return
 	}
+	if h.filterAccessibleIDs != nil && len(list) > 0 {
+		ids := make([]uint64, 0, len(list))
+		for _, item := range list {
+			ids = append(ids, item.DeviceID)
+		}
+		allowedSet := make(map[uint64]struct{})
+		for _, id := range h.filterAccessibleIDs(c, ids) {
+			allowedSet[id] = struct{}{}
+		}
+		filtered := make([]EnrolledDeviceSummary, 0, len(allowedSet))
+		for _, item := range list {
+			if _, ok := allowedSet[item.DeviceID]; ok {
+				filtered = append(filtered, item)
+			}
+		}
+		list = filtered
+	}
 	response.OK(c, gin.H{"list": list})
 }
 
@@ -429,6 +457,9 @@ func (h *Handler) AdminUpdateDeviceProfile(c *gin.Context) {
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.Fail(c, response.CodeBadRequest, "invalid profile update payload")
+		return
+	}
+	if h.deviceAccess != nil && !h.deviceAccess(c, req.DeviceID) {
 		return
 	}
 	_, username := currentActor(c)
@@ -449,6 +480,9 @@ func (h *Handler) AdminRevokeDevice(c *gin.Context) {
 		response.Fail(c, response.CodeBadRequest, "deviceId is required")
 		return
 	}
+	if h.deviceAccess != nil && !h.deviceAccess(c, req.DeviceID) {
+		return
+	}
 	_, username := currentActor(c)
 	if err := h.svc.RevokeDevice(c.Request.Context(), req.DeviceID, req.Reason, username); err != nil {
 		h.writeError(c, err)
@@ -467,6 +501,9 @@ func (h *Handler) AdminRebindDevice(c *gin.Context) {
 		response.Fail(c, response.CodeBadRequest, "deviceId and newUuid are required")
 		return
 	}
+	if h.deviceAccess != nil && !h.deviceAccess(c, req.DeviceID) {
+		return
+	}
 	_, username := currentActor(c)
 	res, err := h.svc.RebindDevice(c.Request.Context(), req.DeviceID, req.NewUUID, req.Reason, username)
 	if err != nil {
@@ -482,6 +519,28 @@ func (h *Handler) AdminListAudits(c *gin.Context) {
 		response.Fail(c, response.CodeInternal, err.Error())
 		return
 	}
+	if h.filterAccessibleIDs != nil && len(list) > 0 {
+		ids := make([]uint64, 0, len(list))
+		for _, item := range list {
+			if item.DeviceID > 0 {
+				ids = append(ids, item.DeviceID)
+			}
+		}
+		allowedSet := make(map[uint64]struct{})
+		for _, id := range h.filterAccessibleIDs(c, ids) {
+			allowedSet[id] = struct{}{}
+		}
+		filtered := make([]EnrollmentAuditLog, 0, len(list))
+		for _, item := range list {
+			if item.DeviceID == 0 {
+				continue
+			}
+			if _, ok := allowedSet[item.DeviceID]; ok {
+				filtered = append(filtered, item)
+			}
+		}
+		list = filtered
+	}
 	response.OK(c, gin.H{"list": list})
 }
 
@@ -489,6 +548,9 @@ func (h *Handler) AdminReadImage(c *gin.Context) {
 	deviceID, err := strconv.ParseUint(strings.TrimSpace(c.Query("deviceId")), 10, 64)
 	if err != nil || deviceID == 0 {
 		response.Fail(c, response.CodeBadRequest, "deviceId query parameter is required")
+		return
+	}
+	if h.deviceAccess != nil && !h.deviceAccess(c, deviceID) {
 		return
 	}
 	img, data, err := h.svc.ReadCommittedDeviceImage(c.Request.Context(), deviceID, c.Param("fileId"))

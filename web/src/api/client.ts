@@ -40,9 +40,10 @@ export function createApiClient(pageHref: string, doFetch: typeof fetch = fetch)
     for (const [key, value] of Object.entries(options.query ?? {})) {
       if (value !== '' && value !== undefined) url.searchParams.set(key, String(value));
     }
+    const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
     const headers: Record<string, string> = { Accept: 'application/json' };
     if (options.token) headers.Authorization = `Bearer ${options.token}`;
-    if (options.body) headers['Content-Type'] = 'application/json';
+    if (options.body && !isFormData) headers['Content-Type'] = 'application/json';
     if (options.entryPath && /^\/[a-z][a-z0-9-]{1,47}$/.test(options.entryPath)) headers['X-Aurora-Entry'] = options.entryPath;
 
     let response: Response;
@@ -50,7 +51,7 @@ export function createApiClient(pageHref: string, doFetch: typeof fetch = fetch)
       response = await doFetch(url, {
         method,
         headers,
-        body: options.body === undefined ? undefined : JSON.stringify(options.body),
+        body: options.body === undefined ? undefined : isFormData ? (options.body as FormData) : JSON.stringify(options.body),
         credentials: 'same-origin',
         redirect: 'error',
         cache: 'no-store',
@@ -61,7 +62,16 @@ export function createApiClient(pageHref: string, doFetch: typeof fetch = fetch)
       throw new ApiError(0, '无法连接 AuroraOps 服务，请检查网络后重试。');
     }
     if (!response.ok) {
-      throw new ApiError(response.status, response.status === 401 ? '会话已失效，请重新登录。' : '服务请求失败，请稍后重试。');
+      let errMessage = response.status === 401 ? '会话已失效，请重新登录。' : '服务请求失败，请稍后重试。';
+      try {
+        const errBody = (await response.json()) as Partial<Envelope<unknown>>;
+        if (typeof errBody?.message === 'string' && errBody.message.trim()) {
+          errMessage = errBody.message;
+        }
+      } catch {
+        // Ignore non-JSON error bodies and keep default message.
+      }
+      throw new ApiError(response.status, errMessage);
     }
     let data: Envelope<T>;
     try {

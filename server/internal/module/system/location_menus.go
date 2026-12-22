@@ -61,6 +61,18 @@ func EnsureLocationMenus(ctx context.Context, db *gorm.DB) error {
 			Status:      StatusEnabled,
 			Sort:        30,
 		}
-		return tx.Create(&child).Error
+		if err := tx.Create(&child).Error; err != nil {
+			return err
+		}
+		btn := AdminMenu{
+			Pid:         child.ID,
+			Title:       "位置管理操作",
+			Name:        "opsLocation_operate",
+			Permissions: "POST:/opsLocation/edit,POST:/opsLocation/delete,POST:/opsLocation/status",
+			Type:        3,
+			Status:      StatusEnabled,
+			Sort:        10,
+		}
+		return tx.Where("name = ?", btn.Name).FirstOrCreate(&btn).Error
 	})
 }

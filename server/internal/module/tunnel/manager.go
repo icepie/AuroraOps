@@ -55,9 +55,10 @@ type Manager struct {
 	pendingRPC     map[string]*pendingRPC
 	streams        map[string]*streamSink
 	telemetry      *TelemetryStore
-	upgrader       websocket.Upgrader
-	deviceAccess   func(c *gin.Context, deviceID uint64) bool
-	onAgentMessage func(ctx context.Context, deviceID uint64, frame agentproto.Frame)
+	upgrader            websocket.Upgrader
+	deviceAccess        func(c *gin.Context, deviceID uint64) bool
+	deviceSummaryFilter func(c *gin.Context, ids []uint64) []uint64
+	onAgentMessage      func(ctx context.Context, deviceID uint64, frame agentproto.Frame)
 	onAgentOnline  func(ctx context.Context, deviceID uint64)
 }
 
@@ -93,6 +94,12 @@ func (m *Manager) Telemetry() *TelemetryStore { return m.telemetry }
 func (m *Manager) SetDeviceAccessCheck(fn func(c *gin.Context, deviceID uint64) bool) {
 	m.mu.Lock()
 	m.deviceAccess = fn
+	m.mu.Unlock()
+}
+
+func (m *Manager) SetDeviceSummaryFilter(fn func(c *gin.Context, ids []uint64) []uint64) {
+	m.mu.Lock()
+	m.deviceSummaryFilter = fn
 	m.mu.Unlock()
 }
 

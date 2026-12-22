@@ -326,6 +326,7 @@ func New(deps Dependencies) *gin.Engine {
 				}
 				if deps.Tunnel != nil {
 					deps.Tunnel.SetDeviceAccessCheck(deps.OpsH.CanAccessDevice)
+					deps.Tunnel.SetDeviceSummaryFilter(deps.OpsH.FilterAccessibleDeviceIDs)
 					protected.GET("/opsDevice/telemetry", deps.Tunnel.TelemetrySnapshotHandler)
 					protected.GET("/opsDevice/telemetry/summary", deps.Tunnel.TelemetrySummaryHandler)
 					protected.GET("/opsDevice/telemetry/processes", deps.Tunnel.TelemetryInspectHandler("processes"))
@@ -409,6 +410,7 @@ func New(deps Dependencies) *gin.Engine {
 					}
 					return deps.Enforcer.Enforce(roleKey, "/opsDevice/edit", http.MethodPost)
 				}
+				deps.EnrollH.WithDeviceScope(deps.OpsH.CanAccessDevice, deps.OpsH.FilterAccessibleDeviceIDs)
 				protected.GET("/enrollment/access-password", deps.EnrollH.AdminGetAccessPassword)
 				protected.POST("/enrollment/access-password", deps.EnrollH.AdminSaveAccessPassword(canScopeEnrollmentLocations))
 				protected.GET("/enrollment/tokens", deps.EnrollH.AdminListTokens)

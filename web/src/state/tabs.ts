@@ -12,6 +12,7 @@ export interface TabsState {
   activeKey: string;
   history: string[];
   openTab(tab: WorkspaceTab): void;
+  setHomeTab(tab: WorkspaceTab): void;
   closeTab(key: string): string | null;
   closeLeft(key: string): string | null;
   closeOthers(key: string): string | null;
@@ -52,6 +53,15 @@ export const useWorkspaceTabs = create<TabsState>((set, get) => ({
         : [...state.tabs, tab];
       const nextHistory = [tab.key, ...state.history.filter((k) => k !== tab.key)].slice(0, 30);
       return { tabs: nextTabs, activeKey: tab.key, history: nextHistory };
+    });
+  },
+
+  setHomeTab(homeTab) {
+    set((state) => {
+      const existing = state.tabs.filter((t) => t.key !== defaultHomeTab.key && t.key !== homeTab.key);
+      const nextTabs = [{ ...homeTab, pinned: true }, ...existing];
+      const nextActive = state.activeKey === defaultHomeTab.key ? homeTab.key : state.activeKey;
+      return { tabs: nextTabs, activeKey: nextActive };
     });
   },
 

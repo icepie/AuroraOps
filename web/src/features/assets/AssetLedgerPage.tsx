@@ -114,6 +114,15 @@ export function AssetLedgerPage() {
   const [recordKind, setRecordKind] = useState<RecordKindTab>(initialKind);
   const [lifecycleStatus, setLifecycleStatus] = useState(() => params.get('lifecycle') || 'all');
   const [warrantyStatus, setWarrantyStatus] = useState(() => params.get('warranty') || 'all');
+
+  useEffect(() => {
+    const k = params.get('kind');
+    const nextKind: RecordKindTab = k === 'device' || k === 'unenrolled' || k === 'standalone' ? k : 'all';
+    setRecordKind(nextKind);
+    setLifecycleStatus(params.get('lifecycle') || 'all');
+    setWarrantyStatus(params.get('warranty') || 'all');
+    setPage(1);
+  }, [params]);
   const [searchInput, setSearchInput] = useState('');
   const [keyword, setKeyword] = useState('');
   const [locationId, setLocationId] = useState('');
