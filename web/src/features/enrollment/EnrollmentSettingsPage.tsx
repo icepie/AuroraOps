@@ -290,7 +290,8 @@ export function EnrollmentSettingsPage() {
       void queryClient.invalidateQueries({ queryKey: ['enrollment-access-password'] });
       void queryClient.invalidateQueries({ queryKey: ['enrollment-audits'] });
     },
-    onError: () => {
+    onError: (err) => {
+      appToast.error(err instanceof Error ? err.message : '保存设备接入配置失败');
       if (canScopeLocations && allowedLocations.length > 0) void choicesQ.refetch();
     },
   });
@@ -336,6 +337,9 @@ export function EnrollmentSettingsPage() {
       void queryClient.invalidateQueries({ queryKey: ['enrollment-fields'] });
       void queryClient.invalidateQueries({ queryKey: ['enrollment-audits'] });
     },
+    onError: (err) => {
+      appToast.error(err instanceof Error ? err.message : '保存登记字段失败');
+    },
   });
 
   const revokeDevMut = useMutation({
@@ -346,6 +350,9 @@ export function EnrollmentSettingsPage() {
       appToast.success('已撤销设备绑定');
       void queryClient.invalidateQueries({ queryKey: ['enrollment-devices'] });
       void queryClient.invalidateQueries({ queryKey: ['enrollment-audits'] });
+    },
+    onError: (err) => {
+      appToast.error(err instanceof Error ? err.message : '撤销设备绑定失败');
     },
   });
 

@@ -37,6 +37,7 @@ import {
 import { useAccess } from '../../state/access';
 import { useSession } from '../../state/session';
 import { StatusDot } from './monitor-primitives';
+import { loadControlPreferences } from './control-preferences';
 import { overlayDeviceStatuses } from './status-stream';
 import { useDeviceStatus } from './use-device-status';
 
@@ -82,10 +83,12 @@ export function BatchOperationsPage() {
   const { can } = useAccess();
   const token = session?.token ?? '';
   const [params, setParams] = useSearchParams();
-  const [mode, setMode] = useState<BatchMode>('power');
+  const [mode, setMode] = useState<BatchMode>(() =>
+    params.get('mode') === 'exec' ? 'exec' : 'power',
+  );
   const [action, setAction] = useState<BatchPowerAction>('wol');
   const [command, setCommand] = useState('');
-  const [timeoutSec, setTimeoutSec] = useState(30);
+  const [timeoutSec, setTimeoutSec] = useState(() => loadControlPreferences().batchDefaultTimeoutSec);
   const [filterText, setFilterText] = useState('');
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [lastPowerRun, setLastPowerRun] = useState<BatchPowerResponse | null>(null);

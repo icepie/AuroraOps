@@ -12,6 +12,7 @@ import {
   Icon,
   Input,
   PendingRows,
+  appToast,
   cn,
 } from '../../components/ui';
 import { FormField } from '../../components/patterns';
@@ -51,6 +52,10 @@ export function LoginAppearanceEditor({
       setSaved(next);
       setDraft(next);
       setNotice('登录外观已保存。');
+      appToast.success('登录外观已保存');
+    },
+    onError: (err) => {
+      appToast.error(err instanceof Error ? err.message : '保存登录外观失败');
     },
   });
   useExpired(mutation.error);

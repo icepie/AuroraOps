@@ -26,6 +26,11 @@ const DeviceScanPage = lazy(() =>
 const BatchOperationsPage = lazy(() =>
   import('../features/devices/BatchOperationsPage').then((m) => ({ default: m.BatchOperationsPage })),
 );
+const DeviceControlSettingsPage = lazy(() =>
+  import('../features/devices/DeviceControlSettingsPage').then((m) => ({
+    default: m.DeviceControlSettingsPage,
+  })),
+);
 const EnrollmentSettingsPage = lazy(() =>
   import('../features/enrollment/EnrollmentSettingsPage').then((m) => ({ default: m.EnrollmentSettingsPage })),
 );
@@ -178,7 +183,6 @@ export function App() {
                 <Route element={<RouteAccess route="devices" />}>
                   <Route path="/devices" element={<DevicesPage />} />
                   <Route path="/ops/device" element={<Navigate to="/devices" replace />} />
-                  <Route path="/ops/batch" element={<BatchOperationsPage />} />
                 </Route>
                 <Route element={<RouteAccess route="devices" detail />}>
                   <Route path="/devices/:id" element={<DeviceDetails />} />
@@ -194,6 +198,12 @@ export function App() {
                 </Route>
                 <Route element={<RouteAccess route="deviceFiles" />}>
                   <Route path="/ops/files" element={<DeviceContextWorkspacePage kind="files" />} />
+                </Route>
+                <Route element={<RouteAccess route="deviceBatch" />}>
+                  <Route path="/ops/batch" element={<BatchOperationsPage />} />
+                </Route>
+                <Route element={<RouteAccess route="deviceControlSettings" />}>
+                  <Route path="/ops/control-settings" element={<DeviceControlSettingsPage />} />
                 </Route>
                 <Route element={<RouteAccess route="deviceTelemetry" />}>
                   <Route path="/ops/telemetry" element={<DeviceContextWorkspacePage kind="telemetry" />} />

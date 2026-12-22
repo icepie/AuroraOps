@@ -7,11 +7,14 @@ import { ApiError } from '../../api/client';
 import type { DeviceFilters, DeviceRow } from '../../api/contracts';
 import {
   batchDevicePower,
+  deleteDevice,
   getDeviceGroups,
   getDevices,
   getLocationOptions,
+  setDeviceStatus,
   type BatchPowerAction,
 } from '../../api/operations';
+import { triggerInventoryCollect } from '../../api/inventory';
 import { getDeviceTelemetrySummaries } from '../../api/telemetry';
 import { OsIcon } from '../../components/bb/os-icon';
 import {
@@ -42,11 +45,14 @@ import {
 import { flattenLocationChoices } from '../locations/data';
 import { useAccess } from '../../state/access';
 import { useSession } from '../../state/session';
+import { DeviceActionMenu, type DeviceSingleActionHandlers } from './DeviceActionMenu';
+import { DeviceAssignDialog } from './DeviceAssignDialog';
 import { DeviceCardGrid } from './DeviceCardGrid';
 import { DeviceDepartmentFilter, useDeviceDepartments } from './DeviceDepartment';
 import { DeviceRenameDialog } from './DeviceRenameDialog';
 import { DeviceScopeSidebar } from './DeviceScopeSidebar';
 import { ScreenMonitorView } from './ScreenMonitorView';
+import { loadControlPreferences } from './control-preferences';
 import { deviceId, missing, statusText, timeLabel } from './device-model';
 import { overlayDeviceStatuses } from './status-stream';
 import { useDeviceStatus } from './use-device-status';
@@ -146,22 +152,34 @@ const sortFieldOptions = [
   { value: 'id', label: '设备编号' },
 ];
 
-const POWER_META: Record<BatchPowerAction, { label: string; destructive: boolean; desc: string }> = {
+const POWER_META: Record<
+  BatchPowerAction,
+  { label: string; singleLabel: string; destructive: boolean; desc: string }
+> = {
   wol: {
     label: '批量唤醒 (WOL)',
+    singleLabel: '网络唤醒 (WOL)',
     destructive: false,
-    desc: '将向已选设备的登记 MAC 地址发送网络唤醒魔术包。',
+    desc: '将向目标设备的登记 MAC 地址发送网络唤醒魔术包。',
   },
   reboot: {
     label: '批量重启',
+    singleLabel: '重启设备',
     destructive: true,
-    desc: '将向已选在线设备下发重启指令，执行期间终端连接将暂时中断。',
+    desc: '将向在线目标设备下发重启指令，执行期间终端连接将暂时中断。',
   },
   shutdown: {
     label: '批量关机',
+    singleLabel: '关闭设备',
     destructive: true,
-    desc: '将向已选在线设备下发关机指令，设备关机后需通过物理开机或 WOL 唤醒。',
+    desc: '将向在线目标设备下发关机指令，设备关机后需通过物理开机或 WOL 唤醒。',
   },
+};
+
+type PendingPowerRequest = {
+  action: BatchPowerAction;
+  ids: number[];
+  targetLabel: string;
 };
 
 export function DevicesPage() {
@@ -174,7 +192,11 @@ export function DevicesPage() {
   const canFilterLocation = can('/opsLocation/option');
   const canFilterDepartment = can('/dept/option');
   const canBatchPower = can('/opsDevice/batchPower', 'POST');
+  const canBatchExec = can('/opsDevice/batchExec', 'POST');
   const canEditDevice = can('/opsDevice/edit', 'POST');
+  const canCollectHardware = can('/opsAsset/collect', 'POST');
+  const canDeviceStatus = can('/opsDevice/status', 'POST');
+  const canDeleteDevice = can('/opsDevice/delete', 'POST');
 
   const filters = readFilters(params);
   if (!canFilterGroup) filters.groupId = '';
@@ -189,8 +211,10 @@ export function DevicesPage() {
   const [sortDir, setSortDir] = useState<DeviceSortDir>('desc');
   const [rowSelection, setRowSelection] = useState<RowSelectionState>({});
   const [watchedScreenIds, setWatchedScreenIds] = useState<number[]>([]);
-  const [pendingPowerAction, setPendingPowerAction] = useState<BatchPowerAction | null>(null);
+  const [pendingPower, setPendingPower] = useState<PendingPowerRequest | null>(null);
   const [renamingDevice, setRenamingDevice] = useState<DeviceRow | null>(null);
+  const [assigningDevice, setAssigningDevice] = useState<DeviceRow | null>(null);
+  const [deletingDevice, setDeletingDevice] = useState<DeviceRow | null>(null);
 
   const [search, setSearch] = useState(filters.name);
   const location = useLocation();
@@ -275,25 +299,148 @@ export function DevicesPage() {
     [rowSelection],
   );
 
+  function invalidateDeviceRelated() {
+    for (const key of [
+      'devices',
+      'device',
+      'admin-hardware',
+      'hardware-observed-changes',
+      'enrollment-devices',
+      'ops-locations',
+      'unified-assets',
+      'asset-summary',
+    ]) {
+      void queryClient.invalidateQueries({ queryKey: [key] });
+    }
+  }
+
   const powerMutation = useMutation({
-    mutationFn: (action: BatchPowerAction) => batchDevicePower(token!, action, selectedIds),
-    onSuccess: (res) => {
-      setPendingPowerAction(null);
-      const label = POWER_META[res.action].label;
+    mutationFn: async (req: PendingPowerRequest) => {
+      const label = req.ids.length === 1 ? POWER_META[req.action].singleLabel : POWER_META[req.action].label;
+      const toastId = appToast.loading(`正在对${req.targetLabel}执行${label}…`);
+      try {
+        const res = await batchDevicePower(token!, req.action, req.ids);
+        return { req, res, toastId, label };
+      } catch (err) {
+        appToast.error(err instanceof Error ? err.message : `${label}执行失败。`, { id: toastId });
+        throw err;
+      }
+    },
+    onSuccess: ({ req, res, toastId, label }) => {
+      setPendingPower(null);
       if (res.failed === 0) {
-        appToast.success(`${label}已执行：成功 ${res.succeeded} 台。`);
+        appToast.success(
+          req.ids.length === 1
+            ? `${req.targetLabel}：${label}指令已下发。`
+            : `${label}已执行：成功 ${res.succeeded} 台。`,
+          { id: toastId },
+        );
       } else {
         const firstReason = res.results.find((r) => !r.ok)?.message;
         appToast.warning(
-          `${label}已完成：成功 ${res.succeeded} 台，未完成 ${res.failed} 台${firstReason ? `（${firstReason}）` : ''}。`,
+          req.ids.length === 1
+            ? `${req.targetLabel} ${label}未完成${firstReason ? `（${firstReason}）` : ''}。`
+            : `${label}已完成：成功 ${res.succeeded} 台，未完成 ${res.failed} 台${firstReason ? `（${firstReason}）` : ''}。`,
+          { id: toastId },
         );
       }
     },
-    onError: (err) => {
-      setPendingPowerAction(null);
-      appToast.error(err instanceof Error ? err.message : '批量电源操作失败。');
+    onError: () => {
+      setPendingPower(null);
     },
   });
+
+  const collectMutation = useMutation({
+    mutationFn: async (device: DeviceRow) => {
+      const name = device.name || `#${device.id}`;
+      const toastId = appToast.loading(`正在采集「${name}」硬件与外设信息…`);
+      try {
+        const res = await triggerInventoryCollect(token!, [device.id]);
+        return { device, name, res, toastId };
+      } catch (err) {
+        appToast.error(err instanceof Error ? err.message : `采集「${name}」硬件失败`, { id: toastId });
+        throw err;
+      }
+    },
+    onSuccess: ({ name, res, toastId }) => {
+      if (res.failed === 0) {
+        appToast.success(`已向「${name}」下发硬件采集任务，请稍候查看资产与变更记录。`, { id: toastId });
+      } else {
+        const reason = res.results?.find((r) => !r.ok)?.message;
+        appToast.warning(`「${name}」采集未完成${reason ? `（${reason}）` : ''}。`, { id: toastId });
+      }
+      invalidateDeviceRelated();
+    },
+  });
+
+  const statusMutation = useMutation({
+    mutationFn: async (device: DeviceRow) => {
+      const nextStatus: 1 | 2 = device.status === 1 ? 2 : 1;
+      await setDeviceStatus(token!, device.id, nextStatus);
+      return { device, nextStatus };
+    },
+    onSuccess: ({ device, nextStatus }) => {
+      const name = device.name || `#${device.id}`;
+      appToast.success(`已${nextStatus === 1 ? '启用' : '停用'}设备「${name}」`);
+      invalidateDeviceRelated();
+    },
+    onError: (err) => {
+      appToast.error(err instanceof Error ? err.message : '切换设备状态失败');
+    },
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: (device: DeviceRow) => deleteDevice(token!, device.id),
+    onSuccess: (_, device) => {
+      const name = device.name || `#${device.id}`;
+      setDeletingDevice(null);
+      setRowSelection((prev) => {
+        if (!prev[String(device.id)]) return prev;
+        const next = { ...prev };
+        delete next[String(device.id)];
+        return next;
+      });
+      appToast.success(`已删除设备「${name}」`);
+      invalidateDeviceRelated();
+    },
+    onError: (err) => {
+      appToast.error(err instanceof Error ? err.message : '删除设备失败');
+    },
+  });
+
+  function requestSinglePower(device: DeviceRow, action: BatchPowerAction) {
+    const req: PendingPowerRequest = {
+      action,
+      ids: [device.id],
+      targetLabel: `设备「${device.name || `#${device.id}`}」`,
+    };
+    if (action === 'wol' || !loadControlPreferences().confirmHighRiskPower) {
+      powerMutation.mutate(req);
+      return;
+    }
+    setPendingPower(req);
+  }
+
+  const canDetail = canDeviceDetail();
+
+  const singleActionHandlers: DeviceSingleActionHandlers = {
+    canDetail,
+    canEdit: canEditDevice,
+    canAssignLocation: canFilterLocation,
+    canAssignDepartment: canFilterDepartment,
+    canPower: canBatchPower,
+    canExec: canBatchExec,
+    canCollect: canCollectHardware,
+    canStatus: canDeviceStatus,
+    canDelete: canDeleteDevice,
+    returnSearch: location.search,
+    onRename: (device) => setRenamingDevice(device),
+    onAssign: (device) => setAssigningDevice(device),
+    onCollect: (device) => collectMutation.mutate(device),
+    onPower: requestSinglePower,
+    onToggleStatus: (device) => statusMutation.mutate(device),
+    onDelete: (device) => setDeletingDevice(device),
+  };
 
   const total = page?.totalCount;
   const pageCount = page?.pageCount ?? 0;
@@ -326,8 +473,6 @@ export function DevicesPage() {
   ]
     .filter(Boolean)
     .join('、');
-
-  const canDetail = canDeviceDetail();
 
   const toggleSingleSelect = (id: string, checked: boolean) => {
     setRowSelection((prev) => {
@@ -495,7 +640,7 @@ export function DevicesPage() {
       {
         id: 'quickActions',
         header: '快捷操作',
-        size: canEditDevice ? 176 : 148,
+        size: canEditDevice ? 204 : 176,
         enableSorting: false,
         enableHiding: true,
         meta: { label: '快捷操作', align: 'right', pin: 'right', excludeFromExport: true },
@@ -553,12 +698,24 @@ export function DevicesPage() {
                   <Icon name="activity" size={14} />
                 </Link>
               </Tooltip>
+              <DeviceActionMenu device={row.original} handlers={singleActionHandlers} />
             </div>
           );
         },
       },
     ],
-    [canDetail, canEditDevice, location.search],
+    [
+      canDetail,
+      canEditDevice,
+      canFilterLocation,
+      canFilterDepartment,
+      canBatchPower,
+      canBatchExec,
+      canCollectHardware,
+      canDeviceStatus,
+      canDeleteDevice,
+      location.search,
+    ],
   );
 
   const activeScopeCount = (filters.locationId ? 1 : 0) + (filters.departmentId ? 1 : 0);
@@ -674,20 +831,38 @@ export function DevicesPage() {
             <>
               <Button
                 disabled={powerMutation.isPending}
-                onClick={() => setPendingPowerAction('wol')}
+                onClick={() =>
+                  setPendingPower({
+                    action: 'wol',
+                    ids: selectedIds,
+                    targetLabel: `已选 ${selectedIds.length} 台设备`,
+                  })
+                }
               >
                 批量唤醒 (WOL)
               </Button>
               <Button
                 disabled={powerMutation.isPending}
-                onClick={() => setPendingPowerAction('reboot')}
+                onClick={() =>
+                  setPendingPower({
+                    action: 'reboot',
+                    ids: selectedIds,
+                    targetLabel: `已选 ${selectedIds.length} 台设备`,
+                  })
+                }
               >
                 批量重启
               </Button>
               <Button
                 kind="destructive"
                 disabled={powerMutation.isPending}
-                onClick={() => setPendingPowerAction('shutdown')}
+                onClick={() =>
+                  setPendingPower({
+                    action: 'shutdown',
+                    ids: selectedIds,
+                    targetLabel: `已选 ${selectedIds.length} 台设备`,
+                  })
+                }
               >
                 批量关机
               </Button>
@@ -889,6 +1064,7 @@ export function DevicesPage() {
                         onToggleSelect={toggleSingleSelect}
                         canDetail={canDetail}
                         onRename={canEditDevice ? setRenamingDevice : undefined}
+                        actionHandlers={singleActionHandlers}
                       />
                       {pageCount > 1 && (
                         <PaginationBar
@@ -916,21 +1092,47 @@ export function DevicesPage() {
       </PageContent>
 
       <ConfirmDialog
-        open={Boolean(pendingPowerAction)}
-        title={pendingPowerAction ? `确认${POWER_META[pendingPowerAction].label}` : '确认批量操作'}
+        open={Boolean(pendingPower)}
+        title={
+          pendingPower
+            ? `确认${
+                pendingPower.ids.length === 1
+                  ? POWER_META[pendingPower.action].singleLabel
+                  : POWER_META[pendingPower.action].label
+              }`
+            : '确认电源操作'
+        }
         description={
-          pendingPowerAction
-            ? `已选择 ${selectedIds.length} 台设备。${POWER_META[pendingPowerAction].desc}`
+          pendingPower
+            ? `操作对象：${pendingPower.targetLabel}。${POWER_META[pendingPower.action].desc}`
             : ''
         }
         confirmText={
-          pendingPowerAction ? `确认${POWER_META[pendingPowerAction].label}` : '确认'
+          pendingPower
+            ? `确认${
+                pendingPower.ids.length === 1
+                  ? POWER_META[pendingPower.action].singleLabel
+                  : POWER_META[pendingPower.action].label
+              }`
+            : '确认'
         }
-        destructive={pendingPowerAction ? POWER_META[pendingPowerAction].destructive : false}
+        destructive={pendingPower ? POWER_META[pendingPower.action].destructive : false}
         pending={powerMutation.isPending}
-        onCancel={() => setPendingPowerAction(null)}
+        onCancel={() => setPendingPower(null)}
         onConfirm={() => {
-          if (pendingPowerAction) powerMutation.mutate(pendingPowerAction);
+          if (pendingPower) powerMutation.mutate(pendingPower);
+        }}
+      />
+      <ConfirmDialog
+        open={Boolean(deletingDevice)}
+        title={`确认删除设备「${deletingDevice?.name || (deletingDevice ? `#${deletingDevice.id}` : '')}」`}
+        description="删除后将从受管设备列表中移除该终端记录，且不可撤销。客户端若重新接入会重新注册。"
+        confirmText="确认删除"
+        destructive
+        pending={deleteMutation.isPending}
+        onCancel={() => setDeletingDevice(null)}
+        onConfirm={() => {
+          if (deletingDevice) deleteMutation.mutate(deletingDevice);
         }}
       />
       {renamingDevice && canEditDevice && session && (
@@ -944,16 +1146,22 @@ export function DevicesPage() {
           cancel={() => setRenamingDevice(null)}
           done={() => {
             setRenamingDevice(null);
-            for (const key of [
-              'devices',
-              'device',
-              'admin-hardware',
-              'hardware-observed-changes',
-              'enrollment-devices',
-              'ops-locations',
-            ]) {
-              void queryClient.invalidateQueries({ queryKey: [key] });
-            }
+            invalidateDeviceRelated();
+          }}
+        />
+      )}
+      {assigningDevice && canEditDevice && session && (
+        <DeviceAssignDialog
+          device={assigningDevice}
+          token={session.token}
+          locations={locations.data?.list}
+          departments={depts.query.data?.list}
+          canLocation={canFilterLocation}
+          canDepartment={canFilterDepartment}
+          cancel={() => setAssigningDevice(null)}
+          done={() => {
+            setAssigningDevice(null);
+            invalidateDeviceRelated();
           }}
         />
       )}

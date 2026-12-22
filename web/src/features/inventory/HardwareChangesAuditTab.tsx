@@ -20,13 +20,21 @@ import {
   IconButton,
   Input,
   PendingRows,
+  SegmentedControl,
   appToast,
-  cn,
 } from '../../components/ui';
 import { FilterDropdown, FormField, SingleSelect } from '../../components/patterns';
 import { useAccess } from '../../state/access';
 import { useSession } from '../../state/session';
 import { AdminDialog, FormActions } from '../admin/AdminDialog';
+import {
+  GitHubDiffStat,
+  HardwareDiffCard,
+  HardwareDiffView,
+  fromChangeEvents,
+  fromSnapshotDiffItems,
+  type DiffViewMode,
+} from '../assets/HardwareDiffView';
 import { timeLabel } from '../devices/device-model';
 
 export function HardwareChangesAuditTab({
@@ -54,6 +62,7 @@ export function HardwareChangesAuditTab({
   const [ackFilter, setAckFilter] = useState<string>(initialAckFilter);
   const [catFilter, setCatFilter] = useState<string>('all');
   const [typeFilter, setTypeFilter] = useState<string>('all');
+  const [diffMode, setDiffMode] = useState<DiffViewMode>('unified');
   const [ackTarget, setAckTarget] = useState<InventoryChangeBatch | null>(null);
   const [ackNote, setAckNote] = useState('');
 
@@ -153,6 +162,15 @@ export function HardwareChangesAuditTab({
               ]}
               onSelect={setTypeFilter}
             />
+            <SegmentedControl<DiffViewMode>
+              value={diffMode}
+              onChange={setDiffMode}
+              ariaLabel="差异视图模式"
+              options={[
+                { value: 'unified', label: 'Unified' },
+                { value: 'split', label: 'Split' },
+              ]}
+            />
             <IconButton
               icon="refresh"
               label="刷新变更审计"
@@ -178,26 +196,35 @@ export function HardwareChangesAuditTab({
             </Feedback>
           </div>
         ) : (
-          <div className="divide-y divide-border-seam">
+          <div className="space-y-3 p-3.5">
             {batches.map((batch) => {
               const targetId = batch.deviceId || batch.events[0]?.deviceId || 0;
               const unacked =
                 batch.unackedCount ??
                 batch.events.filter((e) => e.ackStatus !== 'acked').length;
               return (
-                <div key={`${targetId}-${batch.snapshotId}`} className="px-4 py-3">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-xs font-semibold text-foreground">
-                      {batch.deviceName ? `${batch.deviceName} (#${targetId})` : `设备 #${targetId}`}
-                    </span>
-                    <code className="text-[11px] text-muted-foreground">{batch.snapshotId}</code>
-                    <Badge pill tone={unacked > 0 ? 'warning' : 'positive'}>
-                      {unacked > 0 ? `待核查 ${unacked} 项` : '已核查'}
-                    </Badge>
-                    <span className="text-xs text-muted-foreground">
-                      +{batch.addedCount} / ~{batch.modifiedCount} / -{batch.removedCount}
-                    </span>
-                    <div className="ml-auto flex items-center gap-2">
+                <HardwareDiffCard
+                  key={`${targetId}-${batch.snapshotId}`}
+                  headerLeft={
+                    <>
+                      <span className="text-xs font-semibold text-foreground">
+                        {batch.deviceName ? `${batch.deviceName} (#${targetId})` : `设备 #${targetId}`}
+                      </span>
+                      <code className="rounded bg-background/60 px-1.5 py-0.5 font-mono text-[10px] text-subtle-foreground ring-1 ring-inset ring-border-seam/70">
+                        #{batch.snapshotId.slice(0, 8)}
+                      </code>
+                      <Badge pill tone={unacked > 0 ? 'warning' : 'positive'}>
+                        {unacked > 0 ? `待核查 ${unacked} 项` : '已核查'}
+                      </Badge>
+                      <GitHubDiffStat
+                        added={batch.addedCount}
+                        modified={batch.modifiedCount}
+                        removed={batch.removedCount}
+                      />
+                    </>
+                  }
+                  headerRight={
+                    <>
                       {canDiff && onOpenDiff && targetId > 0 && (
                         <Button
                           type="button"
@@ -223,61 +250,15 @@ export function HardwareChangesAuditTab({
                       <span className="text-xs text-muted-foreground tabular-nums">
                         {timeLabel(batch.collectedAt)}
                       </span>
-                    </div>
-                  </div>
-
-                  {batch.changeSummary && (
-                    <p className="mt-1 text-xs text-foreground">{batch.changeSummary}</p>
-                  )}
-
-                  <ul className="mt-2 space-y-1.5">
-                    {batch.events.map((ev) => {
-                      const tone =
-                        ev.changeType === 'added'
-                          ? 'border-surface-success-border bg-surface-success/55'
-                          : ev.changeType === 'removed'
-                            ? 'border-destructive/30 bg-destructive/5'
-                            : 'border-warning/30 bg-warning/5';
-                      return (
-                        <li
-                          key={ev.id || `${ev.snapshotId}-${ev.itemKey}-${ev.changeType}`}
-                          className={cn('flex flex-wrap items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs', tone)}
-                        >
-                          <Badge
-                            pill
-                            tone={
-                              ev.changeType === 'added'
-                                ? 'positive'
-                                : ev.changeType === 'removed'
-                                  ? 'destructive'
-                                  : 'warning'
-                            }
-                          >
-                            {ev.changeType === 'added' ? '新增' : ev.changeType === 'removed' ? '移除' : '变更'}
-                          </Badge>
-                          <span className="text-2xs text-muted-foreground">
-                            {INVENTORY_CATEGORY_LABELS[ev.category] ?? ev.category}
-                          </span>
-                          <span className="font-medium text-foreground">{ev.fieldLabel || ev.itemKey}</span>
-                          <span className="inline-flex items-center gap-1.5 font-mono text-[11px]">
-                            <span className="rounded bg-destructive/10 px-1.5 py-0.5 text-destructive-text line-through">
-                              {ev.beforeValue || (ev.beforeState === 'none' ? '无' : '未采集')}
-                            </span>
-                            <span aria-hidden="true">→</span>
-                            <span className="rounded bg-surface-success px-1.5 py-0.5 font-medium text-success-foreground">
-                              {ev.afterValue || (ev.afterState === 'removed' ? '已移除' : '—')}
-                            </span>
-                          </span>
-                          {ev.ackStatus === 'acked' && (
-                            <span className="ml-auto text-[11px] text-muted-foreground">
-                              已由 {ev.ackedBy || '管理员'} 核查{ev.ackNote ? `：${ev.ackNote}` : ''}
-                            </span>
-                          )}
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </div>
+                    </>
+                  }
+                >
+                  <HardwareDiffView
+                    entries={fromChangeEvents(batch.events)}
+                    mode={diffMode}
+                    hunkSummary={batch.changeSummary || undefined}
+                  />
+                </HardwareDiffCard>
               );
             })}
           </div>
@@ -328,6 +309,7 @@ export function SnapshotDiffDialog({
   const [fromId, setFromId] = useState('');
   const [toId, setToId] = useState('');
   const [onlyChanged, setOnlyChanged] = useState(true);
+  const [diffMode, setDiffMode] = useState<DiffViewMode>('split');
 
   const snapsQ = useQuery({
     queryKey: ['device-snapshots', session?.id, deviceId],
@@ -392,19 +374,32 @@ export function SnapshotDiffDialog({
             ) : diffQ.data ? (
               <div className="space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Badge pill tone="positive">新增 {diffQ.data.addedCount}</Badge>
-                    <Badge pill tone="warning">变更 {diffQ.data.modifiedCount}</Badge>
-                    <Badge pill tone="destructive">移除 {diffQ.data.removedCount}</Badge>
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <GitHubDiffStat
+                      added={diffQ.data.addedCount}
+                      modified={diffQ.data.modifiedCount}
+                      removed={diffQ.data.removedCount}
+                    />
                     <Badge pill tone="neutral">未变化 {diffQ.data.unchangedCount}</Badge>
                   </div>
-                  <Button
-                    type="button"
-                    kind="quiet"
-                    onClick={() => setOnlyChanged((v) => !v)}
-                  >
-                    {onlyChanged ? '显示全部项' : '仅看差异项'}
-                  </Button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <SegmentedControl<DiffViewMode>
+                      value={diffMode}
+                      onChange={setDiffMode}
+                      ariaLabel="快照差异模式"
+                      options={[
+                        { value: 'unified', label: 'Unified' },
+                        { value: 'split', label: 'Split' },
+                      ]}
+                    />
+                    <Button
+                      type="button"
+                      kind="quiet"
+                      onClick={() => setOnlyChanged((v) => !v)}
+                    >
+                      {onlyChanged ? '显示全部项' : '仅看差异项'}
+                    </Button>
+                  </div>
                 </div>
 
                 {items.length === 0 ? (
@@ -412,56 +407,12 @@ export function SnapshotDiffDialog({
                     两次快照的硬件与外设配置完全一致，无差异项。
                   </AlertBanner>
                 ) : (
-                  <div className="max-h-[48vh] overflow-auto rounded-md border border-border-seam">
-                    <table className="w-full text-left text-xs">
-                      <thead>
-                        <tr className="border-b border-border-seam bg-surface-recessed/60 text-muted-foreground">
-                          <th className="px-3 py-2 font-medium">变化</th>
-                          <th className="px-3 py-2 font-medium">分类</th>
-                          <th className="px-3 py-2 font-medium">项目</th>
-                          <th className="px-3 py-2 font-medium">变更前</th>
-                          <th className="px-3 py-2 font-medium">变更后</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-border-seam">
-                        {items.map((it) => (
-                          <tr key={`${it.category}-${it.itemKey}`}>
-                            <td className="px-3 py-1.5 whitespace-nowrap">
-                              <Badge
-                                pill
-                                tone={
-                                  it.diffType === 'added'
-                                    ? 'positive'
-                                    : it.diffType === 'removed'
-                                      ? 'destructive'
-                                      : it.diffType === 'modified'
-                                        ? 'warning'
-                                        : 'neutral'
-                                }
-                              >
-                                {it.diffType === 'added'
-                                  ? '新增'
-                                  : it.diffType === 'removed'
-                                    ? '移除'
-                                    : it.diffType === 'modified'
-                                      ? '变更'
-                                      : '未变'}
-                              </Badge>
-                            </td>
-                            <td className="px-3 py-1.5 whitespace-nowrap text-muted-foreground">
-                              {INVENTORY_CATEGORY_LABELS[it.category] ?? it.category}
-                            </td>
-                            <td className="px-3 py-1.5 font-medium text-foreground">{it.displayName}</td>
-                            <td className="px-3 py-1.5 font-mono text-[11px] text-muted-foreground">
-                              {it.beforeValue || '—'}
-                            </td>
-                            <td className="px-3 py-1.5 font-mono text-[11px] text-foreground">
-                              {it.afterValue || '—'}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                  <div className="max-h-[50vh] overflow-auto rounded-lg border border-border-seam">
+                    <HardwareDiffView
+                      entries={fromSnapshotDiffItems(items)}
+                      mode={diffMode}
+                      hunkSummary={`${effectiveFrom.slice(0, 8)} … ${effectiveTo.slice(0, 8)}`}
+                    />
                   </div>
                 )}
               </div>

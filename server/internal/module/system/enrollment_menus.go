@@ -21,10 +21,20 @@ func EnsureDeviceAndEnrollmentMenus(ctx context.Context, db *gorm.DB) error {
 			{Title: "设备扫描", Name: "opsDeviceScan", Path: "scan", Permissions: "GET:/opsDevice/list,GET:/opsDevice/scan,POST:/opsDevice/scan,POST:/opsDevice/scan/adopt", Sort: 12},
 			{Title: "桌面控制", Name: "opsDeviceDesktop", Path: "desktop", Permissions: "GET:/opsDevice/view", Sort: 14},
 			{Title: "终端控制", Name: "opsDeviceTerminal", Path: "terminal", Permissions: "GET:/opsDevice/view", Sort: 15},
-			{Title: "文件管理", Name: "opsDeviceFiles", Path: "files", Permissions: "GET:/opsDevice/view", Sort: 16, Hidden: 1},
-			{Title: "性能监控", Name: "opsDeviceTelemetry", Path: "telemetry", Permissions: "GET:/opsDevice/view", Sort: 17, Hidden: 1},
+			{Title: "文件管理", Name: "opsDeviceFiles", Path: "files", Permissions: "GET:/opsDevice/view", Sort: 16},
+			{Title: "批量控制", Name: "opsDeviceBatch", Path: "batch", Permissions: "GET:/opsDevice/list,POST:/opsDevice/batchPower,POST:/opsDevice/batchExec,POST:/opsDevice/wake", Sort: 17},
+			{Title: "其他设置", Name: "opsControlSettings", Path: "control-settings", Permissions: "GET:/opsDevice/list", Sort: 18},
+			{Title: "性能监控", Name: "opsDeviceTelemetry", Path: "telemetry", Permissions: "GET:/opsDevice/view", Sort: 19, Hidden: 1},
 		}); err != nil {
 			return err
+		}
+
+		// Reveal opsDeviceFiles on existing installations where it was previously hidden.
+		var filesMenu AdminMenu
+		if err := tx.Where("name = ? AND type = ?", "opsDeviceFiles", 2).First(&filesMenu).Error; err == nil {
+			if filesMenu.Hidden == 1 {
+				_ = tx.Model(&filesMenu).Update("hidden", 0).Error
+			}
 		}
 
 		// Ensure existing installations get LAN scan route permissions on opsDeviceScan.

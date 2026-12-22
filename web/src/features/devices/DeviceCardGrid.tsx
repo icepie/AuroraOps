@@ -6,6 +6,7 @@ import type { MetricsSummary } from '../../api/telemetry';
 import { OsIcon } from '../../components/bb/os-icon';
 import { Badge, Checkbox, Icon, Tooltip, cn } from '../../components/ui';
 import { deviceId, missing, statusText, timeLabel } from './device-model';
+import { DeviceActionMenu, type DeviceSingleActionHandlers } from './DeviceActionMenu';
 import { MetricMeter, StatusDot, formatRate, formatUptime } from './monitor-primitives';
 
 const CARD_ROW_HEIGHT = 248;
@@ -26,6 +27,7 @@ const DeviceCard = memo(function DeviceCard({
   onToggleSelect,
   canDetail,
   onRename,
+  actionHandlers,
   returnSearch,
 }: {
   device: DeviceRow;
@@ -34,6 +36,7 @@ const DeviceCard = memo(function DeviceCard({
   onToggleSelect: (id: string, checked: boolean) => void;
   canDetail: boolean;
   onRename?: (device: DeviceRow) => void;
+  actionHandlers?: DeviceSingleActionHandlers;
   returnSearch: string;
 }) {
   const id = deviceId(String(device.id));
@@ -208,7 +211,12 @@ const DeviceCard = memo(function DeviceCard({
                 </button>
               </Tooltip>
             )}
-            {canDetail && (
+            {actionHandlers ? (
+              <DeviceActionMenu
+                device={device}
+                handlers={{ ...actionHandlers, returnSearch }}
+              />
+            ) : canDetail ? (
               <Tooltip label="设备详情">
                 <Link
                   to={`/devices/${id}`}
@@ -219,7 +227,7 @@ const DeviceCard = memo(function DeviceCard({
                   <Icon name="more" size={15} />
                 </Link>
               </Tooltip>
-            )}
+            ) : null}
           </div>
         </div>
       )}
@@ -234,6 +242,7 @@ export interface DeviceCardGridProps {
   onToggleSelect: (id: string, checked: boolean) => void;
   canDetail: boolean;
   onRename?: (device: DeviceRow) => void;
+  actionHandlers?: DeviceSingleActionHandlers;
 }
 
 export function DeviceCardGrid({
@@ -243,6 +252,7 @@ export function DeviceCardGrid({
   onToggleSelect,
   canDetail,
   onRename,
+  actionHandlers,
 }: DeviceCardGridProps) {
   const location = useLocation();
   const containerRef = useRef<HTMLDivElement>(null);
@@ -290,6 +300,7 @@ export function DeviceCardGrid({
             onToggleSelect={onToggleSelect}
             canDetail={canDetail}
             onRename={onRename}
+            actionHandlers={actionHandlers}
             returnSearch={location.search}
           />
         ))}
@@ -332,6 +343,7 @@ export function DeviceCardGrid({
                   onToggleSelect={onToggleSelect}
                   canDetail={canDetail}
                   onRename={onRename}
+                  actionHandlers={actionHandlers}
                   returnSearch={location.search}
                 />
               ))}

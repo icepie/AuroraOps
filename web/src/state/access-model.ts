@@ -6,6 +6,8 @@ type RouteId =
   | 'deviceDesktop'
   | 'deviceTerminal'
   | 'deviceFiles'
+  | 'deviceBatch'
+  | 'deviceControlSettings'
   | 'deviceTelemetry'
   | 'users'
   | 'roles'
@@ -27,18 +29,20 @@ type RouteId =
   | 'deviceEnrollment';
 const routes = {
   dashboard: { name: 'dashboard_console', serverPath: '/dashboard/console', path: '/dashboard', title: '运维总览', section: 'overview', api: null },
-  devices: { name: 'opsDevice', serverPath: '/ops/device', path: '/devices', title: '设备管理', section: 'operations', api: '/opsDevice/list' },
-  deviceScan: { name: 'opsDeviceScan', serverPath: '/ops/scan', path: '/ops/scan', title: '设备扫描', section: 'operations', api: '/opsDevice/list' },
-  deviceDesktop: { name: 'opsDeviceDesktop', serverPath: '/ops/desktop', path: '/ops/desktop', title: '桌面控制', section: 'operations', api: '/opsDevice/view' },
-  deviceTerminal: { name: 'opsDeviceTerminal', serverPath: '/ops/terminal', path: '/ops/terminal', title: '终端控制', section: 'operations', api: '/opsDevice/view' },
-  deviceFiles: { name: 'opsDeviceFiles', serverPath: '/ops/files', path: '/ops/files', title: '文件管理', section: 'operations', api: '/opsDevice/view' },
-  deviceTelemetry: { name: 'opsDeviceTelemetry', serverPath: '/ops/telemetry', path: '/ops/telemetry', title: '性能监控', section: 'operations', api: '/opsDevice/view' },
-  hardware: { name: 'opsHardware', serverPath: '/ops/hardware', path: '/ops/hardware', title: '硬件资产', section: 'operations', api: '/opsHardware/overview' },
+  devices: { name: 'opsDevice', serverPath: '/ops/device', path: '/devices', title: '设备列表', section: 'devices', api: '/opsDevice/list' },
+  deviceScan: { name: 'opsDeviceScan', serverPath: '/ops/scan', path: '/ops/scan', title: '设备扫描', section: 'devices', api: '/opsDevice/list' },
+  locations: { name: 'opsLocation', serverPath: '/ops/location', path: '/ops/location', title: '位置管理', section: 'devices', api: '/opsLocation/list' },
+  deviceDesktop: { name: 'opsDeviceDesktop', serverPath: '/ops/desktop', path: '/ops/desktop', title: '桌面控制', section: 'control', api: '/opsDevice/view' },
+  deviceTerminal: { name: 'opsDeviceTerminal', serverPath: '/ops/terminal', path: '/ops/terminal', title: '终端控制', section: 'control', api: '/opsDevice/view' },
+  deviceFiles: { name: 'opsDeviceFiles', serverPath: '/ops/files', path: '/ops/files', title: '文件管理', section: 'control', api: '/opsDevice/view' },
+  deviceBatch: { name: 'opsDeviceBatch', serverPath: '/ops/batch', path: '/ops/batch', title: '批量控制', section: 'control', api: '/opsDevice/list' },
+  deviceControlSettings: { name: 'opsControlSettings', serverPath: '/ops/control-settings', path: '/ops/control-settings', title: '其他设置', section: 'control', api: '/opsDevice/list' },
+  deviceTelemetry: { name: 'opsDeviceTelemetry', serverPath: '/ops/telemetry', path: '/ops/telemetry', title: '性能监控', section: 'control', api: '/opsDevice/view' },
+  hardware: { name: 'opsHardware', serverPath: '/ops/hardware', path: '/ops/hardware', title: '硬件资产', section: 'devices', api: '/opsHardware/overview' },
   assetOverview: { name: 'assetOverview', serverPath: '/assets/overview', path: '/assets/overview', title: '资产总览', section: 'assets', api: '/opsHardware/overview' },
   assetLedger: { name: 'assetLedger', serverPath: '/assets/ledger', path: '/assets/ledger', title: '资产台账', section: 'assets', api: '/opsAsset/unified' },
   assetPeripherals: { name: 'assetPeripherals', serverPath: '/assets/peripherals', path: '/assets/peripherals', title: '外设与部件', section: 'assets', api: '/opsAsset/items' },
   assetChanges: { name: 'assetChanges', serverPath: '/assets/changes', path: '/assets/changes', title: '变更审计', section: 'assets', api: '/opsAsset/changes' },
-  locations: { name: 'opsLocation', serverPath: '/ops/location', path: '/ops/location', title: '位置管理', section: 'operations', api: '/opsLocation/list' },
   users: { name: 'user', serverPath: '/org/user', path: '/org/user', title: '后台用户', section: 'organization', api: '/member/list' },
   departments: { name: 'org_dept', serverPath: '/org/dept', path: '/org/dept', title: '部门管理', section: 'organization', api: '/dept/list' },
   posts: { name: 'org_post', serverPath: '/org/post', path: '/org/post', title: '岗位管理', section: 'organization', api: '/post/list' },
@@ -163,6 +167,14 @@ export function buildAccess(member: unknown, tree: unknown): AccessModel {
     }
   }
   visit(tree.list);
+  // Backward compatibility: roles granted devices + batch power/exec retain /ops/batch access
+  // even before explicitly assigning the new opsDeviceBatch menu item.
+  if (
+    allowed.has('devices') &&
+    (can('/opsDevice/batchPower', 'POST') || can('/opsDevice/batchExec', 'POST'))
+  ) {
+    allowed.add('deviceBatch');
+  }
   // Branding has a dedicated admin-only API and does not rely on a synthetic menu record.
   if (superGrant) {
     for (const id of ['branding', 'accessSettings', 'releases', 'loginAppearance'] as const) {
@@ -186,7 +198,7 @@ export function buildAccess(member: unknown, tree: unknown): AccessModel {
 export function safeReturnTo(value: unknown): string {
   if (typeof value !== 'string' || !value.startsWith('/') || /[\\#\u0000-\u0020]/.test(value)) return '/';
   const path = value.split('?')[0];
-  if (path === '/account/settings' || path === '/ops/batch') return value;
+  if (path === '/account/settings' || path === '/ops/batch' || path === '/ops/control-settings') return value;
   return Object.values(routes).some((route) => path === route.path || path === route.serverPath) ||
     /^\/(?:devices|links)\/[1-9][0-9]*$/.test(path) ? value : '/';
 }

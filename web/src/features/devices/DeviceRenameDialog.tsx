@@ -39,6 +39,9 @@ export function DeviceRenameDialog({
       appToast.success(`设备名称已更新为「${saved}」`);
       done(saved);
     },
+    onError: (err) => {
+      appToast.error(err instanceof Error ? err.message : '修改设备名称失败');
+    },
   });
 
   function submit(event: FormEvent<HTMLFormElement>) {

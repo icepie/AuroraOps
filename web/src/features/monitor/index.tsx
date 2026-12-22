@@ -15,6 +15,7 @@ import {
   Progress,
   SkeletonMetricCard,
   Tooltip,
+  appToast,
 } from '../../components/ui';
 import {
   ConfirmDialog,
@@ -550,6 +551,7 @@ export function OnlineUsersPage() {
                 done={() => {
                   setSelection(null);
                   setNotice('会话已下线。');
+                  appToast.success('会话已下线');
                   void query.invalidateQueries({ queryKey: ['monitor-online', session.id] });
                 }}
               />

@@ -20,8 +20,8 @@ import {
   IconButton,
   Input,
   PendingRows,
+  SegmentedControl,
   appToast,
-  cn,
 } from '../../components/ui';
 import {
   FilterDropdown,
@@ -39,7 +39,14 @@ import { useDeviceDepartments } from '../devices/DeviceDepartment';
 import { DeviceScopeSidebar } from '../devices/DeviceScopeSidebar';
 import { timeLabel } from '../devices/device-model';
 import { SnapshotDiffDialog } from '../inventory/HardwareChangesAuditTab';
-import { AssetStatStrip, ChangeCountBadges } from './AssetStatStrip';
+import { AssetStatStrip } from './AssetStatStrip';
+import {
+  GitHubDiffStat,
+  HardwareDiffCard,
+  HardwareDiffView,
+  fromChangeEvents,
+  type DiffViewMode,
+} from './HardwareDiffView';
 
 const PERIPHERAL_CATEGORIES = new Set(['usb_storage', 'printer', 'optical_drive', 'usb_device', 'monitor']);
 
@@ -59,6 +66,8 @@ export function AssetChangesPage() {
   const [treeOpen, setTreeOpen] = useState(true);
 
   const [selectedBatchKeys, setSelectedBatchKeys] = useState<Set<string>>(() => new Set());
+  const [collapsedKeys, setCollapsedKeys] = useState<Set<string>>(() => new Set());
+  const [diffMode, setDiffMode] = useState<DiffViewMode>('unified');
   const [ackTarget, setAckTarget] = useState<InventoryChangeBatch[] | null>(null);
   const [ackNote, setAckNote] = useState('');
   const [diffTarget, setDiffTarget] = useState<{ deviceId: number; deviceName: string } | null>(null);
@@ -199,6 +208,15 @@ export function AssetChangesPage() {
       return;
     }
     setSelectedBatchKeys(new Set(unackedSelectableBatches.map(batchKey)));
+  }
+
+  function toggleCollapsed(key: string) {
+    setCollapsedKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
   }
 
   const showSidebar = canFilterLocation || departments.allowed;
@@ -373,6 +391,15 @@ export function AssetChangesPage() {
                         ]}
                         onSelect={setTypeFilter}
                       />
+                      <SegmentedControl<DiffViewMode>
+                        value={diffMode}
+                        onChange={setDiffMode}
+                        ariaLabel="差异视图模式"
+                        options={[
+                          { value: 'unified', label: 'Unified' },
+                          { value: 'split', label: 'Split' },
+                        ]}
+                      />
                       <IconButton
                         icon="refresh"
                         label="刷新变更审计"
@@ -398,7 +425,7 @@ export function AssetChangesPage() {
                       </Feedback>
                     </div>
                   ) : (
-                    <div className="divide-y divide-border-seam">
+                    <div className="space-y-3 p-3.5">
                       {batches.map((batch) => {
                         const targetId = batch.deviceId || batch.events[0]?.deviceId || 0;
                         const unacked =
@@ -406,34 +433,43 @@ export function AssetChangesPage() {
                           batch.events.filter((e) => e.ackStatus !== 'acked').length;
                         const key = batchKey(batch);
                         const checked = selectedBatchKeys.has(key);
+                        const collapsed = collapsedKeys.has(key);
+                        const entries = fromChangeEvents(batch.events);
                         return (
-                          <div key={key} className="px-4 py-3">
-                            <div className="flex flex-wrap items-center gap-2">
-                              {canAck && unacked > 0 && (
-                                <Checkbox
-                                  checked={checked}
-                                  onCheckedChange={(v) => toggleBatch(key, v)}
-                                  aria-label={`选择批次 ${batch.snapshotId}`}
+                          <HardwareDiffCard
+                            key={key}
+                            collapsed={collapsed}
+                            onToggleCollapse={() => toggleCollapsed(key)}
+                            headerLeft={
+                              <>
+                                {canAck && unacked > 0 && (
+                                  <Checkbox
+                                    checked={checked}
+                                    onCheckedChange={(v) => toggleBatch(key, v)}
+                                    aria-label={`选择批次 ${batch.snapshotId}`}
+                                  />
+                                )}
+                                <span className="text-xs font-semibold text-foreground">
+                                  {batch.deviceName ? `${batch.deviceName} (#${targetId})` : `设备 #${targetId}`}
+                                </span>
+                                <code
+                                  title={batch.snapshotId}
+                                  className="rounded bg-background/60 px-1.5 py-0.5 font-mono text-[10px] text-subtle-foreground ring-1 ring-inset ring-border-seam/70"
+                                >
+                                  #{batch.snapshotId.slice(0, 8)}
+                                </code>
+                                <Badge pill tone={unacked > 0 ? 'warning' : 'positive'}>
+                                  {unacked > 0 ? `待核查 ${unacked} 项` : '已核查'}
+                                </Badge>
+                                <GitHubDiffStat
+                                  added={batch.addedCount}
+                                  modified={batch.modifiedCount}
+                                  removed={batch.removedCount}
                                 />
-                              )}
-                              <span className="text-xs font-semibold text-foreground">
-                                {batch.deviceName ? `${batch.deviceName} (#${targetId})` : `设备 #${targetId}`}
-                              </span>
-                              <code
-                                title={batch.snapshotId}
-                                className="rounded bg-surface-recessed px-1.5 py-0.5 font-mono text-[10px] text-subtle-foreground"
-                              >
-                                #{batch.snapshotId.slice(0, 8)}
-                              </code>
-                              <Badge pill tone={unacked > 0 ? 'warning' : 'positive'}>
-                                {unacked > 0 ? `待核查 ${unacked} 项` : '已核查'}
-                              </Badge>
-                              <ChangeCountBadges
-                                added={batch.addedCount}
-                                modified={batch.modifiedCount}
-                                removed={batch.removedCount}
-                              />
-                              <div className="ml-auto flex items-center gap-1.5">
+                              </>
+                            }
+                            headerRight={
+                              <>
                                 {canDiff && targetId > 0 && (
                                   <Button
                                     type="button"
@@ -474,64 +510,15 @@ export function AssetChangesPage() {
                                 <span className="text-xs text-muted-foreground tabular-nums">
                                   {timeLabel(batch.collectedAt)}
                                 </span>
-                              </div>
-                            </div>
-
-                            {batch.changeSummary && (
-                              <p className="mt-1 text-xs text-foreground">{batch.changeSummary}</p>
-                            )}
-
-                            <ul className="mt-2 space-y-1.5">
-                              {batch.events.map((ev) => {
-                                const tone =
-                                  ev.changeType === 'added'
-                                    ? 'border-surface-success-border bg-surface-success/55'
-                                    : ev.changeType === 'removed'
-                                      ? 'border-surface-destructive-border bg-surface-destructive/55'
-                                      : 'border-surface-warning-border bg-surface-warning/55';
-                                return (
-                                  <li
-                                    key={ev.id || `${ev.snapshotId}-${ev.itemKey}-${ev.changeType}`}
-                                    className={cn(
-                                      'flex flex-wrap items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs',
-                                      tone,
-                                    )}
-                                  >
-                                    <Badge
-                                      pill
-                                      tone={
-                                        ev.changeType === 'added'
-                                          ? 'positive'
-                                          : ev.changeType === 'removed'
-                                            ? 'destructive'
-                                            : 'warning'
-                                      }
-                                    >
-                                      {ev.changeType === 'added' ? '新增' : ev.changeType === 'removed' ? '移除' : '变更'}
-                                    </Badge>
-                                    <span className="text-2xs text-muted-foreground">
-                                      {INVENTORY_CATEGORY_LABELS[ev.category] ?? ev.category}
-                                    </span>
-                                    <span className="font-medium text-foreground">{ev.fieldLabel || ev.itemKey}</span>
-                                    <span className="inline-flex items-center gap-1.5 font-mono text-[11px]">
-                                      <span className="rounded bg-destructive/10 px-1.5 py-0.5 text-destructive-text line-through">
-                                        {ev.beforeValue || (ev.beforeState === 'none' ? '无' : '未采集')}
-                                      </span>
-                                      <span aria-hidden="true">→</span>
-                                      <span className="rounded bg-surface-success px-1.5 py-0.5 font-medium text-success-foreground">
-                                        {ev.afterValue || (ev.afterState === 'removed' ? '已移除' : '—')}
-                                      </span>
-                                    </span>
-                                    {ev.ackStatus === 'acked' && (
-                                      <span className="ml-auto text-[11px] text-muted-foreground">
-                                        已由 {ev.ackedBy || '管理员'} 核查{ev.ackNote ? `：${ev.ackNote}` : ''}
-                                      </span>
-                                    )}
-                                  </li>
-                                );
-                              })}
-                            </ul>
-                          </div>
+                              </>
+                            }
+                          >
+                            <HardwareDiffView
+                              entries={entries}
+                              mode={diffMode}
+                              hunkSummary={batch.changeSummary || undefined}
+                            />
+                          </HardwareDiffCard>
                         );
                       })}
                     </div>

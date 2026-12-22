@@ -84,6 +84,22 @@ export function renameDevice(token: string, id: number, name: string) {
   });
 }
 
+export function setDeviceStatus(token: string, id: number, status: 1 | 2) {
+  return request()<unknown>('/opsDevice/status', {
+    token,
+    method: 'POST',
+    body: { id, status },
+  });
+}
+
+export function deleteDevice(token: string, id: number) {
+  return request()<unknown>('/opsDevice/delete', {
+    token,
+    method: 'POST',
+    body: { id },
+  });
+}
+
 export type BatchPowerAction = 'wol' | 'reboot' | 'shutdown';
 
 export interface BatchPowerItemResult {

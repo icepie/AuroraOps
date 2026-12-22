@@ -15,6 +15,7 @@ import {
   Icon,
   Input,
   PendingRows,
+  appToast,
 } from '../../components/ui';
 import { FormField, PageContent, PageHeader, PageShell } from '../../components/patterns';
 
@@ -57,16 +58,20 @@ export function AccessSettingsPage() {
       client.setQueryData(statusKey, value);
       void client.invalidateQueries({ queryKey: ['public-entry'] });
       if (variables.action !== 'stage') setDraft(undefined);
-      setNotice(
+      const msg =
         variables.action === 'confirm'
           ? '新入口已生效，旧入口已停用。请更新浏览器书签。'
           : variables.action === 'cancel'
             ? '已取消入口变更，继续使用当前入口。'
             : value.pending
               ? '新入口已就绪，旧入口仍可使用。请前往新入口登录后确认切换。'
-              : '当前入口未更改。',
-      );
+              : '当前入口未更改。';
+      setNotice(msg);
+      appToast.success(msg);
       if (variables.action === 'cancel' && current === variables.path) window.location.assign(value.active);
+    },
+    onError: (err) => {
+      appToast.error(err instanceof Error ? err.message : '保存访问入口失败');
     },
   });
 

@@ -20,6 +20,7 @@ import {
   TableHeader,
   TableRow,
   Textarea,
+  appToast,
   cn,
 } from '../../components/ui';
 import {
@@ -173,7 +174,7 @@ export function RoleAdminPage() {
   });
   useExpired(result.error);
   const complete = (label: string, deletedLast = false) => {
-    setEditing(null); setGranting(null); setDeleting(null); setNotice(label);
+    setEditing(null); setGranting(null); setDeleting(null); setNotice(label); appToast.success(label);
     void query.invalidateQueries({ queryKey: ['admin-account-roles'] });
     if (deletedLast && page > 1) setPage(page - 1); else void result.refetch();
   };
@@ -541,7 +542,9 @@ export function UserAdminPage() {
   }
   function completeStatus(target: api.AccountStatus) {
     setStatusTarget(null);
-    setNotice(target === 1 ? '用户已启用。' : '用户已停用。');
+    const msg = target === 1 ? '用户已启用。' : '用户已停用。';
+    setNotice(msg);
+    appToast.success(msg);
     if (page > 1 && rows.length === 1 && permitted.status) setPage(page - 1);
     else void result.refetch();
   }
@@ -699,11 +702,11 @@ export function UserAdminPage() {
         <AccountEditor key={editing.id} value={editing} token={session!.token} self={editing.id === session!.id}
           roles={roles.data} departments={departments.data?.list} departmentError={canReadDepartments ? departments.error : null}
           retryDepartments={() => void departments.refetch()} cancel={() => setEditing(null)} done={() => {
-            setEditing(null); setNotice('用户已保存。'); void result.refetch();
+            setEditing(null); setNotice('用户已保存。'); appToast.success('用户已保存'); void result.refetch();
           }} />)}
       {deleting && canDelete && session && deleting.id !== session.id && <DeleteConfirmation key={deleting.id} kind="用户" label={deleting.username}
         action={() => api.deleteAccount(session.token, deleting.id)} cancel={() => setDeleting(null)} done={() => {
-          setDeleting(null); setNotice('用户已删除。');
+          setDeleting(null); setNotice('用户已删除。'); appToast.success('用户已删除');
           if (page > 1 && rows.length === 1) setPage(page - 1); else void result.refetch();
         }} />}
       {statusTarget && session && api.mayToggleAccountStatus(access, session.id, statusTarget) &&

@@ -52,7 +52,8 @@ function isServerDesktop() {
 
 const sections = [
   { id: 'overview', title: '工作台', icon: 'overview' },
-  { id: 'operations', title: '运维管理', icon: 'device' },
+  { id: 'devices', title: '设备管理', icon: 'device' },
+  { id: 'control', title: '设备控制', icon: 'terminal' },
   { id: 'assets', title: '资产管理', icon: 'server' },
   { id: 'organization', title: '组织管理', icon: 'users' },
   { id: 'permission', title: '权限管理', icon: 'shield' },
@@ -62,7 +63,7 @@ const sections = [
 
 const menuIconNames = [
   'out', 'folder', 'file', 'bell', 'globe', 'overview', 'menu', 'users', 'device', 'rows', 'shield', 'settings', 'signal',
-  'activity', 'cpu', 'download', 'server', 'pin',
+  'activity', 'cpu', 'download', 'server', 'pin', 'terminal',
 ] as const;
 type MenuIconName = (typeof menuIconNames)[number];
 
@@ -86,8 +87,10 @@ const pageIcons: Record<string, MenuIconName> = {
   '/devices': 'device',
   '/ops/scan': 'signal',
   '/ops/desktop': 'device',
-  '/ops/terminal': 'server',
+  '/ops/terminal': 'terminal',
   '/ops/files': 'folder',
+  '/ops/batch': 'rows',
+  '/ops/control-settings': 'settings',
   '/ops/telemetry': 'activity',
   '/ops/hardware': 'cpu',
   '/assets/overview': 'overview',

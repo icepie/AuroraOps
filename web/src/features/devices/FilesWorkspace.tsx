@@ -329,6 +329,7 @@ export function FilesWorkspace({
     if (!activeTab || !activeTab.isText || typeof navigator === 'undefined' || !navigator.clipboard) return;
     void navigator.clipboard.writeText(activeTab.content).then(() => {
       setCopiedPath(activeTab.path);
+      appToast.success('已复制文件内容到剪贴板');
       window.setTimeout(() => setCopiedPath((cur) => (cur === activeTab.path ? '' : cur)), 1500);
     });
   };

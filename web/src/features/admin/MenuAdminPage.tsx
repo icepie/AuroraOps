@@ -1,6 +1,6 @@
 import { useId, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertBanner, Badge, Button, cn, DialogFooter, Icon, Input, Textarea } from '../../components/ui';
+import { AlertBanner, appToast, Badge, Button, cn, DialogFooter, Icon, Input, Textarea } from '../../components/ui';
 import { DataTable, FilterBar, FormField, IconPicker, SearchField, SingleSelect, type DataTableColumn, type SingleSelectOption } from '../../components/patterns';
 import { CatalogIcon, resolveCatalogIcon } from '../../components/icon-library';
 import { FilePicker } from '../../components/bb';
@@ -44,7 +44,7 @@ export function MenuAdminPage() {
   const data = result.data?.list ?? [];
   const rows = useMemo(() => visibleMenus(data, keyword, collapsed), [data, keyword, collapsed]);
   function changed(message: string) {
-    setTarget(null); setDeleting(null); setNotice(message);
+    setTarget(null); setDeleting(null); setNotice(message); appToast.success(message);
     void query.invalidateQueries({ queryKey: ['admin-menu-list'] });
     void query.invalidateQueries({ queryKey: ['admin-grant-menu-tree'] });
     void query.invalidateQueries({ queryKey: ['workspace-access'] });

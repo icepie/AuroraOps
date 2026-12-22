@@ -133,6 +133,7 @@ export function LocationAdminPage() {
     setEditing(null);
     setDeleting(null);
     setNotice(message);
+    appToast.success(message);
     void query.invalidateQueries({ queryKey: ['ops-locations'] });
     void query.invalidateQueries({ queryKey: ['ops-location-options'] });
     void query.invalidateQueries({ queryKey: ['devices'] });

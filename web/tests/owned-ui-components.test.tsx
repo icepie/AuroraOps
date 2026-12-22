@@ -154,7 +154,7 @@ describe('App-owned Toast runtime and accessible markup', () => {
     expect(toastCss).toContain('--offset-desktop: 32px');
     expect(toastCss).toContain('var(--bb-app-chrome-row-height, 3rem) + 16px');
     expect(toastCss).toContain('--gap: 14px');
-    expect(toastCss).toContain('z-index: 49');
+    expect(toastCss).toContain('z-index: 120');
     expect(toastCss).toContain('@media (max-width: 600px)');
     expect(toastCss).toContain('@media (prefers-reduced-motion: reduce)');
   });

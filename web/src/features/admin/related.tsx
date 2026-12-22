@@ -170,12 +170,14 @@ export function DeptAdminPage() {
     onSuccess: () => {
       setDeleting(null);
       setNotice('部门已删除。');
+      appToast.success('部门已删除');
       void query.invalidateQueries({ queryKey: ['admin-account-departments'] });
       void query.invalidateQueries({ queryKey: ['device-department-options'] });
       void records.refetch();
     },
-    onError: () => {
+    onError: (err) => {
       setDeleting(null);
+      appToast.error(api.message(err, '删除部门失败'));
     },
   });
   useExpired(deleteMutation.error);
@@ -454,6 +456,7 @@ export function DeptAdminPage() {
               done={() => {
                 setEditing(null);
                 setNotice('部门已保存。');
+                appToast.success('部门已保存');
                 void query.invalidateQueries({ queryKey: ['admin-account-departments'] });
                 void query.invalidateQueries({ queryKey: ['device-department-options'] });
                 void records.refetch();
@@ -1009,7 +1012,7 @@ export function PostAdminPage() {
               value={editing}
               token={token}
               cancel={() => setEditing(null)}
-              done={() => { setEditing(null); setSaved(true); void records.refetch(); }}
+              done={() => { setEditing(null); setSaved(true); appToast.success('岗位已保存'); void records.refetch(); }}
             />
           )}
           <ConfirmDialog

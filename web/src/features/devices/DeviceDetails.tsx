@@ -17,6 +17,7 @@ import {
   Icon,
   IconButton,
   PendingRows,
+  appToast,
 } from '../../components/ui';
 import { PageContent, PageHeader, PageShell, SingleSelect } from '../../components/patterns';
 import { useAccess } from '../../state/access';
@@ -174,7 +175,7 @@ export function DeviceDetails() {
           device={data} token={session.token}
           cancel={() => setEditingDepartment(false)}
           done={() => {
-            setEditingDepartment(false); setSavedDepartment(true); void detail.refetch();
+            setEditingDepartment(false); setSavedDepartment(true); appToast.success('设备部门已更新'); void detail.refetch();
             for (const key of ['devices', 'admin-hardware', 'hardware-observed-changes']) {
               void query.invalidateQueries({ queryKey: [key] });
             }
@@ -197,6 +198,7 @@ export function DeviceDetails() {
             done={() => {
               setEditingLocation(false);
               setSavedNotice(true);
+              appToast.success('设备位置已更新');
               void detail.refetch();
               void query.invalidateQueries({ queryKey: ['devices'] });
               void query.invalidateQueries({ queryKey: ['ops-locations'] });

@@ -40,7 +40,7 @@
     env(safe-area-inset-top, 0px) + var(--bb-app-chrome-row-height, 3rem) + 16px
   );
   position: fixed;
-  z-index: 49;
+  z-index: 120;
   width: var(--width);
   max-width: calc(100vw - 32px);
   height: var(--toaster-height, auto);

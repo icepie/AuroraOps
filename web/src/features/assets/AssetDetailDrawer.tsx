@@ -46,6 +46,12 @@ import { Drawer } from '../../components/patterns';
 import { useAccess } from '../../state/access';
 import { useSession } from '../../state/session';
 import { timeLabel } from '../devices/device-model';
+import {
+  GitHubDiffStat,
+  HardwareDiffCard,
+  HardwareDiffView,
+  fromChangeEvents,
+} from './HardwareDiffView';
 
 const ASSET_TYPE_LABELS: Record<string, string> = Object.fromEntries(
   MANUAL_ASSET_TYPES.map((t) => [t.value, t.label]),
@@ -1033,20 +1039,28 @@ export function AssetDetailDrawer({
                       batch.unackedCount ??
                       batch.events.filter((e) => e.ackStatus !== 'acked').length;
                     return (
-                      <Card key={batch.snapshotId} className="overflow-hidden p-3.5">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <HardwareDiffCard
+                        key={batch.snapshotId}
+                        headerLeft={
+                          <>
                             <Badge pill tone={unacked > 0 ? 'warning' : 'positive'}>
                               {unacked > 0 ? `待核查 ${unacked}` : '已核查'}
                             </Badge>
-                            <code className="text-[11px] text-muted-foreground">
-                              {batch.snapshotId.slice(0, 14)}
+                            <code className="rounded bg-background/60 px-1.5 py-0.5 font-mono text-[10px] text-subtle-foreground ring-1 ring-inset ring-border-seam/70">
+                              #{batch.snapshotId.slice(0, 8)}
                             </code>
-                            <span className="text-muted-foreground tabular-nums">
+                            <GitHubDiffStat
+                              added={batch.addedCount}
+                              modified={batch.modifiedCount}
+                              removed={batch.removedCount}
+                            />
+                            <span className="text-xs text-muted-foreground tabular-nums">
                               {timeLabel(batch.collectedAt)}
                             </span>
-                          </div>
-                          {canAck && unacked > 0 && (
+                          </>
+                        }
+                        headerRight={
+                          canAck && unacked > 0 ? (
                             <Button
                               type="button"
                               kind="secondary"
@@ -1057,53 +1071,15 @@ export function AssetDetailDrawer({
                               <Icon name="check" size={12} />
                               <span>确认核查</span>
                             </Button>
-                          )}
-                        </div>
-                        {batch.changeSummary && (
-                          <p className="mt-1.5 text-xs text-foreground">{batch.changeSummary}</p>
-                        )}
-                        <ul className="mt-2 space-y-1.5">
-                          {batch.events.map((ev) => (
-                            <li
-                              key={ev.id || `${ev.snapshotId}-${ev.itemKey}-${ev.changeType}`}
-                              className="flex flex-wrap items-center gap-1.5 rounded border border-border-seam bg-surface-recessed/40 px-2.5 py-1.5 text-xs"
-                            >
-                              <Badge
-                                pill
-                                tone={
-                                  ev.changeType === 'added'
-                                    ? 'positive'
-                                    : ev.changeType === 'removed'
-                                      ? 'destructive'
-                                      : 'warning'
-                                }
-                              >
-                                {ev.changeType === 'added'
-                                  ? '新增'
-                                  : ev.changeType === 'removed'
-                                    ? '移除'
-                                    : '变更'}
-                              </Badge>
-                              <span className="text-muted-foreground">
-                                {INVENTORY_CATEGORY_LABELS[ev.category] ?? ev.category}
-                              </span>
-                              <span className="font-medium text-foreground">
-                                {ev.fieldLabel || ev.itemKey}
-                              </span>
-                              <span className="inline-flex items-center gap-1 font-mono text-[11px]">
-                                <span className="text-destructive-text line-through">
-                                  {ev.beforeValue ||
-                                    (ev.beforeState === 'none' ? '无' : '未采集')}
-                                </span>
-                                <span>→</span>
-                                <span className="font-medium text-success-foreground">
-                                  {ev.afterValue || (ev.afterState === 'removed' ? '已移除' : '—')}
-                                </span>
-                              </span>
-                            </li>
-                          ))}
-                        </ul>
-                      </Card>
+                          ) : undefined
+                        }
+                      >
+                        <HardwareDiffView
+                          entries={fromChangeEvents(batch.events)}
+                          mode="unified"
+                          hunkSummary={batch.changeSummary || undefined}
+                        />
+                      </HardwareDiffCard>
                     );
                   })}
                 </div>
