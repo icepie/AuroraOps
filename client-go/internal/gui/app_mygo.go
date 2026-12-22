@@ -210,6 +210,7 @@ type auroraApp struct {
 	chatStagedName      string
 	supportKind         string
 	supportUrgency      string
+	showSupportBar      bool
 	chatDownloadedPaths map[uint64]string
 	chatDraftSig        *ui.Signal[string]
 	supportNoteSig      *ui.Signal[string]
@@ -1746,6 +1747,27 @@ func (a *auroraApp) renderRegisteredShell(c *ui.Context) {
 				a.renderSidebar()
 			})
 
+			ui.Show(func() bool {
+				_ = a.revSig.Get()
+				a.mu.Lock()
+				isChat := a.page == "chat"
+				a.mu.Unlock()
+				return isChat
+			}, func() {
+				ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Align(s.Stretch)).Children(func() {
+					ui.Dynamic(func() {
+						_ = a.revSig.Get()
+						a.renderChatPage()
+					})
+				})
+			})
+			ui.Show(func() bool {
+				_ = a.revSig.Get()
+				a.mu.Lock()
+				isChat := a.page == "chat"
+				a.mu.Unlock()
+				return !isChat
+			}, func() {
 			ui.ScrollView().Style(
 				s.Width(s.Fill),
 				s.Grow(1),
@@ -1776,7 +1798,6 @@ func (a *auroraApp) renderRegisteredShell(c *ui.Context) {
 						}
 						switch page {
 						case "chat":
-							a.renderChatPage()
 						case "profile":
 							a.renderProfilePage(st, fields, busy)
 						case "diagnostics":
@@ -1788,6 +1809,7 @@ func (a *auroraApp) renderRegisteredShell(c *ui.Context) {
 						}
 					})
 				})
+			})
 			})
 		})
 	})

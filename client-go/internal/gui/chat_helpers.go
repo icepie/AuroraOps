@@ -368,6 +368,7 @@ func (a *auroraApp) renderChatPage() {
 	if urgency == "" {
 		urgency = "normal"
 	}
+	showSupport := a.showSupportBar
 	stagedPath := a.chatStagedPath
 	stagedBytesLen := len(a.chatStagedBytes)
 	stagedName := a.chatStagedName
@@ -377,207 +378,238 @@ func (a *auroraApp) renderChatPage() {
 	}
 	a.mu.Unlock()
 
-	// 1. 申请远程协助卡片
-	ui.Column().Style(cardStyle, s.Gap(10), s.Align(s.Stretch)).Children(func() {
-		ui.Text("申请远程协助").Style(s.FontSize(15), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
-		ui.Text("遇到操作问题时，可一键通知运维管理员接入桌面或终端。").
-			Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
-		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-			if kind == "desktop" {
-				cryButton.Solid("● 远程桌面").Style(s.Height(30), s.Padding(0, 12)).OnClick(func() {
-					a.mu.Lock(); a.supportKind = "desktop"; a.mu.Unlock(); a.bumpOnUI()
-				})
-			} else {
-				cryButton.Outline("远程桌面").Style(s.Height(30), s.Padding(0, 12)).OnClick(func() {
-					a.mu.Lock(); a.supportKind = "desktop"; a.mu.Unlock(); a.bumpOnUI()
-				})
-			}
-			if kind == "terminal" {
-				cryButton.Solid("● 远程终端").Style(s.Height(30), s.Padding(0, 12)).OnClick(func() {
-					a.mu.Lock(); a.supportKind = "terminal"; a.mu.Unlock(); a.bumpOnUI()
-				})
-			} else {
-				cryButton.Outline("远程终端").Style(s.Height(30), s.Padding(0, 12)).OnClick(func() {
-					a.mu.Lock(); a.supportKind = "terminal"; a.mu.Unlock(); a.bumpOnUI()
-				})
-			}
-			if urgency == "normal" {
-				cryButton.Solid("● 普通").Style(s.Height(30), s.Padding(0, 12)).OnClick(func() {
-					a.mu.Lock(); a.supportUrgency = "normal"; a.mu.Unlock(); a.bumpOnUI()
-				})
-			} else {
-				cryButton.Outline("普通").Style(s.Height(30), s.Padding(0, 12)).OnClick(func() {
-					a.mu.Lock(); a.supportUrgency = "normal"; a.mu.Unlock(); a.bumpOnUI()
-				})
-			}
-			if urgency == "urgent" {
-				cryButton.Solid("● 紧急").Style(s.Height(30), s.Padding(0, 12)).OnClick(func() {
-					a.mu.Lock(); a.supportUrgency = "urgent"; a.mu.Unlock(); a.bumpOnUI()
-				})
-			} else {
-				cryButton.Outline("紧急").Style(s.Height(30), s.Padding(0, 12)).OnClick(func() {
-					a.mu.Lock(); a.supportUrgency = "urgent"; a.mu.Unlock(); a.bumpOnUI()
-				})
-			}
-		})
-		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
-			if a.supportNoteSig != nil {
-				ui.TextInput(a.supportNoteSig).Placeholder("可选：简要描述遇到的问题...").Style(
-					s.Grow(1), s.Height(36), s.Padding(0, 10), s.Radius(8),
-					s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
-				)
-			}
-			cryButton.Solid("发起远程协助").Style(s.Height(36), s.Padding(0, 16)).OnClick(func() {
-				a.requestSupport()
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).Children(func() {
+		// 1. Compact Chat Header
+		ui.Row().Style(
+			s.Width(s.Fill), s.Padding(12, 18), s.Align(s.Center),
+			s.Background(s.Palette.Surface), s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border),
+		).Children(func() {
+			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+				ui.Text("协助与消息").Style(s.FontSize(15), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
+				ui.Text("1 对 1 实时会话 · 支持拖拽与剪贴板").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 			})
-		})
-	})
-
-	// 2. 消息与文件会话卡片
-	ui.Column().Style(cardStyle, s.Gap(10), s.Align(s.Stretch)).Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
-			ui.Text("消息与文件会话 (1对1)").Style(s.FontSize(15), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
 			ui.Spacer()
-			ui.Row().Style(s.Gap(8)).Children(func() {
+			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+				supLabel := "申请远程协助"
+				if showSupport {
+					supLabel = "收起协助"
+				}
+				cryButton.Outline(supLabel).Style(s.Height(28), s.Padding(0, 12)).OnClick(func() {
+					a.mu.Lock(); a.showSupportBar = !a.showSupportBar; a.mu.Unlock(); a.bumpOnUI()
+				})
 				cryButton.Outline("刷新").Style(s.Height(28), s.Padding(0, 10)).OnClick(func() {
 					go func() { a.refreshChat(); a.notifyUI() }()
 				})
-				cryButton.Outline("清空本地记录").Style(s.Height(28), s.Padding(0, 10)).OnClick(func() {
+				cryButton.Outline("清空").Style(s.Height(28), s.Padding(0, 10)).OnClick(func() {
 					a.clearLocalChat()
 				})
 			})
 		})
 
-		if len(msgs) == 0 {
-			ui.Text("暂无会话记录。你可以发送消息、拖拽文件或图片到窗口，或点击上方发起远程协助。").
-				Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
-		} else {
-			for _, m := range msgs {
-				msg := m
-				bg := s.Palette.Surface
-				if msg.Direction == "c2s" {
-					bg = s.Palette.Background
+		// Optional collapsible quick support request bar
+		if showSupport {
+			ui.Row().Style(
+				s.Width(s.Fill), s.Padding(10, 18), s.Gap(8), s.Align(s.Center),
+				s.Background(s.Palette.Background), s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border),
+			).Children(func() {
+				if kind == "desktop" {
+					cryButton.Solid("● 远程桌面").Style(s.Height(28), s.Padding(0, 10)).OnClick(func() {
+						a.mu.Lock(); a.supportKind = "desktop"; a.mu.Unlock(); a.bumpOnUI()
+					})
+				} else {
+					cryButton.Outline("远程桌面").Style(s.Height(28), s.Padding(0, 10)).OnClick(func() {
+						a.mu.Lock(); a.supportKind = "desktop"; a.mu.Unlock(); a.bumpOnUI()
+					})
 				}
-				ui.Column().Style(
-					s.Width(s.Fill), s.Padding(10, 12), s.Gap(4), s.Radius(8),
-					s.Background(bg), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Align(s.Start),
-				).Children(func() {
-					who := msg.SenderName
-					if who == "" {
-						if msg.Direction == "c2s" {
-							who = "本机"
-						} else {
-							who = "管理员"
-						}
-					}
-					tag := ""
-					if msg.Level == "urgent" {
-						tag = " [紧急]"
-					} else if msg.Level == "warn" {
-						tag = " [提醒]"
-					}
-					ui.Text(fmt.Sprintf("%s%s · %s", who, tag, msg.CreatedAt)).
-						Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+				if kind == "terminal" {
+					cryButton.Solid("● 远程终端").Style(s.Height(28), s.Padding(0, 10)).OnClick(func() {
+						a.mu.Lock(); a.supportKind = "terminal"; a.mu.Unlock(); a.bumpOnUI()
+					})
+				} else {
+					cryButton.Outline("远程终端").Style(s.Height(28), s.Padding(0, 10)).OnClick(func() {
+						a.mu.Lock(); a.supportKind = "terminal"; a.mu.Unlock(); a.bumpOnUI()
+					})
+				}
+				if urgency == "normal" {
+					cryButton.Solid("● 普通").Style(s.Height(28), s.Padding(0, 10)).OnClick(func() {
+						a.mu.Lock(); a.supportUrgency = "normal"; a.mu.Unlock(); a.bumpOnUI()
+					})
+				} else {
+					cryButton.Outline("普通").Style(s.Height(28), s.Padding(0, 10)).OnClick(func() {
+						a.mu.Lock(); a.supportUrgency = "normal"; a.mu.Unlock(); a.bumpOnUI()
+					})
+				}
+				if urgency == "urgent" {
+					cryButton.Solid("● 紧急").Style(s.Height(28), s.Padding(0, 10)).OnClick(func() {
+						a.mu.Lock(); a.supportUrgency = "urgent"; a.mu.Unlock(); a.bumpOnUI()
+					})
+				} else {
+					cryButton.Outline("紧急").Style(s.Height(28), s.Padding(0, 10)).OnClick(func() {
+						a.mu.Lock(); a.supportUrgency = "urgent"; a.mu.Unlock(); a.bumpOnUI()
+					})
+				}
+				if a.supportNoteSig != nil {
+					ui.TextInput(a.supportNoteSig).Placeholder("简要描述问题（可选）...").Style(
+						s.Grow(1), s.Height(30), s.Padding(0, 10), s.Radius(8),
+						s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+					)
+				}
+				cryButton.Solid("发送申请").Style(s.Height(30), s.Padding(0, 12)).OnClick(func() {
+					a.requestSupport()
+					a.mu.Lock(); a.showSupportBar = false; a.mu.Unlock(); a.bumpOnUI()
+				})
+			})
+		}
 
-					if msg.MsgType == "support_request" {
-						kindLabel := "远程桌面"
-						if msg.SupportKind == "terminal" {
-							kindLabel = "远程终端"
+		// 2. Scrollable Chat Stream (Left/Right Bubbles)
+		ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Align(s.Stretch)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(18, 20), s.Gap(12), s.Align(s.Stretch)).Children(func() {
+				if len(msgs) == 0 {
+					ui.Column().Style(s.Width(s.Fill), s.Padding(36, 16), s.Gap(6), s.Align(s.Center)).Children(func() {
+						ui.Text("暂无会话记录").Style(s.FontSize(14), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
+						ui.Text("在下方输入消息、拖拽文件到窗口或点击粘贴剪贴板，也可以点击右上角「申请远程协助」。").
+							Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+					})
+				} else {
+					for _, m := range msgs {
+						msg := m
+						isClient := msg.Direction == "c2s"
+						align := s.Start
+						bg := s.Palette.Surface
+						if isClient {
+							align = s.End
+							bg = s.Palette.Accent.Alpha(0.12)
 						}
-						stLabel := msg.SupportStatus
-						switch msg.SupportStatus {
-						case "pending":
-							stLabel = "待管理员接单"
-						case "accepted":
-							stLabel = "管理员已接单"
-						case "rejected":
-							stLabel = "已拒绝"
-						case "completed":
-							stLabel = "协助已完成"
-						case "cancelled":
-							stLabel = "已取消"
-						}
-						ui.Text(fmt.Sprintf("远程协助申请（%s）· %s", kindLabel, stLabel)).
-							Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(s.Palette.Accent))
-						if msg.HandlerName != "" {
-							ui.Text("处理人: " + msg.HandlerName).Style(s.FontSize(12), s.TextColor(s.Palette.Text))
-						}
-						if msg.RejectReason != "" {
-							ui.Text("说明: " + msg.RejectReason).Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
-						}
-						if msg.SupportStatus == "pending" && msg.ID > 0 {
-							id := msg.ID
-							cryButton.Outline("撤销申请").Style(s.Height(26), s.Padding(0, 10)).OnClick(func() {
-								a.cancelSupport(id)
+						ui.Column().Style(s.Width(s.Fill), s.Gap(3), s.Align(align)).Children(func() {
+							ui.Column().Style(
+								s.MaxWidth(520), s.Padding(10, 14), s.Gap(5), s.Radius(14),
+								s.Background(bg), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Align(s.Start),
+							).Children(func() {
+								if msg.MsgType == "support_request" {
+									kindLabel := "远程桌面"
+									if msg.SupportKind == "terminal" {
+										kindLabel = "远程终端"
+									}
+									stLabel := msg.SupportStatus
+									switch msg.SupportStatus {
+									case "pending":
+										stLabel = "待管理员接单"
+									case "accepted":
+										stLabel = "管理员已接单"
+									case "rejected":
+										stLabel = "已拒绝"
+									case "completed":
+										stLabel = "协助已完成"
+									case "cancelled":
+										stLabel = "已取消"
+									}
+									ui.Text(fmt.Sprintf("远程协助（%s）· %s", kindLabel, stLabel)).
+										Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(s.Palette.Accent))
+									if msg.HandlerName != "" {
+										ui.Text("处理人: " + msg.HandlerName).Style(s.FontSize(12), s.TextColor(s.Palette.Text))
+									}
+									if msg.RejectReason != "" {
+										ui.Text("说明: " + msg.RejectReason).Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
+									}
+									if msg.SupportStatus == "pending" && msg.ID > 0 {
+										id := msg.ID
+										cryButton.Outline("撤销申请").Style(s.Height(26), s.Padding(0, 10)).OnClick(func() {
+											a.cancelSupport(id)
+										})
+									}
+								}
+
+								if strings.TrimSpace(msg.Content) != "" {
+									ui.Text(msg.Content).Style(s.FontSize(13), s.TextColor(s.Palette.Text))
+								}
+
+								if msg.Attachment != nil {
+									att := *msg.Attachment
+									ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+										ui.Text(fmt.Sprintf("📎 %s (%.1f KB)", att.FileName, float64(att.SizeBytes)/1024.0)).
+											Style(s.FontSize(12), s.TextColor(s.Palette.Text))
+										if saved, ok := downloaded[att.ID]; ok && saved != "" {
+											p := saved
+											cryButton.Outline("打开").Style(s.Height(24), s.Padding(0, 10)).OnClick(func() {
+												openPathInOS(p)
+											})
+										} else {
+											aid, fname := att.ID, att.FileName
+											cryButton.Outline("下载并打开").Style(s.Height(24), s.Padding(0, 10)).OnClick(func() {
+												a.downloadChatAttachment(aid, fname)
+											})
+										}
+									})
+								}
+
+								if msg.Direction == "s2c" && msg.RequireAck && msg.DeliveryState != "acked" && msg.ID > 0 {
+									id := msg.ID
+									cryButton.Solid("确认收到").Style(s.Height(26), s.Padding(0, 12)).OnClick(func() {
+										a.ackChatMessage(id)
+									})
+								}
 							})
-						}
-					}
 
-					if strings.TrimSpace(msg.Content) != "" {
-						ui.Text(msg.Content).Style(s.FontSize(13), s.TextColor(s.Palette.Text))
-					}
-
-					if msg.Attachment != nil {
-						att := *msg.Attachment
-						ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-							ui.Text(fmt.Sprintf("📎 %s (%.1f KB)", att.FileName, float64(att.SizeBytes)/1024.0)).
-								Style(s.FontSize(12), s.TextColor(s.Palette.Text))
-							if saved, ok := downloaded[att.ID]; ok && saved != "" {
-								p := saved
-								cryButton.Outline("打开本地文件").Style(s.Height(26), s.Padding(0, 10)).OnClick(func() {
-									openPathInOS(p)
-								})
-							} else {
-								aid, fname := att.ID, att.FileName
-								cryButton.Outline("下载并打开").Style(s.Height(26), s.Padding(0, 10)).OnClick(func() {
-									a.downloadChatAttachment(aid, fname)
-								})
+							who := msg.SenderName
+							if who == "" {
+								if isClient {
+									who = "本机"
+								} else {
+									who = "管理员"
+								}
 							}
+							tag := ""
+							if msg.Level == "urgent" {
+								tag = " · 紧急"
+							} else if msg.Level == "warn" {
+								tag = " · 提醒"
+							}
+							ui.Text(fmt.Sprintf("%s%s · %s", who, tag, msg.CreatedAt)).
+								Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 						})
 					}
+				}
+			})
+		})
 
-					if msg.Direction == "s2c" && msg.RequireAck && msg.DeliveryState != "acked" && msg.ID > 0 {
-						id := msg.ID
-						cryButton.Solid("确认收到").Style(s.Height(26), s.Padding(0, 12)).OnClick(func() {
-							a.ackChatMessage(id)
+		// 3. Pinned Floating Rounded Composer
+		ui.Column().Style(s.Width(s.Fill), s.Padding(10, 16, 14, 16), s.Align(s.Stretch)).Children(func() {
+			ui.Column().Style(
+				s.Width(s.Fill), s.Padding(12, 14), s.Gap(8), s.Radius(16),
+				s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Align(s.Stretch),
+			).Children(func() {
+				if stagedBytesLen > 0 {
+					ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+						ui.Text(fmt.Sprintf("📎 待发送截图: %s (%.1f KB)", stagedName, float64(stagedBytesLen)/1024.0)).
+							Style(s.FontSize(12), s.TextColor(s.Palette.Accent))
+						cryButton.Outline("移除").Style(s.Height(24), s.Padding(0, 8)).OnClick(func() {
+							a.mu.Lock(); a.chatStagedBytes = nil; a.chatStagedName = ""; a.mu.Unlock(); a.bumpOnUI()
 						})
-					}
-				})
-			}
-		}
-	})
+					})
+				} else if stagedPath != "" {
+					ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+						ui.Text("📎 待发送文件: " + stagedPath).Style(s.FontSize(12), s.TextColor(s.Palette.Accent))
+						cryButton.Outline("移除").Style(s.Height(24), s.Padding(0, 8)).OnClick(func() {
+							a.mu.Lock(); a.chatStagedPath = ""; a.mu.Unlock(); a.bumpOnUI()
+						})
+					})
+				}
 
-	// 3. 发送消息 / 拖拽 / 剪贴板卡片
-	ui.Column().Style(cardStyle, s.Gap(8), s.Align(s.Stretch)).Children(func() {
-		if stagedBytesLen > 0 {
-			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-				ui.Text(fmt.Sprintf("待发送截图: %s (%.1f KB)", stagedName, float64(stagedBytesLen)/1024.0)).
-					Style(s.FontSize(12), s.TextColor(s.Palette.Accent))
-				cryButton.Outline("清除附件").Style(s.Height(26), s.Padding(0, 10)).OnClick(func() {
-					a.mu.Lock(); a.chatStagedBytes = nil; a.chatStagedName = ""; a.mu.Unlock(); a.bumpOnUI()
+				if a.chatDraftSig != nil {
+					ui.TextInput(a.chatDraftSig).Placeholder("输入消息，拖拽文件到窗口或点击粘贴剪贴板...").Style(
+						s.Width(s.Fill), s.Height(36), s.Padding(0, 6), s.Radius(8),
+						s.Background(s.Transparent), s.BorderWidth(0),
+					)
+				}
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
+					cryButton.Outline("+ 粘贴剪贴板").Style(s.Height(30), s.Padding(0, 12)).OnClick(func() {
+						a.pasteClipboardForChat()
+					})
+					ui.Spacer()
+					cryButton.Solid("发送").Style(s.Height(30), s.Padding(0, 16)).OnClick(func() {
+						a.sendChatMessage()
+					})
 				})
-			})
-		} else if stagedPath != "" {
-			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-				ui.Text("待发送文件: " + stagedPath).Style(s.FontSize(12), s.TextColor(s.Palette.Accent))
-				cryButton.Outline("清除附件").Style(s.Height(26), s.Padding(0, 10)).OnClick(func() {
-					a.mu.Lock(); a.chatStagedPath = ""; a.mu.Unlock(); a.bumpOnUI()
-				})
-			})
-		}
-
-		if a.chatDraftSig != nil {
-			ui.TextInput(a.chatDraftSig).Placeholder("输入消息，或拖拽文件到窗口 / 点击粘贴剪贴板...").Style(
-				s.Width(s.Fill), s.Height(38), s.Padding(0, 10), s.Radius(8),
-				s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
-			)
-		}
-		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-			cryButton.Outline("粘贴剪贴板").Style(s.Height(32), s.Padding(0, 12)).OnClick(func() {
-				a.pasteClipboardForChat()
-			})
-			cryButton.Solid("发送消息").Style(s.Height(32), s.Padding(0, 16)).OnClick(func() {
-				a.sendChatMessage()
 			})
 		})
 	})

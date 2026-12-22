@@ -594,63 +594,26 @@ export function ChatWorkspacePage() {
               <div ref={listBottomRef} />
             </div>
 
-            {/* Composer */}
-            <div className="border-t border-border-seam bg-card p-3">
-              {stagedFile && (
-                <div className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-border-seam bg-surface-recessed px-3 py-1.5 text-xs">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <Icon name={stagedFile.type.startsWith('image/') ? 'eye' : 'file'} size={14} className="text-primary" />
-                    <span className="truncate font-medium">{stagedFile.name || 'clipboard-image.png'}</span>
-                    <span className="text-muted-foreground">({formatBytes(stagedFile.size)})</span>
+            {/* Composer (Chat-UI floating rounded box) */}
+            <div className="shrink-0 bg-surface-recessed/30 px-4 pb-3 pt-1">
+              <div className="rounded-2xl border border-border-seam bg-card p-3 shadow-sm">
+                {stagedFile && (
+                  <div className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-border-seam bg-surface-recessed px-3 py-1.5 text-xs">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <Icon name={stagedFile.type.startsWith('image/') ? 'eye' : 'file'} size={14} className="text-primary" />
+                      <span className="truncate font-medium">{stagedFile.name || 'clipboard-image.png'}</span>
+                      <span className="text-muted-foreground">({formatBytes(stagedFile.size)})</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setStagedFile(null)}
+                      className="cursor-pointer text-muted-foreground hover:text-foreground"
+                    >
+                      移除
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setStagedFile(null)}
-                    className="cursor-pointer text-muted-foreground hover:text-foreground"
-                  >
-                    移除
-                  </button>
-                </div>
-              )}
+                )}
 
-              <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs">
-                <div className="flex items-center gap-2">
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    className="hidden"
-                    onChange={(e) => {
-                      stageFile(e.target.files?.[0] ?? null);
-                      e.target.value = '';
-                    }}
-                  />
-                  <Button kind="quiet" onClick={() => fileInputRef.current?.click()}>
-                    <Icon name="plus" size={13} />
-                    图片 / 文件
-                  </Button>
-                  <select
-                    aria-label="通知级别"
-                    value={level}
-                    onChange={(e) => setLevel(e.target.value as 'info' | 'warning' | 'urgent')}
-                    className="h-7 rounded-md border border-border-seam bg-background px-2 text-xs text-foreground"
-                  >
-                    <option value="info">普通通知</option>
-                    <option value="warning">警告提醒</option>
-                    <option value="urgent">紧急通知</option>
-                  </select>
-                  <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
-                    <input
-                      type="checkbox"
-                      checked={requireAck}
-                      onChange={(e) => setRequireAck(e.target.checked)}
-                    />
-                    需终端确认已读
-                  </label>
-                </div>
-                <span className="text-[11px] text-muted-foreground">支持拖拽文件 · Ctrl+V 粘贴截图</span>
-              </div>
-
-              <div className="flex items-end gap-2">
                 <Textarea
                   rows={2}
                   value={draft}
@@ -662,16 +625,52 @@ export function ChatWorkspacePage() {
                       void handleSend();
                     }
                   }}
-                  placeholder={`发送消息或通知给 ${activeConv.deviceName}… (Enter 发送，Shift+Enter 换行)`}
-                  className="min-h-[54px] flex-1 resize-none text-xs"
+                  placeholder={`输入消息，拖拽文件或 Ctrl+V 粘贴截图发送给 ${activeConv.deviceName}…`}
+                  className="min-h-[48px] w-full resize-none border-0 bg-transparent px-1 py-0.5 text-xs shadow-none focus-visible:ring-0"
                 />
-                <Button
-                  kind="primary"
-                  disabled={sending || (!draft.trim() && !stagedFile)}
-                  onClick={() => void handleSend()}
-                >
-                  {sending ? '发送中…' : '发送'}
-                </Button>
+
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-border-seam/60 pt-2 text-xs">
+                  <div className="flex items-center gap-2">
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      className="hidden"
+                      onChange={(e) => {
+                        stageFile(e.target.files?.[0] ?? null);
+                        e.target.value = '';
+                      }}
+                    />
+                    <Button kind="quiet" onClick={() => fileInputRef.current?.click()}>
+                      <Icon name="plus" size={13} />
+                      图片 / 文件
+                    </Button>
+                    <select
+                      aria-label="通知级别"
+                      value={level}
+                      onChange={(e) => setLevel(e.target.value as 'info' | 'warning' | 'urgent')}
+                      className="h-7 rounded-md border border-border-seam bg-background px-2 text-xs text-foreground"
+                    >
+                      <option value="info">普通通知</option>
+                      <option value="warning">警告提醒</option>
+                      <option value="urgent">紧急通知</option>
+                    </select>
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
+                      <input
+                        type="checkbox"
+                        checked={requireAck}
+                        onChange={(e) => setRequireAck(e.target.checked)}
+                      />
+                      需确认已读
+                    </label>
+                  </div>
+                  <Button
+                    kind="primary"
+                    disabled={sending || (!draft.trim() && !stagedFile)}
+                    onClick={() => void handleSend()}
+                  >
+                    {sending ? '发送中…' : '发送'}
+                  </Button>
+                </div>
               </div>
             </div>
           </>
