@@ -26,6 +26,9 @@ const DeviceScanPage = lazy(() =>
 const BatchOperationsPage = lazy(() =>
   import('../features/devices/BatchOperationsPage').then((m) => ({ default: m.BatchOperationsPage })),
 );
+const ChatWorkspacePage = lazy(() =>
+  import('../features/chat/ChatWorkspacePage').then((m) => ({ default: m.ChatWorkspacePage })),
+);
 const DeviceControlSettingsPage = lazy(() =>
   import('../features/devices/DeviceControlSettingsPage').then((m) => ({
     default: m.DeviceControlSettingsPage,
@@ -201,6 +204,9 @@ export function App() {
                 </Route>
                 <Route element={<RouteAccess route="deviceBatch" />}>
                   <Route path="/ops/batch" element={<BatchOperationsPage />} />
+                </Route>
+                <Route element={<RouteAccess route="deviceChat" />}>
+                  <Route path="/ops/chat" element={<ChatWorkspacePage />} />
                 </Route>
                 <Route element={<RouteAccess route="deviceControlSettings" />}>
                   <Route path="/ops/control-settings" element={<DeviceControlSettingsPage />} />

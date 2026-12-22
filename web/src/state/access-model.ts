@@ -7,6 +7,7 @@ type RouteId =
   | 'deviceTerminal'
   | 'deviceFiles'
   | 'deviceBatch'
+  | 'deviceChat'
   | 'deviceControlSettings'
   | 'deviceTelemetry'
   | 'users'
@@ -36,6 +37,7 @@ const routes = {
   deviceTerminal: { name: 'opsDeviceTerminal', serverPath: '/ops/terminal', path: '/ops/terminal', title: '终端控制', section: 'control', api: '/opsDevice/view' },
   deviceFiles: { name: 'opsDeviceFiles', serverPath: '/ops/files', path: '/ops/files', title: '文件管理', section: 'control', api: '/opsDevice/view' },
   deviceBatch: { name: 'opsDeviceBatch', serverPath: '/ops/batch', path: '/ops/batch', title: '批量控制', section: 'control', api: '/opsDevice/list' },
+  deviceChat: { name: 'opsChat', serverPath: '/ops/chat', path: '/ops/chat', title: '协助与消息', section: 'control', api: '/opsChat/conversations' },
   deviceControlSettings: { name: 'opsControlSettings', serverPath: '/ops/control-settings', path: '/ops/control-settings', title: '其他设置', section: 'control', api: '/opsDevice/list' },
   deviceTelemetry: { name: 'opsDeviceTelemetry', serverPath: '/ops/telemetry', path: '/ops/telemetry', title: '性能监控', section: 'control', api: '/opsDevice/view' },
   hardware: { name: 'opsHardware', serverPath: '/ops/hardware', path: '/ops/hardware', title: '硬件资产', section: 'devices', api: '/opsHardware/overview' },

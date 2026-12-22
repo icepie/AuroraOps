@@ -29,6 +29,7 @@ import {
 import { PageContent, PageHeader, PageShell } from '../components/patterns';
 import { CatalogIcon, resolveCatalogIcon } from '../components/icon-library';
 import { useBranding } from '../features/settings/branding';
+import { ChatNotificationBell } from '../features/chat/ChatNotificationBell';
 import { AccessProvider, useAccess } from '../state/access';
 import { buildAccess, type AccessRouteId, type CustomNavigation } from '../state/access-model';
 import { useSession } from '../state/session';
@@ -90,6 +91,7 @@ const pageIcons: Record<string, MenuIconName> = {
   '/ops/terminal': 'terminal',
   '/ops/files': 'folder',
   '/ops/batch': 'rows',
+  '/ops/chat': 'bell',
   '/ops/control-settings': 'settings',
   '/ops/telemetry': 'activity',
   '/ops/hardware': 'cpu',
@@ -364,6 +366,7 @@ export function WorkspaceShell() {
 
   const topActionsNode = (
     <div className="admin-top-actions">
+      <ChatNotificationBell />
       <Tooltip label="锁定屏幕 (Alt+L)">
         <Button
           aria-label="锁定屏幕"

@@ -13,6 +13,7 @@ import (
 	"auroraops/internal/module/appearance"
 	"auroraops/internal/module/auth"
 	"auroraops/internal/module/branding"
+	"auroraops/internal/module/chat"
 	"auroraops/internal/module/discovery"
 	"auroraops/internal/module/enrollment"
 	"auroraops/internal/module/entry"
@@ -46,6 +47,7 @@ type Dependencies struct {
 	DiscoveryH     *discovery.Handler
 	EnrollH        *enrollment.Handler
 	InventoryH     *inventory.Handler
+	ChatH          *chat.Handler
 	Tunnel         *tunnel.Manager
 }
 
@@ -96,6 +98,10 @@ func New(deps Dependencies) *gin.Engine {
 			}
 			clientAPI.GET("/channel/ws", deps.Tunnel.HandleDeviceChannelWS(authDevice, heartbeatHook))
 			clientAPI.GET("/gpu-desktop-tunnel", deps.Tunnel.HandleGPUDesktopTunnelWS(authDevice))
+			if deps.ChatH != nil {
+				clientAPI.POST("/chat/upload", deps.ChatH.ClientUpload(authDevice))
+				clientAPI.GET("/chat/attachment/:id", deps.ChatH.ClientDownloadAttachment(authDevice))
+			}
 		}
 	}
 
@@ -197,6 +203,18 @@ func New(deps Dependencies) *gin.Engine {
 			admin.GET("/opsDevice/terminal/ws", deps.Tunnel.HandleWSFirstFrameOrHeader(tunnel.SessionTerminal, deps.JWT.Parse, deps.AuthH.CheckPrincipal))
 			admin.GET("/opsDevice/desktop/ws", deps.Tunnel.HandleWSFirstFrameOrHeader(tunnel.SessionDesktop, deps.JWT.Parse, deps.AuthH.CheckPrincipal))
 			admin.GET("/opsDevice/desktop/gpu-ws", deps.Tunnel.HandleGPUDesktopWS(deps.JWT.Parse, deps.AuthH.CheckPrincipal))
+		}
+		if deps.ChatH != nil && deps.JWT != nil && deps.AuthH != nil {
+			admin.GET("/opsChat/ws", deps.ChatH.WSHandler(
+				deps.JWT.Parse,
+				deps.AuthH.CheckPrincipal,
+				func(roleKey string) (bool, error) {
+					if deps.Enforcer == nil {
+						return true, nil
+					}
+					return deps.Enforcer.Enforce(roleKey, "/opsChat/conversations", http.MethodGet)
+				},
+			))
 		}
 
 		// Self settings require a fresh, active session but are not role-granted admin operations.
@@ -366,6 +384,16 @@ func New(deps Dependencies) *gin.Engine {
 				protected.POST("/opsLocation/edit", deps.OpsH.LocationEdit)
 				protected.POST("/opsLocation/delete", deps.OpsH.LocationDelete)
 				protected.POST("/opsLocation/status", deps.OpsH.LocationStatus)
+			}
+			if deps.ChatH != nil {
+				protected.GET("/opsChat/conversations", deps.ChatH.Conversations)
+				protected.GET("/opsChat/messages", deps.ChatH.Messages)
+				protected.GET("/opsChat/attachment/:id", deps.ChatH.DownloadAttachment)
+				protected.POST("/opsChat/send", deps.ChatH.Send)
+				protected.POST("/opsChat/upload", deps.ChatH.Upload)
+				protected.POST("/opsChat/read", deps.ChatH.MarkRead)
+				protected.POST("/opsChat/clear", deps.ChatH.Clear)
+				protected.POST("/opsChat/support/handle", deps.ChatH.HandleSupport)
 			}
 
 			// Device enrollment, registration schema, conflict/revocation & diagnostics (RBAC)

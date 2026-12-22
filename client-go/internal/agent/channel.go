@@ -158,6 +158,17 @@ func (c *Channel) Transport() string {
 	return v
 }
 
+// SendFrame sends a JSON frame over the currently connected agent transport.
+func (c *Channel) SendFrame(frame agentproto.Frame) error {
+	c.activeMu.Lock()
+	tr := c.activeTr
+	c.activeMu.Unlock()
+	if tr == nil || !c.connected.Load() {
+		return errors.New("agent channel is not connected")
+	}
+	return tr.WriteFrame(frame)
+}
+
 // Disconnect immediately tears down any active transport session (e.g., on unregister).
 func (c *Channel) Disconnect() {
 	c.connected.Store(false)
@@ -642,6 +653,40 @@ func (c *Channel) connectAndServe(ctx context.Context, st state.MachineState) er
 		case agentproto.FrameDesktopOpen, agentproto.FrameDesktopConfig, agentproto.FrameDesktopInput, agentproto.FrameDesktopClipboard, agentproto.FrameDesktopClose:
 			if c.cfg.OnDeskFrame != nil {
 				c.cfg.OnDeskFrame(connCtx, send, frame)
+			}
+		case agentproto.FrameChatPush:
+			if c.cfg.Store != nil && len(frame.Payload) > 0 {
+				var msg state.ChatMessage
+				if err := json.Unmarshal(frame.Payload, &msg); err == nil && msg.ID > 0 {
+					incUnread := msg.Direction == "s2c"
+					_ = c.cfg.Store.AppendChatMessage(msg, incUnread)
+					if incUnread {
+						ackPayload, _ := json.Marshal(map[string]any{
+							"messageId": msg.ID,
+							"state":     "delivered",
+						})
+						_ = send(agentproto.Frame{
+							Type:    agentproto.FrameChatAck,
+							Payload: ackPayload,
+						})
+					}
+				}
+			}
+		case agentproto.FrameSupportStatus:
+			if c.cfg.Store != nil && len(frame.Payload) > 0 {
+				var st struct {
+					MessageID    uint64 `json:"messageId"`
+					Status       string `json:"status"`
+					HandlerName  string `json:"handlerName"`
+					RejectReason string `json:"rejectReason"`
+				}
+				if err := json.Unmarshal(frame.Payload, &st); err == nil {
+					_ = c.cfg.Store.UpdateSupportStatus(st.MessageID, st.Status, st.HandlerName, st.RejectReason)
+				}
+			}
+		case agentproto.FrameChatCleared:
+			if c.cfg.Store != nil {
+				_ = c.cfg.Store.ClearLocalChat()
 			}
 		}
 	}

@@ -16,6 +16,7 @@ import (
 	"auroraops/internal/module/appearance"
 	"auroraops/internal/module/auth"
 	"auroraops/internal/module/branding"
+	"auroraops/internal/module/chat"
 	"auroraops/internal/module/discovery"
 	"auroraops/internal/module/enrollment"
 	"auroraops/internal/module/entry"
@@ -25,6 +26,7 @@ import (
 	"auroraops/internal/module/releases"
 	"auroraops/internal/module/system"
 	"auroraops/internal/module/tunnel"
+	"auroraops/internal/pkg/agentproto"
 	"auroraops/internal/pkg/db"
 	jwtpkg "auroraops/internal/pkg/jwt"
 	"auroraops/internal/pkg/objectstorage"
@@ -161,6 +163,25 @@ func main() {
 		os.Exit(1)
 	}
 	opsHandler := ops.NewHandler(gdb, tunnelMgr)
+	chatStore, err := chat.NewLocalStorage("storage/chat-attachments")
+	if err != nil {
+		slog.Error("invalid chat attachment storage", "error", err)
+		os.Exit(1)
+	}
+	chatSvc, err := chat.NewService(gdb, chatStore, tunnelMgr)
+	if err != nil {
+		slog.Error("init chat service failed", "error", err)
+		os.Exit(1)
+	}
+	chatHandler := chat.NewHandler(chatSvc, opsHandler, enforcer.SuperRoleKey())
+	tunnelMgr.SetAgentChatHooks(
+		func(ctx context.Context, deviceID uint64) {
+			chatSvc.FlushQueuedForDevice(ctx, deviceID)
+		},
+		func(ctx context.Context, deviceID uint64, frame agentproto.Frame) {
+			chatSvc.HandleAgentFrame(ctx, deviceID, frame)
+		},
+	)
 	discoverySvc := discovery.NewService(discovery.Config{
 		ServerName: "AuroraOps",
 		HTTPAddr:   cfg.Server.Address,
@@ -184,6 +205,7 @@ func main() {
 		DiscoveryH:     discoveryHandler,
 		EnrollH:        enrollHandler,
 		InventoryH:     invHandler,
+		ChatH:          chatHandler,
 		Tunnel:         tunnelMgr,
 	})
 

@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"auroraops/internal/pkg/agentproto"
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
 )
@@ -56,6 +57,8 @@ type Manager struct {
 	telemetry      *TelemetryStore
 	upgrader       websocket.Upgrader
 	deviceAccess   func(c *gin.Context, deviceID uint64) bool
+	onAgentMessage func(ctx context.Context, deviceID uint64, frame agentproto.Frame)
+	onAgentOnline  func(ctx context.Context, deviceID uint64)
 }
 
 func NewManager() *Manager {
@@ -90,6 +93,16 @@ func (m *Manager) Telemetry() *TelemetryStore { return m.telemetry }
 func (m *Manager) SetDeviceAccessCheck(fn func(c *gin.Context, deviceID uint64) bool) {
 	m.mu.Lock()
 	m.deviceAccess = fn
+	m.mu.Unlock()
+}
+
+func (m *Manager) SetAgentChatHooks(
+	onOnline func(ctx context.Context, deviceID uint64),
+	onMessage func(ctx context.Context, deviceID uint64, frame agentproto.Frame),
+) {
+	m.mu.Lock()
+	m.onAgentOnline = onOnline
+	m.onAgentMessage = onMessage
 	m.mu.Unlock()
 }
 

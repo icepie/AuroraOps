@@ -33,6 +33,56 @@ pub struct DiagnosticEvent {
     pub occurred_at: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatAttachmentRecord {
+    pub id: u64,
+    #[serde(default)]
+    pub file_name: String,
+    #[serde(default)]
+    pub mime_type: String,
+    #[serde(default)]
+    pub size_bytes: i64,
+    #[serde(default)]
+    pub is_image: bool,
+    #[serde(default)]
+    pub client_url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatMessageRecord {
+    pub id: u64,
+    #[serde(default)]
+    pub direction: String,
+    #[serde(default)]
+    pub msg_type: String,
+    #[serde(default)]
+    pub sender_type: String,
+    #[serde(default)]
+    pub sender_name: String,
+    #[serde(default)]
+    pub content: String,
+    #[serde(default)]
+    pub level: String,
+    #[serde(default)]
+    pub require_ack: bool,
+    #[serde(default)]
+    pub delivery_state: String,
+    #[serde(default)]
+    pub attachment: Option<ChatAttachmentRecord>,
+    #[serde(default)]
+    pub support_status: String,
+    #[serde(default)]
+    pub support_kind: String,
+    #[serde(default)]
+    pub handler_name: String,
+    #[serde(default)]
+    pub reject_reason: String,
+    #[serde(default)]
+    pub created_at: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MachineState {
@@ -66,6 +116,10 @@ pub struct MachineState {
     pub last_diag_upload_at: String,
     #[serde(default)]
     pub pending_diagnostics: Vec<DiagnosticEvent>,
+    #[serde(default)]
+    pub chat_messages: Vec<ChatMessageRecord>,
+    #[serde(default)]
+    pub chat_unread_count: usize,
     #[serde(default)]
     pub updated_at: String,
 }
@@ -155,6 +209,8 @@ impl StateStore {
                 last_error: String::new(),
                 last_diag_upload_at: String::new(),
                 pending_diagnostics: Vec::new(),
+                chat_messages: Vec::new(),
+                chat_unread_count: 0,
                 updated_at: Utc::now().to_rfc3339(),
             };
             atomic_write_state(&dir, &state_path, &fresh)?;
@@ -196,6 +252,85 @@ impl StateStore {
 
     pub fn snapshot(&self) -> MachineState {
         self.inner.lock().unwrap().data.clone()
+    }
+
+    pub fn chat_snapshot(&self) -> (Vec<ChatMessageRecord>, usize) {
+        let g = self.inner.lock().unwrap();
+        (g.data.chat_messages.clone(), g.data.chat_unread_count)
+    }
+
+    pub fn append_chat_message(&self, msg: ChatMessageRecord, count_unread: bool) -> Result<()> {
+        let mut g = self.inner.lock().unwrap();
+        if msg.id > 0 {
+            if let Some(existing) = g.data.chat_messages.iter_mut().find(|m| m.id == msg.id) {
+                *existing = msg;
+                g.data.updated_at = Utc::now().to_rfc3339();
+                return atomic_write_state(&self.dir, &self.state_path, &g.data);
+            }
+        }
+        g.data.chat_messages.push(msg);
+        if g.data.chat_messages.len() > 200 {
+            let overflow = g.data.chat_messages.len() - 200;
+            g.data.chat_messages.drain(0..overflow);
+        }
+        if count_unread {
+            g.data.chat_unread_count = g.data.chat_unread_count.saturating_add(1);
+        }
+        g.data.updated_at = Utc::now().to_rfc3339();
+        atomic_write_state(&self.dir, &self.state_path, &g.data)
+    }
+
+    pub fn update_support_status(&self, msg_id: u64, status: &str, handler: &str, reason: &str) -> Result<()> {
+        let mut g = self.inner.lock().unwrap();
+        let mut changed = false;
+        for m in g.data.chat_messages.iter_mut().rev() {
+            if (msg_id > 0 && m.id == msg_id)
+                || (msg_id == 0 && m.msg_type == "support_request" && m.support_status == "pending")
+            {
+                m.support_status = status.to_string();
+                if !handler.is_empty() {
+                    m.handler_name = handler.to_string();
+                }
+                if !reason.is_empty() {
+                    m.reject_reason = reason.to_string();
+                }
+                changed = true;
+                if msg_id > 0 {
+                    break;
+                }
+            }
+        }
+        if changed {
+            g.data.updated_at = Utc::now().to_rfc3339();
+            return atomic_write_state(&self.dir, &self.state_path, &g.data);
+        }
+        Ok(())
+    }
+
+    pub fn mark_chat_acked(&self, msg_id: u64) -> Result<()> {
+        let mut g = self.inner.lock().unwrap();
+        if msg_id == 0 {
+            g.data.chat_unread_count = 0;
+        } else {
+            for m in g.data.chat_messages.iter_mut() {
+                if m.id == msg_id {
+                    m.delivery_state = "acked".to_string();
+                }
+            }
+            if g.data.chat_unread_count > 0 {
+                g.data.chat_unread_count = g.data.chat_unread_count.saturating_sub(1);
+            }
+        }
+        g.data.updated_at = Utc::now().to_rfc3339();
+        atomic_write_state(&self.dir, &self.state_path, &g.data)
+    }
+
+    pub fn clear_local_chat(&self) -> Result<()> {
+        let mut g = self.inner.lock().unwrap();
+        g.data.chat_messages.clear();
+        g.data.chat_unread_count = 0;
+        g.data.updated_at = Utc::now().to_rfc3339();
+        atomic_write_state(&self.dir, &self.state_path, &g.data)
     }
 
     pub fn public_status(&self, core: &str, gui: &str) -> PublicStatus {

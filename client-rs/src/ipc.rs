@@ -20,6 +20,14 @@ pub const METHOD_UPDATE_PROFILE: &str = "update_profile";
 pub const METHOD_CHANGE_DEVICE_PASSWORD: &str = "change_device_password";
 pub const METHOD_FLUSH_DIAGNOSTICS: &str = "flush_diagnostics";
 pub const METHOD_REPORT_INVENTORY: &str = "report_inventory";
+pub const METHOD_CHAT_HISTORY: &str = "chat_history";
+pub const METHOD_CHAT_SEND: &str = "chat_send";
+pub const METHOD_CHAT_UPLOAD: &str = "chat_upload";
+pub const METHOD_CHAT_DOWNLOAD: &str = "chat_download";
+pub const METHOD_CHAT_ACK: &str = "chat_ack";
+pub const METHOD_CHAT_CLEAR_LOCAL: &str = "chat_clear_local";
+pub const METHOD_SUPPORT_REQUEST: &str = "support_request";
+pub const METHOD_SUPPORT_CANCEL: &str = "support_cancel";
 
 #[cfg(unix)]
 pub const TRANSPORT_NAME: &str = "unix-domain-socket";

@@ -53,6 +53,7 @@ pub struct AgentChannel {
     external_weylus_addr: Option<std::net::SocketAddr>,
     connected: Arc<AtomicBool>,
     wake: Arc<Notify>,
+    out_tx: std::sync::Mutex<Option<mpsc::Sender<AgentFrame>>>,
 }
 
 impl AgentChannel {
@@ -71,7 +72,18 @@ impl AgentChannel {
             external_weylus_addr,
             connected: Arc::new(AtomicBool::new(false)),
             wake: Arc::new(Notify::new()),
+            out_tx: std::sync::Mutex::new(None),
         })
+    }
+
+    pub async fn send_frame(&self, frame: AgentFrame) -> anyhow::Result<()> {
+        let tx = self.out_tx.lock().unwrap().clone();
+        let Some(tx) = tx else {
+            anyhow::bail!("设备未连接服务端");
+        };
+        tx.send(frame)
+            .await
+            .map_err(|_| anyhow::anyhow!("设备通道已断开"))
     }
 
     pub fn is_connected(&self) -> bool {
@@ -282,6 +294,7 @@ impl AgentChannel {
 
         let (mut write, mut read) = ws_stream.split();
         let (tx, mut rx) = mpsc::channel::<AgentFrame>(128);
+        *self.out_tx.lock().unwrap() = Some(tx.clone());
 
         let writer = tokio::spawn(async move {
             while let Some(frame) = rx.recv().await {
@@ -465,6 +478,35 @@ impl AgentChannel {
                                     "desktop_open" | "desktop_config" | "desktop_input" | "desktop_clipboard" | "desktop_close" => {
                                         desktop_mgr.handle_frame(tx.clone(), frame);
                                     }
+                                    "chat_push" => {
+                                        if let Some(payload) = frame.payload.as_ref() {
+                                            if let Ok(msg) = serde_json::from_value::<crate::state::ChatMessageRecord>(payload.clone()) {
+                                                let msg_id = msg.id;
+                                                let _ = self.store.append_chat_message(msg, true);
+                                                if msg_id > 0 {
+                                                    let _ = tx.send(AgentFrame {
+                                                        frame_type: "chat_ack".into(),
+                                                        payload: Some(json!({ "messageId": msg_id, "state": "delivered" })),
+                                                        ..Default::default()
+                                                    }).await;
+                                                }
+                                            }
+                                        }
+                                    }
+                                    "support_status" => {
+                                        if let Some(payload) = frame.payload.as_ref() {
+                                            let msg_id = payload.get("messageId").and_then(|v| v.as_u64()).unwrap_or(0);
+                                            let status = payload.get("status").and_then(|v| v.as_str()).unwrap_or("");
+                                            let handler = payload.get("handlerName").and_then(|v| v.as_str()).unwrap_or("");
+                                            let reason = payload.get("reason").and_then(|v| v.as_str()).unwrap_or("");
+                                            if !status.is_empty() {
+                                                let _ = self.store.update_support_status(msg_id, status, handler, reason);
+                                            }
+                                        }
+                                    }
+                                    "chat_cleared" => {
+                                        let _ = self.store.clear_local_chat();
+                                    }
                                     _ => {}
                                 }
                             }
@@ -480,6 +522,7 @@ impl AgentChannel {
             }
         };
 
+        *self.out_tx.lock().unwrap() = None;
         desktop_mgr.close_all();
         term_mgr.close_all();
         writer.abort();

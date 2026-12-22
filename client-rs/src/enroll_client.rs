@@ -184,6 +184,18 @@ pub struct StageImageResponse {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ChatAttachmentResponse {
+    pub id: u64,
+    pub file_name: String,
+    pub mime_type: String,
+    pub size_bytes: i64,
+    pub is_image: bool,
+    pub admin_url: String,
+    pub client_url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DiagnosticIngestResponse {
     pub acked_ids: Vec<String>,
     pub accepted: i32,
@@ -335,6 +347,66 @@ impl EnrollClient {
                 .header("X-Device-Credential", device_credential);
         }
         decode_envelope(req.send().await?).await
+    }
+
+    pub async fn upload_chat_bytes(
+        &self,
+        device_uuid: &str,
+        device_credential: &str,
+        filename: &str,
+        bytes: &[u8],
+    ) -> Result<ChatAttachmentResponse> {
+        let boundary = format!("----AuroraOpsChat{}", uuid::Uuid::new_v4().simple());
+        let clean_name = Path::new(filename)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("attachment.bin")
+            .replace(['"', '\r', '\n'], "_");
+        let mut body = Vec::with_capacity(bytes.len() + 256);
+        body.extend_from_slice(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{clean_name}\"\r\nContent-Type: application/octet-stream\r\n\r\n"
+            )
+            .as_bytes(),
+        );
+        body.extend_from_slice(bytes);
+        body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+        let req = self
+            .http
+            .post(format!("{}/api/v1/client/chat/upload", self.base_url))
+            .header("Content-Type", format!("multipart/form-data; boundary={boundary}"))
+            .header("X-Device-UUID", device_uuid)
+            .header("Authorization", format!("Bearer {device_credential}"))
+            .body(body);
+        decode_envelope(req.send().await?).await
+    }
+
+    pub async fn download_chat_attachment(
+        &self,
+        device_uuid: &str,
+        device_credential: &str,
+        attachment_id: u64,
+        dest_path: &Path,
+    ) -> Result<usize> {
+        let resp = self
+            .http
+            .get(format!(
+                "{}/api/v1/client/chat/attachment/{attachment_id}",
+                self.base_url
+            ))
+            .header("X-Device-UUID", device_uuid)
+            .header("Authorization", format!("Bearer {device_credential}"))
+            .send()
+            .await?;
+        if !resp.status().is_success() {
+            anyhow::bail!("download failed: HTTP {}", resp.status());
+        }
+        let bytes = resp.bytes().await?;
+        if let Some(parent) = dest_path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(dest_path, &bytes)?;
+        Ok(bytes.len())
     }
 
     pub async fn register(&self, payload: &RegisterRequest) -> Result<RegisterResponse> {

@@ -11,22 +11,26 @@ mod native {
     use std::time::{Duration, Instant};
 
     use anyhow::Result;
+    use base64::Engine;
     use cpui::{
-        Align, App, AppControl, Appearance, Bitmap, Color, IconName, Options, Style, Theme, Ui,
-        Window,
+        Align, App, AppControl, Appearance, Bitmap, Color, IconName, Options, Shortcut, Style,
+        Theme, Ui, Window,
     };
     use cpui_desktop::{Tray, TrayEvent, TrayItem, TrayMenu};
+    use cpui_notify::{Notification, Notifications};
+    use serde::Deserialize;
     use serde_json::{Map, Value};
 
     use crate::enroll_client::{
-        enrollment_location_choices, FieldDefinition, ProfileResponse, SchemaResponse, ServerInfo,
+        enrollment_location_choices, ChatAttachmentResponse, FieldDefinition, ProfileResponse,
+        SchemaResponse, ServerInfo,
     };
     use crate::ipc;
     use crate::service::{
         ChangeDevicePasswordParams, DiagnosticsSnapshot, EnrollParams, FetchSchemaParams,
         NearbyServer, NearbyServersResult, ProbeParams, UpdateProfileParams,
     };
-    use crate::state::PublicStatus;
+    use crate::state::{ChatAttachmentRecord, ChatMessageRecord, PublicStatus};
     use crate::tray::{self, TrayIconStyle};
 
     const PRODUCT_EDITION_LABEL: &str = "性能版";
@@ -76,9 +80,42 @@ mod native {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     enum Page {
         Home,
+        Chat,
         Profile,
         Diagnostics,
         About,
+    }
+
+    #[derive(Debug, Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct ChatHistoryResponse {
+        #[serde(default)]
+        messages: Vec<ChatMessageRecord>,
+        #[serde(default)]
+        unread_count: usize,
+    }
+
+    #[derive(Debug, Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct ChatDownloadResponse {
+        path: String,
+    }
+
+    fn open_path_in_os(path: &str) {
+        #[cfg(target_os = "windows")]
+        {
+            let _ = std::process::Command::new("cmd")
+                .args(["/C", "start", "", path])
+                .spawn();
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let _ = std::process::Command::new("open").arg(path).spawn();
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let _ = std::process::Command::new("xdg-open").arg(path).spawn();
+        }
     }
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -150,6 +187,18 @@ mod native {
 
         toast: Option<(String, Instant)>,
         last_poll: Instant,
+
+        notifications: Option<Notifications>,
+        chat_messages: Vec<ChatMessageRecord>,
+        chat_unread: usize,
+        last_notified_msg_id: u64,
+        chat_draft: String,
+        chat_staged_path: String,
+        chat_staged_bytes: Option<(String, Vec<u8>)>,
+        support_kind: String,
+        support_urgency: String,
+        support_note: String,
+        chat_downloaded_paths: HashMap<u64, String>,
     }
 
     impl AuroraCpuiApp {
@@ -160,6 +209,7 @@ mod native {
             initial_mode: &str,
         ) -> Self {
             let page = match initial_page.trim().to_ascii_lowercase().as_str() {
+                "chat" => Page::Chat,
                 "profile" => Page::Profile,
                 "diagnostics" => Page::Diagnostics,
                 "about" => Page::About,
@@ -214,6 +264,17 @@ mod native {
                 dynamic_inputs: HashMap::new(),
                 toast: None,
                 last_poll: Instant::now(),
+                notifications: None,
+                chat_messages: Vec::new(),
+                chat_unread: 0,
+                last_notified_msg_id: 0,
+                chat_draft: String::new(),
+                chat_staged_path: String::new(),
+                chat_staged_bytes: None,
+                support_kind: "desktop".into(),
+                support_urgency: "normal".into(),
+                support_note: String::new(),
+                chat_downloaded_paths: HashMap::new(),
             };
             app.refresh_from_service();
             let enrolled = app.status.as_ref().map(|s| s.enrolled).unwrap_or(false);
@@ -259,12 +320,210 @@ mod native {
                     ) {
                         self.diag = Some(d);
                     }
+                    self.refresh_chat();
                 }
                 Err(e) => {
                     self.service_online = false;
                     self.service_error = e.to_string();
                 }
             }
+        }
+
+        fn refresh_chat(&mut self) {
+            if let Ok(hist) = ipc::call_sync::<(), ChatHistoryResponse>(
+                &self.ipc_addr,
+                ipc::METHOD_CHAT_HISTORY,
+                None,
+            ) {
+                for m in &hist.messages {
+                    if m.direction == "s2c" && m.id > self.last_notified_msg_id {
+                        self.last_notified_msg_id = m.id;
+                        if let Some(notifs) = &self.notifications {
+                            let title = if m.level == "urgent" {
+                                "AuroraOps 紧急通知"
+                            } else {
+                                "AuroraOps 新消息"
+                            };
+                            let body = if m.content.trim().is_empty() {
+                                if let Some(att) = &m.attachment {
+                                    format!("收到附件: {}", att.file_name)
+                                } else {
+                                    "您有一条新的运维通知".to_string()
+                                }
+                            } else {
+                                m.content.clone()
+                            };
+                            let _ = notifs.send(
+                                format!("aurora-msg-{}", m.id),
+                                Notification::new(title).body(body),
+                            );
+                        }
+                    }
+                }
+                self.chat_messages = hist.messages;
+                self.chat_unread = hist.unread_count;
+            }
+        }
+
+        fn send_chat_message(&mut self) {
+            let mut attachment_id = 0u64;
+            let mut attachment_rec: Option<ChatAttachmentRecord> = None;
+
+            if let Some((name, bytes)) = self.chat_staged_bytes.clone() {
+                let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+                let params = serde_json::json!({
+                    "fileName": name,
+                    "bytesBase64": b64,
+                });
+                match ipc::call_sync::<Value, ChatAttachmentResponse>(
+                    &self.ipc_addr,
+                    ipc::METHOD_CHAT_UPLOAD,
+                    Some(&params),
+                ) {
+                    Ok(att) => {
+                        attachment_id = att.id;
+                        attachment_rec = Some(ChatAttachmentRecord {
+                            id: att.id,
+                            file_name: att.file_name,
+                            mime_type: att.mime_type,
+                            size_bytes: att.size_bytes,
+                            is_image: att.is_image,
+                            client_url: att.client_url,
+                        });
+                    }
+                    Err(e) => {
+                        self.toast(format!("附件上传失败: {e}"));
+                        return;
+                    }
+                }
+            } else if !self.chat_staged_path.trim().is_empty() {
+                let params = serde_json::json!({
+                    "filePath": self.chat_staged_path.trim(),
+                });
+                match ipc::call_sync::<Value, ChatAttachmentResponse>(
+                    &self.ipc_addr,
+                    ipc::METHOD_CHAT_UPLOAD,
+                    Some(&params),
+                ) {
+                    Ok(att) => {
+                        attachment_id = att.id;
+                        attachment_rec = Some(ChatAttachmentRecord {
+                            id: att.id,
+                            file_name: att.file_name,
+                            mime_type: att.mime_type,
+                            size_bytes: att.size_bytes,
+                            is_image: att.is_image,
+                            client_url: att.client_url,
+                        });
+                    }
+                    Err(e) => {
+                        self.toast(format!("文件上传失败: {e}"));
+                        return;
+                    }
+                }
+            }
+
+            let content = self.chat_draft.trim().to_string();
+            if content.is_empty() && attachment_id == 0 {
+                self.toast("请输入消息或选择附件");
+                return;
+            }
+            let params = serde_json::json!({
+                "content": content,
+                "attachmentId": attachment_id,
+                "attachment": attachment_rec,
+                "level": "info",
+            });
+            match ipc::call_sync::<Value, ChatMessageRecord>(
+                &self.ipc_addr,
+                ipc::METHOD_CHAT_SEND,
+                Some(&params),
+            ) {
+                Ok(_) => {
+                    self.chat_draft.clear();
+                    self.chat_staged_path.clear();
+                    self.chat_staged_bytes = None;
+                    self.refresh_chat();
+                    self.toast("消息已发送");
+                }
+                Err(e) => self.toast(format!("发送失败: {e}")),
+            }
+        }
+
+        fn request_support(&mut self) {
+            let params = serde_json::json!({
+                "kind": self.support_kind,
+                "urgency": self.support_urgency,
+                "note": self.support_note.trim(),
+            });
+            match ipc::call_sync::<Value, ChatMessageRecord>(
+                &self.ipc_addr,
+                ipc::METHOD_SUPPORT_REQUEST,
+                Some(&params),
+            ) {
+                Ok(_) => {
+                    self.support_note.clear();
+                    self.refresh_chat();
+                    self.toast("远程协助申请已发送给管理员");
+                }
+                Err(e) => self.toast(format!("申请失败: {e}")),
+            }
+        }
+
+        fn cancel_support(&mut self, msg_id: u64) {
+            let params = serde_json::json!({ "messageId": msg_id });
+            if let Err(e) =
+                ipc::call_sync::<Value, Value>(&self.ipc_addr, ipc::METHOD_SUPPORT_CANCEL, Some(&params))
+            {
+                self.toast(format!("撤销失败: {e}"));
+                return;
+            }
+            self.refresh_chat();
+            self.toast("已撤销远程协助申请");
+        }
+
+        fn ack_chat_message(&mut self, msg_id: u64) {
+            let params = serde_json::json!({ "messageId": msg_id });
+            if let Err(e) =
+                ipc::call_sync::<Value, Value>(&self.ipc_addr, ipc::METHOD_CHAT_ACK, Some(&params))
+            {
+                self.toast(format!("确认失败: {e}"));
+                return;
+            }
+            self.refresh_chat();
+            self.toast("已确认收到");
+        }
+
+        fn download_attachment(&mut self, att_id: u64, file_name: &str) {
+            let params = serde_json::json!({
+                "attachmentId": att_id,
+                "fileName": file_name,
+            });
+            match ipc::call_sync::<Value, ChatDownloadResponse>(
+                &self.ipc_addr,
+                ipc::METHOD_CHAT_DOWNLOAD,
+                Some(&params),
+            ) {
+                Ok(res) => {
+                    let path = res.path.clone();
+                    self.chat_downloaded_paths.insert(att_id, path.clone());
+                    open_path_in_os(&path);
+                    self.toast(format!("已下载到: {path}"));
+                }
+                Err(e) => self.toast(format!("下载失败: {e}")),
+            }
+        }
+
+        fn clear_local_chat(&mut self) {
+            if let Err(e) =
+                ipc::call_sync::<(), Value>(&self.ipc_addr, ipc::METHOD_CHAT_CLEAR_LOCAL, None)
+            {
+                self.toast(format!("清空失败: {e}"));
+                return;
+            }
+            self.chat_messages.clear();
+            self.chat_unread = 0;
+            self.toast("已清空本地会话记录");
         }
 
         fn refresh_nearby_servers(&mut self) {
@@ -744,6 +1003,13 @@ mod native {
                 self.show_or_open_main(app);
             }
 
+            if let Some(notifs) = &self.notifications {
+                if !notifs.clicked().is_empty() {
+                    self.page = Page::Chat;
+                    self.show_or_open_main(app);
+                }
+            }
+
             // Without a desktop tray host, closing the main window should exit cleanly.
             if self.tray.is_none() && !app.windows().contains(&Window::MAIN) {
                 app.quit();
@@ -751,6 +1017,9 @@ mod native {
         }
 
         fn ui(&mut self, ui: &mut Ui<'_>) {
+            if self.notifications.is_none() {
+                self.notifications = Notifications::new("AuroraOps", ui.waker()).ok();
+            }
             if self.last_poll.elapsed() >= Duration::from_secs(3) {
                 self.last_poll = Instant::now();
                 self.refresh_from_service();
@@ -1393,6 +1662,13 @@ mod native {
                             .children(|ui| {
                                 ui.sidebar_item(&mut self.page, Page::Home, "首页")
                                     .icon(IconName::Home);
+                                let chat_label = if self.chat_unread > 0 {
+                                    format!("协助与消息 ({})", self.chat_unread)
+                                } else {
+                                    "协助与消息".to_string()
+                                };
+                                ui.sidebar_item(&mut self.page, Page::Chat, &chat_label)
+                                    .icon(IconName::Alert);
                                 ui.sidebar_item(&mut self.page, Page::Profile, "设备资料")
                                     .icon(IconName::Settings);
                                 ui.sidebar_item(&mut self.page, Page::Diagnostics, "诊断日志")
@@ -1489,6 +1765,275 @@ mod native {
                                                 });
                                             });
                                         }
+                                    }
+                                    Page::Chat => {
+                                        let dropped: Vec<std::path::PathBuf> =
+                                            ui.dropped_files().to_vec();
+                                        if let Some(first) = dropped.first() {
+                                            self.chat_staged_path =
+                                                first.to_string_lossy().into_owned();
+                                            self.chat_staged_bytes = None;
+                                            let fname = first
+                                                .file_name()
+                                                .and_then(|n| n.to_str())
+                                                .unwrap_or("文件");
+                                            self.toast(format!("已拖入待发送文件: {fname}"));
+                                        }
+                                        if ui.shortcut_pressed(Shortcut::command('v')) {
+                                            if let Some(img) = ui.clipboard_image() {
+                                                self.chat_staged_bytes = Some((
+                                                    "clipboard.png".into(),
+                                                    img.png().to_vec(),
+                                                ));
+                                                self.chat_staged_path.clear();
+                                                self.toast("已从剪贴板粘贴截图 (clipboard.png)");
+                                            }
+                                        }
+
+                                        ui.container(card).children(|ui| {
+                                            ui.heading("申请远程协助").text_size(15);
+                                            ui.text("遇到操作问题时，可一键通知运维管理员接入桌面或终端。")
+                                                .text_sm()
+                                                .text_color(theme.muted_foreground);
+                                            ui.row().gap(8).children(|ui| {
+                                                if ui
+                                                    .button(if self.support_kind == "desktop" {
+                                                        "● 远程桌面"
+                                                    } else {
+                                                        "远程桌面"
+                                                    })
+                                                    .small()
+                                                    .clicked()
+                                                {
+                                                    self.support_kind = "desktop".into();
+                                                }
+                                                if ui
+                                                    .button(if self.support_kind == "terminal" {
+                                                        "● 远程终端"
+                                                    } else {
+                                                        "远程终端"
+                                                    })
+                                                    .small()
+                                                    .clicked()
+                                                {
+                                                    self.support_kind = "terminal".into();
+                                                }
+                                                if ui
+                                                    .button(if self.support_urgency == "normal" {
+                                                        "● 普通"
+                                                    } else {
+                                                        "普通"
+                                                    })
+                                                    .small()
+                                                    .clicked()
+                                                {
+                                                    self.support_urgency = "normal".into();
+                                                }
+                                                if ui
+                                                    .button(if self.support_urgency == "urgent" {
+                                                        "● 紧急"
+                                                    } else {
+                                                        "紧急"
+                                                    })
+                                                    .small()
+                                                    .clicked()
+                                                {
+                                                    self.support_urgency = "urgent".into();
+                                                }
+                                            });
+                                            ui.row().w_fill().gap(8).children(|ui| {
+                                                ui.text_input(&mut self.support_note)
+                                                    .placeholder("可选：简要描述遇到的问题...")
+                                                    .w_fill();
+                                                if ui
+                                                    .button("发起远程协助")
+                                                    .primary()
+                                                    .clicked()
+                                                {
+                                                    self.request_support();
+                                                }
+                                            });
+                                        });
+
+                                        ui.container(card).children(|ui| {
+                                            ui.row().w_fill().justify_between().items_center().children(|ui| {
+                                                ui.heading("消息与文件会话 (1对1)").text_size(15);
+                                                ui.row().gap(8).children(|ui| {
+                                                    if ui.button("刷新").small().clicked() {
+                                                        self.refresh_chat();
+                                                    }
+                                                    if ui.button("清空本地记录").small().clicked() {
+                                                        self.clear_local_chat();
+                                                    }
+                                                });
+                                            });
+
+                                            if self.chat_messages.is_empty() {
+                                                ui.text("暂无会话记录。你可以直接发送消息、拖拽文件或图片到窗口，或点击上方发起远程协助。")
+                                                    .text_sm()
+                                                    .text_color(theme.muted_foreground);
+                                            } else {
+                                                let msgs = self.chat_messages.clone();
+                                                for m in msgs {
+                                                    let is_client = m.direction == "c2s";
+                                                    let bubble_bg = if is_client {
+                                                        theme.background
+                                                    } else {
+                                                        theme.surface
+                                                    };
+                                                    ui.container(
+                                                        Style::column()
+                                                            .w_fill()
+                                                            .p(10)
+                                                            .gap(4)
+                                                            .rounded(8)
+                                                            .bg(bubble_bg)
+                                                            .border(1, theme.border),
+                                                    )
+                                                    .children(|ui| {
+                                                        let who = if m.sender_name.is_empty() {
+                                                            if is_client { "本机" } else { "管理员" }
+                                                        } else {
+                                                            &m.sender_name
+                                                        };
+                                                        let level_tag = if m.level == "urgent" {
+                                                            " [紧急]"
+                                                        } else if m.level == "warn" {
+                                                            " [提醒]"
+                                                        } else {
+                                                            ""
+                                                        };
+                                                        ui.text(format!(
+                                                            "{who}{level_tag} · {}",
+                                                            m.created_at
+                                                        ))
+                                                        .text_sm()
+                                                        .text_color(theme.muted_foreground);
+
+                                                        if m.msg_type == "support_request" {
+                                                            let kind_label = if m.support_kind == "terminal" {
+                                                                "远程终端"
+                                                            } else {
+                                                                "远程桌面"
+                                                            };
+                                                            let status_label = match m.support_status.as_str() {
+                                                                "pending" => "待管理员接单",
+                                                                "accepted" => "管理员已接单",
+                                                                "rejected" => "已拒绝",
+                                                                "completed" => "协助已完成",
+                                                                "cancelled" => "已取消",
+                                                                other => other,
+                                                            };
+                                                            ui.text(format!(
+                                                                "远程协助申请（{kind_label}）· {status_label}"
+                                                            ))
+                                                            .text_sm()
+                                                            .text_color(accent);
+                                                            if !m.handler_name.is_empty() {
+                                                                ui.text(format!("处理人: {}", m.handler_name))
+                                                                    .text_sm();
+                                                            }
+                                                            if !m.reject_reason.is_empty() {
+                                                                ui.text(format!("说明: {}", m.reject_reason))
+                                                                    .text_sm()
+                                                                    .text_color(Color::hex(0xEF4444));
+                                                            }
+                                                            if m.support_status == "pending" && m.id > 0 {
+                                                                if ui.button("撤销申请").small().clicked() {
+                                                                    self.cancel_support(m.id);
+                                                                }
+                                                            }
+                                                        }
+
+                                                        if !m.content.trim().is_empty() {
+                                                            ui.text(&m.content).text_sm();
+                                                        }
+
+                                                        if let Some(att) = &m.attachment {
+                                                            ui.row().gap(8).items_center().children(|ui| {
+                                                                ui.text(format!(
+                                                                    "📎 {} ({:.1} KB)",
+                                                                    att.file_name,
+                                                                    att.size_bytes as f64 / 1024.0
+                                                                ))
+                                                                .text_sm();
+                                                                if let Some(saved) = self.chat_downloaded_paths.get(&att.id).cloned() {
+                                                                    if ui.button("打开本地文件").small().clicked() {
+                                                                        open_path_in_os(&saved);
+                                                                    }
+                                                                } else if ui.button("下载并打开").small().clicked() {
+                                                                    self.download_attachment(att.id, &att.file_name);
+                                                                }
+                                                            });
+                                                        }
+
+                                                        if m.direction == "s2c"
+                                                            && m.require_ack
+                                                            && m.delivery_state != "acked"
+                                                            && m.id > 0
+                                                        {
+                                                            if ui.button("确认收到").primary().small().clicked() {
+                                                                self.ack_chat_message(m.id);
+                                                            }
+                                                        }
+                                                    });
+                                                }
+                                            }
+                                        });
+
+                                        ui.container(card).children(|ui| {
+                                            if let Some((name, len)) = self
+                                                .chat_staged_bytes
+                                                .as_ref()
+                                                .map(|(n, b)| (n.clone(), b.len()))
+                                            {
+                                                ui.row().gap(8).items_center().children(|ui| {
+                                                    ui.text(format!(
+                                                        "待发送截图: {name} ({:.1} KB)",
+                                                        len as f64 / 1024.0
+                                                    ))
+                                                    .text_sm()
+                                                    .text_color(accent);
+                                                    if ui.button("清除附件").small().clicked() {
+                                                        self.chat_staged_bytes = None;
+                                                    }
+                                                });
+                                            } else if !self.chat_staged_path.trim().is_empty() {
+                                                let staged_path = self.chat_staged_path.clone();
+                                                ui.row().gap(8).items_center().children(|ui| {
+                                                    ui.text(format!("待发送文件: {staged_path}"))
+                                                        .text_sm()
+                                                        .text_color(accent);
+                                                    if ui.button("清除附件").small().clicked() {
+                                                        self.chat_staged_path.clear();
+                                                    }
+                                                });
+                                            }
+
+                                            ui.text_input(&mut self.chat_draft)
+                                                .placeholder("输入消息，或拖拽文件到窗口 / Ctrl+V 粘贴截图...")
+                                                .w_fill();
+                                            ui.row().gap(8).children(|ui| {
+                                                if ui.button("粘贴剪贴板").small().clicked() {
+                                                    if let Some(img) = ui.clipboard_image() {
+                                                        self.chat_staged_bytes = Some((
+                                                            "clipboard.png".into(),
+                                                            img.png().to_vec(),
+                                                        ));
+                                                        self.chat_staged_path.clear();
+                                                        self.toast("已粘贴剪贴板图片");
+                                                    } else if let Some(txt) = ui.clipboard_text() {
+                                                        self.chat_draft.push_str(&txt);
+                                                        self.toast("已粘贴剪贴板文本");
+                                                    } else {
+                                                        self.toast("剪贴板为空");
+                                                    }
+                                                }
+                                                if ui.button("发送消息").primary().clicked() {
+                                                    self.send_chat_message();
+                                                }
+                                            });
+                                        });
                                     }
                                     Page::Profile => {
                                         ui.container(card).children(|ui| {

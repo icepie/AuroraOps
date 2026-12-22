@@ -277,6 +277,12 @@ func (m *Manager) serveAgentConnection(
 	if onHeartbeat != nil {
 		onHeartbeat(ctx, deviceID, nil)
 	}
+	m.mu.RLock()
+	onOnline := m.onAgentOnline
+	m.mu.RUnlock()
+	if onOnline != nil {
+		go onOnline(context.Background(), deviceID)
+	}
 	slog.Info("device agent channel connected", "deviceId", deviceID, "uuid", deviceUUID, "transport", tr.Kind(), "remote", tr.RemoteAddr())
 
 	lastDBTouch := now
@@ -324,6 +330,13 @@ func (m *Manager) serveAgentConnection(
 			m.resolveRPC(frame)
 		case agentproto.FrameTermOutput, agentproto.FrameTermExit, agentproto.FrameDesktopFrame, agentproto.FrameDesktopClosed, agentproto.FrameDesktopClipboard:
 			m.routeStreamFrame(frame)
+		case agentproto.FrameChatSend, agentproto.FrameChatAck, agentproto.FrameSupportRequest, agentproto.FrameSupportCancel:
+			m.mu.RLock()
+			handler := m.onAgentMessage
+			m.mu.RUnlock()
+			if handler != nil {
+				go handler(context.Background(), deviceID, frame)
+			}
 		}
 	}
 }

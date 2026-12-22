@@ -118,6 +118,10 @@ export function DeviceActionMenu({
                 <span>快捷执行命令</span>
               </MenuItem>
             )}
+            <MenuItem onSelect={() => navigate(`/ops/chat?deviceId=${device.id}`)}>
+              <Icon name="bell" size={14} />
+              <span>协助与消息</span>
+            </MenuItem>
             {handlers.canPower && handlers.onPower && (
               <>
                 <MenuItem onSelect={() => handlers.onPower!(device, 'wol')}>

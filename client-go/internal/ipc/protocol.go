@@ -33,6 +33,14 @@ const (
 	MethodUnregister           = "unregister"
 	MethodFlushDiagnostics     = "flush_diagnostics"
 	MethodReportInventory      = "report_inventory"
+	MethodChatHistory          = "chat_history"
+	MethodChatSend             = "chat_send"
+	MethodChatUpload           = "chat_upload"
+	MethodChatDownload         = "chat_download"
+	MethodChatAck              = "chat_ack"
+	MethodChatClearLocal       = "chat_clear_local"
+	MethodSupportRequest       = "support_request"
+	MethodSupportCancel        = "support_cancel"
 )
 
 type CallerIdentity struct {

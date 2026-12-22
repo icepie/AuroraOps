@@ -19,9 +19,37 @@ import (
 const (
 	StateSchemaVersion    = 1
 	MaxOfflineDiagnostics = 500
+	MaxLocalChatMessages  = 200
 	MaxPasswordFailures   = 5
 	PasswordLockDuration  = 5 * time.Minute
 )
+
+type ChatAttachment struct {
+	ID        uint64 `json:"id"`
+	FileName  string `json:"fileName"`
+	MimeType  string `json:"mimeType"`
+	SizeBytes int64  `json:"sizeBytes"`
+	IsImage   bool   `json:"isImage"`
+	ClientURL string `json:"clientUrl,omitempty"`
+}
+
+type ChatMessage struct {
+	ID            uint64          `json:"id"`
+	Direction     string          `json:"direction"`
+	MsgType       string          `json:"msgType"`
+	SenderType    string          `json:"senderType"`
+	SenderName    string          `json:"senderName"`
+	Content       string          `json:"content"`
+	Level         string          `json:"level"`
+	RequireAck    bool            `json:"requireAck"`
+	DeliveryState string          `json:"deliveryState"`
+	Attachment    *ChatAttachment `json:"attachment,omitempty"`
+	SupportStatus string          `json:"supportStatus,omitempty"`
+	SupportKind   string          `json:"supportKind,omitempty"`
+	HandlerName   string          `json:"handlerName,omitempty"`
+	RejectReason  string          `json:"rejectReason,omitempty"`
+	CreatedAt     string          `json:"createdAt"`
+}
 
 var (
 	ErrCorruptState        = errors.New("persisted machine state is corrupt; refusing to generate a temporary identity")
@@ -58,6 +86,8 @@ type MachineState struct {
 	LastError          string            `json:"lastError,omitempty"`
 	LastDiagUploadAt   string            `json:"lastDiagUploadAt,omitempty"`
 	PendingDiagnostics []DiagnosticEvent `json:"pendingDiagnostics,omitempty"`
+	ChatMessages       []ChatMessage     `json:"chatMessages,omitempty"`
+	ChatUnreadCount    int               `json:"chatUnreadCount,omitempty"`
 	UpdatedAt          string            `json:"updatedAt"`
 }
 
@@ -455,4 +485,73 @@ func (s *Store) AckDiagnostics(ackedIDs []string) error {
 		return err
 	}
 	return nil
+}
+
+func (s *Store) ChatSnapshot() ([]ChatMessage, int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	msgs := make([]ChatMessage, len(s.state.ChatMessages))
+	copy(msgs, s.state.ChatMessages)
+	return msgs, s.state.ChatUnreadCount
+}
+
+func (s *Store) AppendChatMessage(msg ChatMessage, incrementUnread bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if msg.ID > 0 {
+		for i := range s.state.ChatMessages {
+			if s.state.ChatMessages[i].ID == msg.ID {
+				s.state.ChatMessages[i] = msg
+				return s.writeLocked()
+			}
+		}
+	}
+	s.state.ChatMessages = append(s.state.ChatMessages, msg)
+	if len(s.state.ChatMessages) > MaxLocalChatMessages {
+		s.state.ChatMessages = s.state.ChatMessages[len(s.state.ChatMessages)-MaxLocalChatMessages:]
+	}
+	if incrementUnread {
+		s.state.ChatUnreadCount++
+	}
+	return s.writeLocked()
+}
+
+func (s *Store) UpdateSupportStatus(msgID uint64, status, handlerName, rejectReason string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.state.ChatMessages {
+		m := &s.state.ChatMessages[i]
+		if (msgID > 0 && m.ID == msgID) || (msgID == 0 && m.MsgType == "support_request" && m.SupportStatus == "pending") {
+			m.SupportStatus = status
+			if handlerName != "" {
+				m.HandlerName = handlerName
+			}
+			if rejectReason != "" {
+				m.RejectReason = rejectReason
+			}
+		}
+	}
+	return s.writeLocked()
+}
+
+func (s *Store) MarkChatAcked(msgID uint64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.state.ChatMessages {
+		if s.state.ChatMessages[i].ID == msgID {
+			s.state.ChatMessages[i].DeliveryState = "acked"
+		}
+	}
+	if s.state.ChatUnreadCount > 0 {
+		s.state.ChatUnreadCount--
+	}
+	return s.writeLocked()
+}
+
+func (s *Store) ClearLocalChat() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.state.ChatMessages = nil
+	s.state.ChatUnreadCount = 0
+	return s.writeLocked()
 }

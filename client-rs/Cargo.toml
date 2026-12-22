@@ -8,7 +8,7 @@ publish = false
 
 [features]
 default = ["gui"]
-gui = ["dep:cpui", "dep:cpui-desktop"]
+gui = ["dep:cpui", "dep:cpui-desktop", "dep:cpui-notify"]
 embedded-rdev-desktop = ["dep:rdev-desktop"]
 embedded-rdev-desktop-system-ffmpeg = ["embedded-rdev-desktop", "rdev-desktop/ffmpeg-system"]
 embedded-rdev-desktop-vaapi = ["embedded-rdev-desktop", "rdev-desktop/va-static"]
@@ -23,6 +23,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 clap = { version = "4.6", features = ["derive"] }
 cpui = { git = "https://github.com/icepie/cpui.git", branch = "dev", optional = true }
 cpui-desktop = { git = "https://github.com/icepie/cpui.git", branch = "dev", optional = true }
+cpui-notify = { git = "https://github.com/icepie/cpui.git", branch = "dev", optional = true }
 futures-util = "0.3"
 hex = "0.4"
 image = { version = "0.25", default-features = false, features = ["jpeg"] }

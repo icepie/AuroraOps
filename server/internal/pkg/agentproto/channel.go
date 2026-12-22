@@ -52,4 +52,12 @@ const (
 	FrameDesktopClose     = "desktop_close"
 	FrameDesktopFrame     = "desktop_frame"
 	FrameDesktopClosed    = "desktop_closed"
+
+	FrameChatSend       = "chat_send"
+	FrameChatPush       = "chat_push"
+	FrameChatAck        = "chat_ack"
+	FrameChatCleared    = "chat_cleared"
+	FrameSupportRequest = "support_request"
+	FrameSupportCancel  = "support_cancel"
+	FrameSupportStatus  = "support_status"
 )

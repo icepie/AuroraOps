@@ -264,6 +264,7 @@ impl Daemon {
                         ipc::METHOD_GET_STATUS.into(),
                         ipc::METHOD_GET_DIAGNOSTICS.into(),
                         ipc::METHOD_LIST_NEARBY_SERVERS.into(),
+                        ipc::METHOD_CHAT_HISTORY.into(),
                     ],
                     write_methods: vec![
                         ipc::METHOD_PROBE_SERVER.into(),
@@ -275,6 +276,13 @@ impl Daemon {
                         ipc::METHOD_CHANGE_DEVICE_PASSWORD.into(),
                         ipc::METHOD_FLUSH_DIAGNOSTICS.into(),
                         ipc::METHOD_REPORT_INVENTORY.into(),
+                        ipc::METHOD_CHAT_SEND.into(),
+                        ipc::METHOD_CHAT_UPLOAD.into(),
+                        ipc::METHOD_CHAT_DOWNLOAD.into(),
+                        ipc::METHOD_CHAT_ACK.into(),
+                        ipc::METHOD_CHAT_CLEAR_LOCAL.into(),
+                        ipc::METHOD_SUPPORT_REQUEST.into(),
+                        ipc::METHOD_SUPPORT_CANCEL.into(),
                     ]
                     .into_iter()
                     .filter(|m: &String| {
@@ -708,6 +716,265 @@ impl Daemon {
                         ipc::err_response(id, "inventory_upload_failed", e.to_string())
                     }
                 }
+            }
+
+            ipc::METHOD_CHAT_HISTORY => {
+                let (messages, unread_count) = self.store.chat_snapshot();
+                ipc::ok_response(
+                    id,
+                    serde_json::json!({
+                        "messages": messages,
+                        "unreadCount": unread_count,
+                    }),
+                )
+            }
+
+            ipc::METHOD_CHAT_CLEAR_LOCAL => {
+                let _ = self.store.clear_local_chat();
+                ipc::ok_response(id, serde_json::json!({ "cleared": true }))
+            }
+
+            ipc::METHOD_CHAT_ACK => {
+                let msg_id = req.params.get("messageId").and_then(|v| v.as_u64()).unwrap_or(0);
+                let _ = self.store.mark_chat_acked(msg_id);
+                if msg_id > 0 {
+                    let _ = self
+                        .channel
+                        .send_frame(crate::channel::AgentFrame {
+                            frame_type: "chat_ack".into(),
+                            payload: Some(serde_json::json!({ "messageId": msg_id, "state": "acked" })),
+                            ..Default::default()
+                        })
+                        .await;
+                }
+                ipc::ok_response(id, serde_json::json!({ "acked": true }))
+            }
+
+            ipc::METHOD_CHAT_UPLOAD => {
+                #[derive(Deserialize, Default)]
+                #[serde(rename_all = "camelCase")]
+                struct UploadParams {
+                    #[serde(default)]
+                    file_path: String,
+                    #[serde(default)]
+                    file_name: String,
+                    #[serde(default)]
+                    bytes_base64: String,
+                }
+                let p: UploadParams = serde_json::from_value(req.params).unwrap_or_default();
+                let st = self.store.snapshot();
+                if !st.enrolled {
+                    return ipc::err_response(id, "not_enrolled", "device is not enrolled");
+                }
+                let (filename, raw_bytes) = if !p.bytes_base64.trim().is_empty() {
+                    use base64::Engine;
+                    match base64::engine::general_purpose::STANDARD.decode(p.bytes_base64.trim()) {
+                        Ok(b) => (
+                            if p.file_name.trim().is_empty() {
+                                "clipboard.png".to_string()
+                            } else {
+                                p.file_name.trim().to_string()
+                            },
+                            b,
+                        ),
+                        Err(e) => return ipc::err_response(id, "invalid_params", e.to_string()),
+                    }
+                } else {
+                    let path = PathBuf::from(p.file_path.trim());
+                    match std::fs::read(&path) {
+                        Ok(b) => (
+                            path.file_name()
+                                .and_then(|n| n.to_str())
+                                .unwrap_or("file.bin")
+                                .to_string(),
+                            b,
+                        ),
+                        Err(e) => return ipc::err_response(id, "read_failed", e.to_string()),
+                    }
+                };
+                let client = match self.endpoint_client(&st.server_url, &st.ca_cert_path) {
+                    Ok(c) => c,
+                    Err(e) => return ipc::err_response(id, "invalid_server", e.to_string()),
+                };
+                match client
+                    .upload_chat_bytes(&st.device_uuid, &st.device_credential, &filename, &raw_bytes)
+                    .await
+                {
+                    Ok(att) => ipc::ok_response(id, att),
+                    Err(e) => ipc::err_response(id, "upload_failed", e.to_string()),
+                }
+            }
+
+            ipc::METHOD_CHAT_DOWNLOAD => {
+                #[derive(Deserialize, Default)]
+                #[serde(rename_all = "camelCase")]
+                struct DownloadParams {
+                    attachment_id: u64,
+                    #[serde(default)]
+                    file_name: String,
+                }
+                let p: DownloadParams = serde_json::from_value(req.params).unwrap_or_default();
+                let st = self.store.snapshot();
+                if !st.enrolled || p.attachment_id == 0 {
+                    return ipc::err_response(id, "invalid_params", "attachmentId required");
+                }
+                let client = match self.endpoint_client(&st.server_url, &st.ca_cert_path) {
+                    Ok(c) => c,
+                    Err(e) => return ipc::err_response(id, "invalid_server", e.to_string()),
+                };
+                let safe_name = PathBuf::from(&p.file_name)
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("attachment.bin")
+                    .to_string();
+                let dest = self
+                    .cfg
+                    .state_dir
+                    .join("chat-downloads")
+                    .join(format!("{}-{safe_name}", p.attachment_id));
+                match client
+                    .download_chat_attachment(
+                        &st.device_uuid,
+                        &st.device_credential,
+                        p.attachment_id,
+                        &dest,
+                    )
+                    .await
+                {
+                    Ok(size) => ipc::ok_response(
+                        id,
+                        serde_json::json!({
+                            "path": dest.to_string_lossy(),
+                            "sizeBytes": size,
+                        }),
+                    ),
+                    Err(e) => ipc::err_response(id, "download_failed", e.to_string()),
+                }
+            }
+
+            ipc::METHOD_CHAT_SEND => {
+                #[derive(Deserialize, Default)]
+                #[serde(rename_all = "camelCase")]
+                struct SendParams {
+                    #[serde(default)]
+                    content: String,
+                    #[serde(default)]
+                    attachment_id: u64,
+                    #[serde(default)]
+                    attachment: Option<crate::state::ChatAttachmentRecord>,
+                    #[serde(default)]
+                    level: String,
+                }
+                let p: SendParams = serde_json::from_value(req.params).unwrap_or_default();
+                if p.content.trim().is_empty() && p.attachment_id == 0 {
+                    return ipc::err_response(id, "invalid_params", "内容与附件不能同时为空");
+                }
+                if let Err(e) = self
+                    .channel
+                    .send_frame(crate::channel::AgentFrame {
+                        frame_type: "chat_send".into(),
+                        payload: Some(serde_json::json!({
+                            "content": p.content.trim(),
+                            "attachmentId": p.attachment_id,
+                            "level": if p.level.is_empty() { "info" } else { p.level.as_str() },
+                        })),
+                        ..Default::default()
+                    })
+                    .await
+                {
+                    return ipc::err_response(id, "channel_offline", e.to_string());
+                }
+                let msg = crate::state::ChatMessageRecord {
+                    id: 0,
+                    direction: "c2s".into(),
+                    msg_type: if p.attachment_id > 0 {
+                        if p.attachment.as_ref().map(|a| a.is_image).unwrap_or(false) {
+                            "image".into()
+                        } else {
+                            "file".into()
+                        }
+                    } else {
+                        "text".into()
+                    },
+                    sender_type: "client".into(),
+                    sender_name: self.store.snapshot().device_name,
+                    content: p.content.trim().to_string(),
+                    level: if p.level.is_empty() { "info".into() } else { p.level },
+                    require_ack: false,
+                    delivery_state: "delivered".into(),
+                    attachment: p.attachment,
+                    support_status: String::new(),
+                    support_kind: String::new(),
+                    handler_name: String::new(),
+                    reject_reason: String::new(),
+                    created_at: chrono::Utc::now().to_rfc3339(),
+                };
+                let _ = self.store.append_chat_message(msg.clone(), false);
+                ipc::ok_response(id, msg)
+            }
+
+            ipc::METHOD_SUPPORT_REQUEST => {
+                #[derive(Deserialize, Default)]
+                #[serde(rename_all = "camelCase")]
+                struct SupportParams {
+                    #[serde(default)]
+                    kind: String,
+                    #[serde(default)]
+                    urgency: String,
+                    #[serde(default)]
+                    note: String,
+                }
+                let p: SupportParams = serde_json::from_value(req.params).unwrap_or_default();
+                let kind = if p.kind == "terminal" { "terminal" } else { "desktop" };
+                let urgency = if p.urgency == "urgent" { "urgent" } else { "normal" };
+                if let Err(e) = self
+                    .channel
+                    .send_frame(crate::channel::AgentFrame {
+                        frame_type: "support_request".into(),
+                        payload: Some(serde_json::json!({
+                            "kind": kind,
+                            "urgency": urgency,
+                            "note": p.note.trim(),
+                        })),
+                        ..Default::default()
+                    })
+                    .await
+                {
+                    return ipc::err_response(id, "channel_offline", e.to_string());
+                }
+                let msg = crate::state::ChatMessageRecord {
+                    id: 0,
+                    direction: "c2s".into(),
+                    msg_type: "support_request".into(),
+                    sender_type: "client".into(),
+                    sender_name: self.store.snapshot().device_name,
+                    content: p.note.trim().to_string(),
+                    level: if urgency == "urgent" { "urgent".into() } else { "info".into() },
+                    require_ack: false,
+                    delivery_state: "delivered".into(),
+                    attachment: None,
+                    support_status: "pending".into(),
+                    support_kind: kind.into(),
+                    handler_name: String::new(),
+                    reject_reason: String::new(),
+                    created_at: chrono::Utc::now().to_rfc3339(),
+                };
+                let _ = self.store.append_chat_message(msg.clone(), false);
+                ipc::ok_response(id, msg)
+            }
+
+            ipc::METHOD_SUPPORT_CANCEL => {
+                let msg_id = req.params.get("messageId").and_then(|v| v.as_u64()).unwrap_or(0);
+                let _ = self
+                    .channel
+                    .send_frame(crate::channel::AgentFrame {
+                        frame_type: "support_cancel".into(),
+                        payload: Some(serde_json::json!({ "messageId": msg_id })),
+                        ..Default::default()
+                    })
+                    .await;
+                let _ = self.store.update_support_status(msg_id, "cancelled", "", "");
+                ipc::ok_response(id, serde_json::json!({ "cancelled": true }))
             }
 
             other => ipc::err_response(id, "unknown_method", format!("unknown method {other}")),

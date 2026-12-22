@@ -406,3 +406,69 @@ func (c *Client) execRequest(req *http.Request, out any) error {
 	}
 	return nil
 }
+
+type ChatAttachmentResponse struct {
+	ID        uint64 `json:"id"`
+	FileName  string `json:"fileName"`
+	MimeType  string `json:"mimeType"`
+	SizeBytes int64  `json:"sizeBytes"`
+	IsImage   bool   `json:"isImage"`
+	ClientURL string `json:"clientUrl,omitempty"`
+}
+
+func (c *Client) UploadChatBytes(ctx context.Context, deviceUUID, deviceCredential, fileName string, data []byte) (*ChatAttachmentResponse, error) {
+	if strings.TrimSpace(fileName) == "" {
+		fileName = "attachment.bin"
+	}
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	part, err := mw.CreateFormFile("file", filepath.Base(fileName))
+	if err != nil {
+		return nil, err
+	}
+	if _, err := part.Write(data); err != nil {
+		return nil, err
+	}
+	if err := mw.Close(); err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/api/v1/client/chat/upload", &buf)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	req.Header.Set("X-Device-UUID", deviceUUID)
+	req.Header.Set("X-Device-Credential", deviceCredential)
+	var out ChatAttachmentResponse
+	if err := c.execRequest(req, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+func (c *Client) DownloadChatAttachment(ctx context.Context, deviceUUID, deviceCredential string, attachmentID uint64, destPath string) (int64, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/api/v1/client/chat/attachment/%d", c.baseURL, attachmentID), nil)
+	if err != nil {
+		return 0, err
+	}
+	req.Header.Set("X-Device-UUID", deviceUUID)
+	req.Header.Set("X-Device-Credential", deviceCredential)
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return 0, fmt.Errorf("download failed: HTTP %d", resp.StatusCode)
+	}
+	if err := os.MkdirAll(filepath.Dir(destPath), 0o755); err != nil {
+		return 0, err
+	}
+	f, err := os.Create(destPath)
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+	n, err := io.Copy(f, io.LimitReader(resp.Body, 25<<20))
+	return n, err
+}

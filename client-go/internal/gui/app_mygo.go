@@ -200,6 +200,19 @@ type auroraApp struct {
 	confirmNewPwdSig  *ui.Signal[string]
 	textFieldSigs     map[string]*ui.Signal[string]
 	regionFieldSigs   map[string]*regionSignals
+
+	// Chat & Remote Assistance state
+	chatMessages        []state.ChatMessage
+	chatUnread          int
+	lastNotifiedMsgID   uint64
+	chatStagedPath      string
+	chatStagedBytes     []byte
+	chatStagedName      string
+	supportKind         string
+	supportUrgency      string
+	chatDownloadedPaths map[uint64]string
+	chatDraftSig        *ui.Signal[string]
+	supportNoteSig      *ui.Signal[string]
 }
 
 func Supported() bool { return true }
@@ -253,6 +266,8 @@ func (a *auroraApp) ensureSignals() {
 	a.pwdModalOpenSig = ui.NewSignal(false)
 	a.pwdModalModeSig = ui.NewSignal(modalMode)
 	a.locChoiceIdxSig = ui.NewSignal(0)
+	a.chatDraftSig = ui.NewSignal("")
+	a.supportNoteSig = ui.NewSignal("")
 	a.locMenuOpenSig = ui.NewSignal(false)
 
 	a.serverSig = ui.NewSignal(srv)
@@ -439,7 +454,7 @@ func Run(opts Options) error {
 	}
 	initialPage := "home"
 	switch strings.ToLower(strings.TrimSpace(opts.InitialPage)) {
-	case "profile", "diagnostics", "about":
+	case "chat", "profile", "diagnostics", "about":
 		initialPage = strings.ToLower(strings.TrimSpace(opts.InitialPage))
 	}
 	initialMode := "nearby"
@@ -479,6 +494,11 @@ func Run(opts Options) error {
 		win := mygo.NewWindow(winOpts)
 		app.window = win
 		_ = win.SetIcon(BrandMarkPNG(64))
+		win.OnFileDrop(func(e *mygo.FileDropEvent) {
+			if e != nil && len(e.Paths) > 0 {
+				app.handleDroppedFiles(e.Paths)
+			}
+		})
 		app.setupTray()
 
 		win.OnClose(func(e *mygo.CloseEvent) {
@@ -725,8 +745,11 @@ func (a *auroraApp) refreshFromService() {
 	a.mu.Unlock()
 
 	a.updateTrayStatus(true, st)
-	if enrolled && initialPage == "profile" {
-		a.loadServerProfile()
+	if enrolled {
+		a.refreshChat()
+		if initialPage == "profile" {
+			a.loadServerProfile()
+		}
 	}
 	a.notifyUI()
 }
@@ -798,6 +821,19 @@ func (a *auroraApp) pollServiceStatus() {
 			a.mu.Unlock()
 			a.updateTrayStatus(true, st)
 			a.notifyUI()
+		}
+		if st.Enrolled {
+			a.mu.Lock()
+			prevCount := len(a.chatMessages)
+			prevUnread := a.chatUnread
+			a.mu.Unlock()
+			a.refreshChat()
+			a.mu.Lock()
+			changed := len(a.chatMessages) != prevCount || a.chatUnread != prevUnread
+			a.mu.Unlock()
+			if changed {
+				a.notifyUI()
+			}
 		}
 	}
 }
@@ -1739,6 +1775,8 @@ func (a *auroraApp) renderRegisteredShell(c *ui.Context) {
 							a.renderServiceOfflineCard(svcErr)
 						}
 						switch page {
+						case "chat":
+							a.renderChatPage()
 						case "profile":
 							a.renderProfilePage(st, fields, busy)
 						case "diagnostics":
@@ -2377,9 +2415,15 @@ func (a *auroraApp) renderSidebar() {
 			a.mu.Lock()
 			page := a.page
 			pendingDiag := a.diag.PendingCount
+			chatUnread := a.chatUnread
 			a.mu.Unlock()
 
 			a.navItem("home", "home", "首页", "", page == "home")
+			chatBadge := ""
+			if chatUnread > 0 {
+				chatBadge = fmt.Sprintf("%d", chatUnread)
+			}
+			a.navItem("chat", "bell", "协助与消息", chatBadge, page == "chat")
 			a.navItem("profile", "settings", "设备资料", "", page == "profile")
 			badge := ""
 			if pendingDiag > 0 {
@@ -2408,6 +2452,7 @@ func (a *auroraApp) renderTopNav() {
 			a.mu.Unlock()
 
 			a.navItem("home", "home", "首页", "", page == "home")
+			a.navItem("chat", "bell", "协助与消息", "", page == "chat")
 			a.navItem("profile", "settings", "设备资料", "", page == "profile")
 			a.navItem("diagnostics", "terminal", "诊断日志", "", page == "diagnostics")
 			a.navItem("about", "info", "关于", "", page == "about")
