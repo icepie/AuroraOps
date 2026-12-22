@@ -26,6 +26,10 @@ import * as monitor from '../monitor/data';
 const routeIcons: Record<string, IconName> = {
   '/devices': 'device',
   '/ops/hardware': 'cpu',
+  '/assets/overview': 'overview',
+  '/assets/ledger': 'server',
+  '/assets/peripherals': 'cpu',
+  '/assets/changes': 'activity',
   '/org/user': 'users',
   '/org/dept': 'folder',
   '/org/post': 'file',
@@ -42,6 +46,10 @@ const routeIcons: Record<string, IconName> = {
 const routeDescriptions: Record<string, string> = {
   '/devices': '查看与管理已登记运维终端',
   '/ops/hardware': '查看设备硬件、外设清单、手工台账与变更审计',
+  '/assets/overview': '全局盘点建档率、架构分布、维保预警与待办治理',
+  '/assets/ledger': '一机一档统一资产台账、终端一键建档与独立资产维护',
+  '/assets/peripherals': '盘点 U 盘、打印机、光驱、核心部件并一键入账对账',
+  '/assets/changes': '审计硬件升级与外设插拔记录，支持批量核查与快照对比',
   '/org/user': '维护后台账号与角色绑定',
   '/org/dept': '维护组织部门层级与负责人',
   '/org/post': '管理岗位编码与状态',

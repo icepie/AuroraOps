@@ -1,6 +1,6 @@
 import { Suspense, lazy, useLayoutEffect } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { HashRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { HashRouter, Navigate, Route, Routes, useSearchParams } from 'react-router-dom';
 import { LoginPage } from '../features/login/LoginPage';
 import { SessionProvider } from '../state/session';
 import { PendingRows, Toaster, TooltipProvider } from '../components/ui';
@@ -41,9 +41,24 @@ const AccessSettingsPage = lazy(() =>
 const DeptAdminPage = lazy(() =>
   import('../features/admin/related').then((m) => ({ default: m.DeptAdminPage })),
 );
-const HardwarePage = lazy(() =>
-  import('../features/inventory/HardwareAssetsPage').then((m) => ({
-    default: m.HardwareAssetsPage,
+const AssetOverviewPage = lazy(() =>
+  import('../features/assets/AssetOverviewPage').then((m) => ({
+    default: m.AssetOverviewPage,
+  })),
+);
+const AssetLedgerPage = lazy(() =>
+  import('../features/assets/AssetLedgerPage').then((m) => ({
+    default: m.AssetLedgerPage,
+  })),
+);
+const AssetPeripheralsPage = lazy(() =>
+  import('../features/assets/AssetPeripheralsPage').then((m) => ({
+    default: m.AssetPeripheralsPage,
+  })),
+);
+const AssetChangesPage = lazy(() =>
+  import('../features/assets/AssetChangesPage').then((m) => ({
+    default: m.AssetChangesPage,
   })),
 );
 const PostAdminPage = lazy(() =>
@@ -84,6 +99,16 @@ const DownloadEntry = lazy(() =>
     },
   })),
 );
+
+function LegacyHardwareRedirect() {
+  const [params] = useSearchParams();
+  const tab = params.get('tab');
+  if (tab === 'components') return <Navigate to="/assets/peripherals" replace />;
+  if (tab === 'changes') return <Navigate to="/assets/changes" replace />;
+  if (tab === 'manual') return <Navigate to="/assets/ledger?kind=standalone" replace />;
+  if (tab === 'overview') return <Navigate to="/assets/overview" replace />;
+  return <Navigate to="/assets/ledger" replace />;
+}
 
 function RouteFallback() {
   return (
@@ -163,7 +188,19 @@ export function App() {
                   <Route path="/org/post" element={<PostAdminPage />} />
                 </Route>
                 <Route element={<RouteAccess route="hardware" />}>
-                  <Route path="/ops/hardware" element={<HardwarePage />} />
+                  <Route path="/ops/hardware" element={<LegacyHardwareRedirect />} />
+                </Route>
+                <Route element={<RouteAccess route="assetOverview" />}>
+                  <Route path="/assets/overview" element={<AssetOverviewPage />} />
+                </Route>
+                <Route element={<RouteAccess route="assetLedger" />}>
+                  <Route path="/assets/ledger" element={<AssetLedgerPage />} />
+                </Route>
+                <Route element={<RouteAccess route="assetPeripherals" />}>
+                  <Route path="/assets/peripherals" element={<AssetPeripheralsPage />} />
+                </Route>
+                <Route element={<RouteAccess route="assetChanges" />}>
+                  <Route path="/assets/changes" element={<AssetChangesPage />} />
                 </Route>
                 <Route element={<RouteAccess route="locations" />}>
                   <Route path="/ops/location" element={<LocationAdminPage />} />

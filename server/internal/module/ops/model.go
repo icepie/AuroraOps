@@ -9,6 +9,12 @@ import (
 const (
 	StatusEnabled  = 1
 	StatusDisabled = 2
+
+	LifecycleInUse       = "in_use"
+	LifecycleIdle        = "idle"
+	LifecycleMaintenance = "maintenance"
+	LifecycleLoaned      = "loaned"
+	LifecycleRetired     = "retired"
 )
 
 // OpsLocation maps to <prefix>ops_location.
@@ -83,6 +89,11 @@ type OpsAsset struct {
 	SerialNo         string         `json:"serialNo" gorm:"column:serial_no;size:191;default:''"`
 	Specification    string         `json:"specification" gorm:"column:specification;type:text"`
 	Custodian        string         `json:"custodian" gorm:"column:custodian;size:64;default:''"`
+	LifecycleStatus  string         `json:"lifecycleStatus" gorm:"column:lifecycle_status;size:32;index;default:'in_use'"`
+	IsPrimary        bool           `json:"isPrimary" gorm:"column:is_primary;index;default:false"`
+	ObservedItemKey  string         `json:"observedItemKey" gorm:"column:observed_item_key;size:191;index;default:''"`
+	Supplier         string         `json:"supplier" gorm:"column:supplier;size:128;default:''"`
+	PurchasePrice    float64        `json:"purchasePrice" gorm:"column:purchase_price;default:0"`
 	PurchaseDate     string         `json:"purchaseDate" gorm:"column:purchase_date;size:32;default:''"`
 	WarrantyExpireAt string         `json:"warrantyExpireAt" gorm:"column:warranty_expire_at;size:32;index;default:''"`
 	Source           string         `json:"source" gorm:"column:source;size:64;default:'manual'"`

@@ -489,7 +489,9 @@ func (s *Service) ListObservedItems(ctx context.Context, f ItemFilter) ([]Observ
 	switch strings.TrimSpace(f.Category) {
 	case "", "all":
 	case "peripherals":
-		itemQ = itemQ.Where("category IN ?", []string{"usb_storage", "printer", "optical_drive", "usb_device"})
+		itemQ = itemQ.Where("category IN ?", []string{"usb_storage", "printer", "optical_drive", "usb_device", "monitor"})
+	case "components":
+		itemQ = itemQ.Where("category IN ?", []string{"cpu", "gpu", "memory_physical", "memory_os", "memory_module", "disk", "nic", "motherboard"})
 	case "memory":
 		itemQ = itemQ.Where("category IN ?", []string{"memory_physical", "memory_os", "memory_module"})
 	default:
@@ -502,6 +504,31 @@ func (s *Service) ListObservedItems(ctx context.Context, f ItemFilter) ([]Observ
 	var allItems []InventoryObservedItem
 	if err := itemQ.Order("category ASC, device_id DESC, id ASC").Find(&allItems).Error; err != nil {
 		return nil, 0, err
+	}
+
+	// Load linked OpsAsset records for peripheral/component reconciliation badges.
+	type assetLink struct {
+		ID              uint64
+		AssetCode       string
+		LifecycleStatus string
+	}
+	linkByDeviceItem := map[string]assetLink{}
+	linkBySerial := map[string]assetLink{}
+	var linkedAssets []ops.OpsAsset
+	if err := s.db.WithContext(ctx).
+		Model(&ops.OpsAsset{}).
+		Select("id, device_id, observed_item_key, serial_no, asset_code, lifecycle_status").
+		Where("status = ? AND (observed_item_key <> '' OR serial_no <> '')", ops.StatusEnabled).
+		Find(&linkedAssets).Error; err == nil {
+		for _, a := range linkedAssets {
+			al := assetLink{ID: a.ID, AssetCode: a.AssetCode, LifecycleStatus: ops.NormalizeLifecycleStatus(a.LifecycleStatus)}
+			if a.DeviceID > 0 && strings.TrimSpace(a.ObservedItemKey) != "" {
+				linkByDeviceItem[fmt.Sprintf("%d:%s", a.DeviceID, strings.TrimSpace(a.ObservedItemKey))] = al
+			}
+			if sn := strings.ToLower(strings.TrimSpace(a.SerialNo)); sn != "" {
+				linkBySerial[sn] = al
+			}
+		}
 	}
 
 	locPaths := loadLocationPathMap(ctx, s.db)
@@ -528,7 +555,7 @@ func (s *Service) ListObservedItems(ctx context.Context, f ItemFilter) ([]Observ
 				continue
 			}
 		}
-		filtered = append(filtered, ObservedItemRow{
+		row := ObservedItemRow{
 			InventoryObservedItem: it,
 			DeviceName:            fallbackString(d.Name, d.Hostname),
 			Hostname:              d.Hostname,
@@ -539,7 +566,19 @@ func (s *Service) ListObservedItems(ctx context.Context, f ItemFilter) ([]Observ
 			SubCategory:           subCat,
 			SerialNo:              serialNo,
 			IsVirtual:             isVirt,
-		})
+		}
+		if al, ok := linkByDeviceItem[fmt.Sprintf("%d:%s", it.DeviceID, strings.TrimSpace(it.ItemKey))]; ok {
+			row.LinkedAssetID = al.ID
+			row.LinkedAssetCode = al.AssetCode
+			row.LinkedLifecycleStatus = al.LifecycleStatus
+		} else if sn := strings.ToLower(strings.TrimSpace(serialNo)); sn != "" {
+			if al, ok := linkBySerial[sn]; ok {
+				row.LinkedAssetID = al.ID
+				row.LinkedAssetCode = al.AssetCode
+				row.LinkedLifecycleStatus = al.LifecycleStatus
+			}
+		}
+		filtered = append(filtered, row)
 	}
 
 	total := int64(len(filtered))
@@ -554,42 +593,79 @@ func (s *Service) ListObservedItems(ctx context.Context, f ItemFilter) ([]Observ
 	return filtered[start:end], total, nil
 }
 
+type AckBatchRef struct {
+	DeviceID   uint64 `json:"deviceId"`
+	SnapshotID string `json:"snapshotId"`
+}
+
 type AckChangesInput struct {
 	EventIDs           []uint64
 	DeviceID           uint64
 	SnapshotID         string
+	Batches            []AckBatchRef
 	ActorUsername      string
 	Note               string
 	AllowedDepartments []int64
 }
 
 func (s *Service) AckChangeEvents(ctx context.Context, in AckChangesInput) (int64, error) {
+	now := time.Now().UTC()
+	note := strings.TrimSpace(in.Note)
+	if len([]rune(note)) > 240 {
+		note = string([]rune(note)[:240])
+	}
+	updates := map[string]any{
+		"ack_status": AckStatusAcked,
+		"acked_by":   strings.TrimSpace(in.ActorUsername),
+		"acked_at":   now,
+		"ack_note":   note,
+	}
+
+	applyDeptScope := func(q *gorm.DB) (*gorm.DB, bool) {
+		if in.AllowedDepartments == nil {
+			return q, true
+		}
+		if len(in.AllowedDepartments) == 0 {
+			return q, false
+		}
+		scopedDevs := s.db.WithContext(ctx).Model(&ops.OpsDevice{}).Select("id").Where("department_id IN ?", in.AllowedDepartments)
+		return q.Where("device_id IN (?)", scopedDevs), true
+	}
+
+	if len(in.Batches) > 0 {
+		var total int64
+		for _, b := range in.Batches {
+			sid := strings.TrimSpace(b.SnapshotID)
+			if b.DeviceID == 0 || sid == "" {
+				continue
+			}
+			q, ok := applyDeptScope(s.db.WithContext(ctx).Model(&InventoryChangeEvent{}).
+				Where("device_id = ? AND snapshot_id = ?", b.DeviceID, sid))
+			if !ok {
+				return 0, nil
+			}
+			res := q.Updates(updates)
+			if res.Error != nil {
+				return total, res.Error
+			}
+			total += res.RowsAffected
+		}
+		return total, nil
+	}
+
 	q := s.db.WithContext(ctx).Model(&InventoryChangeEvent{})
 	if len(in.EventIDs) > 0 {
 		q = q.Where("id IN ?", in.EventIDs)
 	} else if in.DeviceID > 0 && strings.TrimSpace(in.SnapshotID) != "" {
 		q = q.Where("device_id = ? AND snapshot_id = ?", in.DeviceID, strings.TrimSpace(in.SnapshotID))
 	} else {
-		return 0, fmt.Errorf("%w: must provide eventIds or (deviceId, snapshotId)", ErrInvalidSnapshot)
+		return 0, fmt.Errorf("%w: must provide eventIds, batches, or (deviceId, snapshotId)", ErrInvalidSnapshot)
 	}
-	if in.AllowedDepartments != nil {
-		if len(in.AllowedDepartments) == 0 {
-			return 0, nil
-		}
-		scopedDevs := s.db.WithContext(ctx).Model(&ops.OpsDevice{}).Select("id").Where("department_id IN ?", in.AllowedDepartments)
-		q = q.Where("device_id IN (?)", scopedDevs)
+	q, ok := applyDeptScope(q)
+	if !ok {
+		return 0, nil
 	}
-	now := time.Now().UTC()
-	note := strings.TrimSpace(in.Note)
-	if len([]rune(note)) > 240 {
-		note = string([]rune(note)[:240])
-	}
-	res := q.Updates(map[string]any{
-		"ack_status": AckStatusAcked,
-		"acked_by":   strings.TrimSpace(in.ActorUsername),
-		"acked_at":   now,
-		"ack_note":   note,
-	})
+	res := q.Updates(updates)
 	return res.RowsAffected, res.Error
 }
 

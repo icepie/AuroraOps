@@ -227,10 +227,11 @@ func (h *Handler) AdminAckChanges(c *gin.Context) {
 		return
 	}
 	var req struct {
-		EventIDs   []uint64 `json:"eventIds"`
-		DeviceID   uint64   `json:"deviceId"`
-		SnapshotID string   `json:"snapshotId"`
-		Note       string   `json:"note"`
+		EventIDs   []uint64      `json:"eventIds"`
+		DeviceID   uint64        `json:"deviceId"`
+		SnapshotID string        `json:"snapshotId"`
+		Batches    []AckBatchRef `json:"batches"`
+		Note       string        `json:"note"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.Fail(c, response.CodeBadRequest, "请求参数格式无效")
@@ -244,6 +245,7 @@ func (h *Handler) AdminAckChanges(c *gin.Context) {
 		EventIDs:      req.EventIDs,
 		DeviceID:      req.DeviceID,
 		SnapshotID:    req.SnapshotID,
+		Batches:       req.Batches,
 		ActorUsername: actor,
 		Note:          req.Note,
 	}

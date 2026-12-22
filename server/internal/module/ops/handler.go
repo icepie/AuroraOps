@@ -964,6 +964,9 @@ func (h *Handler) AssetList(c *gin.Context) {
 	if at := strings.TrimSpace(c.Query("assetType")); at != "" && at != "all" {
 		q = q.Where("asset_type = ?", at)
 	}
+	if lc := strings.TrimSpace(c.Query("lifecycleStatus")); lc != "" && lc != "all" {
+		q = q.Where("lifecycle_status = ?", NormalizeLifecycleStatus(lc))
+	}
 	kw := strings.TrimSpace(c.Query("assetName"))
 	if kw == "" {
 		kw = strings.TrimSpace(c.Query("keyword"))
@@ -1053,6 +1056,9 @@ func (h *Handler) AssetEdit(c *gin.Context) {
 	req.Model = strings.TrimSpace(req.Model)
 	req.SerialNo = strings.TrimSpace(req.SerialNo)
 	req.Custodian = strings.TrimSpace(req.Custodian)
+	req.LifecycleStatus = NormalizeLifecycleStatus(req.LifecycleStatus)
+	req.ObservedItemKey = strings.TrimSpace(req.ObservedItemKey)
+	req.Supplier = strings.TrimSpace(req.Supplier)
 	req.PurchaseDate = strings.TrimSpace(req.PurchaseDate)
 	req.WarrantyExpireAt = strings.TrimSpace(req.WarrantyExpireAt)
 	req.Remark = strings.TrimSpace(req.Remark)
@@ -1065,6 +1071,9 @@ func (h *Handler) AssetEdit(c *gin.Context) {
 	}
 	if strings.TrimSpace(req.Source) == "" {
 		req.Source = "manual"
+	}
+	if req.DeviceID > 0 && strings.EqualFold(req.AssetType, "host") && req.ObservedItemKey == "" {
+		req.IsPrimary = true
 	}
 	ctx := c.Request.Context()
 	if req.LocationID > 0 {
@@ -1081,6 +1090,11 @@ func (h *Handler) AssetEdit(c *gin.Context) {
 		}
 	}
 	if req.ID == 0 {
+		if req.IsPrimary && req.DeviceID > 0 {
+			_ = h.db.WithContext(ctx).Model(&OpsAsset{}).
+				Where("device_id = ? AND is_primary = ?", req.DeviceID, true).
+				Update("is_primary", false).Error
+		}
 		if err := h.db.WithContext(ctx).Create(&req).Error; err != nil {
 			response.Fail(c, response.CodeInternal, err.Error())
 			return
@@ -1091,6 +1105,11 @@ func (h *Handler) AssetEdit(c *gin.Context) {
 			response.Fail(c, response.CodeNotFound, "资产不存在")
 			return
 		}
+		if req.IsPrimary && req.DeviceID > 0 {
+			_ = h.db.WithContext(ctx).Model(&OpsAsset{}).
+				Where("device_id = ? AND is_primary = ? AND id <> ?", req.DeviceID, true, req.ID).
+				Update("is_primary", false).Error
+		}
 		updates := map[string]any{
 			"device_id":          req.DeviceID,
 			"department_id":      req.DepartmentID,
@@ -1098,12 +1117,17 @@ func (h *Handler) AssetEdit(c *gin.Context) {
 			"asset_code":         req.AssetCode,
 			"asset_type":         req.AssetType,
 			"unique_key":         req.UniqueKey,
+			"observed_item_key":  req.ObservedItemKey,
 			"asset_name":         req.AssetName,
 			"brand":              req.Brand,
 			"model":              req.Model,
 			"serial_no":          req.SerialNo,
 			"specification":      req.Specification,
 			"custodian":          req.Custodian,
+			"lifecycle_status":   req.LifecycleStatus,
+			"is_primary":         req.IsPrimary,
+			"supplier":           req.Supplier,
+			"purchase_price":     req.PurchasePrice,
 			"purchase_date":      req.PurchaseDate,
 			"warranty_expire_at": req.WarrantyExpireAt,
 			"sort":               req.Sort,

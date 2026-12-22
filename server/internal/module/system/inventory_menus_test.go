@@ -50,8 +50,17 @@ func TestEnsureInventoryMenusLeastPrivilegeAndIdempotent(t *testing.T) {
 	if err := gdb.Where("name = ?", "opsHardware").First(&hwMenu).Error; err != nil {
 		t.Fatalf("load opsHardware: %v", err)
 	}
-	if hwMenu.Hidden != 0 || hwMenu.Title != "硬件资产" {
-		t.Fatalf("expected visible opsHardware titled 硬件资产, got hidden=%d title=%q", hwMenu.Hidden, hwMenu.Title)
+	if hwMenu.Hidden != 1 {
+		t.Fatalf("expected legacy opsHardware hidden=1 after migrating to assetManage, got hidden=%d", hwMenu.Hidden)
+	}
+	for _, wantName := range []string{"assetManage", "assetOverview", "assetLedger", "assetPeripherals", "assetChanges", "assetEnroll", "assetCollect", "assetChangesAck"} {
+		var m system.AdminMenu
+		if err := gdb.Where("name = ?", wantName).First(&m).Error; err != nil {
+			t.Fatalf("expected seeded asset menu %s: %v", wantName, err)
+		}
+		if m.Hidden != 0 {
+			t.Fatalf("expected asset menu %s visible, got hidden=%d", wantName, m.Hidden)
+		}
 	}
 	if err := gdb.Where("name = ?", "opsInventorySnapshot").First(&snapBtn).Error; err != nil {
 		t.Fatalf("load opsInventorySnapshot: %v", err)

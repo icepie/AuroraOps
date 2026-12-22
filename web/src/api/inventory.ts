@@ -38,6 +38,25 @@ export interface InventoryObservedItem {
   updatedAt: string;
 }
 
+export type AssetLifecycleStatus = 'in_use' | 'idle' | 'maintenance' | 'loaned' | 'retired';
+
+export const LIFECYCLE_STATUS_OPTIONS: Array<{
+  value: AssetLifecycleStatus;
+  label: string;
+  tone: 'positive' | 'neutral' | 'warning' | 'info' | 'destructive';
+}> = [
+  { value: 'in_use', label: '在用', tone: 'positive' },
+  { value: 'idle', label: '闲置', tone: 'neutral' },
+  { value: 'maintenance', label: '维修中', tone: 'warning' },
+  { value: 'loaned', label: '借出', tone: 'info' },
+  { value: 'retired', label: '已报废', tone: 'destructive' },
+];
+
+export const LIFECYCLE_STATUS_META: Record<
+  string,
+  { label: string; tone: 'positive' | 'neutral' | 'warning' | 'info' | 'destructive' }
+> = Object.fromEntries(LIFECYCLE_STATUS_OPTIONS.map((o) => [o.value, { label: o.label, tone: o.tone }]));
+
 export interface ObservedItemRow extends InventoryObservedItem {
   deviceName: string;
   hostname: string;
@@ -48,6 +67,9 @@ export interface ObservedItemRow extends InventoryObservedItem {
   subCategory?: string;
   serialNo?: string;
   isVirtual?: boolean;
+  linkedAssetId?: number;
+  linkedAssetCode?: string;
+  linkedLifecycleStatus?: string;
 }
 
 export interface InventoryManualAsset {
@@ -58,12 +80,17 @@ export interface InventoryManualAsset {
   assetCode?: string;
   assetType: string;
   uniqueKey?: string;
+  observedItemKey?: string;
   assetName: string;
   brand?: string;
   model?: string;
   serialNo?: string;
   specification?: string;
   custodian?: string;
+  lifecycleStatus?: AssetLifecycleStatus | string;
+  isPrimary?: boolean;
+  supplier?: string;
+  purchasePrice?: number;
   purchaseDate?: string;
   warrantyExpireAt?: string;
   source?: string;
@@ -74,6 +101,66 @@ export interface InventoryManualAsset {
   updatedAt?: string;
   deviceName?: string;
   locationPath?: string;
+}
+
+export interface UnifiedAssetRow {
+  rowKey: string;
+  recordKind: 'device' | 'standalone';
+  enrolled: boolean;
+  assetId: number;
+  assetCode: string;
+  assetName: string;
+  assetType: string;
+  lifecycleStatus: AssetLifecycleStatus | string;
+  isPrimary: boolean;
+  observedItemKey?: string;
+  brand: string;
+  model: string;
+  serialNo: string;
+  specification: string;
+  custodian: string;
+  supplier: string;
+  purchasePrice: number;
+  purchaseDate: string;
+  warrantyExpireAt: string;
+  source: string;
+  remark: string;
+  deviceId: number;
+  deviceName: string;
+  hostname: string;
+  ip: string;
+  online?: boolean;
+  osName: string;
+  architecture: string;
+  departmentId: number;
+  locationId: number;
+  locationName: string;
+  locationPath: string;
+  cpu: string;
+  gpu: string;
+  memory: string;
+  disk: string;
+  peripheralsSummary: string;
+  peripheralCount: number;
+  completeness: string;
+  lastCollectedAt?: string | null;
+  unackedChangeCount: number;
+  attachedAssetCount: number;
+  updatedAt: string;
+}
+
+export interface EnrollDevicesResult {
+  total: number;
+  created: number;
+  skipped: number;
+  items: Array<{
+    deviceId: number;
+    deviceName: string;
+    assetId?: number;
+    assetCode?: string;
+    status: 'created' | 'skipped' | 'not_found' | string;
+    message: string;
+  }>;
 }
 
 export interface InventoryChangeEvent {
@@ -128,6 +215,10 @@ export interface HardwareSummary {
   completeCount: number;
   partialCount: number;
   uncollectedCount: number;
+  enrolledDeviceCount?: number;
+  unenrolledDeviceCount?: number;
+  standaloneAssetCount?: number;
+  registeredPeripheralCount?: number;
   totalPhysicalCores: number;
   totalLogicalCores: number;
   totalMemoryBytes: number;
@@ -142,6 +233,8 @@ export interface HardwareSummary {
   expiringWarrantyCount: number;
   expiredWarrantyCount: number;
   archDistribution: Record<string, number>;
+  lifecycleDistribution?: Record<string, number>;
+  assetTypeDistribution?: Record<string, number>;
 }
 
 export interface BatchCollectItemResult {
@@ -347,9 +440,102 @@ export function triggerInventoryCollect(token: string, ids: number[]) {
 
 export function ackInventoryChanges(
   token: string,
-  payload: { eventIds?: number[]; deviceId?: number; snapshotId?: string; note?: string },
+  payload: {
+    eventIds?: number[];
+    deviceId?: number;
+    snapshotId?: string;
+    batches?: Array<{ deviceId: number; snapshotId: string }>;
+    note?: string;
+  },
 ) {
   return client()<{ updated: number }>('/opsAsset/changes/ack', {
+    token,
+    method: 'POST',
+    body: payload,
+  });
+}
+
+export function listUnifiedAssets(
+  token: string,
+  opts: {
+    recordKind?: 'all' | 'device' | 'standalone' | 'unenrolled';
+    lifecycleStatus?: string;
+    assetType?: string;
+    warrantyStatus?: string;
+    locationId?: number;
+    departmentId?: number;
+    deviceId?: number;
+    keyword?: string;
+    onlineOnly?: boolean;
+    hasUnacked?: boolean;
+    hasPeripherals?: boolean;
+    page?: number;
+    pageSize?: number;
+  } = {},
+  signal?: AbortSignal,
+) {
+  return client()<PageData<UnifiedAssetRow>>('/opsAsset/unified', {
+    token,
+    signal,
+    query: {
+      recordKind: opts.recordKind && opts.recordKind !== 'all' ? opts.recordKind : undefined,
+      lifecycleStatus: opts.lifecycleStatus && opts.lifecycleStatus !== 'all' ? opts.lifecycleStatus : undefined,
+      assetType: opts.assetType && opts.assetType !== 'all' ? opts.assetType : undefined,
+      warrantyStatus: opts.warrantyStatus && opts.warrantyStatus !== 'all' ? opts.warrantyStatus : undefined,
+      locationId: opts.locationId || undefined,
+      departmentId: opts.departmentId || undefined,
+      deviceId: opts.deviceId || undefined,
+      keyword: opts.keyword?.trim() || undefined,
+      onlineOnly: opts.onlineOnly ? '1' : undefined,
+      hasUnacked: opts.hasUnacked ? '1' : undefined,
+      hasPeripherals: opts.hasPeripherals ? '1' : undefined,
+      page: opts.page ?? 1,
+      pageSize: opts.pageSize ?? 20,
+    },
+  });
+}
+
+export function enrollDevicesToAssets(
+  token: string,
+  payload: { deviceIds: number[]; codePrefix?: string; custodian?: string; lifecycleStatus?: string },
+) {
+  return client()<EnrollDevicesResult>('/opsAsset/enrollDevices', {
+    token,
+    method: 'POST',
+    body: payload,
+  });
+}
+
+export function enrollObservedItemToAsset(
+  token: string,
+  payload: {
+    deviceId: number;
+    itemKey: string;
+    assetCode?: string;
+    assetName?: string;
+    custodian?: string;
+    lifecycleStatus?: string;
+    remark?: string;
+  },
+) {
+  return client()<{ id: number; assetCode: string; created: boolean }>('/opsAsset/enrollItem', {
+    token,
+    method: 'POST',
+    body: payload,
+  });
+}
+
+export function batchUpdateAssets(
+  token: string,
+  payload: {
+    assetIds: number[];
+    lifecycleStatus?: string;
+    custodian?: string;
+    locationId?: number;
+    departmentId?: number;
+  },
+) {
+  return client()<{ updated: number }>('/opsAsset/batchUpdate', {
     token,
     method: 'POST',
     body: payload,

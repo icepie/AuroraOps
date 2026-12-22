@@ -333,15 +333,18 @@ type ChangeBatchDTO struct {
 
 type ObservedItemRow struct {
 	InventoryObservedItem
-	DeviceName   string `json:"deviceName"`
-	Hostname     string `json:"hostname"`
-	IP           string `json:"ip"`
-	LocationID   uint64 `json:"locationId"`
-	LocationPath string `json:"locationPath"`
-	DepartmentID int64  `json:"departmentId"`
-	SubCategory  string `json:"subCategory,omitempty"`
-	SerialNo     string `json:"serialNo,omitempty"`
-	IsVirtual    bool   `json:"isVirtual,omitempty"`
+	DeviceName            string `json:"deviceName"`
+	Hostname              string `json:"hostname"`
+	IP                    string `json:"ip"`
+	LocationID            uint64 `json:"locationId"`
+	LocationPath          string `json:"locationPath"`
+	DepartmentID          int64  `json:"departmentId"`
+	SubCategory           string `json:"subCategory,omitempty"`
+	SerialNo              string `json:"serialNo,omitempty"`
+	IsVirtual             bool   `json:"isVirtual,omitempty"`
+	LinkedAssetID         uint64 `json:"linkedAssetId,omitempty"`
+	LinkedAssetCode       string `json:"linkedAssetCode,omitempty"`
+	LinkedLifecycleStatus string `json:"linkedLifecycleStatus,omitempty"`
 }
 
 type SnapshotDiffItem struct {

@@ -15,26 +15,32 @@ import (
 )
 
 type HardwareSummaryDTO struct {
-	DeviceTotal           int64            `json:"deviceTotal"`
-	OnlineCount           int64            `json:"onlineCount"`
-	CollectedCount        int64            `json:"collectedCount"`
-	CompleteCount         int64            `json:"completeCount"`
-	PartialCount          int64            `json:"partialCount"`
-	UncollectedCount      int64            `json:"uncollectedCount"`
-	TotalPhysicalCores    int64            `json:"totalPhysicalCores"`
-	TotalLogicalCores     int64            `json:"totalLogicalCores"`
-	TotalMemoryBytes      uint64           `json:"totalMemoryBytes"`
-	TotalDiskBytes        uint64           `json:"totalDiskBytes"`
-	TotalGPUCount         int64            `json:"totalGpuCount"`
-	USBStorageCount       int64            `json:"usbStorageCount"`
-	PrinterCount          int64            `json:"printerCount"`
-	OpticalDriveCount     int64            `json:"opticalDriveCount"`
-	USBDeviceCount        int64            `json:"usbDeviceCount"`
-	UnackedChangeCount    int64            `json:"unackedChangeCount"`
-	ManualAssetCount      int64            `json:"manualAssetCount"`
-	ExpiringWarrantyCount int64            `json:"expiringWarrantyCount"`
-	ExpiredWarrantyCount  int64            `json:"expiredWarrantyCount"`
-	ArchDistribution      map[string]int64 `json:"archDistribution"`
+	DeviceTotal               int64            `json:"deviceTotal"`
+	OnlineCount               int64            `json:"onlineCount"`
+	CollectedCount            int64            `json:"collectedCount"`
+	CompleteCount             int64            `json:"completeCount"`
+	PartialCount              int64            `json:"partialCount"`
+	UncollectedCount          int64            `json:"uncollectedCount"`
+	EnrolledDeviceCount       int64            `json:"enrolledDeviceCount"`
+	UnenrolledDeviceCount     int64            `json:"unenrolledDeviceCount"`
+	StandaloneAssetCount      int64            `json:"standaloneAssetCount"`
+	RegisteredPeripheralCount int64            `json:"registeredPeripheralCount"`
+	TotalPhysicalCores        int64            `json:"totalPhysicalCores"`
+	TotalLogicalCores         int64            `json:"totalLogicalCores"`
+	TotalMemoryBytes          uint64           `json:"totalMemoryBytes"`
+	TotalDiskBytes            uint64           `json:"totalDiskBytes"`
+	TotalGPUCount             int64            `json:"totalGpuCount"`
+	USBStorageCount           int64            `json:"usbStorageCount"`
+	PrinterCount              int64            `json:"printerCount"`
+	OpticalDriveCount         int64            `json:"opticalDriveCount"`
+	USBDeviceCount            int64            `json:"usbDeviceCount"`
+	UnackedChangeCount        int64            `json:"unackedChangeCount"`
+	ManualAssetCount          int64            `json:"manualAssetCount"`
+	ExpiringWarrantyCount     int64            `json:"expiringWarrantyCount"`
+	ExpiredWarrantyCount      int64            `json:"expiredWarrantyCount"`
+	ArchDistribution          map[string]int64 `json:"archDistribution"`
+	LifecycleDistribution     map[string]int64 `json:"lifecycleDistribution"`
+	AssetTypeDistribution     map[string]int64 `json:"assetTypeDistribution"`
 }
 
 func (h *Handler) HardwareSummary(c *gin.Context) {
@@ -81,8 +87,10 @@ func (h *Handler) HardwareSummary(c *gin.Context) {
 	}
 
 	out := HardwareSummaryDTO{
-		DeviceTotal:      int64(len(devices)),
-		ArchDistribution: map[string]int64{},
+		DeviceTotal:           int64(len(devices)),
+		ArchDistribution:      map[string]int64{},
+		LifecycleDistribution: map[string]int64{},
+		AssetTypeDistribution: map[string]int64{},
 	}
 	devIDs := make([]uint64, 0, len(devices))
 	for _, d := range devices {
@@ -198,11 +206,33 @@ func (h *Handler) HardwareSummary(c *gin.Context) {
 		}
 	}
 	var manualAssets []OpsAsset
-	if err := assetQ.Select("id, warranty_expire_at").Find(&manualAssets).Error; err == nil {
+	if err := assetQ.Select("id, device_id, asset_type, is_primary, observed_item_key, lifecycle_status, warranty_expire_at").Find(&manualAssets).Error; err == nil {
 		out.ManualAssetCount = int64(len(manualAssets))
+		devSet := make(map[uint64]struct{}, len(devIDs))
+		for _, id := range devIDs {
+			devSet[id] = struct{}{}
+		}
+		enrolledSet := make(map[uint64]struct{})
 		today := time.Now().Format("2006-01-02")
 		soon := time.Now().AddDate(0, 0, 30).Format("2006-01-02")
 		for _, a := range manualAssets {
+			lc := NormalizeLifecycleStatus(a.LifecycleStatus)
+			out.LifecycleDistribution[lc]++
+			at := strings.TrimSpace(a.AssetType)
+			if at == "" {
+				at = "other"
+			}
+			out.AssetTypeDistribution[at]++
+			if isPrimaryHostAsset(a) {
+				if _, ok := devSet[a.DeviceID]; ok {
+					enrolledSet[a.DeviceID] = struct{}{}
+				}
+			} else {
+				out.StandaloneAssetCount++
+				if strings.TrimSpace(a.ObservedItemKey) != "" {
+					out.RegisteredPeripheralCount++
+				}
+			}
 			exp := strings.TrimSpace(a.WarrantyExpireAt)
 			if len(exp) < 10 {
 				continue
@@ -214,6 +244,13 @@ func (h *Handler) HardwareSummary(c *gin.Context) {
 				out.ExpiringWarrantyCount++
 			}
 		}
+		out.EnrolledDeviceCount = int64(len(enrolledSet))
+		out.UnenrolledDeviceCount = out.DeviceTotal - out.EnrolledDeviceCount
+		if out.UnenrolledDeviceCount < 0 {
+			out.UnenrolledDeviceCount = 0
+		}
+	} else {
+		out.UnenrolledDeviceCount = out.DeviceTotal
 	}
 
 	response.OK(c, out)

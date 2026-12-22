@@ -459,4 +459,107 @@ func TestHardwareAssetsPeripheralsSummaryDiffAckAndManualLedger(t *testing.T) {
 	if col.Failed != 1 || len(col.Results) != 1 || col.Results[0].Code != "offline" {
 		t.Fatalf("expected honest offline collect result, got %+v", col)
 	}
+
+	// 6. Verify unified one-device-one-record list, auto-enroll, peripheral enroll, and batchUpdate
+	unifiedBefore := doJSON(t, handler, http.MethodGet, "/admin/opsAsset/unified?recordKind=unenrolled", adminToken, nil)
+	if unifiedBefore.Code != response.CodeOK {
+		t.Fatalf("unified unenrolled failed: %+v", unifiedBefore)
+	}
+	rawUB, _ := json.Marshal(unifiedBefore.Data)
+	var uPage struct {
+		TotalCount int                   `json:"totalCount"`
+		List       []ops.UnifiedAssetRow `json:"list"`
+	}
+	_ = json.Unmarshal(rawUB, &uPage)
+	if uPage.TotalCount != 1 || len(uPage.List) != 1 || uPage.List[0].Enrolled || uPage.List[0].DeviceID != dev.ID {
+		t.Fatalf("expected 1 unenrolled device row, got %+v", uPage)
+	}
+
+	enrollResp := doJSON(t, handler, http.MethodPost, "/admin/opsAsset/enrollDevices", adminToken, map[string]any{
+		"deviceIds":       []uint64{dev.ID},
+		"codePrefix":      "PC-",
+		"custodian":       "张工",
+		"lifecycleStatus": "in_use",
+	})
+	if enrollResp.Code != response.CodeOK {
+		t.Fatalf("enrollDevices failed: %+v", enrollResp)
+	}
+	rawER, _ := json.Marshal(enrollResp.Data)
+	var er struct {
+		Created int `json:"created"`
+		Skipped int `json:"skipped"`
+		Items   []struct {
+			AssetID   uint64 `json:"assetId"`
+			AssetCode string `json:"assetCode"`
+		} `json:"items"`
+	}
+	_ = json.Unmarshal(rawER, &er)
+	if er.Created != 1 || len(er.Items) != 1 || er.Items[0].AssetCode != "PC-0001" {
+		t.Fatalf("unexpected enrollDevices result: %+v", er)
+	}
+	primaryAssetID := er.Items[0].AssetID
+
+	// Re-enrolling same device must be idempotent (skipped).
+	enrollDup := doJSON(t, handler, http.MethodPost, "/admin/opsAsset/enrollDevices", adminToken, map[string]any{
+		"deviceIds": []uint64{dev.ID},
+	})
+	rawED, _ := json.Marshal(enrollDup.Data)
+	_ = json.Unmarshal(rawED, &er)
+	if er.Created != 0 || er.Skipped != 1 {
+		t.Fatalf("expected idempotent skip on second enrollDevices, got %+v", er)
+	}
+
+	// Unified list now shows device as enrolled with auto-filled brand/serial from motherboard.
+	unifiedAfter := doJSON(t, handler, http.MethodGet, "/admin/opsAsset/unified?recordKind=device", adminToken, nil)
+	rawUA, _ := json.Marshal(unifiedAfter.Data)
+	_ = json.Unmarshal(rawUA, &uPage)
+	if len(uPage.List) != 1 || !uPage.List[0].Enrolled || uPage.List[0].AssetCode != "PC-0001" ||
+		uPage.List[0].Brand != "GreatWall" || uPage.List[0].SerialNo != "MB-SN-001" || uPage.List[0].Custodian != "张工" {
+		t.Fatalf("unexpected enrolled unified device row: %+v", uPage.List)
+	}
+
+	// Batch update lifecycleStatus & custodian.
+	batchUpd := doJSON(t, handler, http.MethodPost, "/admin/opsAsset/batchUpdate", adminToken, map[string]any{
+		"assetIds":        []uint64{primaryAssetID},
+		"lifecycleStatus": "maintenance",
+		"custodian":       "李运维",
+	})
+	if batchUpd.Code != response.CodeOK {
+		t.Fatalf("batchUpdate failed: %+v", batchUpd)
+	}
+
+	// Promote observed printer into tracked asset ledger and verify linkedAssetCode on /opsAsset/items.
+	itemsQ := doJSON(t, handler, http.MethodGet, "/admin/opsAsset/items?category=printer", adminToken, nil)
+	rawIQ, _ := json.Marshal(itemsQ.Data)
+	var itemsPage struct {
+		List []inventory.ObservedItemRow `json:"list"`
+	}
+	_ = json.Unmarshal(rawIQ, &itemsPage)
+	if len(itemsPage.List) != 1 {
+		t.Fatalf("expected 1 observed physical printer, got %d", len(itemsPage.List))
+	}
+	printerKey := itemsPage.List[0].ItemKey
+	enrollItemResp := doJSON(t, handler, http.MethodPost, "/admin/opsAsset/enrollItem", adminToken, map[string]any{
+		"deviceId":  dev.ID,
+		"itemKey":   printerKey,
+		"assetCode": "PRT-2026-01",
+		"custodian": "行政部",
+	})
+	if enrollItemResp.Code != response.CodeOK {
+		t.Fatalf("enrollItem failed: %+v", enrollItemResp)
+	}
+	itemsAfter := doJSON(t, handler, http.MethodGet, "/admin/opsAsset/items?category=printer", adminToken, nil)
+	rawIA, _ := json.Marshal(itemsAfter.Data)
+	_ = json.Unmarshal(rawIA, &itemsPage)
+	if len(itemsPage.List) != 1 || itemsPage.List[0].LinkedAssetCode != "PRT-2026-01" {
+		t.Fatalf("expected linkedAssetCode=PRT-2026-01 on observed printer, got %+v", itemsPage.List)
+	}
+
+	// Verify /opsAsset/summary reflects enrolled devices, lifecycle distribution, and registered peripherals.
+	sumAfterEnroll := doJSON(t, handler, http.MethodGet, "/admin/opsAsset/summary", adminToken, nil)
+	rawSE, _ := json.Marshal(sumAfterEnroll.Data)
+	_ = json.Unmarshal(rawSE, &sum)
+	if sum.EnrolledDeviceCount != 1 || sum.UnenrolledDeviceCount != 0 || sum.RegisteredPeripheralCount != 1 || sum.LifecycleDistribution["maintenance"] != 1 {
+		t.Fatalf("unexpected enriched asset summary: %+v", sum)
+	}
 }

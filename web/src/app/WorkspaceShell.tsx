@@ -50,6 +50,7 @@ function isServerDesktop() {
 const sections = [
   { id: 'overview', title: '工作台', icon: 'overview' },
   { id: 'operations', title: '运维管理', icon: 'device' },
+  { id: 'assets', title: '资产管理', icon: 'server' },
   { id: 'organization', title: '组织管理', icon: 'users' },
   { id: 'permission', title: '权限管理', icon: 'shield' },
   { id: 'monitor', title: '系统监控', icon: 'activity' },
@@ -86,6 +87,10 @@ const pageIcons: Record<string, MenuIconName> = {
   '/ops/files': 'folder',
   '/ops/telemetry': 'activity',
   '/ops/hardware': 'cpu',
+  '/assets/overview': 'overview',
+  '/assets/ledger': 'server',
+  '/assets/peripherals': 'cpu',
+  '/assets/changes': 'activity',
   '/ops/location': 'pin',
   '/org/user': 'users',
   '/org/dept': 'folder',

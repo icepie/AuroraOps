@@ -336,6 +336,11 @@ func New(deps Dependencies) *gin.Engine {
 				protected.POST("/opsAsset/delete", deps.OpsH.AssetDelete)
 				protected.GET("/opsAsset/maxSort", deps.OpsH.AssetMaxSort)
 				protected.POST("/opsAsset/status", deps.OpsH.AssetStatus)
+				protected.GET("/opsAsset/summary", deps.OpsH.HardwareSummary)
+				protected.GET("/opsAsset/unified", deps.OpsH.AssetUnifiedList)
+				protected.POST("/opsAsset/enrollDevices", deps.OpsH.AssetEnrollDevices)
+				protected.POST("/opsAsset/enrollItem", deps.OpsH.AssetEnrollObservedItem)
+				protected.POST("/opsAsset/batchUpdate", deps.OpsH.AssetBatchUpdate)
 
 				if deps.InventoryH != nil {
 					if superRoleKey != "" {
