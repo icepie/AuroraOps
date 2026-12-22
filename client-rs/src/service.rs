@@ -152,6 +152,7 @@ impl Daemon {
             cfg.core_name.clone(),
             cfg.gui_name.clone(),
             cfg.version.clone(),
+            cfg.external_weylus_addr,
         );
         Ok(Self {
             cfg,

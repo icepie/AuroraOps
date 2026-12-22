@@ -216,6 +216,11 @@ function ScreenTileFeed({
         ws.addEventListener('error', () => {
           if (!cancelled) setFeedError('画面通道连接失败');
         });
+        ws.addEventListener('close', () => {
+          if (!cancelled) {
+            setFeedError((prev) => prev || '画面通道已断开');
+          }
+        });
       })
       .catch((err) => {
         if (!cancelled) {

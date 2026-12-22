@@ -50,6 +50,7 @@ pub struct AgentChannel {
     core_name: String,
     gui_name: String,
     version: String,
+    external_weylus_addr: Option<std::net::SocketAddr>,
     connected: Arc<AtomicBool>,
     wake: Arc<Notify>,
 }
@@ -60,12 +61,14 @@ impl AgentChannel {
         core_name: String,
         gui_name: String,
         version: String,
+        external_weylus_addr: Option<std::net::SocketAddr>,
     ) -> Arc<Self> {
         Arc::new(Self {
             store,
             core_name,
             gui_name,
             version,
+            external_weylus_addr,
             connected: Arc::new(AtomicBool::new(false)),
             wake: Arc::new(Notify::new()),
         })
@@ -224,7 +227,10 @@ impl AgentChannel {
         let telemetry = TelemetryRunner::new();
         telemetry.start(tx.clone());
         let _telemetry_guard = TelemetryCleanup(telemetry.clone());
-        let desktop_mgr = DesktopManager::new();
+        let desktop_mgr = DesktopManager::with_external_capture(
+            self.external_weylus_addr
+                .map(crate::desktop::helper_capture_addr),
+        );
         let term_mgr = TerminalManager::new();
 
         let mut ping_tick = tokio::time::interval(Duration::from_secs(20));

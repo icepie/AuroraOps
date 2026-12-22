@@ -588,11 +588,28 @@ mod imp {
     }
 
     pub fn run_desktop_helper(bind_addr: SocketAddr) -> Result<()> {
+        let capture_addr = crate::desktop::helper_capture_addr(bind_addr);
+        std::thread::Builder::new()
+            .name("auroraops-helper-capture".into())
+            .spawn(move || {
+                log_line(&format!(
+                    "desktop-helper starting JPEG capture server on {capture_addr}"
+                ));
+                if let Err(err) = crate::desktop::serve_helper_capture(capture_addr) {
+                    log_line(&format!(
+                        "desktop-helper JPEG capture server exited on {capture_addr}: {err:#}"
+                    ));
+                }
+            })
+            .context("spawn desktop-helper JPEG capture server thread")?;
+
         log_line(&format!("desktop-helper starting Weylus on {bind_addr}"));
         let _weylus = crate::weylus_service::start_exact(bind_addr).ok_or_else(|| {
             anyhow::anyhow!("failed to start embedded Weylus GPU desktop on {bind_addr}")
         })?;
-        log_line(&format!("desktop-helper Weylus active on {bind_addr}"));
+        log_line(&format!(
+            "desktop-helper Weylus active on {bind_addr} (capture={capture_addr})"
+        ));
         loop {
             std::thread::sleep(Duration::from_secs(60));
         }

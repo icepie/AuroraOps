@@ -1,5 +1,6 @@
 use std::collections::HashMap;
-use std::io::Cursor;
+use std::io::{BufRead, BufReader, Cursor, Read, Write};
+use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -76,7 +77,7 @@ struct DesktopConfigPatch {
     source: Option<String>,
 }
 
-#[derive(Debug, Clone, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 struct DesktopInputEvent {
     #[serde(rename = "type", default)]
@@ -116,14 +117,124 @@ struct DesktopSessionHandle {
     cmd_tx: std::sync::mpsc::SyncSender<SessionCmd>,
 }
 
+/// Derive the loopback JPEG/input helper capture port from the Weylus helper address
+/// (e.g. `127.0.0.1:1701` -> `127.0.0.1:1801`), staying outside Weylus's `1701..=1720` range.
+pub fn helper_capture_addr(weylus_addr: SocketAddr) -> SocketAddr {
+    let port = if weylus_addr.port() <= u16::MAX - 100 {
+        weylus_addr.port() + 100
+    } else {
+        weylus_addr.port().saturating_sub(100).max(1024)
+    };
+    SocketAddr::new(weylus_addr.ip(), port)
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct HelperCaptureReq {
+    op: String,
+    #[serde(default)]
+    max_width: u32,
+    #[serde(default)]
+    max_height: u32,
+    #[serde(default)]
+    quality: u8,
+    #[serde(default)]
+    vx: i32,
+    #[serde(default)]
+    vy: i32,
+    #[serde(default)]
+    vw: i32,
+    #[serde(default)]
+    vh: i32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    event: Option<DesktopInputEvent>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct HelperCaptureMeta {
+    ok: bool,
+    #[serde(default)]
+    width: u32,
+    #[serde(default)]
+    height: u32,
+    #[serde(default)]
+    source_width: i32,
+    #[serde(default)]
+    source_height: i32,
+    #[serde(default)]
+    bounds_x: i32,
+    #[serde(default)]
+    bounds_y: i32,
+    #[serde(default)]
+    len: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+}
+
+#[allow(dead_code)]
+fn write_helper_response<W: Write>(
+    writer: &mut W,
+    meta: &HelperCaptureMeta,
+    payload: &[u8],
+) -> std::io::Result<()> {
+    let line = serde_json::to_string(meta)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    writer.write_all(line.as_bytes())?;
+    writer.write_all(b"\n")?;
+    if !payload.is_empty() {
+        writer.write_all(payload)?;
+    }
+    writer.flush()
+}
+
+#[allow(dead_code)]
+fn read_helper_response<R: Read>(
+    reader: R,
+) -> anyhow::Result<(HelperCaptureMeta, Vec<u8>)> {
+    const MAX_HELPER_FRAME_BYTES: usize = 32 * 1024 * 1024;
+    let mut br = BufReader::new(reader);
+    let mut line = String::new();
+    let n = br.read_line(&mut line)?;
+    if n == 0 {
+        anyhow::bail!("helper closed connection before sending header");
+    }
+    let meta: HelperCaptureMeta = serde_json::from_str(line.trim())?;
+    if !meta.ok {
+        anyhow::bail!(
+            "{}",
+            meta.error
+                .unwrap_or_else(|| "helper capture request failed".into())
+        );
+    }
+    if meta.len > MAX_HELPER_FRAME_BYTES {
+        anyhow::bail!("helper frame too large: {} bytes", meta.len);
+    }
+    let mut buf = vec![0u8; meta.len];
+    if meta.len > 0 {
+        br.read_exact(&mut buf)?;
+    }
+    Ok((meta, buf))
+}
+
 #[derive(Clone, Default)]
 pub struct DesktopManager {
     sessions: Arc<Mutex<HashMap<String, DesktopSessionHandle>>>,
+    external_capture_addr: Option<SocketAddr>,
 }
 
 impl DesktopManager {
+    #[allow(dead_code)]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn with_external_capture(external_capture_addr: Option<SocketAddr>) -> Self {
+        Self {
+            sessions: Arc::new(Mutex::new(HashMap::new())),
+            external_capture_addr,
+        }
     }
 
     pub fn handle_frame(&self, tx: mpsc::Sender<AgentFrame>, frame: AgentFrame) {
@@ -198,13 +309,15 @@ impl DesktopManager {
         }
 
         let mgr = self.clone();
+        let external_capture_addr = self.external_capture_addr;
         std::thread::Builder::new()
             .name(format!("auroraops-desktop-{}", &sid[..sid.len().min(8)]))
             .spawn(move || {
+                let _ = external_capture_addr;
                 #[cfg(target_os = "linux")]
                 linux_x11::run_session(sid.clone(), opts, stop, cmd_rx, tx);
                 #[cfg(target_os = "windows")]
-                windows_gdi::run_session(sid.clone(), opts, stop, cmd_rx, tx);
+                windows_gdi::run_session(sid.clone(), opts, stop, cmd_rx, tx, external_capture_addr);
                 #[cfg(target_os = "macos")]
                 macos_cg::run_session(sid.clone(), opts, stop, cmd_rx, tx);
                 #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
@@ -998,12 +1111,19 @@ mod linux_x11 {
 }
 
 #[cfg(target_os = "windows")]
+pub use windows_gdi::serve_helper_capture;
+
+#[cfg(target_os = "windows")]
 mod windows_gdi {
     use super::*;
+    use std::net::{TcpListener, TcpStream};
     use windows_sys::Win32::Graphics::Gdi::{
         BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC,
         GetDIBits, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
         SRCCOPY,
+    };
+    use windows_sys::Win32::System::StationsAndDesktops::{
+        CloseDesktop, OpenInputDesktop, SetThreadDesktop, HDESK,
     };
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
         SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_KEYUP,
@@ -1015,6 +1135,31 @@ mod windows_gdi {
         GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
         SM_YVIRTUALSCREEN,
     };
+
+    const DESKTOP_CAPTURE_ACCESS: u32 = 0x01FF;
+
+    struct InputDesktopGuard(HDESK);
+
+    impl Drop for InputDesktopGuard {
+        fn drop(&mut self) {
+            unsafe {
+                if !self.0.is_null() {
+                    CloseDesktop(self.0);
+                }
+            }
+        }
+    }
+
+    fn attach_thread_to_input_desktop() -> Option<InputDesktopGuard> {
+        unsafe {
+            let desktop = OpenInputDesktop(0, 0, DESKTOP_CAPTURE_ACCESS);
+            if desktop.is_null() {
+                return None;
+            }
+            let _ = SetThreadDesktop(desktop);
+            Some(InputDesktopGuard(desktop))
+        }
+    }
 
     fn virtual_rect() -> (i32, i32, i32, i32) {
         unsafe {
@@ -1196,104 +1341,320 @@ mod windows_gdi {
         Some(vk)
     }
 
+    fn handle_helper_conn(mut stream: TcpStream) {
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
+        let _ = stream.set_write_timeout(Some(Duration::from_secs(3)));
+        let mut line = String::new();
+        {
+            let mut reader = BufReader::new(&stream);
+            if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                return;
+            }
+        }
+        let req: HelperCaptureReq = match serde_json::from_str(line.trim()) {
+            Ok(r) => r,
+            Err(e) => {
+                let _ = write_helper_response(
+                    &mut stream,
+                    &HelperCaptureMeta {
+                        ok: false,
+                        error: Some(format!("invalid helper request: {e}")),
+                        ..Default::default()
+                    },
+                    &[],
+                );
+                return;
+            }
+        };
+
+        let _desk_guard = attach_thread_to_input_desktop();
+        match req.op.as_str() {
+            "frame" => {
+                let quality = req.quality.clamp(10, 95);
+                let max_width = req.max_width.min(7680);
+                let max_height = req.max_height.min(4320);
+                let (vx, vy, vw, vh) = virtual_rect();
+                match capture_gdi_rgb(vx, vy, vw, vh) {
+                    Ok(rgb) => match encode_frame_jpeg(&rgb, max_width, max_height, quality) {
+                        Some((jpeg_bytes, out_w, out_h)) => {
+                            let meta = HelperCaptureMeta {
+                                ok: true,
+                                width: out_w,
+                                height: out_h,
+                                source_width: vw,
+                                source_height: vh,
+                                bounds_x: vx,
+                                bounds_y: vy,
+                                len: jpeg_bytes.len(),
+                                error: None,
+                            };
+                            let _ = write_helper_response(&mut stream, &meta, &jpeg_bytes);
+                        }
+                        None => {
+                            let _ = write_helper_response(
+                                &mut stream,
+                                &HelperCaptureMeta {
+                                    ok: false,
+                                    error: Some("JPEG encode failed".into()),
+                                    ..Default::default()
+                                },
+                                &[],
+                            );
+                        }
+                    },
+                    Err(e) => {
+                        let _ = write_helper_response(
+                            &mut stream,
+                            &HelperCaptureMeta {
+                                ok: false,
+                                error: Some(e.to_string()),
+                                ..Default::default()
+                            },
+                            &[],
+                        );
+                    }
+                }
+            }
+            "input" => {
+                if let Some(ev) = req.event.as_ref() {
+                    let (vx, vy, vw, vh) = if req.vw > 0 && req.vh > 0 {
+                        (req.vx, req.vy, req.vw, req.vh)
+                    } else {
+                        virtual_rect()
+                    };
+                    apply_win_input(vx, vy, vw, vh, ev);
+                }
+                let _ = write_helper_response(
+                    &mut stream,
+                    &HelperCaptureMeta {
+                        ok: true,
+                        ..Default::default()
+                    },
+                    &[],
+                );
+            }
+            other => {
+                let _ = write_helper_response(
+                    &mut stream,
+                    &HelperCaptureMeta {
+                        ok: false,
+                        error: Some(format!("unsupported op: {other}")),
+                        ..Default::default()
+                    },
+                    &[],
+                );
+            }
+        }
+    }
+
+    pub fn serve_helper_capture(bind_addr: SocketAddr) -> anyhow::Result<()> {
+        let listener = TcpListener::bind(bind_addr)?;
+        for conn in listener.incoming() {
+            match conn {
+                Ok(stream) => {
+                    let _ = std::thread::Builder::new()
+                        .name("auroraops-cap-req".into())
+                        .spawn(move || handle_helper_conn(stream));
+                }
+                Err(_) => {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn fetch_helper_frame(
+        addr: SocketAddr,
+        max_width: u32,
+        max_height: u32,
+        quality: u8,
+    ) -> anyhow::Result<(Vec<u8>, u32, u32, i32, i32, i32, i32)> {
+        let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(2))?;
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
+        let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+        let req = HelperCaptureReq {
+            op: "frame".into(),
+            max_width,
+            max_height,
+            quality,
+            vx: 0,
+            vy: 0,
+            vw: 0,
+            vh: 0,
+            event: None,
+        };
+        let line = serde_json::to_string(&req)?;
+        stream.write_all(line.as_bytes())?;
+        stream.write_all(b"\n")?;
+        stream.flush()?;
+        let (meta, bytes) = read_helper_response(stream)?;
+        Ok((
+            bytes,
+            meta.width,
+            meta.height,
+            meta.bounds_x,
+            meta.bounds_y,
+            meta.source_width,
+            meta.source_height,
+        ))
+    }
+
+    fn send_helper_input(
+        addr: SocketAddr,
+        vx: i32,
+        vy: i32,
+        vw: i32,
+        vh: i32,
+        ev: &DesktopInputEvent,
+    ) {
+        if let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(500)) {
+            let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
+            let req = HelperCaptureReq {
+                op: "input".into(),
+                max_width: 0,
+                max_height: 0,
+                quality: 0,
+                vx,
+                vy,
+                vw,
+                vh,
+                event: Some(ev.clone()),
+            };
+            if let Ok(line) = serde_json::to_string(&req) {
+                let _ = stream.write_all(line.as_bytes());
+                let _ = stream.write_all(b"\n");
+                let _ = stream.flush();
+            }
+        }
+    }
+
+    fn apply_config_patch(opts: &mut DesktopOpenOpts, patch: DesktopConfigPatch) {
+        if let Some(fps) = patch.fps {
+            if (1..=60).contains(&fps) {
+                opts.fps = fps;
+            }
+        }
+        if let Some(q) = patch.quality {
+            if (10..=95).contains(&q) {
+                opts.quality = q;
+            }
+        }
+        if let Some(mw) = patch.max_width {
+            if mw <= 7680 {
+                opts.max_width = mw;
+            }
+        }
+        if let Some(mh) = patch.max_height {
+            if mh <= 4320 {
+                opts.max_height = mh;
+            }
+        }
+    }
+
     pub fn run_session(
         sid: String,
         mut opts: DesktopOpenOpts,
         stop: Arc<AtomicBool>,
         cmd_rx: std::sync::mpsc::Receiver<SessionCmd>,
         tx: mpsc::Sender<AgentFrame>,
+        external_capture_addr: Option<SocketAddr>,
     ) {
         let mut sent_sources = false;
         let mut last_hash = 0u64;
         let mut last_emit = Instant::now() - Duration::from_secs(10);
         let mut force_next = true;
+        let mut last_bounds = (0i32, 0i32, 1920i32, 1080i32);
 
         while !stop.load(Ordering::Relaxed) {
             let tick_start = Instant::now();
-            let (vx, vy, vw, vh) = virtual_rect();
             while let Ok(cmd) = cmd_rx.try_recv() {
                 match cmd {
                     SessionCmd::Config(patch) => {
-                        if let Some(fps) = patch.fps {
-                            if (1..=60).contains(&fps) {
-                                opts.fps = fps;
-                            }
-                        }
-                        if let Some(q) = patch.quality {
-                            if (10..=95).contains(&q) {
-                                opts.quality = q;
-                            }
-                        }
-                        if let Some(mw) = patch.max_width {
-                            if mw <= 7680 {
-                                opts.max_width = mw;
-                            }
-                        }
-                        if let Some(mh) = patch.max_height {
-                            if mh <= 4320 {
-                                opts.max_height = mh;
-                            }
-                        }
+                        apply_config_patch(&mut opts, patch);
                         force_next = true;
                     }
                     SessionCmd::Input(ev) => {
                         if !opts.thumbnail {
-                            apply_win_input(vx, vy, vw, vh, &ev);
+                            let (vx, vy, vw, vh) = last_bounds;
+                            if let Some(addr) = external_capture_addr {
+                                send_helper_input(addr, vx, vy, vw, vh, &ev);
+                            } else {
+                                let _desk = attach_thread_to_input_desktop();
+                                apply_win_input(vx, vy, vw, vh, &ev);
+                            }
                         }
                     }
                 }
             }
-            if let Ok(rgb) = capture_gdi_rgb(vx, vy, vw, vh) {
-                if let Some((jpeg_bytes, out_w, out_h)) =
+
+            let captured = if let Some(addr) = external_capture_addr {
+                fetch_helper_frame(addr, opts.max_width, opts.max_height, opts.quality).ok()
+            } else {
+                let _desk = attach_thread_to_input_desktop();
+                let (vx, vy, vw, vh) = virtual_rect();
+                capture_gdi_rgb(vx, vy, vw, vh).ok().and_then(|rgb| {
                     encode_frame_jpeg(&rgb, opts.max_width, opts.max_height, opts.quality)
+                        .map(|(bytes, out_w, out_h)| (bytes, out_w, out_h, vx, vy, vw, vh))
+                })
+            };
+
+            if let Some((jpeg_bytes, out_w, out_h, vx, vy, vw, vh)) = captured {
+                last_bounds = (vx, vy, vw, vh);
+                let h = fnv1a_64(&jpeg_bytes);
+                let now = Instant::now();
+                if force_next
+                    || h != last_hash
+                    || now.duration_since(last_emit) >= Duration::from_secs(2)
                 {
-                    let h = fnv1a_64(&jpeg_bytes);
-                    let now = Instant::now();
-                    if force_next || h != last_hash || now.duration_since(last_emit) >= Duration::from_secs(2) {
-                        last_hash = h;
-                        last_emit = now;
-                        force_next = false;
-                        let mut meta = json!({
-                            "width": out_w,
-                            "height": out_h,
-                            "sourceWidth": vw,
-                            "sourceHeight": vh,
-                            "boundsX": vx,
-                            "boundsY": vy,
-                            "format": "jpeg",
-                            "viewOnly": opts.thumbnail,
-                            "inputBackend": if opts.thumbnail { "" } else { "win32-sendinput" },
-                            "source": "auto",
-                            "ts": chrono::Utc::now().timestamp_millis(),
-                        });
-                        if !sent_sources {
-                            let sources = vec![DesktopSource {
-                                id: "auto".into(),
-                                label: format!("全部屏幕 ({vw}x{vh})"),
-                                kind: "screen".into(),
-                                backend: "win32-gdi".into(),
-                                width: vw,
-                                height: vh,
-                                primary: true,
-                            }];
-                            if let Some(obj) = meta.as_object_mut() {
-                                obj.insert("sources".into(), json!(sources));
-                            }
-                            sent_sources = true;
+                    last_hash = h;
+                    last_emit = now;
+                    force_next = false;
+                    let backend = if external_capture_addr.is_some() {
+                        "win32-helper-gdi"
+                    } else {
+                        "win32-gdi"
+                    };
+                    let mut meta = json!({
+                        "width": out_w,
+                        "height": out_h,
+                        "sourceWidth": vw,
+                        "sourceHeight": vh,
+                        "boundsX": vx,
+                        "boundsY": vy,
+                        "format": "jpeg",
+                        "viewOnly": opts.thumbnail,
+                        "inputBackend": if opts.thumbnail { "" } else { "win32-sendinput" },
+                        "source": "auto",
+                        "ts": chrono::Utc::now().timestamp_millis(),
+                    });
+                    if !sent_sources {
+                        let sources = vec![DesktopSource {
+                            id: "auto".into(),
+                            label: format!("全部屏幕 ({vw}x{vh})"),
+                            kind: "screen".into(),
+                            backend: backend.into(),
+                            width: vw,
+                            height: vh,
+                            primary: true,
+                        }];
+                        if let Some(obj) = meta.as_object_mut() {
+                            obj.insert("sources".into(), json!(sources));
                         }
-                        let b64 = base64::engine::general_purpose::STANDARD.encode(&jpeg_bytes);
-                        if tx
-                            .blocking_send(AgentFrame {
-                                frame_type: "desktop_frame".into(),
-                                session_id: Some(sid.clone()),
-                                payload: Some(meta),
-                                data: Some(b64),
-                                ..Default::default()
-                            })
-                            .is_err()
-                        {
-                            break;
-                        }
+                        sent_sources = true;
+                    }
+                    let b64 = base64::engine::general_purpose::STANDARD.encode(&jpeg_bytes);
+                    if tx
+                        .blocking_send(AgentFrame {
+                            frame_type: "desktop_frame".into(),
+                            session_id: Some(sid.clone()),
+                            payload: Some(meta),
+                            data: Some(b64),
+                            ..Default::default()
+                        })
+                        .is_err()
+                    {
+                        break;
                     }
                 }
             }
@@ -1301,9 +1662,21 @@ mod windows_gdi {
             let elapsed = tick_start.elapsed();
             if elapsed < frame_interval {
                 if let Ok(cmd) = cmd_rx.recv_timeout(frame_interval - elapsed) {
-                    if let SessionCmd::Input(ev) = cmd {
-                        if !opts.thumbnail {
-                            apply_win_input(vx, vy, vw, vh, &ev);
+                    match cmd {
+                        SessionCmd::Config(patch) => {
+                            apply_config_patch(&mut opts, patch);
+                            force_next = true;
+                        }
+                        SessionCmd::Input(ev) => {
+                            if !opts.thumbnail {
+                                let (vx, vy, vw, vh) = last_bounds;
+                                if let Some(addr) = external_capture_addr {
+                                    send_helper_input(addr, vx, vy, vw, vh, &ev);
+                                } else {
+                                    let _desk = attach_thread_to_input_desktop();
+                                    apply_win_input(vx, vy, vw, vh, &ev);
+                                }
+                            }
                         }
                     }
                 }
@@ -1637,5 +2010,36 @@ mod tests {
         assert_eq!((w, h), (320, 180));
         assert!(bytes.len() > 100);
         assert_eq!(&bytes[0..2], &[0xFF, 0xD8]);
+    }
+
+    #[test]
+    fn derives_helper_capture_port_outside_weylus_range() {
+        let weylus: SocketAddr = "127.0.0.1:1701".parse().unwrap();
+        assert_eq!(helper_capture_addr(weylus), "127.0.0.1:1801".parse().unwrap());
+        let high: SocketAddr = "127.0.0.1:65500".parse().unwrap();
+        assert_eq!(helper_capture_addr(high), "127.0.0.1:65400".parse().unwrap());
+    }
+
+    #[test]
+    fn helper_capture_wire_round_trip() {
+        let payload = vec![0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10];
+        let meta = HelperCaptureMeta {
+            ok: true,
+            width: 1280,
+            height: 720,
+            source_width: 1920,
+            source_height: 1080,
+            bounds_x: 0,
+            bounds_y: 0,
+            len: payload.len(),
+            error: None,
+        };
+        let mut wire = Vec::new();
+        write_helper_response(&mut wire, &meta, &payload).unwrap();
+        let (decoded, got_bytes) = read_helper_response(Cursor::new(wire)).unwrap();
+        assert!(decoded.ok);
+        assert_eq!((decoded.width, decoded.height), (1280, 720));
+        assert_eq!((decoded.source_width, decoded.source_height), (1920, 1080));
+        assert_eq!(got_bytes, payload);
     }
 }
