@@ -234,7 +234,7 @@ export function HardwareChangesAuditTab({
                     {batch.events.map((ev) => {
                       const tone =
                         ev.changeType === 'added'
-                          ? 'border-positive/30 bg-positive/5'
+                          ? 'border-surface-success-border bg-surface-success/55'
                           : ev.changeType === 'removed'
                             ? 'border-destructive/30 bg-destructive/5'
                             : 'border-warning/30 bg-warning/5';
@@ -264,7 +264,7 @@ export function HardwareChangesAuditTab({
                               {ev.beforeValue || (ev.beforeState === 'none' ? '无' : '未采集')}
                             </span>
                             <span aria-hidden="true">→</span>
-                            <span className="rounded bg-positive/10 px-1.5 py-0.5 font-medium text-positive-text">
+                            <span className="rounded bg-surface-success px-1.5 py-0.5 font-medium text-success-foreground">
                               {ev.afterValue || (ev.afterState === 'removed' ? '已移除' : '—')}
                             </span>
                           </span>

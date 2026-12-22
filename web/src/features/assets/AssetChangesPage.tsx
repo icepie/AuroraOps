@@ -39,7 +39,7 @@ import { useDeviceDepartments } from '../devices/DeviceDepartment';
 import { DeviceScopeSidebar } from '../devices/DeviceScopeSidebar';
 import { timeLabel } from '../devices/device-model';
 import { SnapshotDiffDialog } from '../inventory/HardwareChangesAuditTab';
-import { AssetStatStrip } from './AssetStatStrip';
+import { AssetStatStrip, ChangeCountBadges } from './AssetStatStrip';
 
 const PERIPHERAL_CATEGORIES = new Set(['usb_storage', 'printer', 'optical_drive', 'usb_device', 'monitor']);
 
@@ -419,14 +419,21 @@ export function AssetChangesPage() {
                               <span className="text-xs font-semibold text-foreground">
                                 {batch.deviceName ? `${batch.deviceName} (#${targetId})` : `设备 #${targetId}`}
                               </span>
-                              <code className="text-[11px] text-muted-foreground">{batch.snapshotId}</code>
+                              <code
+                                title={batch.snapshotId}
+                                className="rounded bg-surface-recessed px-1.5 py-0.5 font-mono text-[10px] text-subtle-foreground"
+                              >
+                                #{batch.snapshotId.slice(0, 8)}
+                              </code>
                               <Badge pill tone={unacked > 0 ? 'warning' : 'positive'}>
                                 {unacked > 0 ? `待核查 ${unacked} 项` : '已核查'}
                               </Badge>
-                              <span className="text-xs text-muted-foreground">
-                                +{batch.addedCount} / ~{batch.modifiedCount} / -{batch.removedCount}
-                              </span>
-                              <div className="ml-auto flex items-center gap-2">
+                              <ChangeCountBadges
+                                added={batch.addedCount}
+                                modified={batch.modifiedCount}
+                                removed={batch.removedCount}
+                              />
+                              <div className="ml-auto flex items-center gap-1.5">
                                 {canDiff && targetId > 0 && (
                                   <Button
                                     type="button"
@@ -442,17 +449,27 @@ export function AssetChangesPage() {
                                   </Button>
                                 )}
                                 {canAck && unacked > 0 && (
-                                  <Button
-                                    type="button"
-                                    kind="secondary"
-                                    onClick={() => {
-                                      setAckNote('');
-                                      setAckTarget([batch]);
-                                    }}
-                                  >
-                                    <Icon name="check" size={13} />
-                                    <span>核查确认</span>
-                                  </Button>
+                                  <>
+                                    <Button
+                                      type="button"
+                                      kind="quiet"
+                                      onClick={() => {
+                                        setAckNote('');
+                                        setAckTarget([batch]);
+                                      }}
+                                    >
+                                      <span>带备注核查</span>
+                                    </Button>
+                                    <Button
+                                      type="button"
+                                      kind="secondary"
+                                      disabled={ackMutation.isPending}
+                                      onClick={() => ackMutation.mutate({ batches: [batch], note: '' })}
+                                    >
+                                      <Icon name="check" size={13} />
+                                      <span>核查确认</span>
+                                    </Button>
+                                  </>
                                 )}
                                 <span className="text-xs text-muted-foreground tabular-nums">
                                   {timeLabel(batch.collectedAt)}
@@ -468,10 +485,10 @@ export function AssetChangesPage() {
                               {batch.events.map((ev) => {
                                 const tone =
                                   ev.changeType === 'added'
-                                    ? 'border-positive/30 bg-positive/5'
+                                    ? 'border-surface-success-border bg-surface-success/55'
                                     : ev.changeType === 'removed'
-                                      ? 'border-destructive/30 bg-destructive/5'
-                                      : 'border-warning/30 bg-warning/5';
+                                      ? 'border-surface-destructive-border bg-surface-destructive/55'
+                                      : 'border-surface-warning-border bg-surface-warning/55';
                                 return (
                                   <li
                                     key={ev.id || `${ev.snapshotId}-${ev.itemKey}-${ev.changeType}`}
@@ -501,7 +518,7 @@ export function AssetChangesPage() {
                                         {ev.beforeValue || (ev.beforeState === 'none' ? '无' : '未采集')}
                                       </span>
                                       <span aria-hidden="true">→</span>
-                                      <span className="rounded bg-positive/10 px-1.5 py-0.5 font-medium text-positive-text">
+                                      <span className="rounded bg-surface-success px-1.5 py-0.5 font-medium text-success-foreground">
                                         {ev.afterValue || (ev.afterState === 'removed' ? '已移除' : '—')}
                                       </span>
                                     </span>

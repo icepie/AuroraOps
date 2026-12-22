@@ -386,7 +386,7 @@ export function AssetLedgerPage() {
                     aria-label={r.online ? '在线' : '离线'}
                     className={cn(
                       'size-2 shrink-0 rounded-full',
-                      r.online ? 'bg-positive' : 'bg-muted-foreground/40',
+                      r.online ? 'bg-success' : 'bg-muted-foreground/40',
                     )}
                   />
                   <OsIcon osName={r.osName} className="size-4 shrink-0" />

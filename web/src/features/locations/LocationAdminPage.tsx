@@ -354,6 +354,11 @@ export function LocationAdminPage() {
     return base;
   }, [canDelete, canEdit]);
 
+  const hasAnyBranch = useMemo(
+    () => collectBranchIds(filteredTree).length > 0,
+    [filteredTree],
+  );
+
   function renderTreeBranch(nodes: api.LocationNode[], depth = 0) {
     return nodes.map((loc) => {
       const children = loc.children ?? [];
@@ -392,9 +397,9 @@ export function LocationAdminPage() {
               >
                 <Icon name={expanded ? 'down' : 'next'} size={12} />
               </button>
-            ) : (
+            ) : hasAnyBranch ? (
               <span className="inline-block size-5 shrink-0" aria-hidden="true" />
-            )}
+            ) : null}
             <button
               type="button"
               onClick={() => setSelectedId(loc.id)}
@@ -538,11 +543,16 @@ export function LocationAdminPage() {
                 <PendingRows label="正在加载位置目录" />
               </Card>
             ) : (
-              <div className="grid grid-cols-1 gap-4 lg:grid-cols-[340px_minmax(0,1fr)]">
-                <Card className="flex flex-col overflow-hidden bg-sidebar">
-                  <div className="space-y-2.5 border-b border-border-seam p-3">
+              <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[280px_minmax(0,1fr)]">
+                <Card className="flex flex-col overflow-hidden bg-card">
+                  <div className="space-y-2 border-b border-border-seam p-3">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-semibold text-foreground">位置目录</span>
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-xs font-semibold text-foreground">位置目录</span>
+                        <span className="rounded-full bg-surface-recessed px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-muted-foreground">
+                          {totalCount}
+                        </span>
+                      </div>
                       <div className="flex items-center gap-0.5">
                         <Tooltip label="全部展开">
                           <Button kind="quiet" size="icon" aria-label="全部展开" onClick={expandAll}>
@@ -562,13 +572,14 @@ export function LocationAdminPage() {
                       onClear={() => setFilter((prev) => ({ ...prev, keyword: '' }))}
                       placeholder="搜索名称、编码或地址…"
                       ariaLabel="搜索位置名称、编码或地址"
-                      className="w-full"
+                      className="w-full min-w-0 sm:max-w-none"
                     />
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="grid grid-cols-2 gap-1.5">
                       <FilterDropdown
                         label="位置类型"
                         value={filter.type}
                         options={typeFilterOptions}
+                        className="w-full max-w-none"
                         onSelect={(value) =>
                           setFilter((prev) => ({
                             ...prev,
@@ -580,25 +591,27 @@ export function LocationAdminPage() {
                         label="位置状态"
                         value={filter.status}
                         options={statusFilterOptions}
+                        className="w-full max-w-none"
                         onSelect={(value) => {
                           if (value === '' || value === '1' || value === '2') {
                             setFilter((prev) => ({ ...prev, status: value }));
                           }
                         }}
                       />
-                      {hasFilter && (
-                        <Button
-                          kind="quiet"
-                          onClick={() => setFilter({ keyword: '', type: '', status: '' })}
-                        >
-                          清除
-                        </Button>
-                      )}
                     </div>
+                    {hasFilter && (
+                      <Button
+                        kind="quiet"
+                        className="w-full"
+                        onClick={() => setFilter({ keyword: '', type: '', status: '' })}
+                      >
+                        清除筛选条件
+                      </Button>
+                    )}
                   </div>
 
                   <div
-                    className="max-h-[620px] min-h-[320px] flex-1 overflow-y-auto p-2"
+                    className="max-h-[calc(100dvh-280px)] min-h-[160px] flex-1 overflow-y-auto p-2"
                     role="tree"
                     aria-label="位置目录"
                   >
@@ -645,7 +658,7 @@ export function LocationAdminPage() {
                               </span>
                             )}
                             <div className="min-w-0 space-y-0.5">
-                              {selectedNode.path && (
+                              {selectedNode.path && selectedNode.path !== selectedNode.name && (
                                 <div className="truncate text-xs text-muted-foreground">
                                   {selectedNode.path}
                                 </div>
@@ -717,28 +730,31 @@ export function LocationAdminPage() {
                           </div>
                         </CardHeader>
                         <CardContent className="space-y-4 pt-4">
-                          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                            <div className="rounded-lg border border-border-seam bg-surface-recessed/50 px-3.5 py-2.5">
-                              <div className="text-xs text-muted-foreground">直属下级位置</div>
-                              <div className="mt-1 text-lg font-semibold tabular-nums text-foreground">
+                          <div className="grid grid-cols-1 divide-y divide-border-seam overflow-hidden rounded-lg border border-border-seam bg-surface-recessed/40 sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+                            <div className="px-4 py-2.5">
+                              <div className="text-[11px] text-muted-foreground">直属下级位置</div>
+                              <div className="mt-0.5 text-base font-semibold tabular-nums text-foreground">
                                 {selectedNode.children?.length ?? selectedNode.childCount ?? 0}
                               </div>
                             </div>
-                            <div className="rounded-lg border border-border-seam bg-surface-recessed/50 px-3.5 py-2.5">
-                              <div className="text-xs text-muted-foreground">关联设备</div>
-                              <div className="mt-1 text-lg font-semibold tabular-nums text-foreground">
+                            <div className="px-4 py-2.5">
+                              <div className="text-[11px] text-muted-foreground">关联设备</div>
+                              <div className="mt-0.5 text-base font-semibold tabular-nums text-foreground">
                                 {selectedNode.deviceCount} 台
                               </div>
                             </div>
-                            <div className="rounded-lg border border-border-seam bg-surface-recessed/50 px-3.5 py-2.5">
-                              <div className="text-xs text-muted-foreground">关联资产</div>
-                              <div className="mt-1 text-lg font-semibold tabular-nums text-foreground">
+                            <div className="px-4 py-2.5">
+                              <div className="text-[11px] text-muted-foreground">关联资产</div>
+                              <div className="mt-0.5 text-base font-semibold tabular-nums text-foreground">
                                 {selectedNode.assetCount} 项
                               </div>
                             </div>
                           </div>
 
-                          <DescriptionGrid columns={2}>
+                          <DescriptionGrid
+                            columns={2}
+                            className="overflow-hidden rounded-lg border border-border-seam"
+                          >
                             <DescriptionItem label="位置编码" value={selectedNode.code || '未填写'} />
                             <DescriptionItem
                               label="位置类型"
@@ -753,6 +769,7 @@ export function LocationAdminPage() {
                               value={String(selectedNode.sort)}
                             />
                             <DescriptionItem
+                              span={2}
                               label="备注说明"
                               value={selectedNode.remark || '—'}
                             />

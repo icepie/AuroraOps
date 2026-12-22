@@ -223,7 +223,7 @@ export function HardwareAssetsPage() {
                   aria-label={r.online ? '在线' : '离线'}
                   className={
                     r.online
-                      ? 'size-2 shrink-0 rounded-full bg-positive'
+                      ? 'size-2 shrink-0 rounded-full bg-success'
                       : 'size-2 shrink-0 rounded-full bg-muted-foreground/40'
                   }
                 />

@@ -87,20 +87,22 @@ export function FilterDropdown({
   value,
   options,
   onSelect,
+  className,
 }: {
   label: string;
   value: string;
   options: FilterOption[];
   onSelect: (value: string) => void;
+  className?: string;
 }) {
   const current = options.find((opt) => opt.value === value)?.label ?? label;
   return (
     <MenuRoot>
       <MenuTrigger asChild>
-        <Button aria-label={label} className="max-w-[180px]">
-          <Icon name="filter" size={13} className="text-subtle-foreground" />
-          <span className="truncate">{current}</span>
-          <Icon name="down" size={12} className="text-subtle-foreground" />
+        <Button aria-label={label} className={cn('max-w-[180px]', className)}>
+          <Icon name="filter" size={13} className="shrink-0 text-subtle-foreground" />
+          <span className="min-w-0 flex-1 truncate text-left">{current}</span>
+          <Icon name="down" size={12} className="shrink-0 text-subtle-foreground" />
         </Button>
       </MenuTrigger>
       <MenuContent align="start">

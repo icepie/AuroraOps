@@ -332,7 +332,7 @@ export function AssetDetailDrawer({
               <span
                 className={cn(
                   'size-2 shrink-0 rounded-full',
-                  row.online ? 'bg-positive' : 'bg-muted-foreground/40',
+                  row.online ? 'bg-success' : 'bg-muted-foreground/40',
                 )}
               />
             )}
@@ -1096,7 +1096,7 @@ export function AssetDetailDrawer({
                                     (ev.beforeState === 'none' ? '无' : '未采集')}
                                 </span>
                                 <span>→</span>
-                                <span className="font-medium text-positive-text">
+                                <span className="font-medium text-success-foreground">
                                   {ev.afterValue || (ev.afterState === 'removed' ? '已移除' : '—')}
                                 </span>
                               </span>

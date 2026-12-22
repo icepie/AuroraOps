@@ -299,6 +299,11 @@ export function DeptAdminPage() {
     return base;
   }, [edit, canDelete, tree]);
 
+  const hasAnyBranch = useMemo(
+    () => collectDeptBranchIds(filteredTree).length > 0,
+    [filteredTree],
+  );
+
   function renderDeptTree(nodes: DeptTreeNode[]) {
     return nodes.map((node) => {
       const { dept, depth, orphan, children } = node;
@@ -330,9 +335,9 @@ export function DeptAdminPage() {
               >
                 <Icon name={expanded ? 'down' : 'next'} size={12} />
               </button>
-            ) : (
+            ) : hasAnyBranch ? (
               <span className="inline-block size-5 shrink-0" aria-hidden="true" />
-            )}
+            ) : null}
             <button
               type="button"
               onClick={() => setSelectedId(dept.id)}
@@ -480,11 +485,16 @@ export function DeptAdminPage() {
                 <PendingRows label="正在加载部门架构" />
               </Card>
             ) : (
-              <div className="grid grid-cols-1 gap-4 lg:grid-cols-[340px_minmax(0,1fr)]">
-                <Card className="flex flex-col overflow-hidden bg-sidebar">
-                  <div className="space-y-2.5 border-b border-border-seam p-3">
+              <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[280px_minmax(0,1fr)]">
+                <Card className="flex flex-col overflow-hidden bg-card">
+                  <div className="space-y-2 border-b border-border-seam p-3">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-semibold text-foreground">组织部门</span>
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-xs font-semibold text-foreground">组织部门</span>
+                        <span className="rounded-full bg-surface-recessed px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-muted-foreground">
+                          {rawList.length}
+                        </span>
+                      </div>
                       <div className="flex items-center gap-0.5">
                         <Tooltip label="全部展开">
                           <Button kind="quiet" size="icon" aria-label="全部展开" onClick={() => setCollapsed(new Set())}>
@@ -509,11 +519,11 @@ export function DeptAdminPage() {
                       onClear={() => setKeyword('')}
                       placeholder="搜索部门名称、编码或负责人…"
                       ariaLabel="搜索部门名称、编码或负责人"
-                      className="w-full"
+                      className="w-full min-w-0 sm:max-w-none"
                     />
                   </div>
                   <div
-                    className="max-h-[620px] min-h-[320px] flex-1 overflow-y-auto p-2"
+                    className="max-h-[calc(100dvh-280px)] min-h-[160px] flex-1 overflow-y-auto p-2"
                     role="tree"
                     aria-label="组织部门"
                   >
@@ -560,9 +570,11 @@ export function DeptAdminPage() {
                               </span>
                             )}
                             <div className="min-w-0 space-y-0.5">
-                              <div className="truncate text-xs text-muted-foreground">
-                                {selectedNode.path}
-                              </div>
+                              {selectedNode.path && selectedNode.path !== selectedNode.dept.name && (
+                                <div className="truncate text-xs text-muted-foreground">
+                                  {selectedNode.path}
+                                </div>
+                              )}
                               <div className="flex flex-wrap items-center gap-2">
                                 <CardTitle className="text-base">{selectedNode.dept.name}</CardTitle>
                                 <Status status={selectedNode.dept.status} />
@@ -618,28 +630,31 @@ export function DeptAdminPage() {
                           </div>
                         </CardHeader>
                         <CardContent className="space-y-4 pt-4">
-                          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                            <div className="rounded-lg border border-border-seam bg-surface-recessed/50 px-3.5 py-2.5">
-                              <div className="text-xs text-muted-foreground">直属子部门</div>
-                              <div className="mt-1 text-lg font-semibold tabular-nums text-foreground">
+                          <div className="grid grid-cols-1 divide-y divide-border-seam overflow-hidden rounded-lg border border-border-seam bg-surface-recessed/40 sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+                            <div className="px-4 py-2.5">
+                              <div className="text-[11px] text-muted-foreground">直属子部门</div>
+                              <div className="mt-0.5 text-base font-semibold tabular-nums text-foreground">
                                 {selectedNode.children.length}
                               </div>
                             </div>
-                            <div className="rounded-lg border border-border-seam bg-surface-recessed/50 px-3.5 py-2.5">
-                              <div className="text-xs text-muted-foreground">负责人</div>
-                              <div className="mt-1 truncate text-base font-semibold text-foreground">
+                            <div className="px-4 py-2.5">
+                              <div className="text-[11px] text-muted-foreground">负责人</div>
+                              <div className="mt-0.5 truncate text-base font-semibold text-foreground">
                                 {selectedNode.dept.leader || '未指定'}
                               </div>
                             </div>
-                            <div className="rounded-lg border border-border-seam bg-surface-recessed/50 px-3.5 py-2.5">
-                              <div className="text-xs text-muted-foreground">层级深度</div>
-                              <div className="mt-1 text-lg font-semibold tabular-nums text-foreground">
+                            <div className="px-4 py-2.5">
+                              <div className="text-[11px] text-muted-foreground">层级深度</div>
+                              <div className="mt-0.5 text-base font-semibold tabular-nums text-foreground">
                                 第 {selectedNode.depth + 1} 级
                               </div>
                             </div>
                           </div>
 
-                          <DescriptionGrid columns={2}>
+                          <DescriptionGrid
+                            columns={2}
+                            className="overflow-hidden rounded-lg border border-border-seam"
+                          >
                             <DescriptionItem label="部门编码" value={selectedNode.dept.code || '未填写'} />
                             <DescriptionItem label="联系电话" value={selectedNode.dept.phone || '未填写'} />
                             <DescriptionItem label="联系邮箱" value={selectedNode.dept.email || '未填写'} />

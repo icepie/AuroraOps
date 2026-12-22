@@ -94,7 +94,7 @@ function ChangeEventList({ events }: { events: InventoryChangeEvent[] }) {
         const afterText = formatStateValue(ev.afterState, ev.afterValue);
         const rowTone =
           ev.changeType === 'added'
-            ? 'border-positive/30 bg-positive/5'
+            ? 'border-surface-success-border bg-surface-success/55'
             : ev.changeType === 'removed'
               ? 'border-destructive/30 bg-destructive/5'
               : 'border-warning/30 bg-warning/5';
@@ -130,7 +130,7 @@ function ChangeEventList({ events }: { events: InventoryChangeEvent[] }) {
                   'rounded px-1.5 py-0.5 font-medium',
                   ev.changeType === 'removed'
                     ? 'text-muted-foreground'
-                    : 'bg-positive/10 text-positive-text',
+                    : 'bg-surface-success text-success-foreground',
                 )}
               >
                 {afterText}
