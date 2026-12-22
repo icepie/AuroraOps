@@ -125,7 +125,7 @@ function RouteFallback() {
 
 const query = new QueryClient({
   defaultOptions: {
-    queries: { staleTime: 20_000, retry: false },
+    queries: { staleTime: 20_000, retry: false, refetchIntervalInBackground: false },
   },
 });
 

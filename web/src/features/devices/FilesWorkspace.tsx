@@ -11,6 +11,7 @@ import {
   Feedback,
   Icon,
   Input,
+  PendingRows,
   SegmentedControl,
   Table,
   TableBody,
@@ -680,7 +681,11 @@ export function FilesWorkspace({
               </div>
             )}
             <div className="min-h-0 flex-1 overflow-auto">
-              {visibleEntries.length === 0 && !loading ? (
+              {loading && visibleEntries.length === 0 ? (
+                <div className="p-4">
+                  <PendingRows />
+                </div>
+              ) : visibleEntries.length === 0 ? (
                 <div className="p-8">
                   <Empty title="当前目录为空" text={cwd || '暂无文件'} />
                 </div>
@@ -734,40 +739,37 @@ export function FilesWorkspace({
                         <TableCell className="text-right">
                           <div className="inline-flex items-center gap-0.5">
                             {!entry.isDir && (
-                              <Tooltip label="下载">
-                                <Button
-                                  kind="quiet"
-                                  size="icon"
-                                  aria-label={`下载 ${entry.name}`}
-                                  onClick={() => void handleDownload(entry)}
-                                >
-                                  <Icon name="download" size={13} />
-                                </Button>
-                              </Tooltip>
+                              <Button
+                                kind="quiet"
+                                size="icon"
+                                title="下载"
+                                aria-label={`下载 ${entry.name}`}
+                                onClick={() => void handleDownload(entry)}
+                              >
+                                <Icon name="download" size={13} />
+                              </Button>
                             )}
-                            <Tooltip label="重命名">
-                              <Button
-                                kind="quiet"
-                                size="icon"
-                                aria-label={`重命名 ${entry.name}`}
-                                onClick={() => {
-                                  setRenameTarget(entry);
-                                  setRenameValue(entry.name);
-                                }}
-                              >
-                                <Icon name="edit" size={13} />
-                              </Button>
-                            </Tooltip>
-                            <Tooltip label="删除">
-                              <Button
-                                kind="quiet"
-                                size="icon"
-                                aria-label={`删除 ${entry.name}`}
-                                onClick={() => setDeleting(entry)}
-                              >
-                                <Icon name="delete" size={13} />
-                              </Button>
-                            </Tooltip>
+                            <Button
+                              kind="quiet"
+                              size="icon"
+                              title="重命名"
+                              aria-label={`重命名 ${entry.name}`}
+                              onClick={() => {
+                                setRenameTarget(entry);
+                                setRenameValue(entry.name);
+                              }}
+                            >
+                              <Icon name="edit" size={13} />
+                            </Button>
+                            <Button
+                              kind="quiet"
+                              size="icon"
+                              title="删除"
+                              aria-label={`删除 ${entry.name}`}
+                              onClick={() => setDeleting(entry)}
+                            >
+                              <Icon name="delete" size={13} />
+                            </Button>
                           </div>
                         </TableCell>
                       </TableRow>

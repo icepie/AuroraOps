@@ -248,6 +248,19 @@ func (s *Service) recordClient(pkt wirePacket, raddr *net.UDPAddr) {
 		entry.DeviceName = entry.Hostname
 	}
 	s.mu.Lock()
+	if len(s.seen) >= 2048 {
+		for k, v := range s.seen {
+			if now.Sub(v.LastSeenAt) > cacheRetentionLimit {
+				delete(s.seen, k)
+			}
+		}
+		for k := range s.seen {
+			if len(s.seen) < 2048 {
+				break
+			}
+			delete(s.seen, k)
+		}
+	}
 	s.seen[key] = entry
 	s.mu.Unlock()
 }
@@ -406,15 +419,22 @@ func (s *Service) ListDiscovered(ctx context.Context) []DiscoveredClient {
 
 	if s.db != nil {
 		var bindings []enrollment.DeviceEnrollment
-		if err := s.db.WithContext(ctx).Where("state = ?", "bound").Find(&bindings).Error; err == nil {
+		if err := s.db.WithContext(ctx).
+			Select("device_uuid, device_id").
+			Where("binding_state = ?", enrollment.BindingEnrolled).
+			Find(&bindings).Error; err == nil {
 			for _, b := range bindings {
 				if b.DeviceUUID != "" && b.DeviceID > 0 {
 					uuidToDevID[strings.ToLower(strings.TrimSpace(b.DeviceUUID))] = b.DeviceID
 				}
 			}
+		} else {
+			slog.Warn("discovery list enrollment query failed", "error", err)
 		}
 		var devs []ops.OpsDevice
-		if err := s.db.WithContext(ctx).Find(&devs).Error; err == nil {
+		if err := s.db.WithContext(ctx).
+			Select("id, name, ip, mac_address, heartbeat_at").
+			Find(&devs).Error; err == nil {
 			for _, d := range devs {
 				devByID[d.ID] = d
 				if ip := strings.TrimSpace(d.IP); ip != "" {
@@ -424,6 +444,8 @@ func (s *Service) ListDiscovered(ctx context.Context) []DiscoveredClient {
 					devByMAC[mac] = d
 				}
 			}
+		} else {
+			slog.Warn("discovery list device query failed", "error", err)
 		}
 	}
 
@@ -639,6 +661,7 @@ func (h *Handler) Adopt(c *gin.Context) {
 
 	deviceID, err := h.svc.AdoptClient(c.Request.Context(), req.IP, req.Port, serverURL, issued.Plaintext, req.DeviceName)
 	if err != nil {
+		_ = h.svc.enrollSvc.RevokeToken(c.Request.Context(), issued.Token.TokenID, "lan adopt failed", actorName)
 		response.Fail(c, response.CodeBadRequest, err.Error())
 		return
 	}

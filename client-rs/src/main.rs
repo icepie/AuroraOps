@@ -1,5 +1,6 @@
 mod channel;
 mod desktop;
+#[cfg(feature = "embedded-rdev-desktop")]
 mod desktop_env;
 mod discovery;
 mod enroll_client;

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -149,8 +150,9 @@ func main() {
 	)
 	invSvc := inventory.NewService(gdb, enrollSvc)
 	invHandler := inventory.NewHandler(invSvc)
-	if cfg.OfflineUpdate.Enabled && (len(cfg.JWT.Secret) < 32 || cfg.JWT.Secret == config.Default().JWT.Secret) {
-		slog.Error("offline update requires a configured nondefault JWT secret")
+	if (cfg.OfflineUpdate.Enabled || strings.EqualFold(cfg.Server.Mode, "release")) &&
+		(len(cfg.JWT.Secret) < 32 || cfg.JWT.Secret == config.Default().JWT.Secret) {
+		slog.Error("production/offline-update mode requires a configured nondefault JWT secret (>= 32 chars)")
 		os.Exit(1)
 	}
 	offlineUpdateHandler, err := offlineupdate.NewHTTPHandler(cfg.OfflineUpdate, cfg.Server.StaticAdminDir, cfg.Server.ReleaseDir, enrollImgDir)

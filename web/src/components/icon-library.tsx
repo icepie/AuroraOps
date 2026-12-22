@@ -3,91 +3,89 @@
  * Navigation Shell, and Device/Asset Scope Trees.
  */
 import { HugeiconsIcon, type IconSvgElement } from '@hugeicons/react';
-import {
-  Activity01Icon,
-  AiBrain01Icon,
-  Analytics01Icon,
-  Award01Icon,
-  BankIcon,
-  BatteryFullIcon,
-  Book01Icon,
-  Briefcase01Icon,
-  Bug01Icon,
-  Building01Icon,
-  Building02Icon,
-  Building03Icon,
-  Calendar01Icon,
-  Camera01Icon,
-  ChartLineData01Icon,
-  CheckListIcon,
-  City01Icon,
-  ClipboardIcon,
-  Clock01Icon,
-  CloudIcon,
-  Compass01Icon,
-  ComputerIcon,
-  ComputerTerminal01Icon,
-  ContainerTruck01Icon,
-  CpuIcon,
-  CrownIcon,
-  DashboardSquare01Icon,
-  Database01Icon,
-  Door01Icon,
-  EcoLab01Icon,
-  Factory01Icon,
-  FavouriteIcon,
-  File01Icon,
-  Flag01Icon,
-  FloorPlanIcon,
-  Folder01Icon,
-  GlobalIcon,
-  GraduationScrollIcon,
-  HardDriveIcon,
-  HeadphonesIcon,
-  HierarchyCircle01Icon,
-  Home01Icon,
-  Hospital01Icon,
-  JusticeScale01Icon,
-  Key01Icon,
-  LaptopIcon,
-  Layers01Icon,
-  LinkSquare02Icon,
-  Location01Icon,
-  LockIcon,
-  Mail01Icon,
-  Megaphone01Icon,
-  MonitorDotIcon,
-  NewOfficeIcon,
-  Notification01Icon,
-  PackageIcon,
-  Plug01Icon,
-  PrinterIcon,
-  RadioIcon,
-  ReceiptDollarIcon,
-  Rocket01Icon,
-  Router01Icon,
-  Satellite01Icon,
-  School01Icon,
-  ServerStack01Icon,
-  Settings01Icon,
-  Shield01Icon,
-  ShieldEnergyIcon,
-  ShoppingBag01Icon,
-  SmartPhone01Icon,
-  SourceCodeIcon,
-  StarIcon,
-  Store01Icon,
-  Tag01Icon,
-  ThermometerIcon,
-  ToolsIcon,
-  UniversityIcon,
-  UserGroupIcon,
-  Wallet01Icon,
-  WarehouseIcon,
-  Wifi01Icon,
-  Wrench01Icon,
-  ZapIcon,
-} from '@hugeicons/core-free-icons';
+import Activity01Icon from '@hugeicons/core-free-icons/Activity01Icon';
+import AiBrain01Icon from '@hugeicons/core-free-icons/AiBrain01Icon';
+import Analytics01Icon from '@hugeicons/core-free-icons/Analytics01Icon';
+import Award01Icon from '@hugeicons/core-free-icons/Award01Icon';
+import BankIcon from '@hugeicons/core-free-icons/BankIcon';
+import BatteryFullIcon from '@hugeicons/core-free-icons/BatteryFullIcon';
+import Book01Icon from '@hugeicons/core-free-icons/Book01Icon';
+import Briefcase01Icon from '@hugeicons/core-free-icons/Briefcase01Icon';
+import Bug01Icon from '@hugeicons/core-free-icons/Bug01Icon';
+import Building01Icon from '@hugeicons/core-free-icons/Building01Icon';
+import Building02Icon from '@hugeicons/core-free-icons/Building02Icon';
+import Building03Icon from '@hugeicons/core-free-icons/Building03Icon';
+import Calendar01Icon from '@hugeicons/core-free-icons/Calendar01Icon';
+import Camera01Icon from '@hugeicons/core-free-icons/Camera01Icon';
+import ChartLineData01Icon from '@hugeicons/core-free-icons/ChartLineData01Icon';
+import CheckListIcon from '@hugeicons/core-free-icons/CheckListIcon';
+import City01Icon from '@hugeicons/core-free-icons/City01Icon';
+import ClipboardIcon from '@hugeicons/core-free-icons/ClipboardIcon';
+import Clock01Icon from '@hugeicons/core-free-icons/Clock01Icon';
+import CloudIcon from '@hugeicons/core-free-icons/CloudIcon';
+import Compass01Icon from '@hugeicons/core-free-icons/Compass01Icon';
+import ComputerIcon from '@hugeicons/core-free-icons/ComputerIcon';
+import ComputerTerminal01Icon from '@hugeicons/core-free-icons/ComputerTerminal01Icon';
+import ContainerTruck01Icon from '@hugeicons/core-free-icons/ContainerTruck01Icon';
+import CpuIcon from '@hugeicons/core-free-icons/CpuIcon';
+import CrownIcon from '@hugeicons/core-free-icons/CrownIcon';
+import DashboardSquare01Icon from '@hugeicons/core-free-icons/DashboardSquare01Icon';
+import Database01Icon from '@hugeicons/core-free-icons/Database01Icon';
+import Door01Icon from '@hugeicons/core-free-icons/Door01Icon';
+import EcoLab01Icon from '@hugeicons/core-free-icons/EcoLab01Icon';
+import Factory01Icon from '@hugeicons/core-free-icons/Factory01Icon';
+import FavouriteIcon from '@hugeicons/core-free-icons/FavouriteIcon';
+import File01Icon from '@hugeicons/core-free-icons/File01Icon';
+import Flag01Icon from '@hugeicons/core-free-icons/Flag01Icon';
+import FloorPlanIcon from '@hugeicons/core-free-icons/FloorPlanIcon';
+import Folder01Icon from '@hugeicons/core-free-icons/Folder01Icon';
+import GlobalIcon from '@hugeicons/core-free-icons/GlobalIcon';
+import GraduationScrollIcon from '@hugeicons/core-free-icons/GraduationScrollIcon';
+import HardDriveIcon from '@hugeicons/core-free-icons/HardDriveIcon';
+import HeadphonesIcon from '@hugeicons/core-free-icons/HeadphonesIcon';
+import HierarchyCircle01Icon from '@hugeicons/core-free-icons/HierarchyCircle01Icon';
+import Home01Icon from '@hugeicons/core-free-icons/Home01Icon';
+import Hospital01Icon from '@hugeicons/core-free-icons/Hospital01Icon';
+import JusticeScale01Icon from '@hugeicons/core-free-icons/JusticeScale01Icon';
+import Key01Icon from '@hugeicons/core-free-icons/Key01Icon';
+import LaptopIcon from '@hugeicons/core-free-icons/LaptopIcon';
+import Layers01Icon from '@hugeicons/core-free-icons/Layers01Icon';
+import LinkSquare02Icon from '@hugeicons/core-free-icons/LinkSquare02Icon';
+import Location01Icon from '@hugeicons/core-free-icons/Location01Icon';
+import LockIcon from '@hugeicons/core-free-icons/LockIcon';
+import Mail01Icon from '@hugeicons/core-free-icons/Mail01Icon';
+import Megaphone01Icon from '@hugeicons/core-free-icons/Megaphone01Icon';
+import MonitorDotIcon from '@hugeicons/core-free-icons/MonitorDotIcon';
+import NewOfficeIcon from '@hugeicons/core-free-icons/NewOfficeIcon';
+import Notification01Icon from '@hugeicons/core-free-icons/Notification01Icon';
+import PackageIcon from '@hugeicons/core-free-icons/PackageIcon';
+import Plug01Icon from '@hugeicons/core-free-icons/Plug01Icon';
+import PrinterIcon from '@hugeicons/core-free-icons/PrinterIcon';
+import RadioIcon from '@hugeicons/core-free-icons/RadioIcon';
+import ReceiptDollarIcon from '@hugeicons/core-free-icons/ReceiptDollarIcon';
+import Rocket01Icon from '@hugeicons/core-free-icons/Rocket01Icon';
+import Router01Icon from '@hugeicons/core-free-icons/Router01Icon';
+import Satellite01Icon from '@hugeicons/core-free-icons/Satellite01Icon';
+import School01Icon from '@hugeicons/core-free-icons/School01Icon';
+import ServerStack01Icon from '@hugeicons/core-free-icons/ServerStack01Icon';
+import Settings01Icon from '@hugeicons/core-free-icons/Settings01Icon';
+import Shield01Icon from '@hugeicons/core-free-icons/Shield01Icon';
+import ShieldEnergyIcon from '@hugeicons/core-free-icons/ShieldEnergyIcon';
+import ShoppingBag01Icon from '@hugeicons/core-free-icons/ShoppingBag01Icon';
+import SmartPhone01Icon from '@hugeicons/core-free-icons/SmartPhone01Icon';
+import SourceCodeIcon from '@hugeicons/core-free-icons/SourceCodeIcon';
+import StarIcon from '@hugeicons/core-free-icons/StarIcon';
+import Store01Icon from '@hugeicons/core-free-icons/Store01Icon';
+import Tag01Icon from '@hugeicons/core-free-icons/Tag01Icon';
+import ThermometerIcon from '@hugeicons/core-free-icons/ThermometerIcon';
+import ToolsIcon from '@hugeicons/core-free-icons/ToolsIcon';
+import UniversityIcon from '@hugeicons/core-free-icons/UniversityIcon';
+import UserGroupIcon from '@hugeicons/core-free-icons/UserGroupIcon';
+import Wallet01Icon from '@hugeicons/core-free-icons/Wallet01Icon';
+import WarehouseIcon from '@hugeicons/core-free-icons/WarehouseIcon';
+import Wifi01Icon from '@hugeicons/core-free-icons/Wifi01Icon';
+import Wrench01Icon from '@hugeicons/core-free-icons/Wrench01Icon';
+import ZapIcon from '@hugeicons/core-free-icons/ZapIcon';
 
 export type IconCategoryId = 'place' | 'org' | 'infra' | 'device' | 'ops' | 'common';
 

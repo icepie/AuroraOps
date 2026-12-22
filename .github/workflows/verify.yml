@@ -16,6 +16,8 @@ jobs:
         with:
           go-version-file: server/go.mod
           cache-dependency-path: server/go.sum
+      - run: go vet ./...
+        working-directory: server
       - run: RUN_WEB=0 ./scripts/test-all.sh
 
   web:
@@ -47,7 +49,7 @@ jobs:
         with:
           go-version-file: client-go/go.mod
           cache-dependency-path: client-go/go.sum
-      - run: go test -race -count=1 ./...
+      - run: go vet ./... && go test -race -count=1 ./...
         working-directory: client-go
       - run: |
           GOOS=linux GOARCH=arm64 go build ./...

@@ -270,6 +270,9 @@ export interface TelemetryWSHandlers {
   onStateChange?: (state: 'connecting' | 'open' | 'closed') => void;
 }
 
+const TERMINAL_WS_CLOSE_CODES = new Set([1008, 4001, 4003, 4401, 4403]);
+const MAX_TELEMETRY_WS_RETRIES = 8;
+
 export function openTelemetryWS(
   token: string,
   deviceId: number | string,
@@ -280,6 +283,7 @@ export function openTelemetryWS(
   let ws: WebSocket | null = null;
   let retryTimer: number | undefined;
   let backoffMs = 1500;
+  let retryCount = 0;
 
   const connect = () => {
     if (closed) return;
@@ -293,6 +297,7 @@ export function openTelemetryWS(
         return;
       }
       backoffMs = 1500;
+      retryCount = 0;
       socket.send(JSON.stringify({ token }));
       handlers.onStateChange?.('open');
     });
@@ -315,19 +320,29 @@ export function openTelemetryWS(
       }
     });
 
-    const scheduleReconnect = () => {
+    const scheduleReconnect = (code?: number) => {
       if (closed || ws !== socket) return;
       ws = null;
       handlers.onStateChange?.('closed');
+      if (code !== undefined && TERMINAL_WS_CLOSE_CODES.has(code)) {
+        closed = true;
+        return;
+      }
+      if (retryCount >= MAX_TELEMETRY_WS_RETRIES) {
+        closed = true;
+        return;
+      }
+      retryCount += 1;
       window.clearTimeout(retryTimer);
+      const jitter = Math.round(backoffMs * (0.85 + Math.random() * 0.3));
       retryTimer = window.setTimeout(() => {
         backoffMs = Math.min(20_000, Math.round(backoffMs * 1.8));
         connect();
-      }, backoffMs);
+      }, jitter);
     };
 
-    socket.addEventListener('close', scheduleReconnect);
-    socket.addEventListener('error', scheduleReconnect);
+    socket.addEventListener('close', (ev) => scheduleReconnect(ev.code));
+    socket.addEventListener('error', () => scheduleReconnect());
   };
 
   connect();

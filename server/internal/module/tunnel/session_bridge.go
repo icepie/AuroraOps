@@ -94,6 +94,7 @@ func (m *Manager) HandleWSFirstFrameOrHeader(
 			return
 		}
 		defer ws.Close()
+		ws.SetReadLimit(4 << 20)
 
 		var wsWriteMu sync.Mutex
 		writeControlClose := func(reason string) {
@@ -171,6 +172,7 @@ func (m *Manager) HandleWSWithPrincipal(kind SessionKind, resolve func(context.C
 			return
 		}
 		defer ws.Close()
+		ws.SetReadLimit(4 << 20)
 		var wsWriteMu sync.Mutex
 		m.serveSessionWS(c, ws, &wsWriteMu, sess, kind, claims, resolve)
 	}

@@ -14,6 +14,9 @@ import (
 )
 
 func (m *Manager) sendFileRPC(c *gin.Context, deviceID uint64, action string, payload interface{}, dataB64 string) (agentproto.Frame, bool) {
+	if !m.allowDeviceAccess(c, deviceID) {
+		return agentproto.Frame{}, false
+	}
 	var raw json.RawMessage
 	if payload != nil {
 		b, err := json.Marshal(payload)

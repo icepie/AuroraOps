@@ -6,6 +6,12 @@ import (
 	"net"
 	"testing"
 	"time"
+
+	"auroraops/internal/module/enrollment"
+	"auroraops/internal/module/ops"
+	"github.com/glebarez/sqlite"
+	"gorm.io/gorm"
+	"gorm.io/gorm/schema"
 )
 
 func pickUDPPort(t *testing.T) int {
@@ -104,5 +110,45 @@ func TestServerResponderAndClientScanRoundtrip(t *testing.T) {
 	}
 	if len(items) != 1 || items[0].DeviceUUID != "uuid-lan-test-1" || items[0].Hostname != "kylin-lab-01" {
 		t.Fatalf("expected 1 discovered LAN client, got %+v", items)
+	}
+}
+
+func TestListDiscoveredMatchesEnrolledDeviceInSQLite(t *testing.T) {
+	gdb, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{
+		NamingStrategy: schema.NamingStrategy{TablePrefix: "hg_", SingularTable: true},
+	})
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	if err := gdb.AutoMigrate(&ops.OpsDevice{}, &enrollment.DeviceEnrollment{}); err != nil {
+		t.Fatalf("automigrate: %v", err)
+	}
+	dev := ops.OpsDevice{Name: "Dev-Enrolled", IP: "10.0.0.9", MacAddress: "00:11:22:33:44:55"}
+	if err := gdb.Create(&dev).Error; err != nil {
+		t.Fatalf("create device: %v", err)
+	}
+	if err := gdb.Create(&enrollment.DeviceEnrollment{
+		DeviceUUID:     "uuid-enrolled-1",
+		DeviceID:       dev.ID,
+		BindingState:   enrollment.BindingEnrolled,
+		CredentialHash: "hash",
+	}).Error; err != nil {
+		t.Fatalf("create enrollment: %v", err)
+	}
+
+	svc := NewService(Config{ServerName: "Test"}, gdb, nil, nil)
+	svc.recordClient(wirePacket{
+		Magic:        ProtocolMagic,
+		Kind:         "client_announce",
+		DeviceUUID:   "uuid-enrolled-1",
+		Hostname:     "other-host",
+		LocalIPs:     []string{"10.0.0.99"},
+		MACAddresses: []string{"aa:bb:cc:dd:ee:ff"},
+		Enrolled:     true,
+	}, &net.UDPAddr{IP: net.ParseIP("10.0.0.99"), Port: 18098})
+
+	items := svc.ListDiscovered(context.Background())
+	if len(items) != 1 || !items[0].Registered || items[0].DeviceID != dev.ID || items[0].RegisteredName != "Dev-Enrolled" {
+		t.Fatalf("expected UUID cross-reference match against DeviceEnrollment.binding_state=enrolled, got %+v", items)
 	}
 }

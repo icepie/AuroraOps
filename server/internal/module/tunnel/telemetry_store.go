@@ -72,9 +72,12 @@ func (s *TelemetryStore) UpdateProfile(deviceID uint64, prof *agentproto.HostPro
 	s.mu.Lock()
 	st := s.getOrCreateLocked(deviceID)
 	st.profile = &cp
-	subs := make([]chan TelemetryEvent, 0, len(st.subscribers))
-	for ch := range st.subscribers {
-		subs = append(subs, ch)
+	var subs []chan TelemetryEvent
+	if len(st.subscribers) > 0 {
+		subs = make([]chan TelemetryEvent, 0, len(st.subscribers))
+		for ch := range st.subscribers {
+			subs = append(subs, ch)
+		}
 	}
 	s.mu.Unlock()
 
@@ -99,9 +102,12 @@ func (s *TelemetryStore) UpdateMetrics(deviceID uint64, met *agentproto.HostMetr
 	if len(st.history) == 0 || cp.TS-st.history[len(st.history)-1].TS >= coarseStepMillis {
 		st.history = appendBoundedMetric(st.history, &cp, maxCoarseHistory)
 	}
-	subs := make([]chan TelemetryEvent, 0, len(st.subscribers))
-	for ch := range st.subscribers {
-		subs = append(subs, ch)
+	var subs []chan TelemetryEvent
+	if len(st.subscribers) > 0 {
+		subs = make([]chan TelemetryEvent, 0, len(st.subscribers))
+		for ch := range st.subscribers {
+			subs = append(subs, ch)
+		}
 	}
 	s.mu.Unlock()
 

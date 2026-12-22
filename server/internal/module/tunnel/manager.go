@@ -55,6 +55,7 @@ type Manager struct {
 	streams        map[string]*streamSink
 	telemetry      *TelemetryStore
 	upgrader       websocket.Upgrader
+	deviceAccess   func(c *gin.Context, deviceID uint64) bool
 }
 
 func NewManager() *Manager {
@@ -85,6 +86,22 @@ func NewManager() *Manager {
 }
 
 func (m *Manager) Telemetry() *TelemetryStore { return m.telemetry }
+
+func (m *Manager) SetDeviceAccessCheck(fn func(c *gin.Context, deviceID uint64) bool) {
+	m.mu.Lock()
+	m.deviceAccess = fn
+	m.mu.Unlock()
+}
+
+func (m *Manager) allowDeviceAccess(c *gin.Context, deviceID uint64) bool {
+	m.mu.RLock()
+	fn := m.deviceAccess
+	m.mu.RUnlock()
+	if fn == nil {
+		return true
+	}
+	return fn(c, deviceID)
+}
 
 func (m *Manager) RegisterDevice(deviceID uint64, conn net.Conn) {
 	now := time.Now()

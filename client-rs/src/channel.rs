@@ -102,6 +102,7 @@ impl AgentChannel {
             }
 
             let started = Instant::now();
+            let mut auth_revoked = false;
             match self
                 .connect_and_serve(
                     &st.server_url,
@@ -111,13 +112,22 @@ impl AgentChannel {
                 )
                 .await
             {
-                Ok(()) => {}
+                Ok(()) => {
+                    let _ = self.store.record_error("");
+                }
                 Err(err) => {
-                    eprintln!("auroraops-client-rs channel disconnected: {err}");
+                    let msg = format!("{err:#}");
+                    if msg.contains("401") || msg.contains("403") {
+                        auth_revoked = true;
+                    }
+                    eprintln!("auroraops-client-rs channel disconnected: {msg}");
+                    let _ = self.store.record_error(&format!("设备通道断开: {msg}"));
                 }
             }
             self.connected.store(false, Ordering::Relaxed);
-            if started.elapsed() > Duration::from_secs(20) {
+            if auth_revoked {
+                backoff = Duration::from_secs(60);
+            } else if started.elapsed() > Duration::from_secs(20) {
                 backoff = Duration::from_secs(2);
             }
             tokio::select! {
@@ -125,12 +135,69 @@ impl AgentChannel {
                     backoff = Duration::from_secs(2);
                 }
                 _ = tokio::time::sleep(backoff) => {
-                    backoff = (backoff * 2).min(Duration::from_secs(20));
+                    if !auth_revoked {
+                        backoff = (backoff * 2).min(Duration::from_secs(20));
+                    }
                 }
             }
         }
     }
+}
 
+static RUSTLS_INIT: std::sync::Once = std::sync::Once::new();
+
+pub(crate) fn ensure_rustls_provider() {
+    RUSTLS_INIT.call_once(|| {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    });
+}
+
+fn parse_pem_certificates(pem: &str) -> anyhow::Result<Vec<rustls::pki_types::CertificateDer<'static>>> {
+    use base64::Engine;
+    let mut certs = Vec::new();
+    let mut in_cert = false;
+    let mut b64 = String::new();
+    for line in pem.lines() {
+        let trimmed = line.trim();
+        if trimmed == "-----BEGIN CERTIFICATE-----" {
+            in_cert = true;
+            b64.clear();
+        } else if trimmed == "-----END CERTIFICATE-----" {
+            if in_cert {
+                let der = base64::engine::general_purpose::STANDARD.decode(b64.trim())?;
+                certs.push(rustls::pki_types::CertificateDer::from(der));
+                in_cert = false;
+            }
+        } else if in_cert {
+            b64.push_str(trimmed);
+        }
+    }
+    Ok(certs)
+}
+
+pub(crate) fn build_ws_connector(ca_cert_path: &str) -> anyhow::Result<Option<tokio_tungstenite::Connector>> {
+    ensure_rustls_provider();
+    let trimmed = ca_cert_path.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    let pem = std::fs::read_to_string(trimmed)
+        .map_err(|e| anyhow::anyhow!("read CA bundle {trimmed}: {e}"))?;
+    let certs = parse_pem_certificates(&pem)?;
+    if certs.is_empty() {
+        anyhow::bail!("no PEM certificates found in {trimmed}");
+    }
+    let mut roots = rustls::RootCertStore::empty();
+    for cert in certs {
+        roots.add(cert)?;
+    }
+    let cfg = rustls::ClientConfig::builder()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    Ok(Some(tokio_tungstenite::Connector::Rustls(Arc::new(cfg))))
+}
+
+impl AgentChannel {
     fn build_ws_url(server_url: &str) -> anyhow::Result<String> {
         let mut u = url::Url::parse(server_url.trim().trim_end_matches('/'))?;
         match u.scheme() {
@@ -156,7 +223,6 @@ impl AgentChannel {
         device_uuid: &str,
         device_credential: &str,
     ) -> anyhow::Result<()> {
-        let _ = rustls::crypto::ring::default_provider().install_default();
         let ws_url = Self::build_ws_url(server_url)?;
         let mut req = ws_url.into_client_request()?;
         req.headers_mut()
@@ -166,10 +232,13 @@ impl AgentChannel {
             HeaderValue::from_str(&format!("Bearer {device_credential}"))?,
         );
 
-        let (ws_stream, _) =
-            tokio::time::timeout(Duration::from_secs(12), tokio_tungstenite::connect_async(req))
-                .await
-                .map_err(|_| anyhow::anyhow!("websocket connect timed out"))??;
+        let connector = build_ws_connector(ca_cert_path)?;
+        let (ws_stream, _) = tokio::time::timeout(
+            Duration::from_secs(12),
+            tokio_tungstenite::connect_async_tls_with_config(req, None, false, connector),
+        )
+        .await
+        .map_err(|_| anyhow::anyhow!("websocket connect timed out"))??;
 
         self.connected.store(true, Ordering::Relaxed);
         eprintln!(
@@ -272,7 +341,11 @@ impl AgentChannel {
                         }
                     });
                 }
-                msg = read.next() => {
+                msg_res = tokio::time::timeout(Duration::from_secs(90), read.next()) => {
+                    let msg = match msg_res {
+                        Ok(m) => m,
+                        Err(_) => break Err(anyhow::anyhow!("websocket read timed out (90s)")),
+                    };
                     match msg {
                         Some(Ok(Message::Text(text))) => {
                             if let Ok(frame) = serde_json::from_str::<AgentFrame>(&text) {

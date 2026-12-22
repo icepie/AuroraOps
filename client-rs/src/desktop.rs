@@ -475,8 +475,7 @@ async fn read_host_clipboard() -> Result<String, String> {
     }
     #[cfg(target_os = "linux")]
     {
-        let display = linux_x11::detect_display_env().0;
-        let xauth = linux_x11::detect_display_env().1;
+        let (display, xauth) = linux_x11::detect_display_env();
         for (prog, args) in [
             ("xclip", &["-o", "-selection", "clipboard"][..]),
             ("xsel", &["--clipboard", "--output"][..]),
@@ -1342,107 +1341,127 @@ mod windows_gdi {
     }
 
     fn handle_helper_conn(mut stream: TcpStream) {
-        let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(15)));
         let _ = stream.set_write_timeout(Some(Duration::from_secs(3)));
-        let mut line = String::new();
-        {
-            let mut reader = BufReader::new(&stream);
-            if reader.read_line(&mut line).unwrap_or(0) == 0 {
-                return;
-            }
-        }
-        let req: HelperCaptureReq = match serde_json::from_str(line.trim()) {
-            Ok(r) => r,
-            Err(e) => {
-                let _ = write_helper_response(
-                    &mut stream,
-                    &HelperCaptureMeta {
-                        ok: false,
-                        error: Some(format!("invalid helper request: {e}")),
-                        ..Default::default()
-                    },
-                    &[],
-                );
-                return;
-            }
+        let Ok(read_stream) = stream.try_clone() else {
+            return;
         };
+        let mut reader = BufReader::new(read_stream);
+        let mut line = String::new();
+        loop {
+            line.clear();
+            match reader.read_line(&mut line) {
+                Ok(0) | Err(_) => return,
+                Ok(_) => {}
+            }
+            let req: HelperCaptureReq = match serde_json::from_str(line.trim()) {
+                Ok(r) => r,
+                Err(e) => {
+                    let _ = write_helper_response(
+                        &mut stream,
+                        &HelperCaptureMeta {
+                            ok: false,
+                            error: Some(format!("invalid helper request: {e}")),
+                            ..Default::default()
+                        },
+                        &[],
+                    );
+                    return;
+                }
+            };
 
-        let _desk_guard = attach_thread_to_input_desktop();
-        match req.op.as_str() {
-            "frame" => {
-                let quality = req.quality.clamp(10, 95);
-                let max_width = req.max_width.min(7680);
-                let max_height = req.max_height.min(4320);
-                let (vx, vy, vw, vh) = virtual_rect();
-                match capture_gdi_rgb(vx, vy, vw, vh) {
-                    Ok(rgb) => match encode_frame_jpeg(&rgb, max_width, max_height, quality) {
-                        Some((jpeg_bytes, out_w, out_h)) => {
-                            let meta = HelperCaptureMeta {
-                                ok: true,
-                                width: out_w,
-                                height: out_h,
-                                source_width: vw,
-                                source_height: vh,
-                                bounds_x: vx,
-                                bounds_y: vy,
-                                len: jpeg_bytes.len(),
-                                error: None,
-                            };
-                            let _ = write_helper_response(&mut stream, &meta, &jpeg_bytes);
-                        }
-                        None => {
-                            let _ = write_helper_response(
+            let _desk_guard = attach_thread_to_input_desktop();
+            match req.op.as_str() {
+                "frame" => {
+                    let quality = req.quality.clamp(10, 95);
+                    let max_width = req.max_width.min(7680);
+                    let max_height = req.max_height.min(4320);
+                    let (vx, vy, vw, vh) = virtual_rect();
+                    match capture_gdi_rgb(vx, vy, vw, vh) {
+                        Ok(rgb) => match encode_frame_jpeg(&rgb, max_width, max_height, quality) {
+                            Some((jpeg_bytes, out_w, out_h)) => {
+                                let meta = HelperCaptureMeta {
+                                    ok: true,
+                                    width: out_w,
+                                    height: out_h,
+                                    source_width: vw,
+                                    source_height: vh,
+                                    bounds_x: vx,
+                                    bounds_y: vy,
+                                    len: jpeg_bytes.len(),
+                                    error: None,
+                                };
+                                if write_helper_response(&mut stream, &meta, &jpeg_bytes).is_err() {
+                                    return;
+                                }
+                            }
+                            None => {
+                                if write_helper_response(
+                                    &mut stream,
+                                    &HelperCaptureMeta {
+                                        ok: false,
+                                        error: Some("JPEG encode failed".into()),
+                                        ..Default::default()
+                                    },
+                                    &[],
+                                )
+                                .is_err()
+                                {
+                                    return;
+                                }
+                            }
+                        },
+                        Err(e) => {
+                            if write_helper_response(
                                 &mut stream,
                                 &HelperCaptureMeta {
                                     ok: false,
-                                    error: Some("JPEG encode failed".into()),
+                                    error: Some(e.to_string()),
                                     ..Default::default()
                                 },
                                 &[],
-                            );
+                            )
+                            .is_err()
+                            {
+                                return;
+                            }
                         }
-                    },
-                    Err(e) => {
-                        let _ = write_helper_response(
-                            &mut stream,
-                            &HelperCaptureMeta {
-                                ok: false,
-                                error: Some(e.to_string()),
-                                ..Default::default()
-                            },
-                            &[],
-                        );
                     }
                 }
-            }
-            "input" => {
-                if let Some(ev) = req.event.as_ref() {
-                    let (vx, vy, vw, vh) = if req.vw > 0 && req.vh > 0 {
-                        (req.vx, req.vy, req.vw, req.vh)
-                    } else {
-                        virtual_rect()
-                    };
-                    apply_win_input(vx, vy, vw, vh, ev);
+                "input" => {
+                    if let Some(ev) = req.event.as_ref() {
+                        let (vx, vy, vw, vh) = if req.vw > 0 && req.vh > 0 {
+                            (req.vx, req.vy, req.vw, req.vh)
+                        } else {
+                            virtual_rect()
+                        };
+                        apply_win_input(vx, vy, vw, vh, ev);
+                    }
+                    if write_helper_response(
+                        &mut stream,
+                        &HelperCaptureMeta {
+                            ok: true,
+                            ..Default::default()
+                        },
+                        &[],
+                    )
+                    .is_err()
+                    {
+                        return;
+                    }
                 }
-                let _ = write_helper_response(
-                    &mut stream,
-                    &HelperCaptureMeta {
-                        ok: true,
-                        ..Default::default()
-                    },
-                    &[],
-                );
-            }
-            other => {
-                let _ = write_helper_response(
-                    &mut stream,
-                    &HelperCaptureMeta {
-                        ok: false,
-                        error: Some(format!("unsupported op: {other}")),
-                        ..Default::default()
-                    },
-                    &[],
-                );
+                other => {
+                    let _ = write_helper_response(
+                        &mut stream,
+                        &HelperCaptureMeta {
+                            ok: false,
+                            error: Some(format!("unsupported op: {other}")),
+                            ..Default::default()
+                        },
+                        &[],
+                    );
+                    return;
+                }
             }
         }
     }
@@ -1464,15 +1483,27 @@ mod windows_gdi {
         Ok(())
     }
 
+    fn ensure_helper_stream(
+        cached: &mut Option<TcpStream>,
+        addr: SocketAddr,
+    ) -> anyhow::Result<&mut TcpStream> {
+        if cached.is_none() {
+            let stream = TcpStream::connect_timeout(&addr, Duration::from_secs(2))?;
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
+            let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+            let _ = stream.set_nodelay(true);
+            *cached = Some(stream);
+        }
+        Ok(cached.as_mut().unwrap())
+    }
+
     fn fetch_helper_frame(
+        cached: &mut Option<TcpStream>,
         addr: SocketAddr,
         max_width: u32,
         max_height: u32,
         quality: u8,
     ) -> anyhow::Result<(Vec<u8>, u32, u32, i32, i32, i32, i32)> {
-        let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(2))?;
-        let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
-        let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
         let req = HelperCaptureReq {
             op: "frame".into(),
             max_width,
@@ -1485,22 +1516,39 @@ mod windows_gdi {
             event: None,
         };
         let line = serde_json::to_string(&req)?;
-        stream.write_all(line.as_bytes())?;
-        stream.write_all(b"\n")?;
-        stream.flush()?;
-        let (meta, bytes) = read_helper_response(stream)?;
-        Ok((
-            bytes,
-            meta.width,
-            meta.height,
-            meta.bounds_x,
-            meta.bounds_y,
-            meta.source_width,
-            meta.source_height,
-        ))
+        for attempt in 0..2 {
+            let stream = ensure_helper_stream(cached, addr)?;
+            let io_res = (|| -> anyhow::Result<(HelperCaptureMeta, Vec<u8>)> {
+                stream.write_all(line.as_bytes())?;
+                stream.write_all(b"\n")?;
+                stream.flush()?;
+                read_helper_response(&mut *stream)
+            })();
+            match io_res {
+                Ok((meta, bytes)) => {
+                    return Ok((
+                        bytes,
+                        meta.width,
+                        meta.height,
+                        meta.bounds_x,
+                        meta.bounds_y,
+                        meta.source_width,
+                        meta.source_height,
+                    ));
+                }
+                Err(e) => {
+                    *cached = None;
+                    if attempt == 1 {
+                        return Err(e);
+                    }
+                }
+            }
+        }
+        unreachable!()
     }
 
     fn send_helper_input(
+        cached: &mut Option<TcpStream>,
         addr: SocketAddr,
         vx: i32,
         vy: i32,
@@ -1508,23 +1556,38 @@ mod windows_gdi {
         vh: i32,
         ev: &DesktopInputEvent,
     ) {
-        if let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(500)) {
-            let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
-            let req = HelperCaptureReq {
-                op: "input".into(),
-                max_width: 0,
-                max_height: 0,
-                quality: 0,
-                vx,
-                vy,
-                vw,
-                vh,
-                event: Some(ev.clone()),
+        let req = HelperCaptureReq {
+            op: "input".into(),
+            max_width: 0,
+            max_height: 0,
+            quality: 0,
+            vx,
+            vy,
+            vw,
+            vh,
+            event: Some(ev.clone()),
+        };
+        let Ok(line) = serde_json::to_string(&req) else {
+            return;
+        };
+        for attempt in 0..2 {
+            let Ok(stream) = ensure_helper_stream(cached, addr) else {
+                *cached = None;
+                return;
             };
-            if let Ok(line) = serde_json::to_string(&req) {
-                let _ = stream.write_all(line.as_bytes());
-                let _ = stream.write_all(b"\n");
-                let _ = stream.flush();
+            let io_res = (|| -> anyhow::Result<()> {
+                stream.write_all(line.as_bytes())?;
+                stream.write_all(b"\n")?;
+                stream.flush()?;
+                let _ = read_helper_response(&mut *stream)?;
+                Ok(())
+            })();
+            if io_res.is_ok() {
+                return;
+            }
+            *cached = None;
+            if attempt == 1 {
+                return;
             }
         }
     }
@@ -1565,6 +1628,7 @@ mod windows_gdi {
         let mut last_emit = Instant::now() - Duration::from_secs(10);
         let mut force_next = true;
         let mut last_bounds = (0i32, 0i32, 1920i32, 1080i32);
+        let mut helper_stream: Option<TcpStream> = None;
 
         while !stop.load(Ordering::Relaxed) {
             let tick_start = Instant::now();
@@ -1578,7 +1642,7 @@ mod windows_gdi {
                         if !opts.thumbnail {
                             let (vx, vy, vw, vh) = last_bounds;
                             if let Some(addr) = external_capture_addr {
-                                send_helper_input(addr, vx, vy, vw, vh, &ev);
+                                send_helper_input(&mut helper_stream, addr, vx, vy, vw, vh, &ev);
                             } else {
                                 let _desk = attach_thread_to_input_desktop();
                                 apply_win_input(vx, vy, vw, vh, &ev);
@@ -1589,7 +1653,7 @@ mod windows_gdi {
             }
 
             let captured = if let Some(addr) = external_capture_addr {
-                fetch_helper_frame(addr, opts.max_width, opts.max_height, opts.quality).ok()
+                fetch_helper_frame(&mut helper_stream, addr, opts.max_width, opts.max_height, opts.quality).ok()
             } else {
                 let _desk = attach_thread_to_input_desktop();
                 let (vx, vy, vw, vh) = virtual_rect();
@@ -1671,7 +1735,7 @@ mod windows_gdi {
                             if !opts.thumbnail {
                                 let (vx, vy, vw, vh) = last_bounds;
                                 if let Some(addr) = external_capture_addr {
-                                    send_helper_input(addr, vx, vy, vw, vh, &ev);
+                                    send_helper_input(&mut helper_stream, addr, vx, vy, vw, vh, &ev);
                                 } else {
                                     let _desk = attach_thread_to_input_desktop();
                                     apply_win_input(vx, vy, vw, vh, &ev);
@@ -1986,9 +2050,34 @@ mod macos_cg {
             let elapsed = tick_start.elapsed();
             if elapsed < frame_interval {
                 if let Ok(cmd) = cmd_rx.recv_timeout(frame_interval - elapsed) {
-                    if let SessionCmd::Input(ev) = cmd {
-                        if !opts.thumbnail {
-                            apply_mac_input(last_bounds, last_src_size.0, last_src_size.1, &ev);
+                    match cmd {
+                        SessionCmd::Config(patch) => {
+                            if let Some(fps) = patch.fps {
+                                if (1..=60).contains(&fps) {
+                                    opts.fps = fps;
+                                }
+                            }
+                            if let Some(q) = patch.quality {
+                                if (10..=95).contains(&q) {
+                                    opts.quality = q;
+                                }
+                            }
+                            if let Some(mw) = patch.max_width {
+                                if mw <= 7680 {
+                                    opts.max_width = mw;
+                                }
+                            }
+                            if let Some(mh) = patch.max_height {
+                                if mh <= 4320 {
+                                    opts.max_height = mh;
+                                }
+                            }
+                            force_next = true;
+                        }
+                        SessionCmd::Input(ev) => {
+                            if !opts.thumbnail {
+                                apply_mac_input(last_bounds, last_src_size.0, last_src_size.1, &ev);
+                            }
                         }
                     }
                 }

@@ -306,6 +306,7 @@ func New(deps Dependencies) *gin.Engine {
 					protected.POST("/opsDevice/scan/adopt", deps.DiscoveryH.Adopt)
 				}
 				if deps.Tunnel != nil {
+					deps.Tunnel.SetDeviceAccessCheck(deps.OpsH.CanAccessDevice)
 					protected.GET("/opsDevice/telemetry", deps.Tunnel.TelemetrySnapshotHandler)
 					protected.GET("/opsDevice/telemetry/summary", deps.Tunnel.TelemetrySummaryHandler)
 					protected.GET("/opsDevice/telemetry/processes", deps.Tunnel.TelemetryInspectHandler("processes"))

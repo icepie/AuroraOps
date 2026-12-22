@@ -615,6 +615,13 @@ export function DesktopWorkspace({
   }, [device.id, closeWeylusVideo, clipboard]);
 
   useEffect(() => {
+    if (state !== 'connected') {
+      frameCountRef.current = 0;
+      frameBytesRef.current = 0;
+      setFpsDisplay((prev) => (prev === 0 ? prev : 0));
+      setBpsDisplay((prev) => (prev === 0 ? prev : 0));
+      return;
+    }
     const timer = window.setInterval(() => {
       setFpsDisplay(frameCountRef.current);
       setBpsDisplay(frameBytesRef.current);
@@ -622,7 +629,7 @@ export function DesktopWorkspace({
       frameBytesRef.current = 0;
     }, 1000);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [state]);
 
   useEffect(() => {
     const el = stageRef.current;

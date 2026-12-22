@@ -308,8 +308,15 @@ export function ProcessesPanel({
                     return (
                       <TableRow
                         key={proc.pid}
+                        tabIndex={0}
                         onClick={() => setSelectedProcess(proc)}
-                        className="cursor-pointer transition-colors hover:bg-surface-recessed/70"
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setSelectedProcess(proc);
+                          }
+                        }}
+                        className="cursor-pointer transition-colors hover:bg-surface-recessed/70 focus-visible:outline-2 focus-visible:outline-primary"
                       >
                         <TableCell className="font-mono text-xs tabular-nums text-muted-foreground first:pl-0">
                           {proc.pid}
@@ -417,8 +424,15 @@ export function ProcessesPanel({
                     return (
                       <TableRow
                         key={proc.pid}
+                        tabIndex={0}
                         onClick={() => setSelectedProcess(proc)}
-                        className="cursor-pointer transition-colors hover:bg-surface-recessed/70"
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setSelectedProcess(proc);
+                          }
+                        }}
+                        className="cursor-pointer transition-colors hover:bg-surface-recessed/70 focus-visible:outline-2 focus-visible:outline-primary"
                       >
                         <TableCell className="font-mono text-xs tabular-nums text-muted-foreground first:pl-0">
                           {proc.pid}

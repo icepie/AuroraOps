@@ -60,7 +60,6 @@ pub fn build_tunnel_ws_url(server_url: &str) -> Result<String> {
     Ok(ws)
 }
 
-#[allow(dead_code)]
 pub async fn run(store: Arc<StateStore>, local_weylus_addr: SocketAddr) {
     let mut backoff_secs = 2u64;
     loop {
@@ -73,8 +72,10 @@ pub async fn run(store: Arc<StateStore>, local_weylus_addr: SocketAddr) {
             backoff_secs = 2;
             continue;
         }
+        let started = std::time::Instant::now();
         match connect_once(
             &st.server_url,
+            &st.ca_cert_path,
             &st.device_uuid,
             &st.device_credential,
             local_weylus_addr,
@@ -86,21 +87,24 @@ pub async fn run(store: Arc<StateStore>, local_weylus_addr: SocketAddr) {
             }
             Err(e) => {
                 eprintln!("auroraops-client-rs weylus tunnel disconnected: {e}");
-                backoff_secs = (backoff_secs * 2).min(30);
+                if started.elapsed() > Duration::from_secs(20) {
+                    backoff_secs = 2;
+                } else {
+                    backoff_secs = (backoff_secs * 2).min(30);
+                }
             }
         }
         tokio::time::sleep(Duration::from_secs(backoff_secs)).await;
     }
 }
 
-#[allow(dead_code)]
 async fn connect_once(
     server_url: &str,
+    ca_cert_path: &str,
     device_uuid: &str,
     device_credential: &str,
     local_weylus_addr: SocketAddr,
 ) -> Result<()> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
     let ws_url = build_tunnel_ws_url(server_url)?;
     let mut req = ws_url.into_client_request()?;
     req.headers_mut()
@@ -110,10 +114,13 @@ async fn connect_once(
         HeaderValue::from_str(&format!("Bearer {device_credential}"))?,
     );
 
-    let (ws_stream, _) =
-        tokio::time::timeout(Duration::from_secs(12), tokio_tungstenite::connect_async(req))
-            .await
-            .map_err(|_| anyhow::anyhow!("weylus tunnel connect timed out"))??;
+    let connector = crate::channel::build_ws_connector(ca_cert_path)?;
+    let (ws_stream, _) = tokio::time::timeout(
+        Duration::from_secs(12),
+        tokio_tungstenite::connect_async_tls_with_config(req, None, false, connector),
+    )
+    .await
+    .map_err(|_| anyhow::anyhow!("weylus tunnel connect timed out"))??;
 
     eprintln!(
         "auroraops-client-rs weylus GPU tunnel connected url={} local={}",

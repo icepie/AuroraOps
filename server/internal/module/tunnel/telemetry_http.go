@@ -21,6 +21,9 @@ func (m *Manager) TelemetrySnapshotHandler(c *gin.Context) {
 		response.Fail(c, response.CodeBadRequest, "无效的设备ID")
 		return
 	}
+	if !m.allowDeviceAccess(c, id) {
+		return
+	}
 	snap := m.telemetry.Snapshot(id, m.IsDeviceOnline(id))
 	response.OK(c, snap)
 }
@@ -48,6 +51,9 @@ func (m *Manager) TelemetryInspectHandler(action string) gin.HandlerFunc {
 		id, err := strconv.ParseUint(strings.TrimSpace(c.Query("id")), 10, 64)
 		if err != nil || id == 0 {
 			response.Fail(c, response.CodeBadRequest, "无效的设备ID")
+			return
+		}
+		if !m.allowDeviceAccess(c, id) {
 			return
 		}
 		var pid int32
@@ -88,6 +94,7 @@ func (m *Manager) TelemetryWSHandler(
 			return
 		}
 		defer ws.Close()
+		ws.SetReadLimit(64 << 10)
 
 		// First frame must carry JWT authentication token.
 		_ = ws.SetReadDeadline(time.Now().Add(10 * time.Second))
@@ -128,6 +135,7 @@ func (m *Manager) TelemetryWSHandler(
 
 		// Send immediate initial snapshot over WS.
 		snap := m.telemetry.Snapshot(id, m.IsDeviceOnline(id))
+		_ = ws.SetWriteDeadline(time.Now().Add(10 * time.Second))
 		if err := ws.WriteJSON(gin.H{"type": "snapshot", "snapshot": snap}); err != nil {
 			return
 		}

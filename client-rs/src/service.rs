@@ -26,7 +26,6 @@ pub struct ServiceConfig {
     /// When set (e.g. Windows SCM Session 0 service supervising an interactive-session
     /// `desktop-helper`), connect the Weylus GPU tunnel to this loopback address instead
     /// of launching Weylus directly inside Session 0.
-    #[allow(dead_code)]
     pub external_weylus_addr: Option<std::net::SocketAddr>,
 }
 
@@ -730,21 +729,21 @@ impl Daemon {
             .with_context(|| format!("bind unix IPC socket {}", addr.display()))?;
         std::fs::set_permissions(&addr, std::fs::Permissions::from_mode(0o660))?;
 
-        let _weylus_guard = if !self.cfg.disable_discovery {
-            let channel = Arc::clone(&self.channel);
+        let channel = Arc::clone(&self.channel);
+        tokio::spawn(async move {
+            channel.run().await;
+        });
+
+        let _weylus_guard = crate::weylus_service::start();
+        if let Some(ref svc) = _weylus_guard {
+            let store_for_gpu = Arc::clone(&self.store);
+            let local_addr = svc.bind_addr();
             tokio::spawn(async move {
-                channel.run().await;
+                crate::weylus_tunnel::run(store_for_gpu, local_addr).await;
             });
+        }
 
-            let weylus = crate::weylus_service::start();
-            if let Some(ref svc) = weylus {
-                let store_for_gpu = Arc::clone(&self.store);
-                let local_addr = svc.bind_addr();
-                tokio::spawn(async move {
-                    crate::weylus_tunnel::run(store_for_gpu, local_addr).await;
-                });
-            }
-
+        if !self.cfg.disable_discovery {
             let store = Arc::clone(&self.store);
             let version = self.cfg.version.clone();
             tokio::spawn(async move {
@@ -763,10 +762,7 @@ impl Daemon {
                 )
                 .await;
             });
-            weylus
-        } else {
-            None
-        };
+        }
 
         let slots = Arc::new(tokio::sync::Semaphore::new(32));
         loop {
@@ -906,30 +902,30 @@ impl Daemon {
         let mut server = Self::create_windows_pipe(&addr, true)
             .with_context(|| format!("create Windows Named Pipe {addr}"))?;
 
-        let _weylus_guard = if !self.cfg.disable_discovery {
-            let channel = Arc::clone(&self.channel);
+        let channel = Arc::clone(&self.channel);
+        tokio::spawn(async move {
+            channel.run().await;
+        });
+
+        let _weylus_guard = if let Some(external_addr) = self.cfg.external_weylus_addr {
+            let store_for_gpu = Arc::clone(&self.store);
             tokio::spawn(async move {
-                channel.run().await;
+                crate::weylus_tunnel::run(store_for_gpu, external_addr).await;
             });
-
-            let weylus = if let Some(external_addr) = self.cfg.external_weylus_addr {
+            None
+        } else {
+            let weylus = crate::weylus_service::start();
+            if let Some(ref svc) = weylus {
                 let store_for_gpu = Arc::clone(&self.store);
+                let local_addr = svc.bind_addr();
                 tokio::spawn(async move {
-                    crate::weylus_tunnel::run(store_for_gpu, external_addr).await;
+                    crate::weylus_tunnel::run(store_for_gpu, local_addr).await;
                 });
-                None
-            } else {
-                let weylus = crate::weylus_service::start();
-                if let Some(ref svc) = weylus {
-                    let store_for_gpu = Arc::clone(&self.store);
-                    let local_addr = svc.bind_addr();
-                    tokio::spawn(async move {
-                        crate::weylus_tunnel::run(store_for_gpu, local_addr).await;
-                    });
-                }
-                weylus
-            };
+            }
+            weylus
+        };
 
+        if !self.cfg.disable_discovery {
             let store = Arc::clone(&self.store);
             let version = self.cfg.version.clone();
             tokio::spawn(async move {
@@ -948,10 +944,7 @@ impl Daemon {
                 )
                 .await;
             });
-            weylus
-        } else {
-            None
-        };
+        }
 
         let slots = Arc::new(tokio::sync::Semaphore::new(32));
         loop {

@@ -304,6 +304,9 @@ func (h *Handler) DeviceEdit(c *gin.Context, authorizeDepartment func(*gin.Conte
 			return
 		}
 	} else {
+		if _, ok := h.loadScopedDevice(c, req.ID); !ok {
+			return
+		}
 		updates := map[string]interface{}{
 			"group_id":       req.GroupID,
 			"location_id":    req.LocationID,
@@ -347,6 +350,9 @@ func (h *Handler) DeviceDelete(c *gin.Context) {
 		response.Fail(c, response.CodeBadRequest, err.Error())
 		return
 	}
+	if _, ok := h.loadScopedDevice(c, req.ID); !ok {
+		return
+	}
 	if err := h.db.WithContext(c.Request.Context()).Delete(&OpsDevice{}, req.ID).Error; err != nil {
 		response.Fail(c, response.CodeInternal, err.Error())
 		return
@@ -366,6 +372,9 @@ func (h *Handler) DeviceStatus(c *gin.Context) {
 		response.Fail(c, response.CodeBadRequest, err.Error())
 		return
 	}
+	if _, ok := h.loadScopedDevice(c, req.ID); !ok {
+		return
+	}
 	if err := h.db.WithContext(c.Request.Context()).Model(&OpsDevice{}).Where("id = ?", req.ID).Update("status", req.Status).Error; err != nil {
 		response.Fail(c, response.CodeInternal, err.Error())
 		return
@@ -374,8 +383,14 @@ func (h *Handler) DeviceStatus(c *gin.Context) {
 }
 
 func (h *Handler) DeviceOption(c *gin.Context) {
+	q := h.db.WithContext(c.Request.Context()).Where("status = ?", StatusEnabled)
+	if ids, ok := h.departmentFilter(c); !ok {
+		return
+	} else if ids != nil {
+		q = q.Where("department_id IN ?", ids)
+	}
 	var devices []OpsDevice
-	h.db.WithContext(c.Request.Context()).Where("status = ?", StatusEnabled).Order("sort ASC, id ASC").Find(&devices)
+	q.Select("id, name").Order("sort ASC, id ASC").Find(&devices)
 	opts := make([]optionItem, 0, len(devices))
 	for _, d := range devices {
 		opts = append(opts, optionItem{Label: d.Name, Value: d.ID})
@@ -389,9 +404,8 @@ func (h *Handler) DeviceWake(c *gin.Context) {
 		response.Fail(c, response.CodeBadRequest, err.Error())
 		return
 	}
-	var d OpsDevice
-	if err := h.db.WithContext(c.Request.Context()).First(&d, req.ID).Error; err != nil {
-		response.Fail(c, response.CodeNotFound, "设备不存在")
+	d, ok := h.loadScopedDevice(c, req.ID)
+	if !ok {
 		return
 	}
 	targets, err := SendWakeOnLAN(d.MacAddress, d.IP)
@@ -1509,6 +1523,10 @@ func (h *Handler) callerAllowedDepartments(c *gin.Context) ([]int64, bool, bool)
 		ids = []int64{}
 	}
 	return ids, true, true
+}
+
+func (h *Handler) CanAccessDevice(c *gin.Context, id uint64) bool {
+	return h.checkDeviceAccessIfScoped(c, id)
 }
 
 func (h *Handler) checkDeviceAccessIfScoped(c *gin.Context, id uint64) bool {
