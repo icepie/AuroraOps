@@ -24,6 +24,8 @@ type toolDeps struct {
 	selectedDeviceIDs []uint64
 	canAccess         func(c *gin.Context, deviceID uint64) bool
 	filterIDs         func(c *gin.Context, ids []uint64) []uint64
+	ask               askFunc
+	onTodos           func(raw json.RawMessage)
 }
 
 func (d *toolDeps) resolveDeviceID(explicit uint64) (uint64, error) {
@@ -49,18 +51,25 @@ func (d *toolDeps) resolveDeviceID(explicit uint64) (uint64, error) {
 func buildTools(cfg OpsAgentConfig, deps *toolDeps) []agent.Tool {
 	tools := []agent.Tool{
 		&listDevicesTool{deps: deps},
+		&todoWriteTool{onTodos: deps.onTodos},
+		&askTool{ask: deps.ask},
+		&webFetchTool{},
 	}
 	if cfg.AllowTelemetry {
 		tools = append(tools, &deviceTelemetryTool{deps: deps})
 	}
 	if cfg.AllowExec {
-		tools = append(tools, &execCommandTool{deps: deps})
+		tools = append(tools,
+			&execCommandTool{deps: deps},
+			&batchExecCommandTool{deps: deps},
+		)
 	}
 	if cfg.AllowFiles {
 		tools = append(tools,
 			&listFilesTool{deps: deps},
 			&readFileTool{deps: deps},
 			&writeFileTool{deps: deps},
+			&editFileTool{deps: deps},
 		)
 	}
 	if cfg.AllowCua {
@@ -190,6 +199,7 @@ func (t *deviceTelemetryTool) Execute(ctx context.Context, args json.RawMessage)
 type execCommandTool struct{ deps *toolDeps }
 
 func (t *execCommandTool) Name() string { return "exec_command" }
+func (t *execCommandTool) Dangerous() bool { return true }
 func (t *execCommandTool) Description() string {
 	return "在目标在线设备上执行 Shell / PowerShell 命令并返回退出码、标准输出与错误输出。"
 }
@@ -386,6 +396,7 @@ func (t *readFileTool) Execute(ctx context.Context, args json.RawMessage) (strin
 type writeFileTool struct{ deps *toolDeps }
 
 func (t *writeFileTool) Name() string        { return "write_file" }
+func (t *writeFileTool) Dangerous() bool     { return true }
 func (t *writeFileTool) Description() string { return "向目标设备写入文本文件内容（覆盖写入）。" }
 func (t *writeFileTool) Schema() json.RawMessage {
 	return json.RawMessage(`{"type":"object","required":["path","content"],"properties":{"device_id":{"type":"integer","description":"设备 ID（留空则使用当前会话默认设备）"},"path":{"type":"string","description":"目标文件完整路径"},"content":{"type":"string","description":"要写入的文本内容"}},"additionalProperties":false}`)
@@ -480,6 +491,7 @@ func (t *cuaListToolsTool) Execute(ctx context.Context, args json.RawMessage) (s
 type cuaCallTool struct{ deps *toolDeps }
 
 func (t *cuaCallTool) Name() string { return "cua_call" }
+func (t *cuaCallTool) Dangerous() bool { return true }
 func (t *cuaCallTool) Description() string {
 	return "调用目标设备的 CUA Driver 原生桌面操作（如 screenshot、click、type_text、press_key 等；具体工具名可通过 cua_list_tools 查询）。"
 }

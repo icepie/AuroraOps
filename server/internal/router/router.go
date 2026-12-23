@@ -485,6 +485,11 @@ func New(deps Dependencies) *gin.Engine {
 				protected.POST("/opsAgent/threads/:id/update", deps.AgentH.UpdateThread)
 				protected.POST("/opsAgent/threads/:id/delete", deps.AgentH.DeleteThread)
 				protected.POST("/opsAgent/threads/:id/chat", deps.AgentH.Chat)
+				protected.POST("/opsAgent/threads/:id/approve", deps.AgentH.Approve)
+				protected.POST("/opsAgent/threads/:id/answer", deps.AgentH.Answer)
+				protected.POST("/opsAgent/threads/:id/steer", deps.AgentH.Steer)
+				protected.POST("/opsAgent/threads/:id/stop", deps.AgentH.Stop)
+				protected.POST("/opsAgent/threads/:id/compact", deps.AgentH.Compact)
 			}
 
 			// Device enrollment, registration schema, conflict/revocation & diagnostics (RBAC)

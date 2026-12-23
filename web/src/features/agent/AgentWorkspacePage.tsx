@@ -2,14 +2,21 @@ import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import {
+  answerAgentAsk,
+  approveAgentTool,
+  compactAgentThread,
   createAgentThread,
   deleteAgentThread,
   getAgentStatus,
   getAgentThread,
   listAgentThreads,
+  steerAgentThread,
+  stopAgentThread,
   streamAgentChat,
   updateAgentThread,
+  type AgentImageAttachment,
   type AgentMessage,
+  type AgentPermMode,
   type AgentStreamEvent,
   type AgentToolCall,
 } from '../../api/agent';
@@ -39,6 +46,8 @@ import {
 } from '../../components/ui';
 import { PageHeader, PageShell } from '../../components/patterns';
 import {
+  ApprovalCard,
+  AskCard,
   ContextWindowIndicator,
   MessageActionBar,
   TodoCard,
@@ -46,6 +55,8 @@ import {
   agentT,
   copyText,
   dispatchSlashCommand,
+  type ApprovalItem,
+  type AskItem,
   type ExecutableSlashCommand,
   type TodoItem,
   type ToolItem,
@@ -221,10 +232,16 @@ export function AgentWorkspacePage() {
   // Composer & live rdev TurnItem state
   const [input, setInput] = useState('');
   const [reasoningOverride, setReasoningOverride] = useState<string>('default');
+  const [permMode, setPermMode] = useState<AgentPermMode>('auto');
+  const [images, setImages] = useState<AgentImageAttachment[]>([]);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [streaming, setStreaming] = useState(false);
+  const [compacting, setCompacting] = useState(false);
   const [liveUserMsg, setLiveUserMsg] = useState<string | null>(null);
   const [liveTurn, setLiveTurn] = useState<TurnItem | null>(null);
-  const [todos] = useState<TodoItem[]>([]);
+  const [todos, setTodos] = useState<TodoItem[]>([]);
+  const [approvals, setApprovals] = useState<ApprovalItem[]>([]);
+  const [asks, setAsks] = useState<AskItem[]>([]);
   const abortRef = useRef<AbortController | null>(null);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
 
@@ -349,9 +366,51 @@ export function AgentWorkspacePage() {
   };
 
   const handleStop = () => {
+    if (activeThreadId && token) {
+      void stopAgentThread(token, activeThreadId).catch(() => {});
+    }
     abortRef.current?.abort();
     abortRef.current = null;
     setStreaming(false);
+  };
+
+  const handleCompact = async (instructions = '') => {
+    if (!activeThreadId || !token || compacting || streaming) return;
+    setCompacting(true);
+    try {
+      const res = await compactAgentThread(token, activeThreadId, instructions);
+      appToast.success(`已压缩上下文（${res.beforeCount} → ${res.afterCount} 条记录）`);
+      void qc.invalidateQueries({ queryKey: ['ops-agent-thread', activeThreadId] });
+      void qc.invalidateQueries({ queryKey: ['ops-agent-threads'] });
+    } catch (err) {
+      appToast.error(err instanceof Error ? err.message : '压缩上下文失败');
+    } finally {
+      setCompacting(false);
+    }
+  };
+
+  const attachImageFiles = async (fileList: FileList | File[]) => {
+    const arr = Array.from(fileList).filter((f) => f.type.startsWith('image/'));
+    if (arr.length === 0) return;
+    const next: AgentImageAttachment[] = [];
+    for (const file of arr.slice(0, 4)) {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
+      const comma = dataUrl.indexOf(',');
+      if (comma > 0) {
+        next.push({
+          name: file.name || 'screenshot.png',
+          mime: file.type || 'image/png',
+          data: dataUrl.slice(comma + 1),
+          previewUrl: dataUrl,
+        });
+      }
+    }
+    setImages((prev) => [...prev, ...next].slice(0, 4));
   };
 
   const slashCommands = useMemo<ExecutableSlashCommand[]>(
@@ -361,6 +420,22 @@ export function AgentWorkspacePage() {
         aliases: ['reset'],
         run: () => {
           createMut.mutate();
+          return true;
+        },
+      },
+      {
+        name: 'compact',
+        allowArgs: true,
+        run: (arg) => {
+          void handleCompact(arg);
+          return true;
+        },
+      },
+      {
+        name: 'stop',
+        runningOnly: true,
+        run: () => {
+          handleStop();
           return true;
         },
       },
@@ -382,7 +457,7 @@ export function AgentWorkspacePage() {
         },
       },
     ],
-    [createMut, devices, activeThreadId],
+    [createMut, devices, activeThreadId, compacting, streaming],
   );
 
   const handleAddToChat = (quoted: string) => {
@@ -396,12 +471,24 @@ export function AgentWorkspacePage() {
 
   const handleSend = async (overrideText?: string) => {
     const text = (overrideText ?? input).trim();
-    if (!text || streaming || !token) return;
+    if ((!text && images.length === 0) || !token) return;
 
     if (
       !overrideText &&
       dispatchSlashCommand(text, slashCommands, streaming, () => setInput(''))
     ) {
+      return;
+    }
+
+    // Mid-turn steering: send guidance into the active turn instead of blocking!
+    if (streaming && activeThreadId && text) {
+      setInput('');
+      try {
+        await steerAgentThread(token, activeThreadId, text);
+        appToast.success('已加入当前轮次引导队列');
+      } catch (err) {
+        appToast.error(err instanceof Error ? err.message : '发送引导失败');
+      }
       return;
     }
 
@@ -418,10 +505,14 @@ export function AgentWorkspacePage() {
       }
     }
 
+    const attachedImages = images.map(({ name, mime, data }) => ({ name, mime, data }));
     const startTime = Date.now();
     setInput('');
+    setImages([]);
     setStreaming(true);
-    setLiveUserMsg(text);
+    setLiveUserMsg(text || `[图片 × ${attachedImages.length}]`);
+    setApprovals([]);
+    setAsks([]);
     setLiveTurn({
       kind: 'turn',
       key: startTime,
@@ -441,12 +532,47 @@ export function AgentWorkspacePage() {
         token,
         tid,
         {
-          message: text,
+          message: text || '请分析我附带的图片',
           deviceIds: selectedDeviceIds,
           reasoningEffort: reasoningOverride === 'default' ? undefined : reasoningOverride,
+          permMode,
+          images: attachedImages.length > 0 ? attachedImages : undefined,
         },
         (ev: AgentStreamEvent) => {
           const now = Date.now();
+          if (ev.type === 'todo' && Array.isArray(ev.todos)) {
+            setTodos(ev.todos);
+            return;
+          }
+          if (ev.type === 'approval_request') {
+            setApprovals((prev) => [
+              ...prev,
+              {
+                kind: 'approval',
+                key: now,
+                id: ev.id,
+                name: ev.name,
+                args: ev.args || '{}',
+                summary: ev.summary || '',
+                state: 'pending',
+              },
+            ]);
+            return;
+          }
+          if (ev.type === 'ask_request') {
+            setAsks((prev) => [
+              ...prev,
+              {
+                kind: 'ask',
+                key: now,
+                id: ev.id,
+                question: ev.question,
+                options: ev.options ?? [],
+                answer: null,
+              },
+            ]);
+            return;
+          }
           setLiveTurn((prev) => {
             if (!prev) return prev;
             switch (ev.type) {
@@ -493,6 +619,7 @@ export function AgentWorkspacePage() {
                       ? {
                           ...item,
                           result: ev.result,
+                          diff: ev.diff || item.diff,
                           isError: Boolean(ev.isError),
                           done: true,
                           doneAt: now,
@@ -526,6 +653,8 @@ export function AgentWorkspacePage() {
       setStreaming(false);
       setLiveUserMsg(null);
       setLiveTurn(null);
+      setApprovals([]);
+      setAsks([]);
       void qc.invalidateQueries({ queryKey: ['ops-agent-thread', tid] });
       void qc.invalidateQueries({ queryKey: ['ops-agent-threads'] });
     }
@@ -976,6 +1105,39 @@ export function AgentWorkspacePage() {
             )}
 
             {liveTurn && <TurnView turn={liveTurn} t={agentT} onAddToChat={handleAddToChat} />}
+            {approvals.map((item) => (
+              <ApprovalCard
+                key={item.id}
+                item={item}
+                t={agentT}
+                onDecide={(decision) => {
+                  if (!activeThreadId || !token) return;
+                  setApprovals((prev) =>
+                    prev.map((a) => (a.id === item.id ? { ...a, state: decision } : a)),
+                  );
+                  if (decision === 'always') setPermMode('auto');
+                  void approveAgentTool(token, activeThreadId, item.id, decision).catch((err) => {
+                    appToast.error(err instanceof Error ? err.message : '审批提交失败');
+                  });
+                }}
+              />
+            ))}
+            {asks.map((item) => (
+              <AskCard
+                key={item.id}
+                item={item}
+                t={agentT}
+                onAnswer={(answer) => {
+                  if (!activeThreadId || !token) return;
+                  setAsks((prev) =>
+                    prev.map((a) => (a.id === item.id ? { ...a, answer } : a)),
+                  );
+                  void answerAgentAsk(token, activeThreadId, item.id, answer).catch((err) => {
+                    appToast.error(err instanceof Error ? err.message : '提交回答失败');
+                  });
+                }}
+              />
+            ))}
             <div ref={scrollEndRef} />
           </div>
         </div>
@@ -985,22 +1147,85 @@ export function AgentWorkspacePage() {
           <div className="mx-auto max-w-3xl space-y-2">
             {todos.length > 0 && <TodoCard todos={todos} t={agentT} />}
             <div className="rounded-xl border border-border bg-card p-2.5 focus-within:border-foreground/30">
+              {images.length > 0 && (
+                <div className="mb-2 flex flex-wrap gap-2">
+                  {images.map((img, i) => (
+                    <div
+                      key={`${img.name}-${i}`}
+                      className="relative overflow-hidden rounded-md border border-border bg-surface-recessed"
+                    >
+                      {img.previewUrl && (
+                        <img
+                          src={img.previewUrl}
+                          alt={img.name}
+                          className="h-14 w-14 object-cover"
+                        />
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setImages((prev) => prev.filter((_, idx) => idx !== i))}
+                        className="absolute right-0.5 top-0.5 rounded bg-black/70 px-1 text-[10px] text-white"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
               <Textarea
                 rows={2}
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
+                onPaste={(e) => {
+                  if (e.clipboardData?.files?.length) {
+                    void attachImageFiles(e.clipboardData.files);
+                  }
+                }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                     e.preventDefault();
                     void handleSend();
                   }
                 }}
-                placeholder={`向智能体发送运维指令（目标：${selectedDeviceLabel}；支持 /new /all /online；Enter 发送）...`}
-                disabled={streaming}
+                placeholder={
+                  streaming
+                    ? '智能体执行中：可直接输入内容并回车向当前轮次发送实时引导，或输入 /stop 停止...'
+                    : `向智能体发送运维指令（目标：${selectedDeviceLabel}；支持粘贴截图与 /compact /new /all /online）...`
+                }
                 className="min-h-[44px] w-full resize-none border-0 bg-transparent p-1 text-sm text-foreground shadow-none focus-visible:ring-0"
               />
               <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2">
                 <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    className="hidden"
+                    onChange={(e) => {
+                      if (e.target.files) void attachImageFiles(e.target.files);
+                      e.target.value = '';
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="inline-flex h-7 items-center rounded-md border border-border bg-surface-recessed px-2 text-[11px] text-muted-foreground transition-colors hover:bg-surface-raised-solid hover:text-foreground"
+                  >
+                    + 图片
+                  </button>
+                  <div className="w-28">
+                    <Select value={permMode} onValueChange={(v) => setPermMode(v as AgentPermMode)}>
+                      <SelectTrigger className="h-7 text-[11px]">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="auto">权限: 自动</SelectItem>
+                        <SelectItem value="ask">权限: 高危审批</SelectItem>
+                        <SelectItem value="ask_all">权限: 全部审批</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
                   <div className="w-28">
                     <Select value={reasoningOverride} onValueChange={setReasoningOverride}>
                       <SelectTrigger className="h-7 text-[11px]">
@@ -1020,30 +1245,39 @@ export function AgentWorkspacePage() {
                       CUA 桌面
                     </Badge>
                   )}
-                  {st.allowExec && (
-                    <Badge pill tone="neutral">
-                      Shell
-                    </Badge>
-                  )}
-                  {st.allowFiles && (
-                    <Badge pill tone="neutral">
-                      文件
-                    </Badge>
-                  )}
                 </div>
                 <div className="flex items-center gap-2">
                   {activeThread && (activeThread.inputTokens > 0 || activeThread.outputTokens > 0) && (
-                    <ContextWindowIndicator
-                      used={activeThread.inputTokens + activeThread.outputTokens}
-                      t={agentT}
-                    />
+                    <button
+                      type="button"
+                      disabled={compacting || streaming}
+                      onClick={() => void handleCompact()}
+                      title="点击压缩当前会话上下文"
+                      className="cursor-pointer disabled:opacity-50"
+                    >
+                      <ContextWindowIndicator
+                        used={activeThread.inputTokens + activeThread.outputTokens}
+                        t={agentT}
+                      />
+                    </button>
                   )}
                   {streaming ? (
-                    <Button kind="destructive" onClick={handleStop}>
-                      停止生成
-                    </Button>
+                    <>
+                      {input.trim() && (
+                        <Button kind="secondary" onClick={() => void handleSend()}>
+                          发送引导
+                        </Button>
+                      )}
+                      <Button kind="destructive" onClick={handleStop}>
+                        停止
+                      </Button>
+                    </>
                   ) : (
-                    <Button kind="primary" onClick={() => void handleSend()} disabled={!input.trim()}>
+                    <Button
+                      kind="primary"
+                      onClick={() => void handleSend()}
+                      disabled={!input.trim() && images.length === 0}
+                    >
                       发送
                     </Button>
                   )}

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"auroraops/internal/middleware"
@@ -23,6 +24,8 @@ type Handler struct {
 	tunnel    *tunnel.Manager
 	canAccess func(c *gin.Context, deviceID uint64) bool
 	filterIDs func(c *gin.Context, ids []uint64) []uint64
+	runMu     sync.Mutex
+	runs      map[uint64]*activeRun
 }
 
 func NewHandler(db *gorm.DB, tm *tunnel.Manager) *Handler {
@@ -32,6 +35,7 @@ func NewHandler(db *gorm.DB, tm *tunnel.Manager) *Handler {
 	return &Handler{
 		db:     db,
 		tunnel: tm,
+		runs:   make(map[uint64]*activeRun),
 	}
 }
 
@@ -490,17 +494,19 @@ func (h *Handler) Chat(c *gin.Context) {
 		return
 	}
 	var req struct {
-		Message         string    `json:"message" binding:"required"`
-		DeviceID        *uint64   `json:"deviceId"`
-		DeviceIDs       *[]uint64 `json:"deviceIds"`
-		ReasoningEffort string    `json:"reasoningEffort"`
+		Message         string               `json:"message" binding:"required"`
+		DeviceID        *uint64              `json:"deviceId"`
+		DeviceIDs       *[]uint64            `json:"deviceIds"`
+		ReasoningEffort string               `json:"reasoningEffort"`
+		PermMode        string               `json:"permMode"` // "auto" | "ask" | "ask_all"
+		Images          []agent.MessageImage `json:"images"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.Fail(c, response.CodeBadRequest, "请输入消息内容")
 		return
 	}
 	prompt := strings.TrimSpace(req.Message)
-	if prompt == "" {
+	if prompt == "" && len(req.Images) == 0 {
 		response.Fail(c, response.CodeBadRequest, "消息内容不能为空")
 		return
 	}
@@ -557,11 +563,15 @@ func (h *Handler) Chat(c *gin.Context) {
 
 	// Auto-title on first message.
 	if priorCount == 0 && (thread.Title == "" || thread.Title == "新对话") {
-		r := []rune(prompt)
+		titleSrc := prompt
+		if titleSrc == "" {
+			titleSrc = "图片诊断对话"
+		}
+		r := []rune(titleSrc)
 		if len(r) > 28 {
 			thread.Title = string(r[:28]) + "..."
 		} else {
-			thread.Title = prompt
+			thread.Title = titleSrc
 		}
 	}
 
@@ -583,11 +593,52 @@ func (h *Handler) Chat(c *gin.Context) {
 		if len(thread.DeviceIDs) == 1 {
 			sysPrompt += fmt.Sprintf("\n当前会话绑定的目标设备：\n%s\n调用设备工具时如未指定 device_id 将默认作用于 #%d。", strings.Join(lines, "\n"), thread.DeviceIDs[0])
 		} else {
-			sysPrompt += fmt.Sprintf("\n当前会话已选定 %d 台目标设备：\n%s\n请按需对这些设备分别调用工具或汇总执行结果。", len(thread.DeviceIDs), strings.Join(lines, "\n"))
+			sysPrompt += fmt.Sprintf("\n当前会话已选定 %d 台目标设备：\n%s\n请按需对这些设备分别调用工具或使用 batch_exec_command 批量执行。", len(thread.DeviceIDs), strings.Join(lines, "\n"))
 		}
 	} else {
-		sysPrompt += "\n当前会话模式为「全部设备」：可通过 list_devices 查询全部可访问设备并按需操作任意目标设备。"
+		sysPrompt += "\n当前会话模式为「全部设备」：可通过 list_devices 查询全部可访问设备并按需操作任意目标设备，或使用 batch_exec_command 批量巡检。"
 	}
+
+	// Switch response to SSE streaming.
+	w := c.Writer
+	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+
+	flusher, _ := w.(http.Flusher)
+	var sseMu sync.Mutex
+	writeSSE := func(event string, data any) {
+		sseMu.Lock()
+		defer sseMu.Unlock()
+		b, _ := json.Marshal(data)
+		fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, b)
+		if flusher != nil {
+			flusher.Flush()
+		}
+	}
+
+	runCtx, cancelRun := context.WithCancel(c.Request.Context())
+	defer cancelRun()
+	permMode := strings.ToLower(strings.TrimSpace(req.PermMode))
+	if permMode != "ask" && permMode != "ask_all" {
+		permMode = "auto"
+	}
+	run := newActiveRun(callerUserID(c), permMode, cancelRun)
+	h.runMu.Lock()
+	if prev := h.runs[thread.ID]; prev != nil {
+		prev.cancel()
+	}
+	h.runs[thread.ID] = run
+	h.runMu.Unlock()
+	defer func() {
+		h.runMu.Lock()
+		if h.runs[thread.ID] == run {
+			delete(h.runs, thread.ID)
+		}
+		h.runMu.Unlock()
+	}()
 
 	tools := buildTools(cfg, &toolDeps{
 		db:                h.db,
@@ -597,6 +648,27 @@ func (h *Handler) Chat(c *gin.Context) {
 		selectedDeviceIDs: thread.DeviceIDs,
 		canAccess:         h.canAccess,
 		filterIDs:         h.filterIDs,
+		onTodos: func(raw json.RawMessage) {
+			writeSSE("todo", gin.H{"todos": json.RawMessage(raw)})
+		},
+		ask: func(ctx context.Context, question string, options []askOption) string {
+			askID := newInteractionID()
+			ch := run.registerAsk(askID)
+			defer run.clearAsk(askID)
+			writeSSE("ask_request", gin.H{
+				"id":       askID,
+				"question": question,
+				"options":  options,
+			})
+			select {
+			case ans := <-ch:
+				return ans
+			case <-ctx.Done():
+				return ""
+			case <-time.After(5 * time.Minute):
+				return ""
+			}
+		},
 	})
 
 	effort := cfg.ReasoningEffort
@@ -605,6 +677,39 @@ func (h *Handler) Chat(c *gin.Context) {
 		effort = ""
 	case "low", "medium", "high":
 		effort = strings.ToLower(strings.TrimSpace(req.ReasoningEffort))
+	}
+	if magic := magicTurnEffort(prompt); magic != "" {
+		effort = magic
+	}
+
+	var approveFn func(tc agent.ToolCall, args json.RawMessage) (bool, error)
+	if permMode != "auto" {
+		approveFn = func(tc agent.ToolCall, args json.RawMessage) (bool, error) {
+			if run.getPermMode() == "auto" {
+				return true, nil
+			}
+			appID := newInteractionID()
+			ch := run.registerApproval(appID)
+			defer run.clearApproval(appID)
+			writeSSE("approval_request", gin.H{
+				"id":      appID,
+				"name":    tc.Name,
+				"args":    string(args),
+				"summary": tc.Summary,
+			})
+			select {
+			case decision := <-ch:
+				if decision == "always" {
+					run.setPermMode("auto")
+					return true, nil
+				}
+				return decision == "approved", nil
+			case <-runCtx.Done():
+				return false, runCtx.Err()
+			case <-time.After(5 * time.Minute):
+				return false, fmt.Errorf("审批超时")
+			}
+		}
 	}
 
 	sess := agent.New(agent.Config{
@@ -617,33 +722,22 @@ func (h *Handler) Chat(c *gin.Context) {
 		ReasoningEffort: effort,
 		SystemPrompt:    sysPrompt,
 		Tools:           tools,
+		Approve:         approveFn,
+		ApproveAll: func() bool {
+			return run.getPermMode() == "ask_all"
+		},
 	})
 	if len(history) > 0 {
 		sess.SetHistory(history)
 	}
 
-	// Switch response to SSE streaming.
-	w := c.Writer
-	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("Connection", "keep-alive")
-	w.Header().Set("X-Accel-Buffering", "no")
-	w.WriteHeader(http.StatusOK)
-
-	flusher, _ := w.(http.Flusher)
-	writeSSE := func(event string, data any) {
-		b, _ := json.Marshal(data)
-		fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, b)
-		if flusher != nil {
-			flusher.Flush()
-		}
-	}
-
 	var totalUsage agent.Usage
-	_, runErr := sess.Run(c.Request.Context(), prompt, func(ev agent.Event) {
+	_, runErr := sess.RunTurnWithSteering(runCtx, prompt, req.Images, effort, func(ev agent.Event) {
 		switch ev.Type {
 		case agent.EventAssistantStart:
 			writeSSE("assistant_start", gin.H{"messageId": ev.MessageID})
+		case agent.EventUserInput:
+			writeSSE("user_input", gin.H{"messageId": ev.MessageID, "text": ev.Text})
 		case agent.EventReasoning:
 			writeSSE("reasoning", gin.H{"delta": ev.Text})
 		case agent.EventTextDelta:
@@ -660,12 +754,15 @@ func (h *Handler) Chat(c *gin.Context) {
 				"id":      ev.ToolID,
 				"name":    ev.ToolName,
 				"result":  ev.ToolResult,
+				"diff":    ev.Diff,
 				"isError": ev.IsError,
 			})
+		case agent.EventTodo:
+			writeSSE("todo", gin.H{"todos": json.RawMessage(ev.ToolResult)})
 		case agent.EventDone:
 			totalUsage = ev.Usage
 		}
-	})
+	}, run.takeSteering)
 
 	// Persist all new messages appended during this turn.
 	fullHistory := sess.History()
@@ -718,5 +815,197 @@ func (h *Handler) Chat(c *gin.Context) {
 	writeSSE("done", gin.H{
 		"thread": thread,
 		"usage":  totalUsage,
+	})
+}
+
+func (h *Handler) activeRunForThread(c *gin.Context) (*activeRun, uint64, bool) {
+	thread, ok := h.loadOwnedThread(c)
+	if !ok {
+		return nil, 0, false
+	}
+	h.runMu.Lock()
+	run := h.runs[thread.ID]
+	h.runMu.Unlock()
+	if run == nil {
+		response.Fail(c, response.CodeBadRequest, "当前会话没有正在执行的任务")
+		return nil, thread.ID, false
+	}
+	return run, thread.ID, true
+}
+
+// Approve resolves a pending tool-approval request for an active run.
+// POST /admin/opsAgent/threads/:id/approve
+func (h *Handler) Approve(c *gin.Context) {
+	run, _, ok := h.activeRunForThread(c)
+	if !ok {
+		return
+	}
+	var req struct {
+		ID       string `json:"id" binding:"required"`
+		Decision string `json:"decision" binding:"required"` // "approved" | "always" | "denied"
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.Fail(c, response.CodeBadRequest, err.Error())
+		return
+	}
+	if !run.resolveApproval(req.ID, strings.ToLower(strings.TrimSpace(req.Decision))) {
+		response.Fail(c, response.CodeNotFound, "审批请求不存在或已过期")
+		return
+	}
+	response.OK(c, gin.H{"ok": true})
+}
+
+// Answer resolves a pending interactive ask request for an active run.
+// POST /admin/opsAgent/threads/:id/answer
+func (h *Handler) Answer(c *gin.Context) {
+	run, _, ok := h.activeRunForThread(c)
+	if !ok {
+		return
+	}
+	var req struct {
+		ID     string `json:"id" binding:"required"`
+		Answer string `json:"answer"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.Fail(c, response.CodeBadRequest, err.Error())
+		return
+	}
+	if !run.resolveAsk(req.ID, req.Answer) {
+		response.Fail(c, response.CodeNotFound, "提问请求不存在或已过期")
+		return
+	}
+	response.OK(c, gin.H{"ok": true})
+}
+
+// Steer enqueues mid-turn guidance consumed at the next settled tool boundary.
+// POST /admin/opsAgent/threads/:id/steer
+func (h *Handler) Steer(c *gin.Context) {
+	run, _, ok := h.activeRunForThread(c)
+	if !ok {
+		return
+	}
+	var req struct {
+		Message string `json:"message" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil || strings.TrimSpace(req.Message) == "" {
+		response.Fail(c, response.CodeBadRequest, "请输入引导内容")
+		return
+	}
+	run.enqueueSteering(strings.TrimSpace(req.Message))
+	response.OK(c, gin.H{"queued": true})
+}
+
+// Stop cancels an active running turn on the thread.
+// POST /admin/opsAgent/threads/:id/stop
+func (h *Handler) Stop(c *gin.Context) {
+	thread, ok := h.loadOwnedThread(c)
+	if !ok {
+		return
+	}
+	h.runMu.Lock()
+	run := h.runs[thread.ID]
+	h.runMu.Unlock()
+	if run != nil {
+		run.cancel()
+	}
+	response.OK(c, gin.H{"stopped": true})
+}
+
+// Compact summarizes older conversation turns via rdev's pkg/agent Compact engine.
+// POST /admin/opsAgent/threads/:id/compact
+func (h *Handler) Compact(c *gin.Context) {
+	cfg := h.loadConfig(c.Request.Context())
+	if !cfg.Enabled || strings.TrimSpace(cfg.BaseURL) == "" || strings.TrimSpace(cfg.Model) == "" {
+		response.Fail(c, response.CodeBadRequest, "智能体未开启或未配置模型")
+		return
+	}
+	thread, ok := h.loadOwnedThread(c)
+	if !ok {
+		return
+	}
+	var req struct {
+		Instructions string `json:"instructions"`
+	}
+	_ = c.ShouldBindJSON(&req)
+
+	var dbMsgs []OpsAgentMessage
+	if err := h.db.WithContext(c.Request.Context()).
+		Where("thread_id = ?", thread.ID).
+		Order("id asc").
+		Find(&dbMsgs).Error; err != nil {
+		response.Fail(c, response.CodeInternal, err.Error())
+		return
+	}
+	history := make([]agent.Message, 0, len(dbMsgs))
+	for _, m := range dbMsgs {
+		am := agent.Message{
+			Role:       m.Role,
+			Content:    m.Content,
+			Reasoning:  m.Reasoning,
+			ToolCallID: m.ToolCallID,
+		}
+		if m.ToolCallsJSON != "" {
+			var tcs []agent.ToolCall
+			if json.Unmarshal([]byte(m.ToolCallsJSON), &tcs) == nil {
+				am.ToolCalls = tcs
+			}
+		}
+		history = append(history, am)
+	}
+	sess := agent.New(agent.Config{
+		API:             cfg.API,
+		BaseURL:         cfg.BaseURL,
+		APIKey:          cfg.APIKey,
+		Model:           cfg.Model,
+		MaxOutputTokens: cfg.MaxOutputTokens,
+	})
+	sess.SetHistory(history)
+	usage, err := sess.Compact(c.Request.Context(), req.Instructions)
+	if err != nil {
+		response.Fail(c, response.CodeBadRequest, "压缩上下文失败: "+err.Error())
+		return
+	}
+	compacted := sess.History()
+	now := time.Now()
+	if err := h.db.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("thread_id = ?", thread.ID).Delete(&OpsAgentMessage{}).Error; err != nil {
+			return err
+		}
+		rows := make([]OpsAgentMessage, 0, len(compacted))
+		for _, m := range compacted {
+			var tcsJSON string
+			if len(m.ToolCalls) > 0 {
+				if b, err := json.Marshal(m.ToolCalls); err == nil {
+					tcsJSON = string(b)
+				}
+			}
+			rows = append(rows, OpsAgentMessage{
+				ThreadID:      thread.ID,
+				Role:          m.Role,
+				Content:       m.Content,
+				Reasoning:     m.Reasoning,
+				ToolCallsJSON: tcsJSON,
+				ToolCallID:    m.ToolCallID,
+				CreatedAt:     now,
+			})
+		}
+		if len(rows) > 0 {
+			if err := tx.Create(&rows).Error; err != nil {
+				return err
+			}
+		}
+		thread.InputTokens = usage.InputTokens
+		thread.OutputTokens = usage.OutputTokens
+		thread.UpdatedAt = now
+		return tx.Save(thread).Error
+	}); err != nil {
+		response.Fail(c, response.CodeInternal, err.Error())
+		return
+	}
+	response.OK(c, gin.H{
+		"thread":       thread,
+		"beforeCount":  len(dbMsgs),
+		"afterCount":   len(compacted),
+		"usage":        usage,
 	})
 }

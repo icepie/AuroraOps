@@ -83,12 +83,30 @@ export interface AgentMessage {
   createdAt: string;
 }
 
+export type AgentPermMode = 'auto' | 'ask' | 'ask_all';
+
+export interface AgentImageAttachment {
+  name: string;
+  mime: string;
+  data: string; // base64 without data: prefix
+  previewUrl?: string;
+}
+
 export type AgentStreamEvent =
   | { type: 'assistant_start'; messageId: string }
+  | { type: 'user_input'; messageId: string; text: string }
   | { type: 'reasoning'; delta: string }
   | { type: 'text_delta'; delta: string }
   | { type: 'tool_start'; id: string; name: string; args: string; summary?: string }
-  | { type: 'tool_end'; id: string; name: string; result: string; isError?: boolean }
+  | { type: 'tool_end'; id: string; name: string; result: string; diff?: string; isError?: boolean }
+  | { type: 'todo'; todos: Array<{ content: string; status: string; blocker?: string }> }
+  | { type: 'approval_request'; id: string; name: string; args: string; summary?: string }
+  | {
+      type: 'ask_request';
+      id: string;
+      question: string;
+      options?: Array<{ label: string; description?: string }>;
+    }
   | { type: 'done'; thread?: AgentThread; usage?: { inputTokens: number; outputTokens: number } }
   | { type: 'error'; message: string };
 
@@ -145,10 +163,60 @@ export function deleteAgentThread(token: string, id: number) {
   return request<{ deleted: boolean }>(`/opsAgent/threads/${id}/delete`, { method: 'POST', token });
 }
 
+export function approveAgentTool(
+  token: string,
+  threadId: number,
+  id: string,
+  decision: 'approved' | 'always' | 'denied',
+) {
+  return request<{ ok: boolean }>(`/opsAgent/threads/${threadId}/approve`, {
+    method: 'POST',
+    body: { id, decision },
+    token,
+  });
+}
+
+export function answerAgentAsk(token: string, threadId: number, id: string, answer: string) {
+  return request<{ ok: boolean }>(`/opsAgent/threads/${threadId}/answer`, {
+    method: 'POST',
+    body: { id, answer },
+    token,
+  });
+}
+
+export function steerAgentThread(token: string, threadId: number, message: string) {
+  return request<{ queued: boolean }>(`/opsAgent/threads/${threadId}/steer`, {
+    method: 'POST',
+    body: { message },
+    token,
+  });
+}
+
+export function stopAgentThread(token: string, threadId: number) {
+  return request<{ stopped: boolean }>(`/opsAgent/threads/${threadId}/stop`, {
+    method: 'POST',
+    token,
+  });
+}
+
+export function compactAgentThread(token: string, threadId: number, instructions?: string) {
+  return request<{ thread: AgentThread; beforeCount: number; afterCount: number }>(
+    `/opsAgent/threads/${threadId}/compact`,
+    { method: 'POST', body: { instructions: instructions || '' }, token },
+  );
+}
+
 export async function streamAgentChat(
   token: string,
   threadId: number,
-  body: { message: string; deviceId?: number; deviceIds?: number[]; reasoningEffort?: string },
+  body: {
+    message: string;
+    deviceId?: number;
+    deviceIds?: number[];
+    reasoningEffort?: string;
+    permMode?: AgentPermMode;
+    images?: Array<{ name: string; mime: string; data: string }>;
+  },
   onEvent: (ev: AgentStreamEvent) => void,
   signal?: AbortSignal,
 ): Promise<void> {
