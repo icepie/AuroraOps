@@ -257,6 +257,40 @@ func (tc ToolCall) MarshalJSON() ([]byte, error) {
 	return json.Marshal(w)
 }
 
+// UnmarshalJSON accepts both the OpenAI wire shape ({id, type, function:{name, arguments}})
+// and the flat shape ({id, name, arguments}) so persisted transcripts round-trip losslessly.
+func (tc *ToolCall) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		ID        string `json:"id"`
+		Name      string `json:"name"`
+		Arguments string `json:"arguments"`
+		Function  *struct {
+			Name      string `json:"name"`
+			Arguments string `json:"arguments"`
+		} `json:"function"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	tc.ID = raw.ID
+	if raw.Function != nil {
+		if raw.Function.Name != "" {
+			tc.Name = raw.Function.Name
+		} else {
+			tc.Name = raw.Name
+		}
+		if raw.Function.Arguments != "" {
+			tc.Arguments = raw.Function.Arguments
+		} else {
+			tc.Arguments = raw.Arguments
+		}
+	} else {
+		tc.Name = raw.Name
+		tc.Arguments = raw.Arguments
+	}
+	return nil
+}
+
 // New creates a Session. It performs no network I/O.
 func New(cfg Config) *Session {
 	if cfg.MaxTurns <= 0 {

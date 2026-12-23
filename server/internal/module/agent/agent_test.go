@@ -12,6 +12,7 @@ import (
 	"auroraops/internal/middleware"
 	"auroraops/internal/module/ops"
 	"auroraops/internal/module/tunnel"
+	"auroraops/internal/pkg/agent"
 	jwtpkg "auroraops/internal/pkg/jwt"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
@@ -172,5 +173,31 @@ func TestAgentStreamingChatAndPersistence(t *testing.T) {
 	}
 	if getResp.Data.Messages[1].Content != "你好，智能体已就绪。" {
 		t.Fatalf("unexpected assistant content: %q", getResp.Data.Messages[1].Content)
+	}
+}
+
+func TestToolCallJSONRoundTrip(t *testing.T) {
+	orig := []agent.ToolCall{
+		{ID: "call_1", Name: "cua_call", Arguments: `{"tool":"screenshot","device_id":2}`},
+	}
+	b, err := json.Marshal(orig)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	var decoded []agent.ToolCall
+	if err := json.Unmarshal(b, &decoded); err != nil {
+		t.Fatalf("unmarshal wire: %v", err)
+	}
+	if len(decoded) != 1 || decoded[0].ID != "call_1" || decoded[0].Name != "cua_call" || decoded[0].Arguments != orig[0].Arguments {
+		t.Fatalf("wire round-trip mismatch: %+v", decoded)
+	}
+
+	// Also verify legacy flat shape decodes cleanly.
+	var flat []agent.ToolCall
+	if err := json.Unmarshal([]byte(`[{"id":"call_2","name":"list_devices","arguments":"{}"}]`), &flat); err != nil {
+		t.Fatalf("unmarshal flat: %v", err)
+	}
+	if len(flat) != 1 || flat[0].Name != "list_devices" || flat[0].Arguments != "{}" {
+		t.Fatalf("flat decode mismatch: %+v", flat)
 	}
 }

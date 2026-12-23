@@ -42,7 +42,7 @@ export function ApprovalCard({
         <ToolIcon name={item.name} className="size-3.5 shrink-0 text-muted-foreground" />
         <span className="shrink-0 font-medium text-foreground">{item.name}</span>
         <span className="flex-1 truncate font-medium text-foreground">
-          {item.summary || item.args.replace(/\s+/g, ' ').trim()}
+          {item.summary || (item.args || '').replace(/\s+/g, ' ').trim()}
         </span>
         {!pending && (
           <span
