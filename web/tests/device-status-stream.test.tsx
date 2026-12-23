@@ -42,11 +42,12 @@ afterEach(() => {
 });
 
 describe('device list live status', () => {
-  it('uses only same-origin WSS or exact loopback development addresses', () => {
+  it('uses same-origin WS/WSS and blocks embedded credentials or invalid URLs', () => {
     expect(deviceStatusSocketURL(target)).toBe('wss://qa.example.test/admin/opsDevice/status/ws');
     expect(deviceStatusSocketURL('https://qa.example.test:8443/other/path')).toBe('wss://qa.example.test:8443/admin/opsDevice/status/ws');
     expect(deviceStatusSocketURL('http://127.0.0.1:8000/admin')).toBe('ws://127.0.0.1:8000/admin/opsDevice/status/ws');
-    for (const blocked of ['http://192.0.2.1', 'http://localhost.example.test', 'https://u:pw@qa.example.test', 'bad://qa', '%']) {
+    expect(deviceStatusSocketURL('http://192.0.2.1/admin')).toBe('ws://192.0.2.1/admin/opsDevice/status/ws');
+    for (const blocked of ['https://u:pw@qa.example.test', 'bad://qa', '%']) {
       expect(deviceStatusSocketURL(blocked)).toBeNull();
     }
   });

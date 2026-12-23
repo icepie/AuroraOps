@@ -275,8 +275,11 @@ export function AssetChangesPage() {
                   value: batches.length,
                   hint: `待核查 ${stats.unackedBatches} 批`,
                   icon: 'activity',
-                  active: ackFilter === 'all',
-                  onClick: () => setAckFilter('all'),
+                  active: ackFilter === 'all' && catFilter === 'all',
+                  onClick: () => {
+                    setAckFilter('all');
+                    setCatFilter('all');
+                  },
                 },
                 {
                   key: 'unacked',
@@ -285,8 +288,11 @@ export function AssetChangesPage() {
                   hint: stats.unackedEvents > 0 ? '建议及时核查备案' : '全部已核查',
                   icon: 'alert',
                   tone: stats.unackedEvents > 0 ? 'warning' : 'positive',
-                  active: ackFilter === 'unacked',
-                  onClick: () => setAckFilter('unacked'),
+                  active: ackFilter === 'unacked' && catFilter === 'all',
+                  onClick: () => {
+                    setCatFilter('all');
+                    setAckFilter((a) => (a === 'unacked' && catFilter === 'all' ? 'all' : 'unacked'));
+                  },
                 },
                 {
                   key: 'peripherals',
@@ -295,8 +301,11 @@ export function AssetChangesPage() {
                   hint: 'U 盘 / 打印机 / 光驱 / USB',
                   icon: 'server',
                   tone: 'info',
-                  active: catFilter === 'peripherals_only',
-                  onClick: () => setCatFilter((c) => (c === 'peripherals_only' ? 'all' : 'peripherals_only')),
+                  active: catFilter === 'peripherals_only' && ackFilter === 'all',
+                  onClick: () => {
+                    setAckFilter('all');
+                    setCatFilter((c) => (c === 'peripherals_only' && ackFilter === 'all' ? 'all' : 'peripherals_only'));
+                  },
                 },
                 {
                   key: 'core',
@@ -304,8 +313,11 @@ export function AssetChangesPage() {
                   value: stats.coreEvents,
                   hint: 'CPU / GPU / 内存 / 磁盘 / 网卡',
                   icon: 'cpu',
-                  active: catFilter === 'core_only',
-                  onClick: () => setCatFilter((c) => (c === 'core_only' ? 'all' : 'core_only')),
+                  active: catFilter === 'core_only' && ackFilter === 'all',
+                  onClick: () => {
+                    setAckFilter('all');
+                    setCatFilter((c) => (c === 'core_only' && ackFilter === 'all' ? 'all' : 'core_only'));
+                  },
                 },
               ]}
             />

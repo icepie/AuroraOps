@@ -12,6 +12,7 @@ import ArrowRight01Icon from '@hugeicons/core-free-icons/ArrowRight01Icon';
 import ArrowUp02Icon from '@hugeicons/core-free-icons/ArrowUp02Icon';
 import ArrowUpDownIcon from '@hugeicons/core-free-icons/ArrowUpDownIcon';
 import Cancel01Icon from '@hugeicons/core-free-icons/Cancel01Icon';
+import CdIcon from '@hugeicons/core-free-icons/CdIcon';
 import ChartLineData01Icon from '@hugeicons/core-free-icons/ChartLineData01Icon';
 import CheckListIcon from '@hugeicons/core-free-icons/CheckListIcon';
 import Clock01Icon from '@hugeicons/core-free-icons/Clock01Icon';
@@ -31,6 +32,7 @@ import Folder01Icon from '@hugeicons/core-free-icons/Folder01Icon';
 import GlobalIcon from '@hugeicons/core-free-icons/GlobalIcon';
 import HardDriveIcon from '@hugeicons/core-free-icons/HardDriveIcon';
 import InformationCircleIcon from '@hugeicons/core-free-icons/InformationCircleIcon';
+import KeyboardIcon from '@hugeicons/core-free-icons/KeyboardIcon';
 import LayoutBottomIcon from '@hugeicons/core-free-icons/LayoutBottomIcon';
 import LayoutRightIcon from '@hugeicons/core-free-icons/LayoutRightIcon';
 import LayoutTable01Icon from '@hugeicons/core-free-icons/LayoutTable01Icon';
@@ -40,8 +42,10 @@ import Logout01Icon from '@hugeicons/core-free-icons/Logout01Icon';
 import Menu01Icon from '@hugeicons/core-free-icons/Menu01Icon';
 import Moon02Icon from '@hugeicons/core-free-icons/Moon02Icon';
 import MoreHorizontalIcon from '@hugeicons/core-free-icons/MoreHorizontalIcon';
+import Mouse01Icon from '@hugeicons/core-free-icons/Mouse01Icon';
 import Notification01Icon from '@hugeicons/core-free-icons/Notification01Icon';
 import PinIcon from '@hugeicons/core-free-icons/PinIcon';
+import PrinterIcon from '@hugeicons/core-free-icons/PrinterIcon';
 import RadioIcon from '@hugeicons/core-free-icons/RadioIcon';
 import RefreshIcon from '@hugeicons/core-free-icons/RefreshIcon';
 import Search01Icon from '@hugeicons/core-free-icons/Search01Icon';
@@ -50,6 +54,8 @@ import Settings01Icon from '@hugeicons/core-free-icons/Settings01Icon';
 import Shield01Icon from '@hugeicons/core-free-icons/Shield01Icon';
 import Sun03Icon from '@hugeicons/core-free-icons/Sun03Icon';
 import Tick02Icon from '@hugeicons/core-free-icons/Tick02Icon';
+import Tv01Icon from '@hugeicons/core-free-icons/Tv01Icon';
+import UsbConnected01Icon from '@hugeicons/core-free-icons/UsbConnected01Icon';
 import UserGroupIcon from '@hugeicons/core-free-icons/UserGroupIcon';
 import ViewIcon from '@hugeicons/core-free-icons/ViewIcon';
 import ViewOffSlashIcon from '@hugeicons/core-free-icons/ViewOffSlashIcon';
@@ -123,6 +129,12 @@ const icons = {
   pin: PinIcon,
   eye: ViewIcon,
   eyeOff: ViewOffSlashIcon,
+  keyboard: KeyboardIcon,
+  mouse: Mouse01Icon,
+  printer: PrinterIcon,
+  cd: CdIcon,
+  usb: UsbConnected01Icon,
+  monitor: Tv01Icon,
 } as const;
 
 export type IconName = keyof typeof icons;

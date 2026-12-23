@@ -30,12 +30,13 @@ function streamFixture(href = 'https://fixture.test/admin/#/monitor/service') {
 
 afterEach(() => vi.useRealTimers());
 
-it('constructs only same-origin TLS or loopback WebSocket URLs and never includes credentials, query or hashes', () => {
+it('constructs same-origin WS/WSS URLs without credentials, query or hashes', () => {
   expect(serviceSocketURL('https://fixture.test/admin/?key=never-forward#/monitor/service')).toBe('wss://fixture.test/admin/monitor/service/ws');
   expect(serviceSocketURL('http://127.0.0.1:5190/admin')).toBe('ws://127.0.0.1:5190/admin/monitor/service/ws');
   expect(serviceSocketURL('http://[::1]:5190/admin')).toBe('ws://[::1]:5190/admin/monitor/service/ws');
-  expect(serviceSocketURL('http://fixture.test/admin')).toBeNull();
-  const demo = streamFixture('http://fixture.test/admin');
+  expect(serviceSocketURL('http://fixture.test/admin')).toBe('ws://fixture.test/admin/monitor/service/ws');
+  expect(serviceSocketURL('ftp://fixture.test/admin')).toBeNull();
+  const demo = streamFixture('ftp://fixture.test/admin');
   expect(demo.current().phase).toBe('insecure');
   expect(demo.connect).not.toHaveBeenCalled();
 });

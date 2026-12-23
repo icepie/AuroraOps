@@ -45,13 +45,14 @@ describe('admin release contract', () => {
     expect(() => draftFormData({ ...metadata, version: ' ', artifact })).toThrow();
   });
 
-  it('keeps admin credentials on same origin over HTTPS (or loopback)', async () => {
+  it('keeps admin credentials on same origin over HTTP or HTTPS', async () => {
     const send = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ code: 0, data: fixture }));
     vi.stubGlobal('fetch', send);
     vi.stubGlobal('window', { location: { href: 'http://test.example/hidden/#/settings/releases' } });
-    await expect(createDraft('bearer', { ...metadata, artifact })).rejects.toThrow(/HTTPS/);
-    await expect(updateDraft('bearer', id, metadata)).rejects.toThrow(/HTTPS/);
-    expect(send).not.toHaveBeenCalled();
+    await createDraft('bearer', { ...metadata, artifact });
+    await updateDraft('bearer', id, metadata);
+    expect(send).toHaveBeenCalledTimes(2);
+    send.mockClear();
     vi.stubGlobal('window', { location: { href: 'https://test.example/hidden/#/settings/releases' } });
     await createDraft('bearer', { ...metadata, artifact });
     await updateDraft('bearer', id, metadata);

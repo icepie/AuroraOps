@@ -26,6 +26,7 @@ import (
 	"auroraops/internal/module/monitor"
 	"auroraops/internal/module/ops"
 	"auroraops/internal/module/releases"
+	"auroraops/internal/module/software"
 	"auroraops/internal/module/system"
 	"auroraops/internal/module/tunnel"
 	"auroraops/internal/pkg/agentproto"
@@ -70,7 +71,7 @@ func main() {
 			slog.Error("branding auto migrate failed", "error", err)
 			os.Exit(1)
 		}
-		for _, migrate := range []func(*gorm.DB) error{entry.AutoMigrate, releases.AutoMigrate, auth.AutoMigrateSessions, appearance.AutoMigrate, enrollment.AutoMigrate, inventory.AutoMigrate} {
+		for _, migrate := range []func(*gorm.DB) error{entry.AutoMigrate, releases.AutoMigrate, auth.AutoMigrateSessions, appearance.AutoMigrate, enrollment.AutoMigrate, inventory.AutoMigrate, software.AutoMigrate} {
 			if err := migrate(gdb); err != nil {
 				slog.Error("delivery module auto migrate failed", "error", err)
 				os.Exit(1)
@@ -246,6 +247,11 @@ func main() {
 		os.Exit(1)
 	}
 	opsHandler := ops.NewHandler(gdb, tunnelMgr)
+	softwareHandler, err := software.NewHandler(gdb, tunnelMgr, "storage/software-packages", cfg.JWT.Secret)
+	if err != nil {
+		slog.Error("init software handler failed", "error", err)
+		os.Exit(1)
+	}
 	chatStore, err := chat.NewLocalStorage("storage/chat-attachments")
 	if err != nil {
 		slog.Error("invalid chat attachment storage", "error", err)
@@ -285,6 +291,7 @@ func main() {
 		MonitorH:       monitorHandler,
 		SysH:           system.NewHandler(sysSvc),
 		OpsH:           opsHandler,
+		SoftwareH:      softwareHandler,
 		DiscoveryH:     discoveryHandler,
 		EnrollH:        enrollHandler,
 		InventoryH:     invHandler,

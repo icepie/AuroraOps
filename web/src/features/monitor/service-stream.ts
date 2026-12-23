@@ -6,7 +6,6 @@ const staleMs = 16_000;
 const connectMs = 10_000;
 const maxRetries = 8;
 const maxFrameChars = 256 * 1024;
-const loopback = ['localhost', '127.0.0.1', '[::1]'];
 
 export type ServiceStreamPhase = 'connecting' | 'live' | 'reconnecting' | 'offline' | 'forbidden' | 'insecure' | 'unsupported';
 export type ServiceStreamState = { phase: ServiceStreamPhase; snapshot: ServiceMetrics | null };
@@ -30,7 +29,7 @@ interface StreamOptions {
 
 export function serviceSocketURL(href: string): string | null {
   const current = new URL(href);
-  if (!allowsCredentials(current) || current.protocol !== 'https:' && !loopback.includes(current.hostname)) return null;
+  if (!allowsCredentials(current)) return null;
   const target = new URL(path, current.origin);
   target.protocol = current.protocol === 'https:' ? 'wss:' : 'ws:';
   return target.href;

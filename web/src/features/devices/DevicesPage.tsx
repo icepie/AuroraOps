@@ -49,7 +49,9 @@ import { DeviceActionMenu, type DeviceSingleActionHandlers } from './DeviceActio
 import { DeviceAssignDialog } from './DeviceAssignDialog';
 import { DeviceCardGrid } from './DeviceCardGrid';
 import { DeviceDepartmentFilter, useDeviceDepartments } from './DeviceDepartment';
+import { DeviceEditDialog } from './DeviceEditDialog';
 import { DeviceRenameDialog } from './DeviceRenameDialog';
+import { DeviceUpdateDialog } from './DeviceUpdateDialog';
 import { DeviceScopeSidebar } from './DeviceScopeSidebar';
 import { ScreenMonitorView } from './ScreenMonitorView';
 import { loadControlPreferences } from './control-preferences';
@@ -212,7 +214,9 @@ export function DevicesPage() {
   const [rowSelection, setRowSelection] = useState<RowSelectionState>({});
   const [watchedScreenIds, setWatchedScreenIds] = useState<number[]>([]);
   const [pendingPower, setPendingPower] = useState<PendingPowerRequest | null>(null);
+  const [editingDevice, setEditingDevice] = useState<DeviceRow | null>(null);
   const [renamingDevice, setRenamingDevice] = useState<DeviceRow | null>(null);
+  const [updatingDevice, setUpdatingDevice] = useState<DeviceRow | null>(null);
   const [assigningDevice, setAssigningDevice] = useState<DeviceRow | null>(null);
   const [deletingDevice, setDeletingDevice] = useState<DeviceRow | null>(null);
 
@@ -434,8 +438,10 @@ export function DevicesPage() {
     canStatus: canDeviceStatus,
     canDelete: canDeleteDevice,
     returnSearch: location.search,
+    onEdit: (device) => setEditingDevice(device),
     onRename: (device) => setRenamingDevice(device),
     onAssign: (device) => setAssigningDevice(device),
+    onUpdateClient: (device) => setUpdatingDevice(device),
     onCollect: (device) => collectMutation.mutate(device),
     onPower: requestSinglePower,
     onToggleStatus: (device) => statusMutation.mutate(device),
@@ -1063,7 +1069,7 @@ export function DevicesPage() {
                         selectedIds={rowSelection}
                         onToggleSelect={toggleSingleSelect}
                         canDetail={canDetail}
-                        onRename={canEditDevice ? setRenamingDevice : undefined}
+                        onRename={canEditDevice ? setEditingDevice : undefined}
                         actionHandlers={singleActionHandlers}
                       />
                       {pageCount > 1 && (
@@ -1135,6 +1141,20 @@ export function DevicesPage() {
           if (deletingDevice) deleteMutation.mutate(deletingDevice);
         }}
       />
+      {editingDevice && canEditDevice && session && (
+        <DeviceEditDialog
+          device={editingDevice}
+          token={session.token}
+          groups={groups.data}
+          locations={locations.data?.list}
+          departments={depts.query.data?.list}
+          cancel={() => setEditingDevice(null)}
+          done={() => {
+            setEditingDevice(null);
+            invalidateDeviceRelated();
+          }}
+        />
+      )}
       {renamingDevice && canEditDevice && session && (
         <DeviceRenameDialog
           device={{
@@ -1146,6 +1166,17 @@ export function DevicesPage() {
           cancel={() => setRenamingDevice(null)}
           done={() => {
             setRenamingDevice(null);
+            invalidateDeviceRelated();
+          }}
+        />
+      )}
+      {updatingDevice && canEditDevice && session && (
+        <DeviceUpdateDialog
+          device={updatingDevice}
+          token={session.token}
+          cancel={() => setUpdatingDevice(null)}
+          done={() => {
+            setUpdatingDevice(null);
             invalidateDeviceRelated();
           }}
         />

@@ -289,9 +289,12 @@ export function BatchOperationsPage() {
         title="批量执行"
         subtitle="并发向多台受管设备执行网络唤醒、远程重启、关机或 Shell 命令，并汇总逐台结果。"
         actions={
-          <Link to="/devices" className="button button--secondary button--standard no-underline">
+          <Link
+            to="/devices"
+            className="button button--secondary button--standard inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap no-underline"
+          >
             <Icon name="left" size={14} />
-            返回设备管理
+            <span>返回设备管理</span>
           </Link>
         }
       />

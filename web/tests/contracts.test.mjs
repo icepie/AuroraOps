@@ -15,13 +15,15 @@ test('login uses the same-origin Go JSON API and never follows redirects', async
   assert.equal((await request('/site/accountLogin', { method: 'POST', body: { username: 'fixture', password: 'fixture-only' } })).token, 'fixture-token');
 });
 
-test('public HTTP cannot pass a password or token to fetch; loopback is eligible', async () => {
+test('non-HTTP(S) origins cannot pass a password or token to fetch; HTTP/HTTPS origins are eligible', async () => {
   const fail = async () => assert.fail('fetch called on unsafe origin');
-  const request = createApiClient('http://ops.example:18009/', fail);
+  const request = createApiClient('ftp://ops.example:18009/', fail);
   await assert.rejects(() => request('/site/accountLogin', { method: 'POST', body: { password: 'fixture-only' } }), /HTTPS/);
   await assert.rejects(() => request('/opsDevice/list', { token: 'fixture-token' }), /HTTPS/);
-  for (const host of ['localhost', '127.0.0.1', '[::1]']) assert.equal(allowsCredentials(new URL(`http://${host}:8000/`)), true);
-  assert.equal(allowsCredentials(new URL('http://localhost.example/')), false);
+  for (const host of ['localhost', '127.0.0.1', '[::1]', '192.168.1.10', 'ops.example']) {
+    assert.equal(allowsCredentials(new URL(`http://${host}:8000/`)), true);
+  }
+  assert.equal(allowsCredentials(new URL('ftp://localhost.example/')), false);
 });
 
 test('device queries send Bearer auth and supported pagination/filter names', async () => {

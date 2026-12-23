@@ -34,6 +34,7 @@ import {
   SegmentedControl,
   appToast,
   cn,
+  type IconName,
 } from '../../components/ui';
 import {
   ConfirmDialog,
@@ -64,6 +65,22 @@ type RecordKindTab = 'all' | 'device' | 'unenrolled' | 'standalone';
 const ASSET_TYPE_LABELS: Record<string, string> = Object.fromEntries(
   MANUAL_ASSET_TYPES.map((t) => [t.value, t.label]),
 );
+
+function standaloneAssetIcon(r: UnifiedAssetRow): IconName {
+  const t = (r.assetType || '').toLowerCase();
+  const n = (r.assetName || '').toLowerCase();
+  if (t.includes('monitor') || n.includes('显示器')) return 'monitor';
+  if (t.includes('optical') || t.includes('cd') || t.includes('dvd') || n.includes('光驱')) return 'cd';
+  if (t.includes('printer') || n.includes('打印')) return 'printer';
+  if (n.includes('mouse') || n.includes('鼠标')) return 'mouse';
+  if (t.includes('keyboard') || t.includes('hid') || n.includes('keyboard') || n.includes('键鼠') || n.includes('键盘')) {
+    return 'keyboard';
+  }
+  if (t.includes('usb') || n.includes('u盘') || n.includes('usb')) return 'usb';
+  if (t.includes('disk') || t.includes('storage')) return 'disk';
+  if (t === 'workstation' || t === 'desktop' || t === 'laptop') return 'device';
+  return 'server';
+}
 
 const WARRANTY_FILTER_OPTIONS = [
   { value: 'all', label: '全部维保' },
@@ -401,7 +418,11 @@ export function AssetLedgerPage() {
                   <OsIcon osName={r.osName} className="size-4 shrink-0" />
                 </>
               ) : (
-                <Icon name="server" size={14} className="shrink-0 text-muted-foreground" />
+                <Icon
+                  name={standaloneAssetIcon(r)}
+                  size={15}
+                  className="shrink-0 text-muted-foreground"
+                />
               )}
               <div className="min-w-0 flex-1">
                 <div className="truncate font-medium text-foreground group-hover:text-primary group-hover:underline">
@@ -809,8 +830,11 @@ export function AssetLedgerPage() {
                     hint: `在线 ${summary.onlineCount} 台`,
                     icon: 'device',
                     tone: 'positive',
-                    active: recordKind === 'device',
-                    onClick: () => switchKind('device'),
+                    active: recordKind === 'device' && warrantyStatus === 'all',
+                    onClick: () => {
+                      setWarrantyStatus('all');
+                      switchKind('device');
+                    },
                   },
                   {
                     key: 'unenrolled',
@@ -819,8 +843,11 @@ export function AssetLedgerPage() {
                     hint: unenrolledDevCount > 0 ? '点击筛选待入账终端' : '全部已入账',
                     icon: 'alert',
                     tone: unenrolledDevCount > 0 ? 'warning' : 'default',
-                    active: recordKind === 'unenrolled',
-                    onClick: () => switchKind('unenrolled'),
+                    active: recordKind === 'unenrolled' && warrantyStatus === 'all',
+                    onClick: () => {
+                      setWarrantyStatus('all');
+                      switchKind('unenrolled');
+                    },
                   },
                   {
                     key: 'standalone',
@@ -828,8 +855,11 @@ export function AssetLedgerPage() {
                     value: standaloneCount,
                     hint: `外设转入 ${summary.registeredPeripheralCount ?? 0} 件`,
                     icon: 'cpu',
-                    active: recordKind === 'standalone',
-                    onClick: () => switchKind('standalone'),
+                    active: recordKind === 'standalone' && warrantyStatus === 'all',
+                    onClick: () => {
+                      setWarrantyStatus('all');
+                      switchKind('standalone');
+                    },
                   },
                   {
                     key: 'warranty',
@@ -841,9 +871,11 @@ export function AssetLedgerPage() {
                         : '全部正常',
                     icon: 'check',
                     tone: warrantyWarnCount > 0 ? 'destructive' : 'positive',
-                    active: warrantyStatus === 'warning',
+                    active: warrantyStatus === 'warning' && recordKind === 'all',
                     onClick: () => {
-                      setWarrantyStatus((prev) => (prev === 'warning' ? 'all' : 'warning'));
+                      const next = warrantyStatus === 'warning' && recordKind === 'all' ? 'all' : 'warning';
+                      switchKind('all');
+                      setWarrantyStatus(next);
                       setPage(1);
                     },
                   },

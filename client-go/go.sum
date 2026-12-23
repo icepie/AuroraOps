@@ -36,6 +36,8 @@ github.com/iamacarpet/go-winpty v1.0.4 h1:r42xaLLRZcUqjX6vHZeHos2haACfWkooOJTnFd
 github.com/iamacarpet/go-winpty v1.0.4/go.mod h1:50yLtqN2hFb5sYO5Qm2LegB166oAEw/PZYRn+FPWj0Q=
 github.com/icepie/CrychicUI v0.1.0-mygo1 h1:ZIFcmw7ZKmVq+ZK2AoJirwXBqnrW0JXPB2t452uPUiU=
 github.com/icepie/CrychicUI v0.1.0-mygo1/go.mod h1:7S9VeGl6Zd64/RyXXHYkLhkaOakaL6XLUh88PMoYaJ4=
+github.com/icepie/go.264 v1.14.5-rdev.1 h1:CQyXVeBAKXcu/DjFsZkX/s3Uuxg60E818+ijwT8ZWBY=
+github.com/icepie/go.264 v1.14.5-rdev.1/go.mod h1:9QWDhblzn+OCeWpxJLpIfr/G/N5MSf849wVixp4Hzas=
 github.com/juju/ratelimit v1.0.2 h1:sRxmtRiajbvrcLQT7S+JbqU0ntsb9W2yhSdNN8tWfaI=
 github.com/juju/ratelimit v1.0.2/go.mod h1:qapgC/Gy+xNh9UxzV13HGGl/6UXNN+ct+vwSgWNm/qk=
 github.com/klauspost/cpuid/v2 v2.4.2 h1:xRw7IZEsAgVCp6trS/DgWbTAqpixhmywgVgBjYGg1bQ=

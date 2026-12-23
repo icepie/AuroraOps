@@ -21,6 +21,7 @@ import (
 	"auroraops/internal/module/monitor"
 	"auroraops/internal/module/ops"
 	"auroraops/internal/module/releases"
+	"auroraops/internal/module/software"
 	"auroraops/internal/module/system"
 	"auroraops/internal/module/tunnel"
 	jwtpkg "auroraops/internal/pkg/jwt"
@@ -44,6 +45,7 @@ type Dependencies struct {
 	MonitorH       *monitor.Handler
 	SysH           *system.Handler
 	OpsH           *ops.Handler
+	SoftwareH      *software.Handler
 	DiscoveryH     *discovery.Handler
 	EnrollH        *enrollment.Handler
 	InventoryH     *inventory.Handler
@@ -165,6 +167,9 @@ func New(deps Dependencies) *gin.Engine {
 			admin.GET("/site/releases", deps.ReleasesH.PublicList)
 			admin.GET("/site/releases/:id/download", deps.ReleasesH.Download)
 			admin.HEAD("/site/releases/:id/download", deps.ReleasesH.Download)
+		}
+		if deps.SoftwareH != nil {
+			admin.GET("/opsSoftware/packages/:id/agent-download", deps.SoftwareH.AgentDownload)
 		}
 		if deps.BrandingH != nil {
 			admin.GET("/site/branding", deps.BrandingH.Site)
@@ -344,6 +349,14 @@ func New(deps Dependencies) *gin.Engine {
 				}
 				protected.POST("/opsDevice/terminal/create", deps.OpsH.TerminalCreate)
 				protected.POST("/opsDevice/desktop/create", deps.OpsH.DesktopCreate)
+				if deps.SoftwareH != nil {
+					protected.GET("/opsSoftware/packages", deps.SoftwareH.ListPackages)
+					protected.POST("/opsSoftware/packages", deps.SoftwareH.CreatePackage)
+					protected.POST("/opsSoftware/packages/:id/delete", deps.SoftwareH.DeletePackage)
+					protected.POST("/opsSoftware/deploy", deps.SoftwareH.Deploy)
+					protected.GET("/opsSoftware/tasks", deps.SoftwareH.ListTasks)
+					protected.GET("/opsSoftware/tasks/:id", deps.SoftwareH.GetTask)
+				}
 
 				protected.GET("/opsDeviceGroup/list", deps.OpsH.GroupList)
 				protected.GET("/opsDeviceGroup/view", deps.OpsH.GroupView)

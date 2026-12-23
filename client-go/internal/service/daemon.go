@@ -18,6 +18,7 @@ import (
 
 	"auroraops-client/internal/agent"
 	"auroraops-client/internal/agentproto"
+	"auroraops-client/internal/desktop"
 	"auroraops-client/internal/discovery"
 	"auroraops-client/internal/enrollclient"
 	"auroraops-client/internal/inventory"
@@ -127,6 +128,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 func (d *Daemon) RunReady(ctx context.Context, ready func()) error {
 	if d.channel != nil {
 		go d.channel.Run(ctx)
+		go desktop.RunWeylusX264Tunnel(ctx, d.store)
 	}
 	if !d.cfg.DisableDiscovery {
 		go func() {

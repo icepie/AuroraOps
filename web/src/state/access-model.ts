@@ -7,6 +7,7 @@ type RouteId =
   | 'deviceTerminal'
   | 'deviceFiles'
   | 'deviceBatch'
+  | 'deviceSoftware'
   | 'deviceChat'
   | 'deviceControlSettings'
   | 'deviceTelemetry'
@@ -37,6 +38,7 @@ const routes = {
   deviceTerminal: { name: 'opsDeviceTerminal', serverPath: '/ops/terminal', path: '/ops/terminal', title: '终端控制', section: 'control', api: '/opsDevice/view' },
   deviceFiles: { name: 'opsDeviceFiles', serverPath: '/ops/files', path: '/ops/files', title: '文件管理', section: 'control', api: '/opsDevice/view' },
   deviceBatch: { name: 'opsDeviceBatch', serverPath: '/ops/batch', path: '/ops/batch', title: '批量控制', section: 'control', api: '/opsDevice/list' },
+  deviceSoftware: { name: 'opsDeviceSoftware', serverPath: '/ops/software', path: '/ops/software', title: '软件下发', section: 'control', api: '/opsSoftware/packages' },
   deviceChat: { name: 'opsChat', serverPath: '/ops/chat', path: '/ops/chat', title: '协助与消息', section: 'control', api: '/opsChat/conversations' },
   deviceControlSettings: { name: 'opsControlSettings', serverPath: '/ops/control-settings', path: '/ops/control-settings', title: '其他设置', section: 'control', api: '/opsDevice/list' },
   deviceTelemetry: { name: 'opsDeviceTelemetry', serverPath: '/ops/telemetry', path: '/ops/telemetry', title: '性能监控', section: 'control', api: '/opsDevice/view' },
@@ -176,6 +178,12 @@ export function buildAccess(member: unknown, tree: unknown): AccessModel {
     (can('/opsDevice/batchPower', 'POST') || can('/opsDevice/batchExec', 'POST'))
   ) {
     allowed.add('deviceBatch');
+    allowed.add('deviceSoftware');
+    visible.set('deviceSoftware', { title: routes.deviceSoftware.title });
+  }
+  if (superGrant) {
+    allowed.add('deviceSoftware');
+    visible.set('deviceSoftware', { title: routes.deviceSoftware.title });
   }
   // Branding has a dedicated admin-only API and does not rely on a synthetic menu record.
   if (superGrant) {
@@ -200,7 +208,7 @@ export function buildAccess(member: unknown, tree: unknown): AccessModel {
 export function safeReturnTo(value: unknown): string {
   if (typeof value !== 'string' || !value.startsWith('/') || /[\\#\u0000-\u0020]/.test(value)) return '/';
   const path = value.split('?')[0];
-  if (path === '/account/settings' || path === '/ops/batch' || path === '/ops/control-settings') return value;
+  if (path === '/account/settings' || path === '/ops/batch' || path === '/ops/software' || path === '/ops/control-settings') return value;
   return Object.values(routes).some((route) => path === route.path || path === route.serverPath) ||
     /^\/(?:devices|links)\/[1-9][0-9]*$/.test(path) ? value : '/';
 }

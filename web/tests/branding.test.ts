@@ -64,12 +64,12 @@ describe('branding writes', () => {
     expect((request?.body as FormData).get('resetIcon')).toBe('true');
   });
 
-  it('blocks remote HTTP and surfaces a forbidden write', async () => {
+  it('allows remote HTTP and surfaces a forbidden write', async () => {
     vi.stubGlobal('window', { location: { href: 'http://install.invalid/settings/branding' } });
     const send = vi.fn<typeof fetch>().mockResolvedValue(new Response('', { status: 403 }));
     vi.stubGlobal('fetch', send);
-    await expect(saveBranding('test-session', { name: '更名' })).rejects.toThrow(/HTTPS/);
-    expect(send).not.toHaveBeenCalled();
+    await expect(saveBranding('test-session', { name: '更名' })).rejects.toMatchObject({ code: 403 });
+    expect(send).toHaveBeenCalledTimes(1);
     vi.stubGlobal('window', { location: { href: 'http://127.0.0.1:8000/settings/branding' } });
     await expect(saveBranding('test-session', { name: '更名' })).rejects.toMatchObject({ code: 403 });
   });

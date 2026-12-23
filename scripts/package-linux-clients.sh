@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+VERSION="${VERSION:-0.2.3}"
+OUT_DIR="${OUT_DIR:-$ROOT/dist/packages}"
+WORK_DIR="$(mktemp -d)"
+trap 'rm -rf "$WORK_DIR"' EXIT
+
+mkdir -p "$OUT_DIR"
+
+NFPM_BIN="${NFPM_BIN:-$(command -v nfpm || echo "$HOME/go/bin/nfpm")}"
+if [[ ! -x "$NFPM_BIN" ]]; then
+  echo "nfpm not found; install via: go install github.com/goreleaser/nfpm/v2/cmd/nfpm@latest" >&2
+  exit 1
+fi
+
+package_binary() {
+  local pkg_name="$1"
+  local bin_path="$2"
+  local bin_name="$3"
+  local arch="$4"
+  local ver="$5"
+  local desc="$6"
+
+  local stage="$WORK_DIR/${pkg_name}-${arch}"
+  mkdir -p "$stage/bin" "$stage/tar/${pkg_name}-${ver}-linux-${arch}"
+  cp "$bin_path" "$stage/bin/$bin_name"
+  chmod 0755 "$stage/bin/$bin_name"
+  cp "$bin_path" "$stage/tar/${pkg_name}-${ver}-linux-${arch}/$bin_name"
+  chmod 0755 "$stage/tar/${pkg_name}-${ver}-linux-${arch}/$bin_name"
+
+  # 1. .tar.gz
+  local tgz_out="$OUT_DIR/${pkg_name}-${ver}-linux-${arch}.tar.gz"
+  tar -C "$stage/tar" -czf "$tgz_out" "${pkg_name}-${ver}-linux-${arch}"
+  echo "Built $tgz_out"
+
+  # 2. .deb & .rpm via nfpm
+  local nfpm_yaml="$stage/nfpm.yaml"
+  cat >"$nfpm_yaml" <<EOF
+name: "${pkg_name}"
+arch: "${arch}"
+platform: "linux"
+version: "${ver}"
+section: "admin"
+priority: "optional"
+maintainer: "AuroraOps <ops@auroraops.local>"
+description: "${desc}"
+contents:
+  - src: "${stage}/bin/${bin_name}"
+    dst: "/usr/local/bin/${bin_name}"
+    file_info:
+      mode: 0755
+EOF
+
+  "$NFPM_BIN" pkg -f "$nfpm_yaml" -p deb -t "$OUT_DIR/${pkg_name}_${ver}_linux_${arch}.deb"
+  "$NFPM_BIN" pkg -f "$nfpm_yaml" -p rpm -t "$OUT_DIR/${pkg_name}-${ver}-1.${arch}.rpm"
+}
+
+echo "=== Building client-go (linux/amd64, CGO_ENABLED=1 with go.264) ==="
+(
+  cd "$ROOT/client-go"
+  CGO_ENABLED=1 GOOS=linux GOARCH=amd64 go build -o "$WORK_DIR/auroraops-client-amd64" ./cmd/auroraops-client
+)
+package_binary "auroraops-client-go" "$WORK_DIR/auroraops-client-amd64" "auroraops-client" "amd64" "$VERSION" "AuroraOps Go lightweight operations client with go.264"
+
+echo "=== Building client-go (linux/arm64) ==="
+(
+  cd "$ROOT/client-go"
+  if command -v aarch64-linux-gnu-gcc >/dev/null 2>&1; then
+    CGO_ENABLED=1 CC=aarch64-linux-gnu-gcc GOOS=linux GOARCH=arm64 go build -o "$WORK_DIR/auroraops-client-arm64" ./cmd/auroraops-client || \
+      CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o "$WORK_DIR/auroraops-client-arm64" ./cmd/auroraops-client
+  else
+    CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o "$WORK_DIR/auroraops-client-arm64" ./cmd/auroraops-client
+  fi
+)
+package_binary "auroraops-client-go" "$WORK_DIR/auroraops-client-arm64" "auroraops-client" "arm64" "$VERSION" "AuroraOps Go lightweight operations client"
+
+if [[ -x "$ROOT/client-rs/target/release/auroraops-client-rs" ]]; then
+  echo "=== Packaging client-rs (linux/amd64) ==="
+  package_binary "auroraops-client-rs" "$ROOT/client-rs/target/release/auroraops-client-rs" "auroraops-client-rs" "amd64" "$VERSION" "AuroraOps Rust high-performance operations client"
+fi
+
+if [[ -x "$ROOT/client-rs/target/aarch64-unknown-linux-gnu/release/auroraops-client-rs" ]]; then
+  echo "=== Packaging client-rs (linux/arm64) ==="
+  package_binary "auroraops-client-rs" "$ROOT/client-rs/target/aarch64-unknown-linux-gnu/release/auroraops-client-rs" "auroraops-client-rs" "arm64" "$VERSION" "AuroraOps Rust high-performance operations client"
+fi
+
+ls -lh "$OUT_DIR"

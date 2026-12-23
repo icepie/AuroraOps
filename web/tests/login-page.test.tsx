@@ -152,16 +152,16 @@ it('submits trimmed synthetic credentials with remember option and surfaces API 
   }
 });
 
-it('disables form submission on insecure non-localhost HTTP origins and surfaces password-changed notice', () => {
+it('allows form submission on non-localhost HTTP origins and surfaces password-changed notice', () => {
   setPageUrl('http://192.0.2.10/admin#/login');
   const view = mountLogin({ initialState: { reason: 'password-changed' } });
 
   try {
     expect(view.container.textContent).toContain('密码已修改，请使用新密码重新登录。');
-    expect(view.container.textContent).toContain('请使用 HTTPS 或本机地址登录。');
-    expect(view.container.querySelector<HTMLInputElement>('#username')?.disabled).toBe(true);
-    expect(view.container.querySelector<HTMLInputElement>('#password')?.disabled).toBe(true);
-    expect(view.container.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(true);
+    expect(view.container.textContent).not.toContain('请使用 HTTPS 或本机地址登录。');
+    expect(view.container.querySelector<HTMLInputElement>('#username')?.disabled).toBe(false);
+    expect(view.container.querySelector<HTMLInputElement>('#password')?.disabled).toBe(false);
+    expect(view.container.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(false);
   } finally {
     view.unmount();
   }

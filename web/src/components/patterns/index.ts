@@ -47,4 +47,5 @@ export {
   type PageSectionProps,
 } from './PageLayout';
 export { PaginationBar, type PaginationBarProps } from './PaginationBar';
+export { ScopeFilterSidebar, type ScopeFilterSidebarProps } from './ScopeFilterSidebar';
 export { SingleSelect, type SingleSelectOption, type SingleSelectProps } from './SingleSelect';

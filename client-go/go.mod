@@ -13,6 +13,7 @@ require (
 	github.com/gorilla/websocket v1.5.3
 	github.com/iamacarpet/go-winpty v1.0.4
 	github.com/icepie/CrychicUI v0.1.0-mygo1
+	github.com/oops1/go.264 v1.14.0
 	github.com/shirou/gopsutil/v4 v4.26.11
 	github.com/xtaci/kcp-go/v5 v5.7.12
 	golang.org/x/crypto v0.62.0
@@ -43,3 +44,5 @@ require (
 	github.com/yusufpapurcu/wmi v1.2.4 // indirect
 	golang.org/x/net v0.65.0 // indirect
 )
+
+replace github.com/oops1/go.264 => github.com/icepie/go.264 v1.14.5-rdev.1

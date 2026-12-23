@@ -1,6 +1,9 @@
 package agent
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
@@ -9,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"math/rand"
 	"net"
@@ -761,6 +765,7 @@ func (c *Channel) handleClientUpdate(send func(agentproto.Frame) error, payload 
 	var p struct {
 		ReleaseID    string `json:"releaseId"`
 		Version      string `json:"version"`
+		Filename     string `json:"filename"`
 		SHA256       string `json:"sha256"`
 		DownloadPath string `json:"downloadPath"`
 	}
@@ -798,11 +803,21 @@ func (c *Channel) handleClientUpdate(send func(agentproto.Frame) error, payload 
 	ts := time.Now().Format("20060102150405")
 	staged := filepath.Join(filepath.Dir(exePath), fmt.Sprintf("auroraops-client.new.%s", ts))
 	backup := filepath.Join(filepath.Dir(exePath), fmt.Sprintf("auroraops-client.old.%s", ts))
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
-	data, err := cli.DownloadReleaseToFile(ctx, p.DownloadPath, staged)
-	if err != nil {
+
+	var data []byte
+	for attempt := 1; attempt <= 3; attempt++ {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		data, err = cli.DownloadReleaseToFile(ctx, p.DownloadPath, staged)
+		cancel()
+		if err == nil {
+			break
+		}
 		_ = os.Remove(staged)
+		if attempt < 3 {
+			time.Sleep(time.Duration(attempt) * 2 * time.Second)
+		}
+	}
+	if err != nil {
 		report("failed", err.Error())
 		return
 	}
@@ -815,6 +830,47 @@ func (c *Channel) handleClientUpdate(send func(agentproto.Frame) error, payload 
 			return
 		}
 	}
+
+	lowerName := strings.ToLower(strings.TrimSpace(p.Filename))
+	if runtime.GOOS == "linux" && (strings.HasSuffix(lowerName, ".deb") || strings.HasSuffix(lowerName, ".rpm")) {
+		pkgPath := staged + filepath.Ext(lowerName)
+		_ = os.Rename(staged, pkgPath)
+		defer os.Remove(pkgPath)
+		var installCmd *exec.Cmd
+		if strings.HasSuffix(lowerName, ".deb") {
+			installCmd = exec.Command("dpkg", "-i", pkgPath)
+		} else {
+			installCmd = exec.Command("rpm", "-Uvh", "--replacepkgs", pkgPath)
+		}
+		if out, ierr := installCmd.CombinedOutput(); ierr != nil {
+			report("failed", fmt.Sprintf("package install failed: %v (%s)", ierr, strings.TrimSpace(string(out))))
+			return
+		}
+		report("applying", "系统安装包已完成升级，正在重启客户端")
+		time.Sleep(400 * time.Millisecond)
+		if os.Getenv("INVOCATION_ID") == "" {
+			_ = exec.Command(exePath, os.Args[1:]...).Start()
+		}
+		os.Exit(0)
+		return
+	}
+
+	if strings.HasSuffix(lowerName, ".tar.gz") || strings.HasSuffix(lowerName, ".tgz") || (len(data) >= 2 && data[0] == 0x1f && data[1] == 0x8b) {
+		binBytes, exErr := extractClientBinaryFromTarGz(data)
+		if exErr != nil {
+			_ = os.Remove(staged)
+			report("failed", exErr.Error())
+			return
+		}
+		if werr := os.WriteFile(staged, binBytes, 0o755); werr != nil {
+			_ = os.Remove(staged)
+			report("failed", werr.Error())
+			return
+		}
+	} else if runtime.GOOS != "windows" {
+		_ = os.Chmod(staged, 0o755)
+	}
+
 	if err := os.Rename(exePath, backup); err != nil {
 		_ = os.Remove(staged)
 		report("failed", err.Error())
@@ -833,7 +889,35 @@ func (c *Channel) handleClientUpdate(send func(agentproto.Frame) error, payload 
 			"Start-Sleep -Seconds 2; Stop-Process -Name auroraops-client -Force -ErrorAction SilentlyContinue; Start-ScheduledTask -TaskName AuroraOpsGoService -ErrorAction SilentlyContinue; Start-ScheduledTask -TaskName AuroraOpsGoGUI -ErrorAction SilentlyContinue").Start()
 		return
 	}
-	cmd := exec.Command(exePath, os.Args[1:]...)
-	_ = cmd.Start()
+	if os.Getenv("INVOCATION_ID") == "" {
+		cmd := exec.Command(exePath, os.Args[1:]...)
+		_ = cmd.Start()
+	}
 	os.Exit(0)
+}
+
+func extractClientBinaryFromTarGz(archive []byte) ([]byte, error) {
+	gz, err := gzip.NewReader(bytes.NewReader(archive))
+	if err != nil {
+		return nil, fmt.Errorf("gzip open failed: %w", err)
+	}
+	defer gz.Close()
+	tr := tar.NewReader(gz)
+	for {
+		hdr, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, fmt.Errorf("tar read failed: %w", err)
+		}
+		if hdr.Typeflag != tar.TypeReg {
+			continue
+		}
+		base := filepath.Base(hdr.Name)
+		if base == "auroraops-client" || base == "auroraops-client.exe" || strings.HasPrefix(base, "auroraops-client") {
+			return io.ReadAll(io.LimitReader(tr, 256<<20))
+		}
+	}
+	return nil, errors.New("no auroraops-client executable found in tar.gz archive")
 }

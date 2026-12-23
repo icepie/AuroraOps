@@ -223,6 +223,11 @@ func (s *Service) IngestSnapshot(
 		if err := tx.Create(&snapRow).Error; err != nil {
 			return err
 		}
+		if payload.Sections.NICs != nil && payload.Sections.NICs.Value != nil {
+			if err := syncEmptyDeviceMAC(tx, binding.DeviceID, *payload.Sections.NICs.Value); err != nil {
+				return err
+			}
+		}
 
 		result = IngestResult{
 			SnapshotID:    snapRow.SnapshotID,
@@ -240,6 +245,80 @@ func (s *Service) IngestSnapshot(
 		return nil, err
 	}
 	return &result, nil
+}
+
+func syncEmptyDeviceMAC(tx *gorm.DB, deviceID uint64, nics []NICInfo) error {
+	if deviceID == 0 || len(nics) == 0 {
+		return nil
+	}
+	var dev ops.OpsDevice
+	if err := tx.Select("id", "ip", "mac_address").First(&dev, deviceID).Error; err != nil {
+		return nil
+	}
+	if strings.TrimSpace(dev.MacAddress) != "" {
+		return nil
+	}
+	mac := pickPrimaryNICMAC(nics, dev.IP)
+	if mac == "" {
+		return nil
+	}
+	return tx.Model(&ops.OpsDevice{}).Where("id = ? AND mac_address = ''", deviceID).Update("mac_address", mac).Error
+}
+
+func pickPrimaryNICMAC(nics []NICInfo, deviceIP string) string {
+	targetIP := strings.TrimSpace(deviceIP)
+	validMAC := func(raw string) string {
+		m := strings.ToUpper(strings.TrimSpace(raw))
+		if m == "" || m == "00:00:00:00:00:00" || m == "00-00-00-00-00-00" {
+			return ""
+		}
+		return m
+	}
+	hasNonLoopbackIP := func(n NICInfo) bool {
+		for _, ip := range n.IPv4Addrs {
+			ip = strings.TrimSpace(ip)
+			if ip != "" && ip != "127.0.0.1" && !strings.HasPrefix(ip, "169.254.") {
+				return true
+			}
+		}
+		return false
+	}
+	// 1. Prefer non-virtual LinkUp NIC whose IPv4 matches OpsDevice.IP.
+	if targetIP != "" {
+		for _, n := range nics {
+			if n.IsVirtual || !n.LinkUp {
+				continue
+			}
+			mac := validMAC(n.MacAddress)
+			if mac == "" {
+				continue
+			}
+			for _, ip := range n.IPv4Addrs {
+				if strings.TrimSpace(ip) == targetIP {
+					return mac
+				}
+			}
+		}
+	}
+	// 2. Prefer non-virtual LinkUp NIC with a routable IPv4 address.
+	for _, n := range nics {
+		if n.IsVirtual || !n.LinkUp || !hasNonLoopbackIP(n) {
+			continue
+		}
+		if mac := validMAC(n.MacAddress); mac != "" {
+			return mac
+		}
+	}
+	// 3. Fallback to any non-virtual NIC with a valid MAC.
+	for _, n := range nics {
+		if n.IsVirtual {
+			continue
+		}
+		if mac := validMAC(n.MacAddress); mac != "" {
+			return mac
+		}
+	}
+	return ""
 }
 
 func (s *Service) GetDeviceInventory(ctx context.Context, deviceID uint64) (*DeviceInventoryView, error) {

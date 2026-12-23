@@ -22,8 +22,10 @@ export interface DeviceSingleActionHandlers {
   canStatus: boolean;
   canDelete: boolean;
   returnSearch?: string;
+  onEdit?: (device: DeviceRow) => void;
   onRename?: (device: DeviceRow) => void;
   onAssign?: (device: DeviceRow) => void;
+  onUpdateClient?: (device: DeviceRow) => void;
   onCollect?: (device: DeviceRow) => void;
   onPower?: (device: DeviceRow, action: BatchPowerAction) => void;
   onToggleStatus?: (device: DeviceRow) => void;
@@ -44,6 +46,7 @@ export function DeviceActionMenu({
 
   const hasManage =
     handlers.canDetail ||
+    Boolean(handlers.onEdit && handlers.canEdit) ||
     Boolean(handlers.onRename && handlers.canEdit) ||
     Boolean(handlers.onAssign && canAssign) ||
     Boolean(handlers.onCollect && handlers.canCollect);
@@ -85,6 +88,12 @@ export function DeviceActionMenu({
                 <span>设备详情</span>
               </MenuItem>
             )}
+            {handlers.canEdit && handlers.onEdit && (
+              <MenuItem onSelect={() => handlers.onEdit!(device)}>
+                <Icon name="settings" size={14} />
+                <span>编辑设备信息</span>
+              </MenuItem>
+            )}
             {handlers.canEdit && handlers.onRename && (
               <MenuItem onSelect={() => handlers.onRename!(device)}>
                 <Icon name="edit" size={14} />
@@ -95,6 +104,12 @@ export function DeviceActionMenu({
               <MenuItem onSelect={() => handlers.onAssign!(device)}>
                 <Icon name="pin" size={14} />
                 <span>分配位置与部门</span>
+              </MenuItem>
+            )}
+            {handlers.canEdit && handlers.onUpdateClient && (
+              <MenuItem onSelect={() => handlers.onUpdateClient!(device)}>
+                <Icon name="download" size={14} />
+                <span>更新客户端</span>
               </MenuItem>
             )}
             {handlers.canCollect && handlers.onCollect && (

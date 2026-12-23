@@ -21,8 +21,7 @@ type RequestOptions = {
 type Envelope<T> = { code: number; message?: string; data?: T };
 
 export function allowsCredentials(page: URL): boolean {
-  return page.protocol === 'https:' ||
-    (page.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(page.hostname));
+  return page.protocol === 'https:' || page.protocol === 'http:';
 }
 
 export function createApiClient(pageHref: string, doFetch: typeof fetch = fetch) {

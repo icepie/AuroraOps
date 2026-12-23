@@ -97,11 +97,27 @@ function osIconHint(platform: Platform): string {
   return 'Kylin Linux';
 }
 
+type FormatFilter = 'all' | 'deb' | 'rpm' | 'targz' | 'exe';
+
+function packageFormatMeta(filename: string): {
+  id: FormatFilter | 'other';
+  label: string;
+  tone: 'info' | 'positive' | 'warning' | 'neutral';
+} {
+  const f = filename.toLowerCase();
+  if (f.endsWith('.deb')) return { id: 'deb', label: 'DEB', tone: 'info' };
+  if (f.endsWith('.rpm')) return { id: 'rpm', label: 'RPM', tone: 'warning' };
+  if (f.endsWith('.tar.gz') || f.endsWith('.tgz')) return { id: 'targz', label: 'TAR.GZ', tone: 'positive' };
+  if (f.endsWith('.exe') || f.endsWith('.msi')) return { id: 'exe', label: 'EXE', tone: 'neutral' };
+  return { id: 'other', label: 'ZIP / BIN', tone: 'neutral' };
+}
+
 export function PublicDownloadPage({ adminPath = '/admin' }: { adminPath?: string }) {
   const consoleHref = /^\/[a-z][a-z0-9-]{1,47}$/.test(adminPath) ? adminPath : '/admin';
   const brand = useBranding();
   const detected = useMemo(() => detectClientEnvironment(), []);
   const [tab, setTab] = useState<CategoryTab>('all');
+  const [formatFilter, setFormatFilter] = useState<FormatFilter>('all');
   const [copiedId, setCopiedId] = useState<string>('');
 
   const versions = useQuery({
@@ -140,9 +156,12 @@ export function PublicDownloadPage({ adminPath = '/admin' }: { adminPath?: strin
   );
 
   const visibleList = useMemo(() => {
-    if (tab === 'all') return list;
-    return list.filter((r) => r.platform === tab);
-  }, [list, tab]);
+    return list.filter((r) => {
+      if (tab !== 'all' && r.platform !== tab) return false;
+      if (formatFilter !== 'all' && packageFormatMeta(r.filename).id !== formatFilter) return false;
+      return true;
+    });
+  }, [list, tab, formatFilter]);
 
   const copySha = async (item: ClientRelease) => {
     try {
@@ -262,6 +281,28 @@ export function PublicDownloadPage({ adminPath = '/admin' }: { adminPath?: strin
             ))}
           </div>
 
+          <div className="mb-4 flex flex-wrap items-center gap-1.5" role="group" aria-label="按安装包格式筛选">
+            <span className="mr-1 text-xs text-muted-foreground">封装格式：</span>
+            {(
+              [
+                { id: 'all', label: '全部格式' },
+                { id: 'deb', label: 'DEB (统信 / Debian / Ubuntu)' },
+                { id: 'rpm', label: 'RPM (银河麒麟 / 欧拉)' },
+                { id: 'targz', label: 'TAR.GZ (技术人员手动安装)' },
+                { id: 'exe', label: 'EXE (Windows)' },
+              ] as const
+            ).map((fmt) => (
+              <button
+                key={fmt.id}
+                type="button"
+                onClick={() => setFormatFilter(fmt.id)}
+                className={formatFilter === fmt.id ? 'release-tab release-tab--active' : 'release-tab'}
+              >
+                {fmt.label}
+              </button>
+            ))}
+          </div>
+
           {versions.isPending ? (
             <p role="status" className="release-status">
               正在加载安装包…
@@ -281,6 +322,7 @@ export function PublicDownloadPage({ adminPath = '/admin' }: { adminPath?: strin
             <div className="release-grid">
               {visibleList.map((item) => {
                 const ed = editionMeta(item);
+                const fmt = packageFormatMeta(item.filename);
                 const compat = xinchuangCompatLabel(item);
                 const isRec = recommended.primary?.id === item.id;
                 return (
@@ -312,6 +354,9 @@ export function PublicDownloadPage({ adminPath = '/admin' }: { adminPath?: strin
                     <div className="flex flex-wrap gap-1.5">
                       <Badge pill tone={ed.tone}>
                         {ed.label}
+                      </Badge>
+                      <Badge pill tone={fmt.tone}>
+                        {fmt.label}
                       </Badge>
                       <Badge pill tone="neutral">
                         {archChipLabel(item.platform, item.arch)}
