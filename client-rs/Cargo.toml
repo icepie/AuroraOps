@@ -6,6 +6,19 @@ rust-version = "1.89"
 license = "MIT"
 publish = false
 
+[[bin]]
+name = "auroraops-client-rs"
+path = "src/main.rs"
+
+[[bin]]
+name = "auroraops-service-rs"
+path = "src/bin/auroraops-service-rs.rs"
+
+[[bin]]
+name = "auroraops-gui-rs"
+path = "src/bin/auroraops-gui-rs.rs"
+required-features = ["gui"]
+
 [features]
 default = ["gui"]
 gui = ["dep:cpui", "dep:cpui-desktop", "dep:cpui-notify"]

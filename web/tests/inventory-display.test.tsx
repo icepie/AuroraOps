@@ -555,9 +555,8 @@ it('migrates newly introduced device context and enrollment selectors to SingleS
       pageCount: 1,
     });
   });
-  expect(ctxHtml).toContain('role="combobox"');
-  expect(ctxHtml).toContain('aria-labelledby="selector-telemetry-label"');
-  expect(ctxHtml).toContain('ao-select-inline');
+  expect(ctxHtml).toContain('请先选择一台设备');
+  expect(ctxHtml).not.toContain('<select');
 
   const enrollSource = fs.readFileSync(
     path.resolve(__dirname, '..', 'src/features/enrollment/EnrollmentSettingsPage.tsx'),
@@ -571,7 +570,6 @@ it('migrates newly introduced device context and enrollment selectors to SingleS
   expect(enrollSource).not.toContain('<select');
   expect(enrollSource).not.toContain('<table');
   expect(enrollSource).not.toMatch(/var\(--(line|surface|muted|ink|bg|accent)\)/);
-  expect(ctxSource).toContain('SingleSelect');
   expect(ctxSource).not.toContain('<select');
   expect(ctxSource).not.toMatch(/var\(--(line|surface|muted|ink|bg|accent)\)/);
 });

@@ -319,6 +319,8 @@ func (m *Manager) serveSessionWS(
 			source := strings.TrimSpace(c.Query("source"))
 			inputBackend := strings.TrimSpace(c.Query("inputBackend"))
 			thumb := c.Query("thumbnail") == "1"
+			preventSleep := c.Query("preventSleep") == "1" || strings.EqualFold(c.Query("preventSleep"), "true")
+			lockOnDisconnect := c.Query("lockOnDisconnect") == "1" || strings.EqualFold(c.Query("lockOnDisconnect"), "true")
 			if fps <= 0 || fps > 60 {
 				fps = 12
 			}
@@ -332,13 +334,15 @@ func (m *Manager) serveSessionWS(
 				maxHeight = 0
 			}
 			openPayload, _ := json.Marshal(map[string]interface{}{
-				"fps":          fps,
-				"quality":      quality,
-				"maxWidth":     maxWidth,
-				"maxHeight":    maxHeight,
-				"source":       source,
-				"inputBackend": inputBackend,
-				"thumbnail":    thumb,
+				"fps":              fps,
+				"quality":          quality,
+				"maxWidth":         maxWidth,
+				"maxHeight":        maxHeight,
+				"source":           source,
+				"inputBackend":     inputBackend,
+				"thumbnail":        thumb,
+				"preventSleep":     preventSleep,
+				"lockOnDisconnect": lockOnDisconnect,
 			})
 			if err := m.SendFrame(sess.DeviceID, agentproto.Frame{
 				Type:      agentproto.FrameDesktopOpen,
@@ -405,6 +409,22 @@ func (m *Manager) serveSessionWS(
 						if err := writeJSON(gin.H{
 							"type":    "clipboard",
 							"payload": frame.Payload,
+						}); err != nil {
+							return
+						}
+					case agentproto.FrameDesktopAudio:
+						if err := writeJSON(gin.H{
+							"type": "audio",
+							"meta": frame.Payload,
+							"data": frame.Data,
+						}); err != nil {
+							return
+						}
+					case agentproto.FrameDesktopCursor:
+						if err := writeJSON(gin.H{
+							"type": "cursor",
+							"meta": frame.Payload,
+							"data": frame.Data,
 						}); err != nil {
 							return
 						}
@@ -478,6 +498,8 @@ func (m *Manager) serveSessionWS(
 					frameType = agentproto.FrameDesktopConfig
 				case "clipboard":
 					frameType = agentproto.FrameDesktopClipboard
+				case "audio_ctrl":
+					frameType = agentproto.FrameDesktopAudioCtrl
 				case "ping":
 					_ = writeJSON(gin.H{"type": "pong"})
 					continue

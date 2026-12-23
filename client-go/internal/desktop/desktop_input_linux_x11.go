@@ -3,8 +3,12 @@
 package desktop
 
 import (
+	"context"
 	"fmt"
+	"os"
+	"os/exec"
 	"strings"
+	"time"
 
 	"github.com/BurntSushi/xgb"
 	"github.com/BurntSushi/xgb/xproto"
@@ -78,6 +82,18 @@ func (x *x11DesktopInput) Apply(event desktopInputEvent) error {
 	case "key_up":
 		if keycode := x11Keycode(event); keycode != 0 {
 			x.fake(xproto.KeyRelease, keycode, 0, 0)
+		}
+	case "text_input":
+		if event.Text != "" {
+			if path, err := exec.LookPath("xdotool"); err == nil {
+				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+				defer cancel()
+				cmd := exec.CommandContext(ctx, path, "type", "--clearmodifiers", "--delay", "0", "--", event.Text)
+				if os.Getenv("DISPLAY") == "" {
+					cmd.Env = append(os.Environ(), "DISPLAY=:0")
+				}
+				_ = cmd.Run()
+			}
 		}
 	}
 	return nil

@@ -16,6 +16,7 @@ type desktopInputEvent struct {
 	DeltaY      int
 	Key         string
 	Code        string
+	Text        string
 	CtrlKey     bool
 	AltKey      bool
 	ShiftKey    bool

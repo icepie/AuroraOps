@@ -13,6 +13,21 @@ import { Badge, Button, Card, Icon, Input, Tooltip, appToast, cn } from '../../c
 import { useSession } from '../../state/session';
 import { useDesktopClipboard, type ClipboardSyncMode } from './desktop-clipboard';
 import {
+  ClipboardFileOfferManager,
+  ClipboardReceiptGuard,
+  type ClipboardFileEntry,
+  type ClipboardFileOffer,
+} from './clipboard-files';
+import { DesktopAudioPlayer, type DesktopAudioChunkMeta } from './desktop-audio';
+import { DesktopCursorPresenter, type RemoteCursorState } from './desktop-cursor';
+import {
+  appendDesktopSessionGuardParams,
+  buildDesktopGuardConfigPatch,
+  loadDesktopSessionOptions,
+  saveDesktopSessionOptions,
+  type DesktopSessionOptions,
+} from './desktop-session-options';
+import {
   paintBlobToCanvas,
   parseDesktopBinaryFrame,
   type DesktopFrameMeta,
@@ -475,6 +490,73 @@ export function DesktopWorkspace({
     setClipStatus,
     setCaps: setClipCaps,
   });
+
+  // Per-device session guard & audio options, audio player, cursor state machine, and clipboard file offer manager
+  const [sessionOpts, setSessionOpts] = useState<DesktopSessionOptions>(() =>
+    loadDesktopSessionOptions(device.id),
+  );
+  const sessionOptsRef = useRef(sessionOpts);
+  sessionOptsRef.current = sessionOpts;
+  const audioPlayerRef = useRef<DesktopAudioPlayer | null>(null);
+  const cursorPresenterRef = useRef(new DesktopCursorPresenter());
+  const [remoteCssCursor, setRemoteCssCursor] = useState<string | null>(null);
+  const clipReceiptGuardRef = useRef(new ClipboardReceiptGuard());
+  const clipFileOfferRef = useRef(new ClipboardFileOfferManager());
+  const [clipFileOffer, setClipFileOffer] = useState<ClipboardFileOffer | null>(null);
+
+  useEffect(() => {
+    const loaded = loadDesktopSessionOptions(device.id);
+    setSessionOpts(loaded);
+    setRemoteCssCursor(null);
+    clipFileOfferRef.current.clear();
+    setClipFileOffer(null);
+    return () => {
+      audioPlayerRef.current?.close();
+      audioPlayerRef.current = null;
+    };
+  }, [device.id]);
+
+  const updateSessionOpts = useCallback(
+    (patch: Partial<DesktopSessionOptions>) => {
+      setSessionOpts((prev) => {
+        const next = { ...prev, ...patch };
+        saveDesktopSessionOptions(device.id, next);
+        if (typeof patch.audioEnabled === 'boolean') {
+          if (!audioPlayerRef.current) {
+            audioPlayerRef.current = new DesktopAudioPlayer();
+          }
+          audioPlayerRef.current.setMuted(!patch.audioEnabled);
+          sendRaw({ type: 'audio_ctrl', enabled: patch.audioEnabled });
+        }
+        if (typeof patch.preventSleep === 'boolean' || typeof patch.lockOnDisconnect === 'boolean') {
+          sendRaw(
+            buildDesktopGuardConfigPatch({
+              ...(typeof patch.preventSleep === 'boolean' ? { preventSleep: patch.preventSleep } : {}),
+              ...(typeof patch.lockOnDisconnect === 'boolean'
+                ? { lockOnDisconnect: patch.lockOnDisconnect }
+                : {}),
+            }),
+          );
+        }
+        return next;
+      });
+    },
+    [device.id, sendRaw],
+  );
+
+  const handlePullClipboardFile = useCallback(
+    (fileName: string) => {
+      const req = clipFileOfferRef.current.buildPullRequest(fileName);
+      if (!req) {
+        appToast.warning('文件剪贴板已过期，请在远程设备重新复制');
+        setClipFileOffer(null);
+        return;
+      }
+      sendRaw(req);
+      appToast.message(`正在拉取剪贴板文件：${fileName}`);
+    },
+    [sendRaw],
+  );
 
   const closeWeylusVideo = useCallback(() => {
     mediaCleanupRef.current?.();
@@ -1551,6 +1633,10 @@ export function DesktopWorkspace({
           binary: '1',
         };
         if (cfg.source) query.source = cfg.source;
+        const guardParams = appendDesktopSessionGuardParams(new URLSearchParams(), sessionOptsRef.current);
+        guardParams.forEach((v, k) => {
+          query[k] = v;
+        });
 
         const wsUrl = buildAdminWSUrl('/opsDevice/desktop/ws', query);
         const ws = new WebSocket(wsUrl);
@@ -1559,6 +1645,11 @@ export function DesktopWorkspace({
 
         ws.addEventListener('open', () => {
           ws.send(JSON.stringify({ type: 'auth', token }));
+          if (sessionOptsRef.current.audioEnabled) {
+            if (!audioPlayerRef.current) audioPlayerRef.current = new DesktopAudioPlayer();
+            audioPlayerRef.current.setMuted(false);
+            ws.send(JSON.stringify({ type: 'audio_ctrl', enabled: true }));
+          }
           if (!cancelled) {
             setState('connected');
             clipboard.setCapabilities({
@@ -1607,10 +1698,19 @@ export function DesktopWorkspace({
             const msg = JSON.parse(event.data) as {
               type?: string;
               online?: boolean;
-              meta?: DesktopFrameMeta;
+              meta?: DesktopFrameMeta & Partial<DesktopAudioChunkMeta> & Partial<RemoteCursorState>;
               data?: string;
               error?: string;
-              payload?: { action?: string; ok?: boolean; text?: string; error?: string };
+              payload?: {
+                action?: string;
+                ok?: boolean;
+                text?: string;
+                error?: string;
+                offerId?: string;
+                files?: ClipboardFileEntry[];
+                name?: string;
+                data?: string;
+              };
             };
             if (msg.type === 'ready') {
               if (msg.online === false) {
@@ -1633,12 +1733,41 @@ export function DesktopWorkspace({
               setHasFrame(true);
               setState('connected');
               schedulePaint(new Blob([arr], { type: 'image/jpeg' }));
+            } else if (msg.type === 'audio' && msg.data) {
+              if (!audioPlayerRef.current) {
+                audioPlayerRef.current = new DesktopAudioPlayer();
+                audioPlayerRef.current.setMuted(!sessionOptsRef.current.audioEnabled);
+              }
+              audioPlayerRef.current.enqueueBase64Chunk(msg.data, msg.meta);
+            } else if (msg.type === 'cursor' && msg.meta && msg.meta.renderMode) {
+              cursorPresenterRef.current.observe(msg.meta as RemoteCursorState);
+              const platform = (device.osName || '').toLowerCase().includes('win')
+                ? 'windows'
+                : (device.osName || '').toLowerCase().includes('mac')
+                  ? 'macos'
+                  : 'linux';
+              setRemoteCssCursor(cursorPresenterRef.current.resolveCssCursor(Date.now(), platform));
             } else if (msg.type === 'clipboard' && msg.payload) {
               if (msg.payload.action === 'write') {
                 if (msg.payload.ok) appToast.success('已同步本地剪贴板到远程设备');
                 else appToast.error(msg.payload.error || '写入远程剪贴板失败');
+              } else if (msg.payload.action === 'file_offer' && msg.payload.offerId && Array.isArray(msg.payload.files)) {
+                clipFileOfferRef.current.setOffer(msg.payload.offerId, msg.payload.files);
+                setClipFileOffer(clipFileOfferRef.current.getActiveOffer());
+              } else if (msg.payload.action === 'file_data' && msg.payload.data && msg.payload.name) {
+                const raw = atob(msg.payload.data);
+                const bytes = new Uint8Array(raw.length);
+                for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+                const url = URL.createObjectURL(new Blob([bytes]));
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = msg.payload.name;
+                a.click();
+                URL.revokeObjectURL(url);
+                appToast.success(`已接收远程剪贴板文件：${msg.payload.name}`);
               } else if (msg.payload.action === 'read') {
                 if (msg.payload.ok && typeof msg.payload.text === 'string') {
+                  clipReceiptGuardRef.current.recordRemoteWrite(msg.payload.text);
                   if (manualClipPullRef.current) {
                     manualClipPullRef.current = false;
                     if (navigator.clipboard?.writeText) {
@@ -2160,6 +2289,27 @@ export function DesktopWorkspace({
             }
           />
 
+          <InlineSwitch
+            label="远程音频"
+            title="开启远程设备系统音频单向回传（默认静音）"
+            checked={sessionOpts.audioEnabled}
+            onChange={(audioEnabled) => updateSessionOpts({ audioEnabled })}
+          />
+
+          <InlineSwitch
+            label="防休眠"
+            title="远程协助期间阻止受管设备息屏或进入休眠"
+            checked={sessionOpts.preventSleep}
+            onChange={(preventSleep) => updateSessionOpts({ preventSleep })}
+          />
+
+          <InlineSwitch
+            label="断开锁屏"
+            title="远程会话断开后自动锁定受管设备桌面"
+            checked={sessionOpts.lockOnDisconnect}
+            onChange={(lockOnDisconnect) => updateSessionOpts({ lockOnDisconnect })}
+          />
+
           <SingleSelect
             label="视图"
             layout="inline"
@@ -2335,6 +2485,36 @@ export function DesktopWorkspace({
         </div>
       )}
 
+      {clipFileOffer && clipFileOffer.files.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-seam bg-surface-recessed px-3.5 py-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge pill tone="info">远程剪贴板文件</Badge>
+            {clipFileOffer.files.slice(0, 4).map((f) => (
+              <Button
+                key={f.name}
+                kind="secondary"
+                className="h-6 px-2 text-[11px]"
+                disabled={Boolean(f.isDir)}
+                onClick={() => handlePullClipboardFile(f.name)}
+              >
+                <Icon name="download" size={11} />
+                <span>{f.name}</span>
+              </Button>
+            ))}
+          </div>
+          <Button
+            kind="quiet"
+            className="h-6 px-2 text-[11px]"
+            onClick={() => {
+              clipFileOfferRef.current.clear();
+              setClipFileOffer(null);
+            }}
+          >
+            忽略
+          </Button>
+        </div>
+      )}
+
       {/* Stage: Weylus <video> + input overlay OR MJPEG <canvas> */}
       <div
         ref={stageRef}
@@ -2490,14 +2670,17 @@ export function DesktopWorkspace({
               deltaY: Math.round(e.deltaY),
             });
           }}
+          style={controlling && remoteCssCursor ? { cursor: remoteCssCursor } : undefined}
           className={cn(
             'rounded-lg border border-border-seam bg-black',
             (protocol === 'weylus' || !hasFrame) && 'hidden',
             settings.fit === 'fit' ? 'max-h-full max-w-full object-contain' : 'max-w-none',
             controlling
-              ? settings.showCursor
-                ? 'cursor-none'
-                : 'cursor-crosshair'
+              ? remoteCssCursor
+                ? undefined
+                : settings.showCursor
+                  ? 'cursor-none'
+                  : 'cursor-crosshair'
               : 'cursor-default',
           )}
         />

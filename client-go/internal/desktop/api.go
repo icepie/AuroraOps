@@ -31,7 +31,7 @@ type Capturer interface {
 
 // InputEvent is a normalized remote mouse or keyboard event.
 type InputEvent struct {
-	Type     string `json:"type"` // "mouse_move" | "mouse_down" | "mouse_up" | "wheel" | "key_down" | "key_up"
+	Type     string `json:"type"` // "mouse_move" | "mouse_down" | "mouse_up" | "wheel" | "key_down" | "key_up" | "text_input" | "release_all"
 	X        int    `json:"x,omitempty"`
 	Y        int    `json:"y,omitempty"`
 	Button   int    `json:"button,omitempty"`
@@ -39,6 +39,7 @@ type InputEvent struct {
 	DeltaY   int    `json:"deltaY,omitempty"`
 	Key      string `json:"key,omitempty"`
 	Code     string `json:"code,omitempty"`
+	Text     string `json:"text,omitempty"`
 	CtrlKey  bool   `json:"ctrlKey,omitempty"`
 	AltKey   bool   `json:"altKey,omitempty"`
 	ShiftKey bool   `json:"shiftKey,omitempty"`
@@ -73,6 +74,7 @@ func (a *inputAdapter) Apply(ev InputEvent) error {
 		DeltaY:   ev.DeltaY,
 		Key:      ev.Key,
 		Code:     ev.Code,
+		Text:     ev.Text,
 		CtrlKey:  ev.CtrlKey,
 		AltKey:   ev.AltKey,
 		ShiftKey: ev.ShiftKey,

@@ -90,6 +90,17 @@ func newDesktopCapturer(source string) (desktopCapturer, error) {
 	if strings.HasPrefix(source, "fbdev:") {
 		return newFBDevCapturer(source)
 	}
+	if forced := strings.ToLower(strings.TrimSpace(os.Getenv("AURORAOPS_SCREEN_BACKEND"))); forced != "" &&
+		(source == "" || source == "auto" || source == "screen:all" || source == "virtual") {
+		switch forced {
+		case "drm":
+			return newDRMCapturer(source)
+		case "fbdev":
+			return newFBDevCapturer(source)
+		case "x11":
+			// Fall through to X11 connection below.
+		}
+	}
 	conn, _, err := linuxX11ConnectAny()
 	if err != nil {
 		if source == "" || source == "auto" || source == "screen:all" || source == "virtual" {

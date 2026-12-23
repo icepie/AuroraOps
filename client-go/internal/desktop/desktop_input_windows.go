@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"sync"
 	"time"
+	"unicode/utf16"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -29,6 +30,7 @@ const (
 	mouseEventAbsolute    = 0x8000
 	keyEventExtendedKey   = 0x0001
 	keyEventKeyUp         = 0x0002
+	keyEventUnicode       = 0x0004
 	keyEventScanCode      = 0x0008
 	maxTouchContacts      = 16
 
@@ -276,6 +278,20 @@ func (w *windowsDesktopInput) Apply(event desktopInputEvent) error {
 		w.buffer[0] = windowsInput{kind: inputKeyboard}
 		*w.buffer[0].keyboard() = key
 		return sendWindowsInputs(w.buffer[:1])
+	case "text_input":
+		if event.Text == "" {
+			return nil
+		}
+		units := utf16.Encode([]rune(event.Text))
+		inputs := make([]windowsInput, 0, len(units)*2)
+		for _, u := range units {
+			down := windowsInput{kind: inputKeyboard}
+			*down.keyboard() = windowsKeyboardInput{scan: u, flags: keyEventUnicode}
+			up := windowsInput{kind: inputKeyboard}
+			*up.keyboard() = windowsKeyboardInput{scan: u, flags: keyEventUnicode | keyEventKeyUp}
+			inputs = append(inputs, down, up)
+		}
+		return sendWindowsInputs(inputs)
 	case "mouse_move", "mouse_down", "mouse_up", "wheel":
 		desktop := virtualScreenSource()
 		if desktop.Width <= 0 || desktop.Height <= 0 {

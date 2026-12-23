@@ -44,6 +44,10 @@ struct DesktopOpenOpts {
     source: String,
     #[serde(default)]
     thumbnail: bool,
+    #[serde(default)]
+    prevent_sleep: bool,
+    #[serde(default)]
+    lock_on_disconnect: bool,
 }
 
 impl Default for DesktopOpenOpts {
@@ -55,6 +59,8 @@ impl Default for DesktopOpenOpts {
             max_height: 0,
             source: String::new(),
             thumbnail: false,
+            prevent_sleep: false,
+            lock_on_disconnect: false,
         }
     }
 }
@@ -70,11 +76,74 @@ fn default_quality() -> u8 {
 #[derive(Debug, Clone, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 struct DesktopConfigPatch {
+    #[serde(default)]
+    request_id: Option<u32>,
     fps: Option<u32>,
     quality: Option<u8>,
     max_width: Option<u32>,
     max_height: Option<u32>,
     source: Option<String>,
+    #[serde(default)]
+    prevent_sleep: Option<bool>,
+    #[serde(default)]
+    lock_on_disconnect: Option<bool>,
+}
+
+/// Returns true when `next` should supersede `prev` using 32-bit wrap-around
+/// arithmetic. `0` is treated as unsequenced (legacy caller) and always accepted.
+fn is_newer_request_id(prev: u32, next: u32) -> bool {
+    if next == 0 || prev == 0 {
+        return true;
+    }
+    next != prev && next.wrapping_sub(prev) < 0x8000_0000
+}
+
+/// Applies a config patch, supporting `fps == 0` pause / `1..=60` resume and
+/// monotonic `request_id` filtering. Returns `false` if the patch was stale.
+fn apply_desktop_config_patch(
+    opts: &mut DesktopOpenOpts,
+    paused: &mut bool,
+    last_request_id: &mut u32,
+    patch: &DesktopConfigPatch,
+) -> bool {
+    if let Some(req_id) = patch.request_id {
+        if req_id != 0 {
+            if !is_newer_request_id(*last_request_id, req_id) {
+                return false;
+            }
+            *last_request_id = req_id;
+        }
+    }
+    if let Some(fps) = patch.fps {
+        if fps == 0 {
+            *paused = true;
+        } else if (1..=60).contains(&fps) {
+            *paused = false;
+            opts.fps = fps;
+        }
+    }
+    if let Some(q) = patch.quality {
+        if (10..=95).contains(&q) {
+            opts.quality = q;
+        }
+    }
+    if let Some(mw) = patch.max_width {
+        if mw <= 7680 {
+            opts.max_width = mw;
+        }
+    }
+    if let Some(mh) = patch.max_height {
+        if mh <= 4320 {
+            opts.max_height = mh;
+        }
+    }
+    if let Some(ps) = patch.prevent_sleep {
+        opts.prevent_sleep = ps;
+    }
+    if let Some(lod) = patch.lock_on_disconnect {
+        opts.lock_on_disconnect = lod;
+    }
+    true
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -96,6 +165,93 @@ struct DesktopInputEvent {
     key: String,
     #[serde(default)]
     code: String,
+    #[serde(default)]
+    text: String,
+}
+
+/// Tracks held keyboard keys and mouse buttons so blur (`release_all`) or
+/// session disconnect automatically releases every held input (non-modifiers
+/// before modifiers, then mouse buttons) to prevent stuck keys.
+#[derive(Debug, Default)]
+struct HeldInputTracker {
+    held_keys: HashMap<String, DesktopInputEvent>,
+    held_buttons: HashMap<i32, DesktopInputEvent>,
+}
+
+impl HeldInputTracker {
+    fn key_identity(ev: &DesktopInputEvent) -> String {
+        if !ev.code.is_empty() && ev.code != "Unidentified" {
+            return ev.code.clone();
+        }
+        if ev.key.len() == 1 && ev.key.as_bytes()[0].is_ascii_lowercase() {
+            return ev.key.to_ascii_uppercase();
+        }
+        ev.key.clone()
+    }
+
+    fn is_modifier(id: &str) -> bool {
+        matches!(
+            id,
+            "ShiftLeft"
+                | "ShiftRight"
+                | "Shift"
+                | "ControlLeft"
+                | "ControlRight"
+                | "Control"
+                | "AltLeft"
+                | "AltRight"
+                | "Alt"
+                | "AltGraph"
+                | "MetaLeft"
+                | "MetaRight"
+                | "Meta"
+                | "OSLeft"
+                | "OSRight"
+        )
+    }
+
+    fn record(&mut self, ev: &DesktopInputEvent) {
+        match ev.ev_type.as_str() {
+            "key_down" => {
+                let id = Self::key_identity(ev);
+                if !id.is_empty() {
+                    self.held_keys.insert(id, ev.clone());
+                }
+            }
+            "key_up" => {
+                let id = Self::key_identity(ev);
+                self.held_keys.remove(&id);
+            }
+            "mouse_down" => {
+                self.held_buttons.insert(ev.button, ev.clone());
+            }
+            "mouse_up" => {
+                self.held_buttons.remove(&ev.button);
+            }
+            _ => {}
+        }
+    }
+
+    fn drain_release_events(&mut self) -> Vec<DesktopInputEvent> {
+        let mut out = Vec::with_capacity(self.held_keys.len() + self.held_buttons.len());
+        for want_modifier in [false, true] {
+            for (id, ev) in &self.held_keys {
+                if Self::is_modifier(id) == want_modifier {
+                    let mut up = ev.clone();
+                    up.ev_type = "key_up".to_string();
+                    out.push(up);
+                }
+            }
+        }
+        for ev in self.held_buttons.values() {
+            let mut up = ev.clone();
+            up.ev_type = "mouse_up".to_string();
+            out.push(up);
+        }
+        self.held_keys.clear();
+        self.held_buttons.clear();
+        out
+    }
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -998,6 +1154,35 @@ mod linux_x11 {
         let mut last_hash: u64 = 0;
         let mut last_emit = Instant::now() - Duration::from_secs(10);
         let mut force_next = true;
+        let mut paused = false;
+        let mut last_request_id: u32 = 0;
+        let mut held_inputs = HeldInputTracker::default();
+
+        let dispatch_input =
+            |ev: &DesktopInputEvent, cur_rect: CaptureRect, tracker: &mut HeldInputTracker| {
+                if !xtest_ok {
+                    return;
+                }
+                if ev.ev_type == "release_all" {
+                    for rel in tracker.drain_release_events() {
+                        apply_xtest_input(&conn, screen.root, cur_rect, &rel);
+                    }
+                    return;
+                }
+                if ev.ev_type == "text_input" {
+                    if !ev.text.is_empty() {
+                        let mut cmd = std::process::Command::new("xdotool");
+                        cmd.args(["type", "--clearmodifiers", "--delay", "0", "--", &ev.text]);
+                        if !disp.is_empty() {
+                            cmd.env("DISPLAY", &disp);
+                        }
+                        let _ = cmd.status();
+                    }
+                    return;
+                }
+                tracker.record(ev);
+                apply_xtest_input(&conn, screen.root, cur_rect, ev);
+            };
 
         while !stop.load(Ordering::Relaxed) {
             let tick_start = Instant::now();
@@ -1006,25 +1191,13 @@ mod linux_x11 {
             while let Ok(cmd) = cmd_rx.try_recv() {
                 match cmd {
                     SessionCmd::Config(patch) => {
-                        if let Some(fps) = patch.fps {
-                            if (1..=60).contains(&fps) {
-                                opts.fps = fps;
-                            }
-                        }
-                        if let Some(q) = patch.quality {
-                            if (10..=95).contains(&q) {
-                                opts.quality = q;
-                            }
-                        }
-                        if let Some(mw) = patch.max_width {
-                            if mw <= 7680 {
-                                opts.max_width = mw;
-                            }
-                        }
-                        if let Some(mh) = patch.max_height {
-                            if mh <= 4320 {
-                                opts.max_height = mh;
-                            }
+                        if !apply_desktop_config_patch(
+                            &mut opts,
+                            &mut paused,
+                            &mut last_request_id,
+                            &patch,
+                        ) {
+                            continue;
                         }
                         if let Some(src) = patch.source {
                             let (next_sources, next_rects) =
@@ -1037,14 +1210,36 @@ mod linux_x11 {
                                 sent_sources = false;
                             }
                         }
-                        force_next = true;
+                        if !paused {
+                            force_next = true;
+                        }
                     }
                     SessionCmd::Input(ev) => {
-                        if xtest_ok {
-                            apply_xtest_input(&conn, screen.root, rect, &ev);
+                        dispatch_input(&ev, rect, &mut held_inputs);
+                    }
+                }
+            }
+
+            if paused {
+                if let Ok(cmd) = cmd_rx.recv_timeout(Duration::from_millis(100)) {
+                    match cmd {
+                        SessionCmd::Config(patch) => {
+                            if apply_desktop_config_patch(
+                                &mut opts,
+                                &mut paused,
+                                &mut last_request_id,
+                                &patch,
+                            ) && !paused
+                            {
+                                force_next = true;
+                            }
+                        }
+                        SessionCmd::Input(ev) => {
+                            dispatch_input(&ev, rect, &mut held_inputs);
                         }
                     }
                 }
+                continue;
             }
 
             if let Ok(rgb) = capture_x11_rgb(&conn, &screen, &visual, rect) {
@@ -2161,5 +2356,85 @@ mod tests {
         assert_eq!((decoded.width, decoded.height), (1280, 720));
         assert_eq!((decoded.source_width, decoded.source_height), (1920, 1080));
         assert_eq!(got_bytes, payload);
+    }
+
+    #[test]
+    fn desktop_config_patch_handles_pause_resume_and_request_id() {
+        let mut opts = DesktopOpenOpts::default();
+        let mut paused = false;
+        let mut last_req = 0u32;
+
+        assert!(apply_desktop_config_patch(
+            &mut opts,
+            &mut paused,
+            &mut last_req,
+            &DesktopConfigPatch {
+                request_id: Some(1),
+                fps: Some(0),
+                ..Default::default()
+            }
+        ));
+        assert!(paused);
+        assert_eq!(opts.fps, 12);
+
+        assert!(!apply_desktop_config_patch(
+            &mut opts,
+            &mut paused,
+            &mut last_req,
+            &DesktopConfigPatch {
+                request_id: Some(1),
+                fps: Some(30),
+                ..Default::default()
+            }
+        ));
+        assert!(paused);
+
+        assert!(apply_desktop_config_patch(
+            &mut opts,
+            &mut paused,
+            &mut last_req,
+            &DesktopConfigPatch {
+                request_id: Some(2),
+                fps: Some(30),
+                ..Default::default()
+            }
+        ));
+        assert!(!paused);
+        assert_eq!(opts.fps, 30);
+
+        assert!(is_newer_request_id(u32::MAX, 1));
+        assert!(!is_newer_request_id(1, u32::MAX));
+    }
+
+    #[test]
+    fn held_input_tracker_releases_non_modifiers_before_modifiers_and_mouse() {
+        let mut tracker = HeldInputTracker::default();
+        tracker.record(&DesktopInputEvent {
+            ev_type: "key_down".into(),
+            code: "ControlLeft".into(),
+            key: "Control".into(),
+            ..Default::default()
+        });
+        tracker.record(&DesktopInputEvent {
+            ev_type: "key_down".into(),
+            code: "KeyV".into(),
+            key: "v".into(),
+            ..Default::default()
+        });
+        tracker.record(&DesktopInputEvent {
+            ev_type: "mouse_down".into(),
+            button: 0,
+            ..Default::default()
+        });
+
+        let releases = tracker.drain_release_events();
+        assert_eq!(releases.len(), 3);
+        assert_eq!(releases[0].ev_type, "key_up");
+        assert_eq!(releases[0].code, "KeyV");
+        assert_eq!(releases[1].ev_type, "key_up");
+        assert_eq!(releases[1].code, "ControlLeft");
+        assert_eq!(releases[2].ev_type, "mouse_up");
+        assert_eq!(releases[2].button, 0);
+        assert!(tracker.drain_release_events().is_empty());
     }
 }

@@ -82,7 +82,7 @@ describe('backend-driven admin route access', () => {
     ] };
     const access = buildAccess({ isSuper: true, permissions: ['*'] }, tree);
     expect(access.canRoute('roles')).toBe(true);
-    expect(access.navigation.map((route) => route.path)).toEqual(['/ops/software', '/ops/server-files', '/settings/branding', '/settings/access', '/settings/releases', '/settings/login-appearance']);
+    expect(access.navigation.map((route) => route.path)).toEqual(['/ops/schedule', '/ops/wallpaper', '/ops/software', '/ops/server-files', '/settings/branding', '/settings/access', '/settings/releases', '/settings/login-appearance']);
     expect(access.canRoute('devices')).toBe(false);
     expect(access.canRoute('users')).toBe(false);
   });

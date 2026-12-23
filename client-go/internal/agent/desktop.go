@@ -18,26 +18,98 @@ import (
 )
 
 type desktopOpenOpts struct {
-	FPS          int    `json:"fps"`
-	Quality      int    `json:"quality"`
-	MaxWidth     int    `json:"maxWidth"`
-	MaxHeight    int    `json:"maxHeight"`
-	Source       string `json:"source"`
-	InputBackend string `json:"inputBackend"`
-	Thumbnail    bool   `json:"thumbnail"`
+	FPS              int    `json:"fps"`
+	Quality          int    `json:"quality"`
+	MaxWidth         int    `json:"maxWidth"`
+	MaxHeight        int    `json:"maxHeight"`
+	Source           string `json:"source"`
+	InputBackend     string `json:"inputBackend"`
+	Thumbnail        bool   `json:"thumbnail"`
+	PreventSleep     bool   `json:"preventSleep"`
+	LockOnDisconnect bool   `json:"lockOnDisconnect"`
 }
 
 type desktopConfigPatch struct {
-	FPS       *int    `json:"fps,omitempty"`
-	Quality   *int    `json:"quality,omitempty"`
-	MaxWidth  *int    `json:"maxWidth,omitempty"`
-	MaxHeight *int    `json:"maxHeight,omitempty"`
-	Source    *string `json:"source,omitempty"`
+	RequestID        *uint32 `json:"requestId,omitempty"`
+	FPS              *int    `json:"fps,omitempty"`
+	Quality          *int    `json:"quality,omitempty"`
+	MaxWidth         *int    `json:"maxWidth,omitempty"`
+	MaxHeight        *int    `json:"maxHeight,omitempty"`
+	Source           *string `json:"source,omitempty"`
+	PreventSleep     *bool   `json:"preventSleep,omitempty"`
+	LockOnDisconnect *bool   `json:"lockOnDisconnect,omitempty"`
+}
+
+// isNewerDesktopRequestID checks whether next should supersede prev using
+// 32-bit wrap-around semantics. RequestID == 0 is treated as unsequenced
+// (legacy caller) and is always accepted.
+func isNewerDesktopRequestID(prev, next uint32) bool {
+	if next == 0 {
+		return true
+	}
+	if prev == 0 {
+		return true
+	}
+	return next != prev && (next-prev) < 0x80000000
+}
+
+type desktopPatchResult struct {
+	Applied             bool
+	FPSChanged          bool
+	PausedChanged       bool
+	PreventSleepChanged bool
+}
+
+func applyDesktopConfigPatch(opts *desktopOpenOpts, paused *bool, lastRequestID *uint32, patch desktopConfigPatch) desktopPatchResult {
+	if patch.RequestID != nil && *patch.RequestID != 0 {
+		if !isNewerDesktopRequestID(*lastRequestID, *patch.RequestID) {
+			return desktopPatchResult{}
+		}
+		*lastRequestID = *patch.RequestID
+	}
+	res := desktopPatchResult{Applied: true}
+	if patch.FPS != nil {
+		if *patch.FPS == 0 {
+			if !*paused {
+				*paused = true
+				res.PausedChanged = true
+			}
+		} else if *patch.FPS >= 1 && *patch.FPS <= 60 {
+			if *paused {
+				*paused = false
+				res.PausedChanged = true
+			}
+			if *patch.FPS != opts.FPS {
+				opts.FPS = *patch.FPS
+				res.FPSChanged = true
+			}
+		}
+	}
+	if patch.Quality != nil && *patch.Quality >= 10 && *patch.Quality <= 95 {
+		opts.Quality = *patch.Quality
+	}
+	if patch.MaxWidth != nil && *patch.MaxWidth >= 0 && *patch.MaxWidth <= 7680 {
+		opts.MaxWidth = *patch.MaxWidth
+	}
+	if patch.MaxHeight != nil && *patch.MaxHeight >= 0 && *patch.MaxHeight <= 4320 {
+		opts.MaxHeight = *patch.MaxHeight
+	}
+	if patch.PreventSleep != nil && *patch.PreventSleep != opts.PreventSleep {
+		opts.PreventSleep = *patch.PreventSleep
+		res.PreventSleepChanged = true
+	}
+	if patch.LockOnDisconnect != nil {
+		opts.LockOnDisconnect = *patch.LockOnDisconnect
+	}
+	return res
 }
 
 type desktopClipboardMsg struct {
-	Action string `json:"action"` // "write" | "read"
-	Text   string `json:"text,omitempty"`
+	Action  string   `json:"action"` // "write" | "read" | "file_offer" | "file_pull"
+	Text    string   `json:"text,omitempty"`
+	OfferID string   `json:"offerId,omitempty"`
+	Name    string   `json:"name,omitempty"`
+	Paths   []string `json:"paths,omitempty"`
 }
 
 type desktopSession struct {
@@ -48,15 +120,20 @@ type desktopSession struct {
 	boundsMin image.Point
 }
 
-// DesktopManager owns active screen-capture and remote-input sessions.
+// DesktopManager owns active screen-capture, audio loopback, clipboard guard,
+// and remote-input sessions.
 type DesktopManager struct {
-	mu       sync.Mutex
-	sessions map[string]*desktopSession
+	mu        sync.Mutex
+	sessions  map[string]*desktopSession
+	clipboard *ClipboardGuard
+	audio     *AudioLoopbackManager
 }
 
 func NewDesktopManager() *DesktopManager {
 	return &DesktopManager{
-		sessions: make(map[string]*desktopSession),
+		sessions:  make(map[string]*desktopSession),
+		clipboard: NewClipboardGuard(),
+		audio:     NewAudioLoopbackManager(),
 	}
 }
 
@@ -70,6 +147,8 @@ func (dm *DesktopManager) HandleFrame(ctx context.Context, send func(agentproto.
 		dm.applyInput(frame.SessionID, frame.Payload)
 	case agentproto.FrameDesktopClipboard:
 		go dm.handleClipboard(ctx, send, frame)
+	case agentproto.FrameDesktopAudioCtrl:
+		dm.audio.HandleControl(ctx, send, frame.SessionID, frame.Payload)
 	case agentproto.FrameDesktopClose:
 		dm.closeSession(frame.SessionID)
 	}
@@ -151,7 +230,18 @@ func (dm *DesktopManager) openSession(ctx context.Context, send func(agentproto.
 	dm.sessions[sid] = sess
 	dm.mu.Unlock()
 
+	var powerLease *desktop.PowerInhibitLease
+	if opts.PreventSleep && !opts.Thumbnail {
+		powerLease = desktop.AcquirePowerInhibit("AuroraOps remote desktop session")
+	}
+
 	defer func() {
+		if powerLease != nil {
+			powerLease.Release()
+		}
+		if opts.LockOnDisconnect && !opts.Thumbnail {
+			_ = desktop.LockWorkstation()
+		}
 		dm.closeSession(sid)
 		sess.inMu.Lock()
 		if sess.input != nil {
@@ -260,26 +350,29 @@ func (dm *DesktopManager) openSession(ctx context.Context, send func(agentproto.
 		return
 	}
 
+	paused := false
+	var lastRequestID uint32
+
 	for {
 		select {
 		case <-sessCtx.Done():
 			return
 		case patch := <-sess.configCh:
-			fpsChanged := false
+			res := applyDesktopConfigPatch(&opts, &paused, &lastRequestID, patch)
+			if !res.Applied {
+				continue
+			}
+			if res.PreventSleepChanged && !opts.Thumbnail {
+				if opts.PreventSleep {
+					if powerLease == nil || !powerLease.Active() {
+						powerLease = desktop.AcquirePowerInhibit("AuroraOps remote desktop session")
+					}
+				} else if powerLease != nil {
+					powerLease.Release()
+					powerLease = nil
+				}
+			}
 			sourceChanged := false
-			if patch.FPS != nil && *patch.FPS >= 1 && *patch.FPS <= 60 && *patch.FPS != opts.FPS {
-				opts.FPS = *patch.FPS
-				fpsChanged = true
-			}
-			if patch.Quality != nil && *patch.Quality >= 10 && *patch.Quality <= 95 {
-				opts.Quality = *patch.Quality
-			}
-			if patch.MaxWidth != nil && *patch.MaxWidth >= 0 && *patch.MaxWidth <= 7680 {
-				opts.MaxWidth = *patch.MaxWidth
-			}
-			if patch.MaxHeight != nil && *patch.MaxHeight >= 0 && *patch.MaxHeight <= 4320 {
-				opts.MaxHeight = *patch.MaxHeight
-			}
 			if patch.Source != nil && *patch.Source != activeSource {
 				nextSource := *patch.Source
 				if nextCap, openErr := desktop.OpenCapturer(nextSource); openErr == nil {
@@ -298,7 +391,11 @@ func (dm *DesktopManager) openSession(ctx context.Context, send func(agentproto.
 					slog.Warn("live desktop source switch failed", "sessionId", sid, "source", nextSource, "error", openErr)
 				}
 			}
-			if fpsChanged {
+			if paused {
+				ticker.Stop()
+				continue
+			}
+			if res.FPSChanged || res.PausedChanged {
 				ticker.Reset(time.Second / time.Duration(opts.FPS))
 			}
 			if sourceChanged {
@@ -310,6 +407,9 @@ func (dm *DesktopManager) openSession(ctx context.Context, send func(agentproto.
 				return
 			}
 		case <-ticker.C:
+			if paused {
+				continue
+			}
 			if !emitFrame(false) {
 				return
 			}
@@ -386,6 +486,9 @@ func (dm *DesktopManager) handleClipboard(ctx context.Context, send func(agentpr
 			_ = send(agentproto.Frame{Type: agentproto.FrameDesktopClipboard, SessionID: frame.SessionID, Payload: res})
 			return
 		}
+		if dm.clipboard != nil {
+			dm.clipboard.RecordRemoteWrite(req.Text, time.Now())
+		}
 		res, _ := json.Marshal(map[string]any{"action": "write", "ok": true})
 		_ = send(agentproto.Frame{Type: agentproto.FrameDesktopClipboard, SessionID: frame.SessionID, Payload: res})
 	case "read":
@@ -395,12 +498,44 @@ func (dm *DesktopManager) handleClipboard(ctx context.Context, send func(agentpr
 			_ = send(agentproto.Frame{Type: agentproto.FrameDesktopClipboard, SessionID: frame.SessionID, Payload: res})
 			return
 		}
+		if dm.clipboard != nil && dm.clipboard.ShouldSuppressEcho(txt, time.Now()) {
+			res, _ := json.Marshal(map[string]any{"action": "read", "ok": true, "suppressed": true})
+			_ = send(agentproto.Frame{Type: agentproto.FrameDesktopClipboard, SessionID: frame.SessionID, Payload: res})
+			return
+		}
 		res, _ := json.Marshal(map[string]any{"action": "read", "ok": true, "text": txt})
 		_ = send(agentproto.Frame{Type: agentproto.FrameDesktopClipboard, SessionID: frame.SessionID, Payload: res})
+	case "file_offer":
+		if dm.clipboard == nil {
+			return
+		}
+		offerID, entries := dm.clipboard.RegisterFileOffer(req.Paths, time.Now())
+		res, _ := json.Marshal(map[string]any{"action": "file_offer", "ok": offerID != "", "offerId": offerID, "files": entries})
+		_ = send(agentproto.Frame{Type: agentproto.FrameDesktopClipboard, SessionID: frame.SessionID, Payload: res})
+	case "file_pull":
+		if dm.clipboard == nil {
+			return
+		}
+		data, err := dm.clipboard.PullOfferedFile(req.OfferID, req.Name, time.Now())
+		if err != nil {
+			res, _ := json.Marshal(map[string]any{"action": "file_pull", "ok": false, "offerId": req.OfferID, "name": req.Name, "error": err.Error()})
+			_ = send(agentproto.Frame{Type: agentproto.FrameDesktopClipboard, SessionID: frame.SessionID, Payload: res})
+			return
+		}
+		res, _ := json.Marshal(map[string]any{"action": "file_pull", "ok": true, "offerId": req.OfferID, "name": req.Name, "size": len(data)})
+		_ = send(agentproto.Frame{
+			Type:      agentproto.FrameDesktopClipboard,
+			SessionID: frame.SessionID,
+			Payload:   res,
+			Data:      base64.StdEncoding.EncodeToString(data),
+		})
 	}
 }
 
 func (dm *DesktopManager) closeSession(sid string) {
+	if dm.audio != nil {
+		dm.audio.Stop(sid)
+	}
 	dm.mu.Lock()
 	sess := dm.sessions[sid]
 	delete(dm.sessions, sid)

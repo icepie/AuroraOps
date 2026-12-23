@@ -27,6 +27,13 @@ func HasGUIEnvironment() (bool, string) {
 	return true, ""
 }
 
+// HasTrayHost reports whether the current Windows session is interactive and
+// can host a notification-area tray icon.
+func HasTrayHost() bool {
+	ok, _ := HasGUIEnvironment()
+	return ok
+}
+
 func detachConsoleIfStandalone() {
 	kernel32 := windows.NewLazySystemDLL("kernel32.dll")
 	getList := kernel32.NewProc("GetConsoleProcessList")
