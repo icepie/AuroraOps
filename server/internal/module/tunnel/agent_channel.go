@@ -24,6 +24,7 @@ var (
 type AgentConn struct {
 	DeviceID    uint64
 	DeviceUUID  string
+	BaseURL     string
 	transport   DeviceTransport
 	connectedAt time.Time
 	lastSeenAt  time.Time
@@ -249,8 +250,30 @@ func (m *Manager) HandleDeviceChannelWS(authFn DeviceAuthenticator, onHeartbeat 
 			return
 		}
 		ws.SetReadLimit(16 << 20) // 16 MiB max frame (desktop frames / file chunks)
-		m.serveAgentConnection(c.Request.Context(), deviceID, deviceUUID, &wsTransport{ws: ws}, onHeartbeat)
+		scheme := "http"
+		if c.Request.TLS != nil || strings.EqualFold(c.GetHeader("X-Forwarded-Proto"), "https") {
+			scheme = "https"
+		}
+		host := strings.TrimSpace(c.GetHeader("X-Forwarded-Host"))
+		if host == "" {
+			host = strings.TrimSpace(c.Request.Host)
+		}
+		agentBaseURL := ""
+		if host != "" {
+			agentBaseURL = scheme + "://" + host
+		}
+		m.serveAgentConnectionWithBaseURL(c.Request.Context(), deviceID, deviceUUID, &wsTransport{ws: ws}, agentBaseURL, onHeartbeat)
 	}
+}
+
+// AgentBaseURL returns the HTTP(S) base URL through which the specified device connected (if known).
+func (m *Manager) AgentBaseURL(deviceID uint64) string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if a := m.agents[deviceID]; a != nil {
+		return a.BaseURL
+	}
+	return ""
 }
 
 func (m *Manager) serveAgentConnection(
@@ -260,10 +283,22 @@ func (m *Manager) serveAgentConnection(
 	tr DeviceTransport,
 	onHeartbeat DeviceHeartbeatHook,
 ) {
+	m.serveAgentConnectionWithBaseURL(ctx, deviceID, deviceUUID, tr, "", onHeartbeat)
+}
+
+func (m *Manager) serveAgentConnectionWithBaseURL(
+	ctx context.Context,
+	deviceID uint64,
+	deviceUUID string,
+	tr DeviceTransport,
+	baseURL string,
+	onHeartbeat DeviceHeartbeatHook,
+) {
 	now := time.Now()
 	agent := &AgentConn{
 		DeviceID:    deviceID,
 		DeviceUUID:  deviceUUID,
+		BaseURL:     baseURL,
 		transport:   tr,
 		connectedAt: now,
 		lastSeenAt:  now,

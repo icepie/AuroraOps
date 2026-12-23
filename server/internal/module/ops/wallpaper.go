@@ -276,6 +276,17 @@ func (h *Handler) stageWallpaperFromReader(src io.Reader, origName string) (stor
 	return storedName, ext, nil
 }
 
+func (h *Handler) resolveDeviceWallpaperURL(deviceID uint64, fallbackBaseURL, storedName string, exp int64, sig string) string {
+	base := ""
+	if h.tunnel != nil {
+		base = strings.TrimSpace(h.tunnel.AgentBaseURL(deviceID))
+	}
+	if base == "" {
+		base = strings.TrimSpace(fallbackBaseURL)
+	}
+	return fmt.Sprintf("%s/admin/opsDevice/wallpaper/%s?exp=%d&sig=%s", strings.TrimRight(base, "/"), storedName, exp, sig)
+}
+
 func (h *Handler) applyWallpaperToDevice(ctx context.Context, dev OpsDevice, downloadURL, ext, fit string) scheduledItemResult {
 	if h.tunnel == nil || !h.tunnel.HasAgentChannel(dev.ID) {
 		return scheduledItemResult{DeviceID: dev.ID, DeviceName: dev.Name, OK: false, Message: "设备离线"}
@@ -652,7 +663,7 @@ func (h *Handler) applyPolicyForDevice(ctx context.Context, deviceID uint64, pol
 	}
 	exp := time.Now().Add(15 * time.Minute).Unix()
 	sig := h.signWallpaper(storedName, exp)
-	downloadURL := fmt.Sprintf("%s/admin/opsDevice/wallpaper/%s?exp=%d&sig=%s", strings.TrimRight(pol.PublicBaseURL, "/"), storedName, exp, sig)
+	downloadURL := h.resolveDeviceWallpaperURL(deviceID, pol.PublicBaseURL, storedName, exp, sig)
 
 	res := h.applyWallpaperToDevice(ctx, dev, downloadURL, ext, pol.Fit)
 	status := "failed"
@@ -751,8 +762,10 @@ func (h *Handler) BatchWallpaper(c *gin.Context) {
 	}
 
 	baseURL := resolveWallpaperBaseURL(c)
-	// Fast path: if no dynamic per-device variables, stage once and reuse across all devices.
-	var sharedURL, sharedExt string
+	// Fast path: if no dynamic per-device variables, stage once and reuse storedName across all devices,
+	// while still building each device's download URL using its own connected AgentBaseURL (fixes cross-subnet/NAT!).
+	var sharedStoredName, sharedExt, sharedSig string
+	var sharedExp int64
 	if rule == nil || !rule.hasDynamicVariables() {
 		finalBytes := baseBytes
 		finalName := origName
@@ -767,10 +780,10 @@ func (h *Handler) BatchWallpaper(c *gin.Context) {
 			response.Fail(c, response.CodeBadRequest, err.Error())
 			return
 		}
-		exp := time.Now().Add(15 * time.Minute).Unix()
-		sig := h.signWallpaper(storedName, exp)
-		sharedURL = fmt.Sprintf("%s/admin/opsDevice/wallpaper/%s?exp=%d&sig=%s", baseURL, storedName, exp, sig)
+		sharedStoredName = storedName
 		sharedExt = ext
+		sharedExp = time.Now().Add(15 * time.Minute).Unix()
+		sharedSig = h.signWallpaper(storedName, sharedExp)
 	}
 
 	results := make([]scheduledItemResult, len(deviceIDs))
@@ -787,9 +800,11 @@ func (h *Handler) BatchWallpaper(c *gin.Context) {
 				results[idx] = scheduledItemResult{DeviceID: devID, OK: false, Message: "设备不存在"}
 				return
 			}
-			devURL := sharedURL
-			devExt := sharedExt
-			if devURL == "" && rule != nil {
+			var devURL, devExt string
+			if sharedStoredName != "" {
+				devURL = h.resolveDeviceWallpaperURL(dev.ID, baseURL, sharedStoredName, sharedExp, sharedSig)
+				devExt = sharedExt
+			} else if rule != nil {
 				deptName, locName := h.lookupDeviceMetaNames(c.Request.Context(), dev)
 				resolvedText := ResolveWatermarkText(rule.Text, dev, deptName, locName)
 				rendered, err := RenderWallpaperWithWatermark(baseBytes, *rule, resolvedText, logoBytes)
@@ -804,7 +819,7 @@ func (h *Handler) BatchWallpaper(c *gin.Context) {
 				}
 				exp := time.Now().Add(15 * time.Minute).Unix()
 				sig := h.signWallpaper(storedName, exp)
-				devURL = fmt.Sprintf("%s/admin/opsDevice/wallpaper/%s?exp=%d&sig=%s", baseURL, storedName, exp, sig)
+				devURL = h.resolveDeviceWallpaperURL(dev.ID, baseURL, storedName, exp, sig)
 				devExt = ext
 			}
 			results[idx] = h.applyWallpaperToDevice(c.Request.Context(), dev, devURL, devExt, fit)
