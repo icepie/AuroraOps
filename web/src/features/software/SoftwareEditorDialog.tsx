@@ -112,7 +112,32 @@ export function SoftwareEditorDialog({
     Boolean(editing?.autoInstallOnOnline),
   );
   const [scripts, setScripts] = useState<PlatformScript[]>(editing?.installScripts ?? []);
+  const [reinspecting, setReinspecting] = useState(false);
   const iconInputRef = useRef<HTMLInputElement>(null);
+
+  const reinspectExisting = async () => {
+    if (!editing) return;
+    setReinspecting(true);
+    try {
+      const updated = await createApiClient(window.location.href)<SoftwarePackage>(
+        `/opsSoftware/packages/${editing.id}/reinspect`,
+        { method: 'POST', token },
+      );
+      if (updated.name) setName(updated.name);
+      if (updated.version) setVersion(updated.version);
+      if (updated.platform) setPlatform(updated.platform);
+      if (updated.arch) setArch(updated.arch);
+      if (updated.installPreset) setInstallPreset(updated.installPreset);
+      if (updated.category) setCategory(updated.category);
+      if (updated.description) setDescription(updated.description);
+      if (updated.iconData) setIconData(updated.iconData);
+      appToast.success('已重新解析安装包信息与图标');
+    } catch (err) {
+      appToast.error(err instanceof Error ? err.message : '重新解析失败');
+    } finally {
+      setReinspecting(false);
+    }
+  };
 
   const inspectFile = async (f: File) => {
     setInspecting(true);
@@ -287,17 +312,40 @@ export function SoftwareEditorDialog({
           </div>
         )}
 
-        <div className="flex items-center gap-3 rounded-md border border-border-seam bg-surface-recessed p-2.5">
-          <div className="flex size-11 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-border-seam bg-card">
+        <div className="flex items-center gap-3 rounded-lg border border-border-seam bg-surface-recessed p-3">
+          <div className="flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-border-seam bg-card shadow-xs">
             {iconData ? (
               <img src={iconData} alt="软件图标" className="size-full object-contain p-1" />
             ) : (
-              <Icon name="download" size={20} className="text-muted-foreground" />
+              <Icon name="file" size={20} className="text-muted-foreground" />
             )}
           </div>
           <div className="min-w-0 flex-1 text-xs">
-            <p className="font-medium text-foreground">软件图标</p>
-            <p className="text-muted-foreground">上传 .exe 时自动尝试提取，也可手动上传 PNG/SVG 图标。</p>
+            <p className="font-medium text-foreground">软件图标与元信息</p>
+            <p className="mt-0.5 text-muted-foreground">
+              上传 .deb / .rpm / .exe 时自动识别名称、版本、架构与图标，也可手动上传 PNG/SVG 图标。
+            </p>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {isEdit && editing && editing.size > 0 && (
+              <Button
+                kind="secondary"
+                type="button"
+                disabled={reinspecting}
+                onClick={() => void reinspectExisting()}
+              >
+                <Icon name="refresh" size={13} />
+                <span>{reinspecting ? '解析中…' : '重新解析'}</span>
+              </Button>
+            )}
+            <Button kind="secondary" type="button" onClick={() => iconInputRef.current?.click()}>
+              上传图标
+            </Button>
+            {iconData && (
+              <Button kind="quiet" type="button" onClick={() => setIconData('')}>
+                清除
+              </Button>
+            )}
           </div>
           <input
             ref={iconInputRef}
@@ -319,14 +367,6 @@ export function SoftwareEditorDialog({
               e.currentTarget.value = '';
             }}
           />
-          <Button kind="secondary" type="button" onClick={() => iconInputRef.current?.click()}>
-            上传图标
-          </Button>
-          {iconData && (
-            <Button kind="quiet" type="button" onClick={() => setIconData('')}>
-              清除
-            </Button>
-          )}
         </div>
 
         <fieldset className="ao-form-grid grid gap-3 sm:grid-cols-2" disabled={saveMutation.isPending}>

@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"debug/pe"
 	"encoding/base64"
 	"encoding/binary"
@@ -13,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 	"unicode/utf16"
 )
 
@@ -71,9 +73,9 @@ func normalizePlatform(raw string) string {
 func inferCategory(name, filename string) string {
 	s := strings.ToLower(name + " " + filename)
 	switch {
-	case strings.Contains(s, "wps") || strings.Contains(s, "office") || strings.Contains(s, "dingtalk") || strings.Contains(s, "wechat") || strings.Contains(s, "feishu"):
+	case strings.Contains(s, "wps") || strings.Contains(s, "office") || strings.Contains(s, "dingtalk") || strings.Contains(s, "wechat") || strings.Contains(s, "feishu") || strings.Contains(s, "linuxqq") || strings.HasPrefix(s, "qq") || strings.Contains(s, " qq") || strings.Contains(s, "qq_") || strings.Contains(s, "tim"):
 		return "办公软件"
-	case strings.Contains(s, "chrome") || strings.Contains(s, "firefox") || strings.Contains(s, "edge") || strings.Contains(s, "browser"):
+	case strings.Contains(s, "chrome") || strings.Contains(s, "firefox") || strings.Contains(s, "edge") || strings.Contains(s, "browser") || strings.Contains(s, "qax"):
 		return "浏览器与插件"
 	case strings.Contains(s, "360") || strings.Contains(s, "huorong") || strings.Contains(s, "edr") || strings.Contains(s, "antivirus") || strings.Contains(s, "vpn"):
 		return "安全防护"
@@ -152,6 +154,31 @@ func InspectPackageFile(filename, filePath string) InspectResult {
 }
 
 func inspectDeb(filePath string, res *InspectResult) {
+	res.Platform = "linux"
+	res.InstallPreset = "deb"
+
+	// 1. Control metadata: prefer dpkg-deb -f (handles .gz/.xz/.zst/.bz2 reliably), fallback to pure-Go ar parser.
+	parsedControl := false
+	if _, err := exec.LookPath("dpkg-deb"); err == nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		out, err := exec.CommandContext(ctx, "dpkg-deb", "-f", filePath).Output()
+		cancel()
+		if err == nil && len(out) > 0 {
+			parseDebControlText(string(out), res)
+			parsedControl = true
+		}
+	}
+	if !parsedControl {
+		inspectDebControlFallback(filePath, res)
+	}
+
+	// 2. Extract .desktop display name & best app icon (.png/.svg) from data.tar.* via dpkg-deb --fsys-tarfile.
+	if _, err := exec.LookPath("dpkg-deb"); err == nil {
+		inspectDebDataWithDpkg(filePath, res)
+	}
+}
+
+func inspectDebControlFallback(filePath string, res *InspectResult) {
 	f, err := os.Open(filePath)
 	if err != nil {
 		return
@@ -194,14 +221,39 @@ func inspectDeb(filePath string, res *InspectResult) {
 
 func parseDebControlTar(memberName string, raw []byte, res *InspectResult) {
 	var r io.Reader = bytes.NewReader(raw)
-	if strings.HasSuffix(memberName, ".gz") {
+	switch {
+	case strings.HasSuffix(memberName, ".gz"):
 		gz, err := gzip.NewReader(bytes.NewReader(raw))
 		if err != nil {
 			return
 		}
 		defer gz.Close()
 		r = gz
-	} else if !strings.HasSuffix(memberName, ".tar") {
+	case strings.HasSuffix(memberName, ".xz"):
+		if _, err := exec.LookPath("xz"); err != nil {
+			return
+		}
+		cmd := exec.Command("xz", "-dc")
+		cmd.Stdin = bytes.NewReader(raw)
+		out, err := cmd.Output()
+		if err != nil {
+			return
+		}
+		r = bytes.NewReader(out)
+	case strings.HasSuffix(memberName, ".zst"):
+		if _, err := exec.LookPath("zstd"); err != nil {
+			return
+		}
+		cmd := exec.Command("zstd", "-dc")
+		cmd.Stdin = bytes.NewReader(raw)
+		out, err := cmd.Output()
+		if err != nil {
+			return
+		}
+		r = bytes.NewReader(out)
+	case strings.HasSuffix(memberName, ".tar"):
+		// uncompressed
+	default:
 		return
 	}
 	tr := tar.NewReader(r)
@@ -217,36 +269,218 @@ func parseDebControlTar(memberName string, raw []byte, res *InspectResult) {
 		if err != nil {
 			return
 		}
-		for _, line := range strings.Split(string(body), "\n") {
-			idx := strings.IndexByte(line, ':')
-			if idx <= 0 {
-				continue
-			}
-			k := strings.ToLower(strings.TrimSpace(line[:idx]))
-			v := strings.TrimSpace(line[idx+1:])
-			switch k {
-			case "package":
-				if v != "" {
-					res.Name = v
-				}
-			case "version":
-				if v != "" {
-					res.Version = v
-				}
-			case "architecture":
-				if v != "" {
-					res.Arch = normalizeArch(v)
-				}
-			case "description":
-				if v != "" && res.Description == "" {
-					res.Description = v
-				}
-			}
-		}
-		res.Platform = "linux"
-		res.InstallPreset = "deb"
+		parseDebControlText(string(body), res)
 		return
 	}
+}
+
+func parseDebControlText(body string, res *InspectResult) {
+	lines := strings.Split(body, "\n")
+	for i := 0; i < len(lines); i++ {
+		line := lines[i]
+		idx := strings.IndexByte(line, ':')
+		if idx <= 0 || strings.HasPrefix(line, " ") || strings.HasPrefix(line, "\t") {
+			continue
+		}
+		k := strings.ToLower(strings.TrimSpace(line[:idx]))
+		v := strings.TrimSpace(line[idx+1:])
+		switch k {
+		case "package":
+			if v != "" {
+				res.Name = v
+			}
+		case "version":
+			if v != "" {
+				res.Version = v
+			}
+		case "architecture":
+			if v != "" {
+				res.Arch = normalizeArch(v)
+			}
+		case "description":
+			if v == "" && i+1 < len(lines) && (strings.HasPrefix(lines[i+1], " ") || strings.HasPrefix(lines[i+1], "\t")) {
+				v = strings.TrimSpace(lines[i+1])
+			}
+			if v != "" && res.Description == "" {
+				res.Description = v
+			}
+		}
+	}
+	res.Platform = "linux"
+	res.InstallPreset = "deb"
+}
+
+type debIconCandidate struct {
+	path  string
+	mime  string
+	data  []byte
+	score int
+}
+
+func inspectDebDataWithDpkg(filePath string, res *InspectResult) {
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+
+	cmd := exec.CommandContext(ctx, "dpkg-deb", "--fsys-tarfile", filePath)
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return
+	}
+	if err := cmd.Start(); err != nil {
+		return
+	}
+
+	var desktopName, desktopNameZH, desktopComment, desktopIcon string
+	var icons []debIconCandidate
+
+	tr := tar.NewReader(stdout)
+	for {
+		hdr, err := tr.Next()
+		if err != nil {
+			break
+		}
+		if hdr.Typeflag != tar.TypeReg && hdr.Typeflag != tar.TypeRegA {
+			continue
+		}
+		normPath := "/" + strings.TrimLeft(filepath.ToSlash(hdr.Name), "./")
+		lower := strings.ToLower(normPath)
+
+		// Parse .desktop entry for display name & Icon hint.
+		if strings.HasSuffix(lower, ".desktop") && strings.Contains(lower, "/applications/") && hdr.Size > 0 && hdr.Size <= 64<<10 {
+			raw, err := io.ReadAll(io.LimitReader(tr, 64<<10))
+			if err == nil {
+				for _, l := range strings.Split(string(raw), "\n") {
+					l = strings.TrimSpace(l)
+					if l == "" || strings.HasPrefix(l, "#") {
+						continue
+					}
+					eq := strings.IndexByte(l, '=')
+					if eq <= 0 {
+						continue
+					}
+					k := strings.TrimSpace(l[:eq])
+					v := strings.TrimSpace(l[eq+1:])
+					switch k {
+					case "Name[zh_CN]":
+						if desktopNameZH == "" && v != "" {
+							desktopNameZH = v
+						}
+					case "Name":
+						if desktopName == "" && v != "" {
+							desktopName = v
+						}
+					case "Comment[zh_CN]", "Comment":
+						if desktopComment == "" && v != "" {
+							desktopComment = v
+						}
+					case "Icon":
+						if desktopIcon == "" && v != "" {
+							desktopIcon = v
+						}
+					}
+				}
+			}
+			continue
+		}
+
+		// Collect candidate icon files (PNG/SVG <= 256 KiB).
+		if hdr.Size <= 0 || hdr.Size > 256<<10 {
+			continue
+		}
+		var mime string
+		switch {
+		case strings.HasSuffix(lower, ".png"):
+			mime = "image/png"
+		case strings.HasSuffix(lower, ".svg"):
+			mime = "image/svg+xml"
+		default:
+			continue
+		}
+		score := scoreLinuxIconPath(lower, hdr.Size)
+		if score <= 0 {
+			continue
+		}
+		raw, err := io.ReadAll(io.LimitReader(tr, 256<<10))
+		if err != nil || len(raw) == 0 {
+			continue
+		}
+		if mime == "image/png" && !bytes.HasPrefix(raw, pngSig) {
+			continue
+		}
+		icons = append(icons, debIconCandidate{
+			path:  normPath,
+			mime:  mime,
+			data:  raw,
+			score: score,
+		})
+	}
+	_ = cmd.Wait()
+
+	if desktopNameZH != "" {
+		res.Name = desktopNameZH
+	} else if desktopName != "" {
+		res.Name = desktopName
+	}
+	if desktopComment != "" && (res.Description == "" || len(res.Description) < 4) {
+		res.Description = desktopComment
+	}
+
+	if len(icons) > 0 {
+		bestIdx := 0
+		bestScore := -1
+		iconHint := strings.ToLower(strings.TrimSpace(desktopIcon))
+		iconHintBase := strings.TrimSuffix(filepath.Base(iconHint), filepath.Ext(iconHint))
+		for i, c := range icons {
+			s := c.score
+			cl := strings.ToLower(c.path)
+			cb := strings.TrimSuffix(filepath.Base(cl), filepath.Ext(cl))
+			if iconHint != "" {
+				if cl == iconHint || strings.TrimSuffix(cl, filepath.Ext(cl)) == iconHint {
+					s += 1000
+				} else if iconHintBase != "" && cb == iconHintBase {
+					s += 600
+				}
+			}
+			if s > bestScore {
+				bestScore = s
+				bestIdx = i
+			}
+		}
+		best := icons[bestIdx]
+		res.IconData = "data:" + best.mime + ";base64," + base64.StdEncoding.EncodeToString(best.data)
+	}
+}
+
+func scoreLinuxIconPath(lowerPath string, size int64) int {
+	score := 0
+	switch {
+	case strings.Contains(lowerPath, "/usr/share/icons/hicolor/512x512/apps/"):
+		score = 320
+	case strings.Contains(lowerPath, "/usr/share/icons/hicolor/256x256/apps/"):
+		score = 310
+	case strings.Contains(lowerPath, "/usr/share/icons/hicolor/128x128/apps/"):
+		score = 300
+	case strings.Contains(lowerPath, "/usr/share/icons/hicolor/scalable/apps/"):
+		score = 290
+	case strings.Contains(lowerPath, "/usr/share/icons/") && strings.Contains(lowerPath, "/apps/"):
+		score = 260
+	case strings.Contains(lowerPath, "/usr/share/pixmaps/"):
+		score = 220
+	case strings.Contains(lowerPath, "/res/icon/") || strings.Contains(lowerPath, "/icons/"):
+		score = 180
+	case strings.Contains(filepath.Base(lowerPath), "icon") || strings.Contains(filepath.Base(lowerPath), "logo"):
+		// Skip tiny UI sub-icons when inside deep resource dirs unless nothing else exists.
+		if strings.Contains(lowerPath, "/fileicon/") || strings.Contains(lowerPath, "favicon") {
+			return 0
+		}
+		score = 100
+	default:
+		return 0
+	}
+	if size >= 4096 {
+		score += 20
+	}
+	return score
 }
 
 func inspectRPM(filePath string, res *InspectResult) {

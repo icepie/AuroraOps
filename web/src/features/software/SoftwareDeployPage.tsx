@@ -194,6 +194,16 @@ export function SoftwareDeployPage() {
     onError: (err) => appToast.error(err instanceof Error ? err.message : '导入失败'),
   });
 
+  const reinspectPkgMutation = useMutation({
+    mutationFn: (id: number) =>
+      api<SoftwarePackage>(`/opsSoftware/packages/${id}/reinspect`, { method: 'POST', token }),
+    onSuccess: async (pkg) => {
+      appToast.success(`已重新解析「${pkg.name}」(${pkg.platform}/${pkg.arch})`);
+      await queryClient.invalidateQueries({ queryKey: ['software-packages'] });
+    },
+    onError: (err) => appToast.error(err instanceof Error ? err.message : '重新解析失败'),
+  });
+
   const deletePkgMutation = useMutation({
     mutationFn: (id: number) => api(`/opsSoftware/packages/${id}/delete`, { method: 'POST', token }),
     onSuccess: async () => {
@@ -430,56 +440,82 @@ export function SoftwareDeployPage() {
                   {visiblePackages.map((pkg) => {
                     const active = selectedPkg?.id === pkg.id;
                     const checked = exportSelectedIds.includes(pkg.id);
+                    const subtitle =
+                      pkg.description && pkg.description.trim() !== pkg.name.trim()
+                        ? pkg.description
+                        : pkg.filename && pkg.filename !== pkg.name
+                          ? pkg.filename
+                          : '';
                     return (
                       <div
                         key={pkg.id}
                         onClick={() => setSelectedPkgId(pkg.id)}
-                        className={`cursor-pointer rounded-lg border p-3 transition-colors ${
+                        className={`flex cursor-pointer flex-col justify-between rounded-xl border p-3.5 transition-all ${
                           active
-                            ? 'border-primary bg-primary/5'
-                            : 'border-border-seam hover:bg-state-hover'
+                            ? 'border-primary bg-primary/[0.06] shadow-xs'
+                            : 'border-border-seam bg-card hover:border-border-strong hover:bg-state-hover'
                         }`}
                       >
-                        <div className="flex items-start gap-2.5">
-                          <div
-                            onClick={(e) => e.stopPropagation()}
-                            className="pt-0.5"
-                          >
-                            <Checkbox
-                              checked={checked}
-                              onCheckedChange={() => toggleExportPkg(pkg.id)}
-                            />
-                          </div>
-                          <div className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-border-seam bg-surface-recessed">
-                            {pkg.iconData ? (
-                              <img src={pkg.iconData} alt={pkg.name} className="size-full object-contain p-1" />
-                            ) : (
-                              <Icon name="download" size={18} className="text-muted-foreground" />
-                            )}
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center justify-between gap-1">
-                              <span className="truncate text-sm font-medium text-foreground">{pkg.name}</span>
-                              {pkg.version && <Badge pill tone="neutral">v{pkg.version}</Badge>}
+                        <div>
+                          <div className="flex items-start gap-3">
+                            <div
+                              onClick={(e) => e.stopPropagation()}
+                              className="pt-1"
+                            >
+                              <Checkbox
+                                checked={checked}
+                                onCheckedChange={() => toggleExportPkg(pkg.id)}
+                              />
                             </div>
-                            <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
-                              {pkg.description || pkg.filename}
-                            </p>
+                            <div className="flex size-11 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-border-seam bg-surface-recessed">
+                              {pkg.iconData ? (
+                                <img src={pkg.iconData} alt={pkg.name} className="size-full object-contain p-1" />
+                              ) : (
+                                <Icon name="file" size={20} className="text-muted-foreground" />
+                              )}
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5">
+                                <span className="truncate text-sm font-semibold text-foreground">{pkg.name}</span>
+                                {pkg.version && (
+                                  <Badge pill tone="neutral" className="shrink-0">
+                                    v{pkg.version}
+                                  </Badge>
+                                )}
+                              </div>
+                              <p className="mt-0.5 truncate text-[11px] text-muted-foreground" title={subtitle || pkg.filename}>
+                                {subtitle || pkg.filename || '纯脚本软件包'}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="mt-3 flex flex-wrap gap-1.5">
+                            <Badge pill tone="neutral">{pkg.category || '其他'}</Badge>
+                            <Badge pill tone="info">{pkg.platform}/{pkg.arch}</Badge>
+                            <Badge pill tone="neutral">{formatBytes(pkg.size)}</Badge>
+                            {(pkg.installScripts?.length ?? 0) > 0 && (
+                              <Badge pill tone="positive">{pkg.installScripts?.length} 套脚本</Badge>
+                            )}
+                            {pkg.autoInstallOnEnroll && <Badge pill tone="warning">注册自装</Badge>}
+                            {pkg.autoInstallOnOnline && <Badge pill tone="warning">上线自装</Badge>}
                           </div>
                         </div>
 
-                        <div className="mt-2.5 flex flex-wrap gap-1">
-                          <Badge pill tone="neutral">{pkg.category || '其他'}</Badge>
-                          <Badge pill tone="info">{pkg.platform}/{pkg.arch}</Badge>
-                          <Badge pill tone="neutral">{formatBytes(pkg.size)}</Badge>
-                          {(pkg.installScripts?.length ?? 0) > 0 && (
-                            <Badge pill tone="positive">{pkg.installScripts?.length} 套脚本</Badge>
+                        <div className="mt-3 flex items-center justify-end gap-1 border-t border-border-seam pt-2">
+                          {pkg.size > 0 && (
+                            <Button
+                              kind="quiet"
+                              className="h-7 px-2 text-xs"
+                              disabled={reinspectPkgMutation.isPending}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                reinspectPkgMutation.mutate(pkg.id);
+                              }}
+                            >
+                              <Icon name="refresh" size={12} />
+                              <span>解析</span>
+                            </Button>
                           )}
-                          {pkg.autoInstallOnEnroll && <Badge pill tone="warning">注册自装</Badge>}
-                          {pkg.autoInstallOnOnline && <Badge pill tone="warning">上线自装</Badge>}
-                        </div>
-
-                        <div className="mt-2.5 flex items-center justify-end gap-1 border-t border-border-seam pt-2">
                           <Button
                             kind="quiet"
                             className="h-7 px-2 text-xs"
@@ -603,29 +639,52 @@ export function SoftwareDeployPage() {
               <div className="max-h-60 space-y-1.5 overflow-y-auto pr-1">
                 {filteredDevices.map((d) => {
                   const checked = selectedDeviceIds.includes(d.id);
+                  const dPlat = normDevicePlatform(d.osName);
+                  const dArch = normDeviceArch(d.architecture);
+                  const pkgPlat = selectedPkg?.platform || 'all';
+                  const pkgArch = selectedPkg?.arch || 'all';
+                  const hasMatchingScript = Boolean(
+                    selectedPkg?.installScripts?.some(
+                      (s) =>
+                        (s.platform === 'all' || s.platform === dPlat) &&
+                        (s.arch === 'all' || s.arch === dArch),
+                    ),
+                  );
+                  const compatible =
+                    !selectedPkg ||
+                    hasMatchingScript ||
+                    ((pkgPlat === 'all' || pkgPlat === dPlat) &&
+                      (pkgArch === 'all' || dArch === 'all' || pkgArch === dArch));
                   return (
                     <button
                       key={d.id}
                       type="button"
                       onClick={() => toggleDevice(d.id)}
-                      className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-md border px-2.5 py-2 text-left text-xs transition-colors ${
+                      className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-left text-xs transition-colors ${
                         checked
-                          ? 'border-primary bg-primary/5'
+                          ? 'border-primary bg-primary/[0.06]'
                           : 'border-border-seam hover:bg-state-hover'
-                      }`}
+                      } ${!compatible ? 'opacity-65' : ''}`}
                     >
                       <span className="flex min-w-0 items-center gap-2">
                         <OsIcon osName={d.osName} className="size-4 shrink-0" />
                         <span className="min-w-0">
                           <span className="block truncate font-medium text-foreground">{d.name}</span>
                           <span className="block truncate font-mono text-[11px] text-muted-foreground">
-                            {d.ip || d.hostname} · {normDeviceArch(d.architecture)}
+                            {d.ip || d.hostname} · {dPlat}/{dArch}
                           </span>
                         </span>
                       </span>
-                      <Badge pill tone={d.online ? 'positive' : 'warning'}>
-                        {d.online ? '在线' : '离线排队'}
-                      </Badge>
+                      <span className="flex shrink-0 items-center gap-1.5">
+                        {!compatible && (
+                          <Badge pill tone="destructive">
+                            不兼容
+                          </Badge>
+                        )}
+                        <Badge pill tone={d.online ? 'positive' : 'warning'}>
+                          {d.online ? '在线' : '离线排队'}
+                        </Badge>
+                      </span>
                     </button>
                   );
                 })}
@@ -634,27 +693,32 @@ export function SoftwareDeployPage() {
                 )}
               </div>
 
-              <div className="grid gap-2 border-t border-border-seam pt-2 sm:grid-cols-3">
-                <div className="sm:col-span-2">
+              <div className="grid gap-2.5 border-t border-border-seam pt-3 sm:grid-cols-3">
+                <div className="space-y-1 sm:col-span-2">
+                  <label className="block text-[11px] text-muted-foreground">临时静默参数（选填）</label>
                   <Input
                     value={deployArgs}
                     onChange={(e) => setDeployArgs(e.target.value)}
-                    placeholder="临时覆盖静默参数（选填）"
+                    placeholder="留空按软件包默认参数"
                   />
                 </div>
-                <Input
-                  type="number"
-                  min={15}
-                  max={600}
-                  value={deployTimeout}
-                  onChange={(e) => setDeployTimeout(Number(e.target.value) || 180)}
-                  placeholder="超时(秒)"
-                />
-                <div className="sm:col-span-3">
+                <div className="space-y-1">
+                  <label className="block text-[11px] text-muted-foreground">超时时间（秒）</label>
+                  <Input
+                    type="number"
+                    min={15}
+                    max={600}
+                    value={deployTimeout}
+                    onChange={(e) => setDeployTimeout(Number(e.target.value) || 180)}
+                    placeholder="180"
+                  />
+                </div>
+                <div className="space-y-1 sm:col-span-3">
+                  <label className="block text-[11px] text-muted-foreground">临时自定义命令（选填）</label>
                   <Input
                     value={deployCustomCmd}
                     onChange={(e) => setDeployCustomCmd(e.target.value)}
-                    placeholder="临时覆盖自定义命令（选填，留空则按分系统/架构脚本或默认预设执行）"
+                    placeholder="留空则按分系统/架构脚本或默认安装方式执行"
                   />
                 </div>
               </div>
@@ -709,7 +773,7 @@ export function SoftwareDeployPage() {
                   </div>
                   <p className="mt-1 text-muted-foreground">{it.message}</p>
                   {(it.stdout || it.stderr) && (
-                    <pre className="mt-1.5 max-h-36 overflow-auto rounded bg-surface-recessed p-2 font-mono text-[11px]">
+                    <pre className="mt-1.5 max-h-44 overflow-y-auto whitespace-pre-wrap break-all rounded-md bg-surface-recessed p-2.5 font-mono text-[11px] leading-relaxed">
                       {[it.stdout, it.stderr].filter(Boolean).join('\n')}
                     </pre>
                   )}

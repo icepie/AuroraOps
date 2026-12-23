@@ -357,6 +357,7 @@ func New(deps Dependencies) *gin.Engine {
 					protected.POST("/opsSoftware/packages", deps.SoftwareH.CreatePackage)
 					protected.POST("/opsSoftware/packages/from-server-file", deps.SoftwareH.CreatePackageFromServerFile)
 					protected.POST("/opsSoftware/packages/:id/edit", deps.SoftwareH.EditPackage)
+					protected.POST("/opsSoftware/packages/:id/reinspect", deps.SoftwareH.ReinspectPackage)
 					protected.POST("/opsSoftware/packages/:id/delete", deps.SoftwareH.DeletePackage)
 					protected.POST("/opsSoftware/export", deps.SoftwareH.ExportPackages)
 					protected.POST("/opsSoftware/import", deps.SoftwareH.ImportPackages)

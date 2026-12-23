@@ -5,6 +5,7 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -581,27 +582,6 @@ func (h *Handler) CreatePackageFromServerFile(c *gin.Context) {
 	}
 
 	filename := sanitizeFilename(origName)
-	name := strings.TrimSpace(req.Name)
-	if name == "" {
-		name = filename
-	}
-	platform := strings.ToLower(strings.TrimSpace(req.Platform))
-	if platform == "" {
-		lower := strings.ToLower(filename)
-		switch {
-		case strings.HasSuffix(lower, ".exe"), strings.HasSuffix(lower, ".msi"):
-			platform = "windows"
-		case strings.HasSuffix(lower, ".deb"), strings.HasSuffix(lower, ".rpm"), strings.HasSuffix(lower, ".sh"):
-			platform = "linux"
-		default:
-			platform = "all"
-		}
-	}
-	arch := strings.ToLower(strings.TrimSpace(req.Arch))
-	if arch == "" {
-		arch = "all"
-	}
-	preset := inferPreset(filename, req.InstallPreset)
 
 	storageName, err := randomHex(16)
 	if err != nil {
@@ -629,13 +609,46 @@ func (h *Handler) CreatePackageFromServerFile(c *gin.Context) {
 		return
 	}
 
+	inspected := InspectPackageFile(filename, filepath.Join(h.dir, storageName))
+	name := strings.TrimSpace(req.Name)
+	if name == "" {
+		name = inspected.Name
+	}
+	if name == "" {
+		name = filename
+	}
+	version := strings.TrimSpace(req.Version)
+	if version == "" {
+		version = inspected.Version
+	}
+	platform := normalizePlatform(req.Platform)
+	if strings.TrimSpace(req.Platform) == "" {
+		platform = inspected.Platform
+	}
+	arch := normalizeArch(req.Arch)
+	if strings.TrimSpace(req.Arch) == "" {
+		arch = inspected.Arch
+	}
+	preset := strings.TrimSpace(req.InstallPreset)
+	if preset == "" {
+		preset = inspected.InstallPreset
+	}
+	preset = inferPreset(filename, preset)
+	category := inspected.Category
+	if category == "" {
+		category = inferCategory(name, filename)
+	}
+
 	createdBy := ""
 	if claims, ok := middleware.CurrentClaims(c); ok && claims != nil {
 		createdBy = claims.Username
 	}
 	pkg := Package{
 		Name:          name,
-		Version:       strings.TrimSpace(req.Version),
+		Version:       version,
+		Category:      category,
+		Description:   inspected.Description,
+		IconData:      inspected.IconData,
 		Platform:      platform,
 		Arch:          arch,
 		Filename:      filename,
@@ -651,6 +664,62 @@ func (h *Handler) CreatePackageFromServerFile(c *gin.Context) {
 		response.Fail(c, response.CodeInternal, err.Error())
 		return
 	}
+	pkg.hydrateScripts()
+	response.OK(c, pkg)
+}
+
+// ReinspectPackage re-runs package inspection (metadata + icon extraction) on an existing stored file.
+func (h *Handler) ReinspectPackage(c *gin.Context) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil || id == 0 {
+		response.Fail(c, response.CodeBadRequest, "无效的软件包 ID")
+		return
+	}
+	var pkg Package
+	if err := h.db.WithContext(c.Request.Context()).First(&pkg, "id = ?", id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			response.Fail(c, response.CodeNotFound, "未找到该软件包")
+		} else {
+			response.Fail(c, response.CodeInternal, err.Error())
+		}
+		return
+	}
+	if pkg.StorageName == "" {
+		response.Fail(c, response.CodeBadRequest, "纯脚本软件无关联安装包，无法重新解析")
+		return
+	}
+	fullPath := filepath.Join(h.dir, pkg.StorageName)
+	if _, err := os.Stat(fullPath); err != nil {
+		response.Fail(c, response.CodeNotFound, "安装包文件不存在")
+		return
+	}
+	res := InspectPackageFile(pkg.Filename, fullPath)
+	updates := map[string]any{
+		"platform":       res.Platform,
+		"arch":           res.Arch,
+		"install_preset": inferPreset(pkg.Filename, res.InstallPreset),
+	}
+	if res.Name != "" {
+		updates["name"] = res.Name
+	}
+	if res.Version != "" {
+		updates["version"] = res.Version
+	}
+	if res.Category != "" {
+		updates["category"] = res.Category
+	}
+	if res.Description != "" {
+		updates["description"] = res.Description
+	}
+	if res.IconData != "" {
+		updates["icon_data"] = res.IconData
+	}
+	if err := h.db.WithContext(c.Request.Context()).Model(&Package{}).Where("id = ?", id).Updates(updates).Error; err != nil {
+		response.Fail(c, response.CodeInternal, err.Error())
+		return
+	}
+	_ = h.db.WithContext(c.Request.Context()).First(&pkg, "id = ?", id).Error
+	pkg.hydrateScripts()
 	response.OK(c, pkg)
 }
 
@@ -945,6 +1014,11 @@ func composeLifecycleBody(pkg Package, isWin bool, matched *PlatformScript, args
 	return strings.Join(stages, sep)
 }
 
+func encodePowerShellCommand(script string) string {
+	b64 := base64.StdEncoding.EncodeToString(encodeUTF16LE(script))
+	return "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " + b64
+}
+
 func buildDeviceInstallCommand(pkg Package, dev ops.OpsDevice, downloadURL, argsOverride, customCmd string) string {
 	pkg.hydrateScripts()
 	isWin := isWindowsDevice(dev)
@@ -954,15 +1028,16 @@ func buildDeviceInstallCommand(pkg Package, dev ops.OpsDevice, downloadURL, args
 	// Pure script-only package (no binary file to download).
 	if pkg.StorageName == "" {
 		if isWin {
-			return fmt.Sprintf(`powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; %s"`, strings.ReplaceAll(body, `"`, `\"`))
+			return encodePowerShellCommand("$ErrorActionPreference='Stop'; " + body)
 		}
 		return "set -e\nif [ \"$(id -u)\" -eq 0 ]; then sudo() { \"$@\"; }; fi\n" + body
 	}
 	if isWin {
-		return fmt.Sprintf(
-			`powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; [System.Net.ServicePointManager]::ServerCertificateValidationCallback={$true}; $tmp=Join-Path $env:TEMP ('ao-%d-%s'); try { Invoke-WebRequest -UseBasicParsing -Uri '%s' -OutFile $tmp; $h=(Get-FileHash -Algorithm SHA256 $tmp).Hash.ToLower(); if ($h -ne '%s') { Write-Error ('SHA256 mismatch: ' + $h); exit 2 }; %s } finally { Remove-Item -Force -ErrorAction SilentlyContinue $tmp }"`,
-			pkg.ID, pkg.Filename, downloadURL, strings.ToLower(pkg.SHA256), body,
+		psScript := fmt.Sprintf(
+			"$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; [System.Net.ServicePointManager]::ServerCertificateValidationCallback={$true}; $tmp=Join-Path $env:TEMP ('ao-%d-%s'); try { Invoke-WebRequest -UseBasicParsing -Uri '%s' -OutFile $tmp; $h=(Get-FileHash -Algorithm SHA256 $tmp).Hash.ToLower(); if ($h -ne '%s') { Write-Error ('SHA256 mismatch: ' + $h); exit 2 }; %s } finally { Remove-Item -Force -ErrorAction SilentlyContinue $tmp }",
+			pkg.ID, strings.ReplaceAll(pkg.Filename, "'", "''"), strings.ReplaceAll(downloadURL, "'", "''"), strings.ToLower(pkg.SHA256), body,
 		)
+		return encodePowerShellCommand(psScript)
 	}
 	return fmt.Sprintf(
 		"set -e\nif [ \"$(id -u)\" -eq 0 ]; then sudo() { \"$@\"; }; fi\ntmp=\"/tmp/ao-%d-%s\"\ntrap 'rm -f \"$tmp\"' EXIT\n(curl -fsSLk '%s' -o \"$tmp\" || wget -qO \"$tmp\" --no-check-certificate '%s')\ngot=$(sha256sum \"$tmp\" 2>/dev/null | awk '{print $1}' || shasum -a 256 \"$tmp\" | awk '{print $1}')\n[ \"$got\" = \"%s\" ]\n%s",
@@ -971,6 +1046,28 @@ func buildDeviceInstallCommand(pkg Package, dev ops.OpsDevice, downloadURL, args
 }
 
 func (h *Handler) executeForDevice(ctx context.Context, pkg Package, dev ops.OpsDevice, baseURL, installArgs, customCmd string, timeoutSec int) TaskItem {
+	pkg.hydrateScripts()
+	devPlat := devicePlatform(dev)
+	devArch := deviceArch(dev)
+	matchedScript := matchPlatformScript(pkg.InstallScripts, devPlat, devArch)
+	if strings.TrimSpace(customCmd) == "" && matchedScript == nil && !packageMatchesDevice(pkg, dev) {
+		pkgPlat := normalizePlatform(pkg.Platform)
+		pkgArch := normalizeArch(pkg.Arch)
+		code := "platform_mismatch"
+		if pkgPlat == "all" || pkgPlat == devPlat {
+			code = "arch_mismatch"
+		}
+		return TaskItem{
+			PackageID:  pkg.ID,
+			DeviceID:   dev.ID,
+			DeviceName: dev.Name,
+			Status:     "failed",
+			OK:         false,
+			Code:       code,
+			Message:    fmt.Sprintf("软件包不兼容当前设备（软件包：%s/%s，目标设备：%s/%s）", pkgPlat, pkgArch, devPlat, devArch),
+			ExitCode:   -1,
+		}
+	}
 	exp := time.Now().Add(15 * time.Minute).Unix()
 	sig := h.signDownload(pkg.ID, exp)
 	downloadURL := fmt.Sprintf("%s/admin/opsSoftware/packages/%d/agent-download?exp=%d&sig=%s", baseURL, pkg.ID, exp, sig)
