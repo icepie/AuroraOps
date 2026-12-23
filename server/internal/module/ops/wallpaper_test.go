@@ -2,10 +2,14 @@ package ops
 
 import (
 	"bytes"
+	"encoding/base64"
+	"encoding/binary"
 	"image"
 	"image/color"
 	"image/png"
+	"strings"
 	"testing"
+	"unicode/utf16"
 )
 
 func TestBuildWallpaperCommandWindowsUnderCmdLimit(t *testing.T) {
@@ -15,7 +19,35 @@ func TestBuildWallpaperCommandWindowsUnderCmdLimit(t *testing.T) {
 	if len(cmd) >= 7000 {
 		t.Fatalf("Windows wallpaper command too long for cmd.exe: len=%d (limit 8191)", len(cmd))
 	}
+	const marker = "-EncodedCommand "
+	idx := strings.Index(cmd, marker)
+	if idx < 0 {
+		t.Fatalf("expected -EncodedCommand in command")
+	}
+	raw, err := base64.StdEncoding.DecodeString(cmd[idx+len(marker):])
+	if err != nil {
+		t.Fatalf("decode base64: %v", err)
+	}
+	u16 := make([]uint16, len(raw)/2)
+	for i := range u16 {
+		u16[i] = binary.LittleEndian.Uint16(raw[i*2 : i*2+2])
+	}
+	decoded := string(utf16.Decode(u16))
+	if strings.Contains(decoded, `\"user32.dll\"`) {
+		t.Fatalf("PowerShell double-quoted string must not use backslash-escaped quotes")
+	}
+	if !strings.Contains(decoded, `""user32.dll""`) {
+		t.Fatalf("expected doubled PowerShell quotes around user32.dll")
+	}
 	t.Logf("Windows wallpaper command length: %d chars", len(cmd))
+}
+
+func TestExtractCLIXMLError(t *testing.T) {
+	raw := "#< CLIXML\r\n<Objs><S S=\"Error\">Download failed_x000D__x000A_</S><S S=\"Error\">At line:1</S></Objs>"
+	got := extractCLIXMLError(raw)
+	if got != "Download failed At line:1" {
+		t.Fatalf("unexpected extracted CLIXML error: %q", got)
+	}
 }
 
 func TestResolveWatermarkTextAndRender(t *testing.T) {

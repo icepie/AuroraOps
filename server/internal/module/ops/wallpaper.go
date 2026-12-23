@@ -116,6 +116,39 @@ func encodePSUTF16LE(script string) string {
 	return "powershell -NoProfile -NonInteractive -OutputFormat Text -ExecutionPolicy Bypass -EncodedCommand " + base64.StdEncoding.EncodeToString(out)
 }
 
+// extractCLIXMLError pulls readable <S S="Error"> lines out of a PowerShell CLIXML stderr payload.
+func extractCLIXMLError(raw string) string {
+	const openTag = `<S S="Error">`
+	const closeTag = `</S>`
+	var parts []string
+	rest := raw
+	for {
+		idx := strings.Index(rest, openTag)
+		if idx < 0 {
+			break
+		}
+		rest = rest[idx+len(openTag):]
+		end := strings.Index(rest, closeTag)
+		if end < 0 {
+			break
+		}
+		chunk := rest[:end]
+		rest = rest[end+len(closeTag):]
+		chunk = strings.ReplaceAll(chunk, "_x000D__x000A_", " ")
+		chunk = strings.ReplaceAll(chunk, "_x000A_", " ")
+		chunk = strings.ReplaceAll(chunk, "&lt;", "<")
+		chunk = strings.ReplaceAll(chunk, "&gt;", ">")
+		chunk = strings.ReplaceAll(chunk, "&amp;", "&")
+		chunk = strings.ReplaceAll(chunk, "&quot;", `"`)
+		chunk = strings.ReplaceAll(chunk, "&apos;", `'`)
+		chunk = strings.TrimSpace(chunk)
+		if chunk != "" {
+			parts = append(parts, chunk)
+		}
+	}
+	return strings.TrimSpace(strings.Join(parts, " "))
+}
+
 // buildWallpaperCommand generates a cross-platform wallpaper script with broad
 // compatibility across Windows (including Session 0 SYSTEM service -> interactive user
 // refresh via schtasks /IT) and Linux (Kylin UKUI, UOS/Deepin DDE, GNOME, MATE, XFCE, KDE).
@@ -147,15 +180,16 @@ if(!$ok){& certutil -urlcache -split -f $u $r 2>$null|Out-Null;if(Test-Path $r){
 if(!$ok){throw 'Download failed'};
 $f=$r;try{Add-Type -AN System.Drawing -EA Stop;$b="$d\w-%d.bmp";$i=[Drawing.Image]::FromFile($r);$i.Save($b,[Drawing.Imaging.ImageFormat]::Bmp);$i.Dispose();if(Test-Path $b){$f=$b}}catch{};
 $s='HKCU:\Control Panel\Desktop';$sc="$d\a.ps1";
-$sb="sp '$s' Wallpaper '$f' -EA 0;sp '$s' WallpaperStyle '%s' -EA 0;sp '$s' TileWallpaper '%s' -EA 0;rp '$s' TranscodedImageCache -EA 0;Add-Type 'using System.Runtime.InteropServices;public class W{[DllImport(\"user32.dll\",CharSet=CharSet.Auto)]public static extern int SystemParametersInfo(int a,int b,string c,int d);}';[W]::SystemParametersInfo(20,0,'$f',3)|Out-Null";
+$sb="sp '$s' Wallpaper '$f' -EA 0;sp '$s' WallpaperStyle '%s' -EA 0;sp '$s' TileWallpaper '%s' -EA 0;rp '$s' TranscodedImageCache -EA 0;Add-Type 'using System.Runtime.InteropServices;public class W{[DllImport(""user32.dll"",CharSet=CharSet.Auto)]public static extern int SystemParametersInfo(int a,int b,string c,int d);}';[W]::SystemParametersInfo(20,0,'$f',3)|Out-Null";
 sc $sc $sb -Encoding ASCII;
 gci Registry::HKEY_USERS -EA 0|?{$_.PSChildName -match '^S-1-5-21-' -and $_.PSChildName -notmatch '_Classes$'}|%%{$k="Registry::$($_.Name)\Control Panel\Desktop";if(Test-Path $k){sp $k Wallpaper $f -EA 0;sp $k WallpaperStyle '%s' -EA 0;sp $k TileWallpaper '%s' -EA 0;rp $k TranscodedImageCache -EA 0}};
 try{& $sc}catch{};
 $au='';try{$e=gwmi Win32_Process -Filter "Name='explorer.exe'" -EA 0|select -First 1;if($e){$o=$e.GetOwner();if($o.User){$au=if($o.Domain){"$($o.Domain)\$($o.User)"}else{$o.User}}}}catch{};
 if(!$au){try{$au=(gwmi Win32_ComputerSystem -EA 0).UserName}catch{}};
 if($au -and [Security.Principal.WindowsIdentity]::GetCurrent().IsSystem){
-  $t='AoWpRef';& schtasks /Create /TN $t /TR ('powershell -W Hidden -NoP -EP Bypass -File "'+$sc+'"') /SC ONCE /ST 00:00 /RU $au /IT /RL LIMITED /F 2>$null|Out-Null;
-  & schtasks /Run /TN $t 2>$null|Out-Null;sleep 2;& schtasks /Delete /TN $t /F 2>$null|Out-Null
+  $ErrorActionPreference='Continue';$t='AoWpRef';
+  & schtasks /Create /TN $t /TR ('powershell -W Hidden -NoP -EP Bypass -File "'+$sc+'"') /SC ONCE /ST 23:59 /RU $au /IT /RL LIMITED /F 2>&1|Out-Null;
+  & schtasks /Run /TN $t 2>&1|Out-Null;sleep 2;& schtasks /Delete /TN $t /F 2>&1|Out-Null
 };
 "WALLPAPER_APPLIED:$f"`,
 			ts, ext,
@@ -344,9 +378,11 @@ func (h *Handler) applyWallpaperToDevice(ctx context.Context, dev OpsDevice, dow
 	if resp.Error != "" || execOut.Error != "" || execOut.ExitCode != 0 {
 		msg := strings.TrimSpace(execOut.Stderr)
 		if strings.HasPrefix(msg, "#< CLIXML") {
-			// Strip PowerShell CLIXML envelope if any remains
-			msg = strings.TrimSpace(execOut.Error)
-			if msg == "" {
+			if extracted := extractCLIXMLError(msg); extracted != "" {
+				msg = extracted
+			} else if strings.TrimSpace(execOut.Error) != "" {
+				msg = strings.TrimSpace(execOut.Error)
+			} else {
 				msg = fmt.Sprintf("壁纸脚本执行失败（退出码 %d）", execOut.ExitCode)
 			}
 		}
