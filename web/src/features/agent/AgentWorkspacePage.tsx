@@ -225,9 +225,43 @@ export function AgentWorkspacePage() {
   const [deviceSearch, setDeviceSearch] = useState('');
   const pickerRef = useRef<HTMLDivElement | null>(null);
 
-  // Right dockable panel (rdev style: Desktop / Terminal / Files / Telemetry)
+  // Right dockable panel (rdev style: Desktop / Terminal / Files / Telemetry + drag resize + full width)
   const [rightTab, setRightTab] = useState<RightPanelTab>(null);
   const [panelDeviceId, setPanelDeviceId] = useState<number>(0);
+  const [panelFull, setPanelFull] = useState(false);
+  const [panelWidthPct, setPanelWidthPct] = useState<number>(() => {
+    try {
+      const saved = Number(window.localStorage.getItem('auroraops.agent.panelWidthPct'));
+      if (saved >= 28 && saved <= 72) return saved;
+    } catch {
+      /* ignore */
+    }
+    return 46;
+  });
+  const containerRef = useRef<HTMLDivElement | null>(null);
+
+  const startPanelResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const container = containerRef.current;
+    if (!container) return;
+    const rect = container.getBoundingClientRect();
+    const onMove = (ev: PointerEvent) => {
+      const rightPx = rect.right - ev.clientX;
+      const pct = Math.max(28, Math.min(72, (rightPx / rect.width) * 100));
+      setPanelWidthPct(pct);
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      try {
+        window.localStorage.setItem('auroraops.agent.panelWidthPct', String(Math.round(panelWidthPct)));
+      } catch {
+        /* ignore */
+      }
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
 
   // Composer & live rdev TurnItem state
   const [input, setInput] = useState('');
@@ -750,9 +784,12 @@ export function AgentWorkspacePage() {
         : `已选 ${selectedDeviceIds.length} 台设备`;
 
   return (
-    <div className="flex h-[calc(100vh-3.5rem)] min-h-[540px] w-full overflow-hidden bg-background text-foreground">
+    <div
+      ref={containerRef}
+      className="flex h-full min-h-0 w-full flex-1 overflow-hidden bg-background text-foreground"
+    >
       {/* 1. Left Thread Sidebar */}
-      {sidebarOpen && (
+      {sidebarOpen && !panelFull && (
         <aside className="flex w-64 shrink-0 flex-col border-r border-border bg-card">
           <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-2.5">
             <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
@@ -865,7 +902,8 @@ export function AgentWorkspacePage() {
       )}
 
       {/* 2. Center Chat Pane (powered by copied rdev conversation components) */}
-      <section className="flex min-w-0 flex-1 flex-col bg-background">
+      {!panelFull && (
+      <section className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
         {/* Top Header */}
         <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-3 py-2">
           <div className="flex min-w-0 items-center gap-2">
@@ -1287,18 +1325,61 @@ export function AgentWorkspacePage() {
           </div>
         </footer>
       </section>
+      )}
 
-      {/* 3. Right Dockable Device Workspace Panel */}
+      {/* Draggable Split Resize Handle */}
+      {rightTab && !panelFull && (
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          title="拖拽调整右侧面板宽度"
+          onPointerDown={startPanelResize}
+          className="group relative w-1 shrink-0 cursor-col-resize bg-border/60 transition-colors hover:bg-primary/60"
+        />
+      )}
+
+      {/* 3. Right Dockable Device Workspace Panel (rdev AgentRightPanel 1:1 alignment) */}
       {rightTab && (
-        <aside className="flex w-[46%] min-w-[420px] max-w-[760px] shrink-0 flex-col border-l border-border bg-card">
-          <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-2">
-            <div className="flex min-w-0 items-center gap-2">
-              <div className="w-48">
+        <aside
+          style={panelFull ? undefined : { width: `${panelWidthPct}%` }}
+          className={
+            panelFull
+              ? 'flex min-h-0 min-w-0 flex-1 flex-col bg-card'
+              : 'flex min-h-0 min-w-[360px] max-w-[75%] shrink-0 flex-col bg-card'
+          }
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-3 py-2">
+            <div className="flex min-w-0 items-center gap-1.5">
+              {/* Tab switcher inside right panel */}
+              <div className="inline-flex items-center rounded-md border border-border bg-surface-recessed p-0.5">
+                {(
+                  [
+                    { id: 'desktop', label: '桌面' },
+                    { id: 'terminal', label: '终端' },
+                    { id: 'files', label: '文件' },
+                    { id: 'telemetry', label: '监控' },
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setRightTab(item.id)}
+                    className={`rounded px-2 py-1 text-[11px] font-medium transition-colors ${
+                      rightTab === item.id
+                        ? 'bg-card text-foreground shadow-xs'
+                        : 'text-muted-foreground hover:text-foreground'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+              <div className="w-44">
                 <Select
                   value={String(effectivePanelDeviceId)}
                   onValueChange={(v) => setPanelDeviceId(Number(v) || 0)}
                 >
-                  <SelectTrigger className="h-8 text-xs">
+                  <SelectTrigger className="h-7 text-xs">
                     <SelectValue placeholder="选择设备" />
                   </SelectTrigger>
                   <SelectContent>
@@ -1316,9 +1397,27 @@ export function AgentWorkspacePage() {
                 </Badge>
               )}
             </div>
-            <Button kind="quiet" size="icon" onClick={() => setRightTab(null)} title="关闭右侧面板">
-              ×
-            </Button>
+            <div className="flex items-center gap-1">
+              <Button
+                kind="quiet"
+                size="icon"
+                onClick={() => setPanelFull((v) => !v)}
+                title={panelFull ? '恢复左右分屏' : '最大化右侧面板'}
+              >
+                {panelFull ? '⤢' : '⤢'}
+              </Button>
+              <Button
+                kind="quiet"
+                size="icon"
+                onClick={() => {
+                  setPanelFull(false);
+                  setRightTab(null);
+                }}
+                title="关闭右侧面板"
+              >
+                ×
+              </Button>
+            </div>
           </div>
 
           <div className="min-h-0 flex-1 overflow-auto p-3">

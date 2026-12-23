@@ -771,6 +771,9 @@ export function WorkspaceShell() {
     </nav>
   );
 
+  const isViewportLocked =
+    location.pathname === '/ops/agent' || location.pathname === '/ops/chat';
+
   return (
     <>
       <div
@@ -779,6 +782,7 @@ export function WorkspaceShell() {
           compact && 'workspace--compact-nav',
           effectiveLayout === 'top' && 'workspace--top-nav',
           effectiveLayout === 'mix' && 'workspace--mix-nav',
+          isViewportLocked && 'workspace--viewport-lock',
         )}
         inert={locked || undefined}
       >

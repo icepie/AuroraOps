@@ -253,8 +253,16 @@
 }
 .user-avatar > img, .user-avatar > svg { display: block; width: 100%; height: 100%; object-fit: cover; }
 .user-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--foreground); font-size: 12px; }
-.workspace-main { flex: 1; min-width: 0; width: 100%; outline: none; }
-.admin-page-transition { min-width: 0; width: 100%; }
+.workspace-main { flex: 1; min-width: 0; width: 100%; outline: none; display: flex; flex-direction: column; }
+.admin-page-transition { flex: 1; min-width: 0; width: 100%; display: flex; flex-direction: column; }
+.workspace--viewport-lock { height: 100dvh; max-height: 100dvh; overflow: hidden; }
+.workspace--viewport-lock .workspace-body,
+.workspace--viewport-lock .workspace-mix-body,
+.workspace--viewport-lock .workspace-main,
+.workspace--viewport-lock .admin-page-transition {
+  min-height: 0;
+  overflow: hidden;
+}
 .admin-access-state { margin: 20px; max-width: 640px; }
 .admin-custom-frame {
   width: 100%; min-height: min(68vh, 760px);

@@ -737,6 +737,103 @@ fn schedule_power_action(action: &str) -> Result<(), String> {
     Ok(())
 }
 
+pub const CUA_LOCAL_BRIDGE_ADDR: &str = "127.0.0.1:18799";
+
+/// Starts a localhost-only CUA JSON-line bridge inside the interactive GUI process
+/// (Windows Session 1 / desktop user session) so the background service (Session 0)
+/// can proxy CUA Driver calls seamlessly into the signed-in desktop session.
+pub fn spawn_cua_local_bridge() {
+    #[cfg(feature = "cua-driver")]
+    {
+        std::thread::spawn(|| {
+            let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            else {
+                return;
+            };
+            rt.block_on(async {
+                use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+                use tokio::sync::Mutex;
+
+                let Ok(listener) = tokio::net::TcpListener::bind(CUA_LOCAL_BRIDGE_ADDR).await
+                else {
+                    return;
+                };
+                let session = std::sync::Arc::new(Mutex::new(rdev_cua_bridge::Session::new()));
+                loop {
+                    let Ok((stream, _)) = listener.accept().await else {
+                        continue;
+                    };
+                    let sess_arc = session.clone();
+                    tokio::spawn(async move {
+                        let (reader, mut writer) = stream.into_split();
+                        let mut lines = BufReader::new(reader);
+                        let mut line = String::new();
+                        if lines.read_line(&mut line).await.unwrap_or(0) == 0 {
+                            return;
+                        }
+                        let resp_val = match serde_json::from_str::<rdev_cua_bridge::Request>(
+                            line.trim(),
+                        ) {
+                            Ok(req) => {
+                                let mut sess = sess_arc.lock().await;
+                                match sess.request(req).await {
+                                    Ok(out) => json!({ "ok": true, "payload": out }),
+                                    Err(e) => json!({ "ok": false, "error": format!("{e:#}") }),
+                                }
+                            }
+                            Err(e) => json!({ "ok": false, "error": format!("invalid cua request: {e}") }),
+                        };
+                        if let Ok(mut raw) = serde_json::to_string(&resp_val) {
+                            raw.push('\n');
+                            let _ = writer.write_all(raw.as_bytes()).await;
+                            let _ = writer.flush().await;
+                        }
+                    });
+                }
+            });
+        });
+    }
+}
+
+#[cfg(feature = "cua-driver")]
+async fn try_proxy_cua_local_bridge(val: &serde_json::Value) -> Option<Result<serde_json::Value, String>> {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    let stream = tokio::time::timeout(
+        Duration::from_millis(800),
+        tokio::net::TcpStream::connect(CUA_LOCAL_BRIDGE_ADDR),
+    )
+    .await
+    .ok()?
+    .ok()?;
+
+    let (reader, mut writer) = stream.into_split();
+    let mut raw = serde_json::to_string(val).ok()?;
+    raw.push('\n');
+    if writer.write_all(raw.as_bytes()).await.is_err() || writer.flush().await.is_err() {
+        return None;
+    }
+    let mut buf = String::new();
+    let mut lines = BufReader::new(reader);
+    match tokio::time::timeout(Duration::from_secs(95), lines.read_line(&mut buf)).await {
+        Ok(Ok(n)) if n > 0 => {
+            let v: serde_json::Value = serde_json::from_str(buf.trim()).ok()?;
+            if v.get("ok").and_then(|b| b.as_bool()) == Some(true) {
+                Some(Ok(v.get("payload").cloned().unwrap_or(json!({}))))
+            } else {
+                Some(Err(v
+                    .get("error")
+                    .and_then(|s| s.as_str())
+                    .unwrap_or("local CUA bridge error")
+                    .to_string()))
+            }
+        }
+        _ => Some(Err("local CUA bridge timed out".into())),
+    }
+}
+
 async fn handle_cua_req(
     request_id: Option<String>,
     payload: Option<serde_json::Value>,
@@ -755,6 +852,23 @@ async fn handle_cua_req(
                 ..Default::default()
             };
         };
+        // Prefer interactive desktop session bridge (solves Windows Service Session 0 isolation).
+        if let Some(proxied) = try_proxy_cua_local_bridge(&val).await {
+            return match proxied {
+                Ok(out) => AgentFrame {
+                    frame_type: "cua_res".into(),
+                    request_id,
+                    payload: Some(out),
+                    ..Default::default()
+                },
+                Err(err) => AgentFrame {
+                    frame_type: "cua_res".into(),
+                    request_id,
+                    error: Some(err),
+                    ..Default::default()
+                },
+            };
+        }
         let req: rdev_cua_bridge::Request = match serde_json::from_value(val) {
             Ok(r) => r,
             Err(e) => {

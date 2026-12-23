@@ -2492,6 +2492,7 @@ pub fn run(
     initial_mode: String,
     start_hidden: bool,
 ) -> anyhow::Result<()> {
+    crate::channel::spawn_cua_local_bridge();
     native::run(ipc_addr, version, initial_page, initial_mode, start_hidden)
 }
 
