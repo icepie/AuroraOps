@@ -6,7 +6,8 @@ import {
   type DragEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { createApiClient } from '../../api/client';
 import { getDevices } from '../../api/operations';
 import { OsIcon } from '../../components/bb/os-icon';
 import { PageContent, PageHeader, PageShell } from '../../components/patterns';
@@ -44,6 +45,17 @@ interface WallpaperPushResult {
   message: string;
 }
 
+interface WallpaperPolicy {
+  id: number;
+  serverFilePath: string;
+  fit: FitMode;
+  autoOnEnroll: boolean;
+  autoOnOnline: boolean;
+  version: number;
+  updatedBy?: string;
+  updatedAt?: string;
+}
+
 const FIT_MODES: Array<{ value: FitMode; label: string; desc: string }> = [
   { value: 'fill', label: '填充（推荐）', desc: '等比缩放铺满全屏，无黑边' },
   { value: 'fit', label: '适应屏幕', desc: '完整显示画面，边缘留黑' },
@@ -78,6 +90,7 @@ export function WallpaperSettingsPage() {
   const { session } = useSession();
   const token = session?.token ?? '';
   const branding = useBranding();
+  const queryClient = useQueryClient();
 
   const [file, setFile] = useState<File | null>(null);
   const [serverFilePath, setServerFilePath] = useState('');
@@ -87,6 +100,34 @@ export function WallpaperSettingsPage() {
   const [dragging, setDragging] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [uploadingFile, setUploadingFile] = useState(false);
+
+  // Auto-apply policy toggles
+  const [autoOnEnroll, setAutoOnEnroll] = useState(false);
+  const [autoOnOnline, setAutoOnOnline] = useState(false);
+  const [policyHydrated, setPolicyHydrated] = useState(false);
+
+  const policyQ = useQuery({
+    queryKey: ['ops-wallpaper-policy'],
+    enabled: Boolean(token),
+    queryFn: ({ signal }) =>
+      createApiClient(window.location.href)<WallpaperPolicy>('/opsDevice/wallpaperPolicy', {
+        token,
+        signal,
+      }),
+  });
+
+  useEffect(() => {
+    if (!policyQ.data || policyHydrated) return;
+    setAutoOnEnroll(Boolean(policyQ.data.autoOnEnroll));
+    setAutoOnOnline(Boolean(policyQ.data.autoOnOnline));
+    if (policyQ.data.fit) {
+      setFit(policyQ.data.fit);
+    }
+    if (policyQ.data.serverFilePath && !serverFilePath && !file) {
+      setServerFilePath(policyQ.data.serverFilePath);
+    }
+    setPolicyHydrated(true);
+  }, [policyQ.data, policyHydrated, serverFilePath, file]);
 
   // Watermark Studio state
   const [wm, setWm] = useState<WallpaperWatermarkConfig>(() => ({
@@ -234,6 +275,52 @@ export function WallpaperSettingsPage() {
       setCompositing(false);
     }
   };
+
+  const savePolicyMutation = useMutation({
+    mutationFn: async () => {
+      let targetPath = serverFilePath;
+      if (watermarkActive && previewUrl) {
+        const baseName = file?.name || serverFilePath.split('/').pop() || 'wallpaper.png';
+        const composited = await renderWatermarkedWallpaper(previewUrl, baseName, wm);
+        const archived = await uploadToServerWallpaperDir(composited);
+        if (archived) {
+          targetPath = archived;
+          setServerFilePath(archived);
+          setFile(null);
+          setWm((prev) => ({ ...prev, mode: 'off' }));
+        }
+      } else if (!targetPath && file) {
+        const archived = await uploadToServerWallpaperDir(file);
+        if (archived) {
+          targetPath = archived;
+          setServerFilePath(archived);
+          setFile(null);
+        }
+      }
+      if ((autoOnEnroll || autoOnOnline) && !targetPath) {
+        throw new Error('请先上传或从服务端文件库选择一张壁纸，再开启自动设置策略');
+      }
+      return createApiClient(window.location.href)<WallpaperPolicy>('/opsDevice/wallpaperPolicy', {
+        method: 'POST',
+        token,
+        body: {
+          serverFilePath: targetPath,
+          fit,
+          autoOnEnroll,
+          autoOnOnline,
+        },
+      });
+    },
+    onSuccess: async (saved) => {
+      await queryClient.invalidateQueries({ queryKey: ['ops-wallpaper-policy'] });
+      if (saved.autoOnEnroll || saved.autoOnOnline) {
+        appToast.success('已保存自动壁纸策略，新注册或上线终端将自动生效');
+      } else {
+        appToast.success('已关闭自动壁纸策略');
+      }
+    },
+    onError: (err) => appToast.error(err instanceof Error ? err.message : '保存自动壁纸策略失败'),
+  });
 
   const pushMutation = useMutation({
     mutationFn: async (targetIds: number[]) => {
@@ -880,6 +967,102 @@ export function WallpaperSettingsPage() {
                     </div>
                   </div>
                 )}
+              </div>
+
+              {/* Auto-Apply Policy Section */}
+              <div className="space-y-3 rounded-xl border border-border-seam bg-surface-recessed p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-semibold text-foreground">自动壁纸策略</span>
+                      {policyQ.data?.serverFilePath && (policyQ.data.autoOnEnroll || policyQ.data.autoOnOnline) && (
+                        <Badge pill tone="positive">
+                          已启用 · {policyQ.data.serverFilePath.split('/').pop()}
+                        </Badge>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-muted-foreground">
+                      开启后将使用当前选定壁纸（含水印合成结果）与适配模式自动下发，已应用同版本壁纸的设备自动去重。
+                    </p>
+                  </div>
+                  <Button
+                    kind="secondary"
+                    className="h-8 px-3 text-xs"
+                    disabled={savePolicyMutation.isPending}
+                    onClick={() => savePolicyMutation.mutate()}
+                  >
+                    <Icon name="check" size={13} />
+                    <span>{savePolicyMutation.isPending ? '保存中…' : '保存自动策略'}</span>
+                  </Button>
+                </div>
+
+                <div className="grid gap-2.5 sm:grid-cols-2">
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={autoOnEnroll}
+                    onClick={() => setAutoOnEnroll((v) => !v)}
+                    className={cn(
+                      'flex cursor-pointer items-center justify-between gap-3 rounded-lg border px-3 py-2.5 text-left transition-colors',
+                      autoOnEnroll
+                        ? 'border-primary/50 bg-primary/8'
+                        : 'border-border-seam bg-card hover:bg-state-hover',
+                    )}
+                  >
+                    <div className="min-w-0">
+                      <p className="text-xs font-medium text-foreground">注册后自动设置壁纸</p>
+                      <p className="mt-0.5 text-[11px] text-muted-foreground">
+                        新终端完成注册接入后自动下发当前壁纸
+                      </p>
+                    </div>
+                    <span
+                      className={cn(
+                        'relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors',
+                        autoOnEnroll ? 'bg-emerald-500' : 'bg-muted-foreground/30',
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          'inline-block size-3 rounded-full bg-white shadow transition-transform',
+                          autoOnEnroll ? 'translate-x-3.5' : 'translate-x-0.5',
+                        )}
+                      />
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={autoOnOnline}
+                    onClick={() => setAutoOnOnline((v) => !v)}
+                    className={cn(
+                      'flex cursor-pointer items-center justify-between gap-3 rounded-lg border px-3 py-2.5 text-left transition-colors',
+                      autoOnOnline
+                        ? 'border-primary/50 bg-primary/8'
+                        : 'border-border-seam bg-card hover:bg-state-hover',
+                    )}
+                  >
+                    <div className="min-w-0">
+                      <p className="text-xs font-medium text-foreground">上线后自动设置壁纸</p>
+                      <p className="mt-0.5 text-[11px] text-muted-foreground">
+                        离线终端恢复上线建立通道后自动补发壁纸
+                      </p>
+                    </div>
+                    <span
+                      className={cn(
+                        'relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors',
+                        autoOnOnline ? 'bg-emerald-500' : 'bg-muted-foreground/30',
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          'inline-block size-3 rounded-full bg-white shadow transition-transform',
+                          autoOnOnline ? 'translate-x-3.5' : 'translate-x-0.5',
+                        )}
+                      />
+                    </span>
+                  </button>
+                </div>
               </div>
 
               {/* Display Mode Cards */}

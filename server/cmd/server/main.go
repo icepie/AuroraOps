@@ -307,7 +307,10 @@ func main() {
 	softwareHandler.WithFileSource(sfBackend.Open)
 	opsHandler.WithWallpaperConfig("storage/wallpapers", []byte(cfg.JWT.Secret), sfBackend.Open)
 	opsHandler.StartScheduler(runCtx)
-	enrollSvc.SetOnDeviceEnrolled(softwareHandler.OnDeviceEnrolled)
+	enrollSvc.SetOnDeviceEnrolled(func(ctx context.Context, deviceID uint64) {
+		softwareHandler.OnDeviceEnrolled(ctx, deviceID)
+		opsHandler.OnDeviceEnrolled(ctx, deviceID)
+	})
 	chatStore, err := chat.NewLocalStorage("storage/chat-attachments")
 	if err != nil {
 		slog.Error("invalid chat attachment storage", "error", err)
@@ -361,6 +364,7 @@ func main() {
 			})
 			chatSvc.FlushQueuedForDevice(ctx, deviceID)
 			go softwareHandler.OnDeviceOnline(context.Background(), deviceID)
+			go opsHandler.OnDeviceOnline(context.Background(), deviceID)
 		},
 		func(ctx context.Context, deviceID uint64, frame agentproto.Frame) {
 			chatSvc.HandleAgentFrame(ctx, deviceID, frame)

@@ -342,6 +342,8 @@ func New(deps Dependencies) *gin.Engine {
 				protected.POST("/opsDevice/batchPower", deps.OpsH.BatchPower)
 				protected.POST("/opsDevice/batchExec", deps.OpsH.BatchExec)
 				protected.POST("/opsDevice/batchWallpaper", deps.OpsH.BatchWallpaper)
+				protected.GET("/opsDevice/wallpaperPolicy", deps.OpsH.GetWallpaperPolicy)
+				protected.POST("/opsDevice/wallpaperPolicy", deps.OpsH.SaveWallpaperPolicy)
 				protected.GET("/opsSchedule/list", deps.OpsH.ScheduleList)
 				protected.POST("/opsSchedule/save", deps.OpsH.ScheduleSave)
 				protected.POST("/opsSchedule/:id/toggle", deps.OpsH.ScheduleToggle)
