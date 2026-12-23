@@ -205,7 +205,8 @@ export function AirhandCanvas({
             frame.close();
           }
         },
-        error: () => {
+        error: (err) => {
+          console.warn('[Airhand] VideoDecoder error:', err);
           waitKeyframe = true;
           sendJSON({ type: 'keyframe' });
         },
@@ -215,6 +216,9 @@ export function AirhandCanvas({
         codedWidth: w,
         codedHeight: h,
         optimizeForLatency: true,
+        hardwareAcceleration: 'prefer-hardware',
+        // OpenH264 / host emits Annex-B start-code bitstreams (00 00 00 01)
+        ...({ avc: { format: 'annexb' } } as Record<string, unknown>),
       });
       configuredCodec = key;
     };

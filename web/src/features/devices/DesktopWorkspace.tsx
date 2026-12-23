@@ -2703,7 +2703,7 @@ export function DesktopWorkspace({
         }
         className={cn(
           'relative flex min-h-0 flex-1 select-none bg-surface-recessed p-2 sm:p-3 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
-          protocol === 'weylus'
+          protocol === 'weylus' || protocol === 'airhand'
             ? 'flex-col items-stretch justify-start overflow-hidden'
             : cn(
                 'overflow-auto',
@@ -2863,7 +2863,7 @@ export function DesktopWorkspace({
           }
           className={cn(
             'rounded-lg border border-border-seam bg-black',
-            (protocol === 'weylus' || !hasFrame) && 'hidden',
+            (protocol !== 'mjpeg' || !hasFrame) && 'hidden',
             settings.fit === 'fit' ? 'max-h-full max-w-full object-contain' : 'max-w-none',
             controlling
               ? !settings.showCursor
@@ -2875,7 +2875,7 @@ export function DesktopWorkspace({
           )}
         />
 
-        {protocol !== 'weylus' && !hasFrame && (
+        {protocol === 'mjpeg' && !hasFrame && (
           <div className="flex flex-col items-center gap-2 text-xs text-muted-foreground">
             <Icon name="device" size={28} className="opacity-60" />
             <span>
