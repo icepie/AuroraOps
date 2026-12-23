@@ -586,6 +586,7 @@ mod imp {
     }
 
     pub fn run_desktop_helper(bind_addr: SocketAddr) -> Result<()> {
+        crate::channel::spawn_cua_local_bridge();
         let capture_addr = crate::desktop::helper_capture_addr(bind_addr);
         std::thread::Builder::new()
             .name("auroraops-helper-capture".into())
