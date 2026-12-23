@@ -352,7 +352,11 @@ func (h *Handler) loadAccessibleDeviceForTamper(c *gin.Context) (OpsDevice, bool
 		response.Fail(c, response.CodeNotFound, "设备不存在")
 		return OpsDevice{}, false
 	}
-	if allowedDepts, limited := h.departmentFilter(c); limited {
+	allowedDepts, scoped, ok := h.callerAllowedDepartments(c)
+	if !ok {
+		return OpsDevice{}, false
+	}
+	if scoped {
 		allowed := false
 		for _, d := range allowedDepts {
 			if d == dev.DepartmentID {

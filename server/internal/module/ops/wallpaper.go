@@ -810,7 +810,11 @@ func (h *Handler) BatchWallpaper(c *gin.Context) {
 
 	var devices []OpsDevice
 	dq := h.db.WithContext(c.Request.Context()).Where("id IN ?", deviceIDs)
-	if allowedDepts, limited := h.departmentFilter(c); limited {
+	allowedDepts, scoped, ok := h.callerAllowedDepartments(c)
+	if !ok {
+		return
+	}
+	if scoped {
 		if len(allowedDepts) == 0 {
 			response.Fail(c, response.CodeForbidden, "无权操作所选设备")
 			return
@@ -1130,19 +1134,23 @@ func (h *Handler) WallpaperCheckNow(c *gin.Context) {
 		pol.PublicBaseURL = resolveWallpaperBaseURL(c)
 	}
 	targetIDs := req.DeviceIDs
-	if allowedDepts, limited := h.departmentFilter(c); limited {
+	allowedDepts, scoped, ok := h.callerAllowedDepartments(c)
+	if !ok {
+		return
+	}
+	if scoped {
 		if len(allowedDepts) == 0 {
 			response.OK(c, gin.H{"checked": 0, "matched": 0, "restored": 0, "failed": 0})
 			return
 		}
-		var scoped []OpsDevice
+		var scopedDevs []OpsDevice
 		sq := h.db.WithContext(c.Request.Context()).Select("id").Where("department_id IN ?", allowedDepts)
 		if len(targetIDs) > 0 {
 			sq = sq.Where("id IN ?", targetIDs)
 		}
-		_ = sq.Find(&scoped).Error
-		targetIDs = make([]uint64, 0, len(scoped))
-		for _, d := range scoped {
+		_ = sq.Find(&scopedDevs).Error
+		targetIDs = make([]uint64, 0, len(scopedDevs))
+		for _, d := range scopedDevs {
 			targetIDs = append(targetIDs, d.ID)
 		}
 		if len(targetIDs) == 0 {
