@@ -1,5 +1,16 @@
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+  Icon,
+  Tooltip,
+} from '../../../components/ui';
 import { cn } from './compat';
 import type { Translator } from './types';
+
+const ACTION_BUTTON_CLASS =
+  'inline-flex size-5 max-md:pointer-coarse:size-9 cursor-pointer items-center justify-center rounded-sm text-muted-foreground hover:text-foreground disabled:pointer-events-none disabled:opacity-40';
 
 export function MessageActionBar({
   align,
@@ -19,37 +30,61 @@ export function MessageActionBar({
   t: Translator;
 }) {
   return (
-    <div className="relative mt-1 h-5 w-full">
+    /* 20px slot (36px on touch): the bar appears on hover without shifting layout. */
+    <div className="relative h-5 w-full max-md:pointer-coarse:h-9">
       <div
         className={cn(
-          'absolute top-0 flex items-center gap-2 text-[11px] text-muted-foreground opacity-0 transition-opacity group-hover/message:opacity-100 group-focus-within/message:opacity-100',
-          align === 'start' ? 'left-0' : 'right-0',
+          'absolute top-0 flex max-w-full items-center gap-2 overflow-hidden opacity-0 transition-opacity group-hover/message:opacity-100 group-focus-within/message:opacity-100 has-[[data-state=open]]:opacity-100 pointer-coarse:opacity-100',
+          align === 'start' ? 'left-0 -ml-1' : 'right-[13px]',
         )}
       >
-        <button
-          type="button"
-          onClick={() => onCopy(text)}
-          className="cursor-pointer rounded px-1.5 py-0.5 transition-colors hover:bg-surface-recessed hover:text-foreground"
-        >
-          {copied ? '已复制' : t('agent.copyMessage')}
-        </button>
-        {onAddToChat && (
+        <Tooltip label={t('agent.copyMessage')}>
           <button
             type="button"
-            onClick={() => onAddToChat(text)}
-            className="cursor-pointer rounded px-1.5 py-0.5 transition-colors hover:bg-surface-recessed hover:text-foreground"
+            aria-label={t('agent.copyMessage')}
+            className={cn(ACTION_BUTTON_CLASS, 'focus-visible:opacity-100')}
+            onClick={() => onCopy(text)}
           >
-            {t('agent.addToChat')}
+            <Icon name={copied ? 'check' : 'copy'} className="size-3" />
           </button>
-        )}
-        {timestamp !== undefined && (
-          <time
-            dateTime={new Date(timestamp).toISOString()}
-            className="tabular-nums text-muted-foreground/80"
+        </Tooltip>
+        <DropdownMenu>
+          <Tooltip label={t('agent.messageActions')}>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                aria-label={t('agent.messageActions')}
+                className={cn(
+                  ACTION_BUTTON_CLASS,
+                  'data-[state=open]:text-foreground data-[state=open]:opacity-100',
+                )}
+              >
+                <Icon name="more" className="size-3" />
+              </button>
+            </DropdownMenuTrigger>
+          </Tooltip>
+          <DropdownMenuContent
+            align={align === 'start' ? 'start' : 'end'}
+            className="max-w-[min(16rem,calc(100vw-1rem))]"
           >
-            {new Date(timestamp).toLocaleTimeString()}
-          </time>
-        )}
+            {onAddToChat && (
+              <DropdownMenuItem onSelect={() => onAddToChat(text)}>
+                <Icon name="messagePlus" className="size-4 shrink-0" />
+                {t('agent.addToChat')}
+              </DropdownMenuItem>
+            )}
+            {timestamp !== undefined && (
+              <div className="mt-1 border-t border-border px-2 pt-2 pb-1 text-xs text-subtle-foreground">
+                <time
+                  dateTime={new Date(timestamp).toISOString()}
+                  title={new Date(timestamp).toLocaleString()}
+                >
+                  {new Date(timestamp).toLocaleString()}
+                </time>
+              </div>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
     </div>
   );

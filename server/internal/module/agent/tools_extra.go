@@ -5,9 +5,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"io"
-	"net/http"
-	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -353,55 +350,6 @@ func (t *batchExecCommandTool) Execute(ctx context.Context, raw json.RawMessage)
 	return truncateToolText(string(b), 16000), nil
 }
 
-// --- web_fetch tool ---
-
-type webFetchTool struct{}
-
-func (t *webFetchTool) Name() string { return "web_fetch" }
-func (t *webFetchTool) Description() string {
-	return "抓取指定 HTTP/HTTPS 网页或文档接口的文本内容（最大 16KB），用于查阅运维文档或排查报错。"
-}
-func (t *webFetchTool) Schema() json.RawMessage {
-	return json.RawMessage(`{"type":"object","required":["url"],"properties":{"url":{"type":"string","description":"HTTP 或 HTTPS URL"}},"additionalProperties":false}`)
-}
-func (t *webFetchTool) Dangerous() bool { return false }
-func (t *webFetchTool) Summary(raw json.RawMessage) string {
-	var in struct {
-		URL string `json:"url"`
-	}
-	_ = json.Unmarshal(raw, &in)
-	return "抓取网页: " + in.URL
-}
-func (t *webFetchTool) Execute(ctx context.Context, raw json.RawMessage) (string, error) {
-	var in struct {
-		URL string `json:"url"`
-	}
-	if err := json.Unmarshal(raw, &in); err != nil {
-		return "", err
-	}
-	u, err := url.Parse(strings.TrimSpace(in.URL))
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return "", fmt.Errorf("仅支持有效的 http/https URL")
-	}
-	reqCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, u.String(), nil)
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("User-Agent", "AuroraOps-Agent/1.0")
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 16384))
-	if err != nil {
-		return "", err
-	}
-	return fmt.Sprintf("HTTP %d\n%s", resp.StatusCode, string(body)), nil
-}
-
 var (
 	_ agent.Tool          = (*askTool)(nil)
 	_ agent.Tool          = (*todoWriteTool)(nil)
@@ -411,4 +359,5 @@ var (
 	_ agent.Tool          = (*batchExecCommandTool)(nil)
 	_ agent.DangerousTool = (*batchExecCommandTool)(nil)
 	_ agent.Tool          = (*webFetchTool)(nil)
+	_ agent.Tool          = (*webSearchTool)(nil)
 )

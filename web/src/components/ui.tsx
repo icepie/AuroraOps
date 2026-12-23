@@ -34,6 +34,7 @@ import File01Icon from '@hugeicons/core-free-icons/File01Icon';
 import FileExportIcon from '@hugeicons/core-free-icons/FileExportIcon';
 import FilterHorizontalIcon from '@hugeicons/core-free-icons/FilterHorizontalIcon';
 import Folder01Icon from '@hugeicons/core-free-icons/Folder01Icon';
+import FolderEditIcon from '@hugeicons/core-free-icons/FolderEditIcon';
 import GlobalIcon from '@hugeicons/core-free-icons/GlobalIcon';
 import HardDriveIcon from '@hugeicons/core-free-icons/HardDriveIcon';
 import InformationCircleIcon from '@hugeicons/core-free-icons/InformationCircleIcon';
@@ -58,9 +59,11 @@ import PrinterIcon from '@hugeicons/core-free-icons/PrinterIcon';
 import RadioIcon from '@hugeicons/core-free-icons/RadioIcon';
 import RefreshIcon from '@hugeicons/core-free-icons/RefreshIcon';
 import Search01Icon from '@hugeicons/core-free-icons/Search01Icon';
+import SecurityCheckIcon from '@hugeicons/core-free-icons/SecurityCheckIcon';
 import ServerStack01Icon from '@hugeicons/core-free-icons/ServerStack01Icon';
 import Settings01Icon from '@hugeicons/core-free-icons/Settings01Icon';
 import Square01Icon from '@hugeicons/core-free-icons/Square01Icon';
+import SquareUnlock02Icon from '@hugeicons/core-free-icons/SquareUnlock02Icon';
 import StopIcon from '@hugeicons/core-free-icons/StopIcon';
 import Shield01Icon from '@hugeicons/core-free-icons/Shield01Icon';
 import Sun03Icon from '@hugeicons/core-free-icons/Sun03Icon';
@@ -110,6 +113,9 @@ const icons = {
   rows: CheckListIcon,
   shield: LockIcon,
   shieldCheck: Shield01Icon,
+  unlock: SquareUnlock02Icon,
+  folderEdit: FolderEditIcon,
+  securityCheck: SecurityCheckIcon,
   alert: AlertCircleIcon,
   settings: Settings01Icon,
   filter: FilterHorizontalIcon,

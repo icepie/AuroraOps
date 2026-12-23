@@ -54,6 +54,7 @@ func buildTools(cfg OpsAgentConfig, deps *toolDeps) []agent.Tool {
 		&todoWriteTool{onTodos: deps.onTodos},
 		&askTool{ask: deps.ask},
 		&webFetchTool{},
+		&webSearchTool{},
 	}
 	if cfg.AllowTelemetry {
 		tools = append(tools, &deviceTelemetryTool{deps: deps})
@@ -70,6 +71,8 @@ func buildTools(cfg OpsAgentConfig, deps *toolDeps) []agent.Tool {
 			&readFileTool{deps: deps},
 			&writeFileTool{deps: deps},
 			&editFileTool{deps: deps},
+			&grepTool{deps: deps},
+			&globTool{deps: deps},
 		)
 	}
 	if cfg.AllowCua {
@@ -169,7 +172,9 @@ func (t *deviceTelemetryTool) Description() string {
 func (t *deviceTelemetryTool) Schema() json.RawMessage {
 	return json.RawMessage(`{"type":"object","properties":{"device_id":{"type":"integer","description":"设备 ID（留空则使用当前会话默认设备）"}},"additionalProperties":false}`)
 }
-func (t *deviceTelemetryTool) Summary(args json.RawMessage) string { return "获取设备实时监控指标" }
+func (t *deviceTelemetryTool) Summary(args json.RawMessage) string {
+	return "获取设备实时监控指标"
+}
 func (t *deviceTelemetryTool) Execute(ctx context.Context, args json.RawMessage) (string, error) {
 	var in struct {
 		DeviceID uint64 `json:"device_id"`
@@ -198,7 +203,7 @@ func (t *deviceTelemetryTool) Execute(ctx context.Context, args json.RawMessage)
 
 type execCommandTool struct{ deps *toolDeps }
 
-func (t *execCommandTool) Name() string { return "exec_command" }
+func (t *execCommandTool) Name() string    { return "exec_command" }
 func (t *execCommandTool) Dangerous() bool { return true }
 func (t *execCommandTool) Description() string {
 	return "在目标在线设备上执行 Shell / PowerShell 命令并返回退出码、标准输出与错误输出。"
@@ -236,33 +241,10 @@ func (t *execCommandTool) Execute(ctx context.Context, args json.RawMessage) (st
 	if t.deps.tunnel == nil || !t.deps.tunnel.HasAgentChannel(devID) {
 		return "", fmt.Errorf("设备 #%d 当前离线", devID)
 	}
-	timeout := in.TimeoutSec
-	if timeout < 5 || timeout > 120 {
-		timeout = 30
-	}
-	payloadRaw, _ := json.Marshal(map[string]any{
-		"command":    in.Command,
-		"timeoutSec": timeout,
-	})
-	rpcCtx, cancel := context.WithTimeout(ctx, time.Duration(timeout+5)*time.Second)
-	defer cancel()
-	resp, err := t.deps.tunnel.SendRPC(rpcCtx, devID, agentproto.Frame{
-		Type:    agentproto.FrameExecCommand,
-		Payload: payloadRaw,
-	})
+	out, err := runDeviceShell(ctx, t.deps, devID, in.Command, in.TimeoutSec)
 	if err != nil {
-		return "", fmt.Errorf("命令 RPC 失败: %w", err)
+		return "", err
 	}
-	if strings.TrimSpace(resp.Error) != "" {
-		return "", fmt.Errorf("设备返回错误: %s", resp.Error)
-	}
-	var out struct {
-		ExitCode int    `json:"exitCode"`
-		Stdout   string `json:"stdout"`
-		Stderr   string `json:"stderr"`
-		Error    string `json:"error"`
-	}
-	_ = json.Unmarshal(resp.Payload, &out)
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "exit_code: %d\n", out.ExitCode)
 	if out.Error != "" {
@@ -281,12 +263,49 @@ func (t *execCommandTool) Execute(ctx context.Context, args json.RawMessage) (st
 	return sb.String(), nil
 }
 
+type shellResult struct {
+	ExitCode int    `json:"exitCode"`
+	Stdout   string `json:"stdout"`
+	Stderr   string `json:"stderr"`
+	Error    string `json:"error"`
+}
+
+func runDeviceShell(ctx context.Context, deps *toolDeps, devID uint64, command string, timeoutSec int) (*shellResult, error) {
+	if deps.tunnel == nil || !deps.tunnel.HasAgentChannel(devID) {
+		return nil, fmt.Errorf("设备 #%d 当前离线", devID)
+	}
+	if timeoutSec < 5 || timeoutSec > 120 {
+		timeoutSec = 30
+	}
+	payloadRaw, _ := json.Marshal(map[string]any{
+		"command":    command,
+		"timeoutSec": timeoutSec,
+	})
+	rpcCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutSec+5)*time.Second)
+	defer cancel()
+	resp, err := deps.tunnel.SendRPC(rpcCtx, devID, agentproto.Frame{
+		Type:    agentproto.FrameExecCommand,
+		Payload: payloadRaw,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("命令 RPC 失败: %w", err)
+	}
+	if strings.TrimSpace(resp.Error) != "" {
+		return nil, fmt.Errorf("设备返回错误: %s", resp.Error)
+	}
+	var out shellResult
+	_ = json.Unmarshal(resp.Payload, &out)
+	return &out, nil
+}
+
 // --- 4. list_files ---
 
 type listFilesTool struct{ deps *toolDeps }
 
-func (t *listFilesTool) Name() string        { return "list_files" }
-func (t *listFilesTool) Description() string { return "列出目标设备指定目录中的文件和子目录。" }
+func (t *listFilesTool) Name() string { return "list_files" }
+func (t *listFilesTool) Description() string {
+	return "列出目标设备指定目录中的文件和子目录。"
+}
 func (t *listFilesTool) Schema() json.RawMessage {
 	return json.RawMessage(`{"type":"object","properties":{"device_id":{"type":"integer","description":"设备 ID（留空则使用当前会话默认设备）"},"path":{"type":"string","description":"目录路径（留空表示默认主目录）"}},"additionalProperties":false}`)
 }
@@ -395,9 +414,11 @@ func (t *readFileTool) Execute(ctx context.Context, args json.RawMessage) (strin
 
 type writeFileTool struct{ deps *toolDeps }
 
-func (t *writeFileTool) Name() string        { return "write_file" }
-func (t *writeFileTool) Dangerous() bool     { return true }
-func (t *writeFileTool) Description() string { return "向目标设备写入文本文件内容（覆盖写入）。" }
+func (t *writeFileTool) Name() string    { return "write_file" }
+func (t *writeFileTool) Dangerous() bool { return true }
+func (t *writeFileTool) Description() string {
+	return "向目标设备写入文本文件内容（覆盖写入）。"
+}
 func (t *writeFileTool) Schema() json.RawMessage {
 	return json.RawMessage(`{"type":"object","required":["path","content"],"properties":{"device_id":{"type":"integer","description":"设备 ID（留空则使用当前会话默认设备）"},"path":{"type":"string","description":"目标文件完整路径"},"content":{"type":"string","description":"要写入的文本内容"}},"additionalProperties":false}`)
 }
@@ -457,7 +478,9 @@ func (t *cuaListToolsTool) Description() string {
 func (t *cuaListToolsTool) Schema() json.RawMessage {
 	return json.RawMessage(`{"type":"object","properties":{"device_id":{"type":"integer","description":"设备 ID（留空则使用当前会话默认设备）"}},"additionalProperties":false}`)
 }
-func (t *cuaListToolsTool) Summary(args json.RawMessage) string { return "获取 CUA 桌面工具列表" }
+func (t *cuaListToolsTool) Summary(args json.RawMessage) string {
+	return "获取 CUA 桌面工具列表"
+}
 func (t *cuaListToolsTool) Execute(ctx context.Context, args json.RawMessage) (string, error) {
 	var in struct {
 		DeviceID uint64 `json:"device_id"`
@@ -490,7 +513,7 @@ func (t *cuaListToolsTool) Execute(ctx context.Context, args json.RawMessage) (s
 
 type cuaCallTool struct{ deps *toolDeps }
 
-func (t *cuaCallTool) Name() string { return "cua_call" }
+func (t *cuaCallTool) Name() string    { return "cua_call" }
 func (t *cuaCallTool) Dangerous() bool { return true }
 func (t *cuaCallTool) Description() string {
 	return "调用目标设备的 CUA Driver 原生桌面操作（如 screenshot、click、type_text、press_key 等；具体工具名可通过 cua_list_tools 查询）。"

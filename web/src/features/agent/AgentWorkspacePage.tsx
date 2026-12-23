@@ -102,9 +102,9 @@ const PERM_MODES: Array<{
   hint: string;
   icon: IconName;
 }> = [
-  { mode: 'auto', label: '完全访问', hint: '所有工具调用不再询问', icon: 'zap' },
-  { mode: 'ask', label: '写操作需批准', hint: '危险工具执行前询问', icon: 'shield' },
-  { mode: 'ask_all', label: '始终询问', hint: '每次工具调用都询问', icon: 'shieldCheck' },
+  { mode: 'auto', label: '完全访问', hint: '所有工具调用不再询问', icon: 'unlock' },
+  { mode: 'ask', label: '写操作需批准', hint: '危险工具执行前询问', icon: 'folderEdit' },
+  { mode: 'ask_all', label: '始终询问', hint: '每次工具调用都询问', icon: 'securityCheck' },
 ];
 
 type SlashCommand = ExecutableSlashCommand & {
@@ -1833,7 +1833,11 @@ export function AgentWorkspacePage() {
                       <button
                         type="button"
                         aria-label="权限模式"
-                        className="flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1 text-xs text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground"
+                        className={`flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1 text-xs transition-colors ${
+                          permMode === 'auto'
+                            ? 'text-warning-text hover:text-warning-text data-[state=open]:text-warning-text'
+                            : 'text-muted-foreground hover:text-foreground'
+                        }`}
                       >
                         <Icon
                           name={PERM_MODES.find((p) => p.mode === permMode)?.icon ?? 'shield'}
@@ -1848,7 +1852,11 @@ export function AgentWorkspacePage() {
                         <Fragment key={p.mode}>
                           {i > 0 && <DropdownMenuSeparator />}
                           <DropdownMenuItem onSelect={() => setPermMode(p.mode)}>
-                            <span className="flex min-w-0 flex-1 items-start gap-2">
+                            <span
+                              className={`flex min-w-0 flex-1 items-start gap-2 ${
+                                p.mode === 'auto' ? 'text-warning-text' : ''
+                              }`}
+                            >
                               <Icon name={p.icon} className="size-4 shrink-0" />
                               <span className="min-w-0 flex-1">
                                 <span className="block">{p.label}</span>
