@@ -31,10 +31,14 @@ import { overlayDeviceStatuses } from './status-stream';
 import { useDeviceStatus } from './use-device-status';
 import {
   DEFAULT_WATERMARK_CONFIG,
+  WATERMARK_VARIABLES,
+  hasDynamicWatermarkVars,
   renderWatermarkedWallpaper,
+  resolveWatermarkPreviewText,
   type WallpaperWatermarkConfig,
   type WatermarkMode,
 } from './wallpaper-watermark';
+import { AdminDialog, FormActions } from '../admin/AdminDialog';
 
 type FitMode = 'fill' | 'fit' | 'stretch' | 'center' | 'tile';
 
@@ -53,6 +57,19 @@ interface WallpaperPolicy {
   autoOnEnroll: boolean;
   autoOnOnline: boolean;
   version: number;
+  updatedBy?: string;
+  updatedAt?: string;
+}
+
+interface WallpaperPreset {
+  id: number;
+  name: string;
+  description: string;
+  serverFilePath: string;
+  fit: FitMode;
+  watermarkJson?: string;
+  autoOnEnroll: boolean;
+  autoOnOnline: boolean;
   updatedBy?: string;
   updatedAt?: string;
 }
@@ -102,10 +119,14 @@ export function WallpaperSettingsPage() {
   const [pickerOpen, setPickerOpen] = useState(false);
   const [uploadingFile, setUploadingFile] = useState(false);
 
-  // Auto-apply policy toggles
+  // Auto-apply policy toggles & named presets
   const [autoOnEnroll, setAutoOnEnroll] = useState(false);
   const [autoOnOnline, setAutoOnOnline] = useState(false);
   const [policyHydrated, setPolicyHydrated] = useState(false);
+  const [activePresetId, setActivePresetId] = useState<number | null>(null);
+  const [presetModalOpen, setPresetModalOpen] = useState(false);
+  const [presetName, setPresetName] = useState('');
+  const [presetDesc, setPresetDesc] = useState('');
 
   const policyQ = useQuery({
     queryKey: ['ops-wallpaper-policy'],
@@ -115,6 +136,16 @@ export function WallpaperSettingsPage() {
         token,
         signal,
       }),
+  });
+
+  const presetsQ = useQuery({
+    queryKey: ['ops-wallpaper-presets'],
+    enabled: Boolean(token),
+    queryFn: ({ signal }) =>
+      createApiClient(window.location.href)<{ list: WallpaperPreset[] }>(
+        '/opsDevice/wallpaperPresets',
+        { token, signal },
+      ),
   });
 
   useEffect(() => {
@@ -146,7 +177,6 @@ export function WallpaperSettingsPage() {
   // Watermark Studio state
   const [wm, setWm] = useState<WallpaperWatermarkConfig>(() => ({
     ...DEFAULT_WATERMARK_CONFIG,
-    text: `${branding.name || 'AuroraOps'} · 内部专用`,
   }));
   const [wmDragging, setWmDragging] = useState(false);
   const [compositing, setCompositing] = useState(false);
@@ -206,10 +236,10 @@ export function WallpaperSettingsPage() {
     };
   }, [serverFilePath, token]);
 
-  const uploadToServerWallpaperDir = async (f: File): Promise<string | null> => {
+  const uploadToServerWallpaperDir = async (f: File, subDir = '壁纸'): Promise<string | null> => {
     try {
       const form = new FormData();
-      form.set('path', '壁纸');
+      form.set('path', subDir);
       form.set('file', f);
       const res = await fetch('/admin/serverFiles/upload', {
         method: 'POST',
@@ -219,7 +249,7 @@ export function WallpaperSettingsPage() {
       });
       const json = (await res.json()) as { code: number; data?: { path?: string } };
       if (res.ok && json.code === 0) {
-        return json.data?.path || `壁纸/${f.name}`;
+        return json.data?.path || `${subDir}/${f.name}`;
       }
     } catch {
       // ignore
@@ -292,20 +322,95 @@ export function WallpaperSettingsPage() {
     }
   };
 
-  const savePolicyMutation = useMutation({
+  const buildWatermarkJsonPayload = () =>
+    JSON.stringify({
+      ...wm,
+      logoUrl: wm.logoUrl.startsWith('blob:') ? '' : wm.logoUrl,
+    });
+
+  const applyPresetToStudio = (preset: WallpaperPreset) => {
+    setActivePresetId(preset.id);
+    setPresetName(preset.name);
+    setPresetDesc(preset.description || '');
+    setServerFilePath(preset.serverFilePath || '');
+    setFile(null);
+    setFit((preset.fit || 'fill') as FitMode);
+    setAutoOnEnroll(Boolean(preset.autoOnEnroll));
+    setAutoOnOnline(Boolean(preset.autoOnOnline));
+    if (preset.watermarkJson) {
+      try {
+        const parsed = JSON.parse(preset.watermarkJson) as Partial<WallpaperWatermarkConfig>;
+        setWm({
+          ...DEFAULT_WATERMARK_CONFIG,
+          ...parsed,
+          logoUrl: parsed.logoUrl && !parsed.logoUrl.startsWith('blob:') ? parsed.logoUrl : '',
+        });
+      } catch {
+        setWm({ ...DEFAULT_WATERMARK_CONFIG });
+      }
+    } else {
+      setWm({ ...DEFAULT_WATERMARK_CONFIG });
+    }
+    appToast.success(`已载入壁纸预设「${preset.name}」`);
+  };
+
+  const savePresetMutation = useMutation({
     mutationFn: async () => {
       let targetPath = serverFilePath;
-      if (watermarkActive && previewUrl) {
-        const baseName = file?.name || serverFilePath.split('/').pop() || 'wallpaper.png';
-        const composited = await renderWatermarkedWallpaper(previewUrl, baseName, wm);
-        const archived = await uploadToServerWallpaperDir(composited);
+      if (!targetPath && file) {
+        const archived = await uploadToServerWallpaperDir(file);
         if (archived) {
           targetPath = archived;
           setServerFilePath(archived);
           setFile(null);
-          setWm((prev) => ({ ...prev, mode: 'off' }));
         }
-      } else if (!targetPath && file) {
+      }
+      if (!targetPath) {
+        throw new Error('请先上传或选择壁纸图片');
+      }
+      return createApiClient(window.location.href)<WallpaperPreset>('/opsDevice/wallpaperPresets/save', {
+        method: 'POST',
+        token,
+        body: {
+          id: activePresetId ?? 0,
+          name: presetName.trim(),
+          description: presetDesc.trim(),
+          serverFilePath: targetPath,
+          fit,
+          watermarkJson: buildWatermarkJsonPayload(),
+          autoOnEnroll,
+          autoOnOnline,
+        },
+      });
+    },
+    onSuccess: async (saved) => {
+      setActivePresetId(saved.id);
+      setPresetModalOpen(false);
+      await queryClient.invalidateQueries({ queryKey: ['ops-wallpaper-presets'] });
+      await queryClient.invalidateQueries({ queryKey: ['ops-wallpaper-policy'] });
+      appToast.success(`已保存壁纸预设「${saved.name}」`);
+    },
+    onError: (err) => appToast.error(err instanceof Error ? err.message : '保存预设失败'),
+  });
+
+  const deletePresetMutation = useMutation({
+    mutationFn: (id: number) =>
+      createApiClient(window.location.href)(`/opsDevice/wallpaperPresets/${id}/delete`, {
+        method: 'POST',
+        token,
+      }),
+    onSuccess: async (_, id) => {
+      if (activePresetId === id) setActivePresetId(null);
+      await queryClient.invalidateQueries({ queryKey: ['ops-wallpaper-presets'] });
+      appToast.success('已删除壁纸预设');
+    },
+    onError: (err) => appToast.error(err instanceof Error ? err.message : '删除预设失败'),
+  });
+
+  const savePolicyMutation = useMutation({
+    mutationFn: async () => {
+      let targetPath = serverFilePath;
+      if (!targetPath && file) {
         const archived = await uploadToServerWallpaperDir(file);
         if (archived) {
           targetPath = archived;
@@ -316,17 +421,13 @@ export function WallpaperSettingsPage() {
       if ((autoOnEnroll || autoOnOnline) && !targetPath) {
         throw new Error('请先上传或从服务端文件库选择一张壁纸，再开启自动设置策略');
       }
-      const wmPayload = JSON.stringify({
-        ...wm,
-        logoUrl: wm.logoUrl.startsWith('blob:') ? '' : wm.logoUrl,
-      });
       return createApiClient(window.location.href)<WallpaperPolicy>('/opsDevice/wallpaperPolicy', {
         method: 'POST',
         token,
         body: {
           serverFilePath: targetPath,
           fit,
-          watermarkJson: wmPayload,
+          watermarkJson: buildWatermarkJsonPayload(),
           autoOnEnroll,
           autoOnOnline,
         },
@@ -335,7 +436,7 @@ export function WallpaperSettingsPage() {
     onSuccess: async (saved) => {
       await queryClient.invalidateQueries({ queryKey: ['ops-wallpaper-policy'] });
       if (saved.autoOnEnroll || saved.autoOnOnline) {
-        appToast.success('已保存壁纸设置与自动下发策略');
+        appToast.success('已保存壁纸设置与自动下发策略（动态水印将按每台设备自动渲染）');
       } else {
         appToast.success('已保存壁纸设置，下次打开将自动恢复');
       }
@@ -347,24 +448,34 @@ export function WallpaperSettingsPage() {
     mutationFn: async (targetIds: number[]) => {
       let pushFile = file;
       let pushServerPath = serverFilePath;
+      const isDynamic = watermarkActive && hasDynamicWatermarkVars(wm.text);
 
-      // If watermark is enabled, composite at full resolution & archive to "壁纸/" before pushing
-      if (watermarkActive && previewUrl) {
-        const baseName = file?.name || serverFilePath.split('/').pop() || 'wallpaper.png';
-        const composited = await renderWatermarkedWallpaper(previewUrl, baseName, wm);
-        const archived = await uploadToServerWallpaperDir(composited);
-        if (archived) {
-          pushServerPath = archived;
-          pushFile = null;
-        } else {
-          pushFile = composited;
-          pushServerPath = '';
+      // Static watermark without dynamic variables can be composited client-side if no server logo path;
+      // Dynamic watermarks ({deviceName} etc.) are sent as watermarkJson so the server renders per-device!
+      let sendWatermarkJson = '';
+      if (watermarkActive) {
+        if (isDynamic || wm.mode === 'text' || wm.logoServerFilePath) {
+          sendWatermarkJson = buildWatermarkJsonPayload();
+        } else if (previewUrl) {
+          const baseName = file?.name || serverFilePath.split('/').pop() || 'wallpaper.png';
+          const composited = await renderWatermarkedWallpaper(previewUrl, baseName, wm);
+          const archived = await uploadToServerWallpaperDir(composited);
+          if (archived) {
+            pushServerPath = archived;
+            pushFile = null;
+          } else {
+            pushFile = composited;
+            pushServerPath = '';
+          }
         }
       }
 
       const form = new FormData();
       form.set('deviceIds', JSON.stringify(targetIds));
       form.set('fit', fit);
+      if (sendWatermarkJson) {
+        form.set('watermarkJson', sendWatermarkJson);
+      }
       if (pushFile) {
         form.set('file', pushFile);
       } else if (pushServerPath) {
@@ -391,7 +502,7 @@ export function WallpaperSettingsPage() {
       if (!res.ok || json.code !== 0 || !json.data) {
         throw new Error(json.message || '下发壁纸失败');
       }
-      // Persist last pushed wallpaper & settings so reopening the page restores them automatically
+      // Persist last pushed wallpaper & watermark rules so reopening the page restores them automatically
       if (pushServerPath) {
         try {
           await createApiClient(window.location.href)('/opsDevice/wallpaperPolicy', {
@@ -400,10 +511,7 @@ export function WallpaperSettingsPage() {
             body: {
               serverFilePath: pushServerPath,
               fit,
-              watermarkJson: JSON.stringify({
-                ...wm,
-                logoUrl: wm.logoUrl.startsWith('blob:') ? '' : wm.logoUrl,
-              }),
+              watermarkJson: buildWatermarkJsonPayload(),
               autoOnEnroll,
               autoOnOnline,
             },
@@ -503,6 +611,18 @@ export function WallpaperSettingsPage() {
 
   const showWmLogo = (wm.mode === 'logo' || wm.mode === 'both') && Boolean(wm.logoUrl);
   const showWmText = (wm.mode === 'text' || wm.mode === 'both') && wm.text.trim().length > 0;
+  const sampleDevice = useMemo(() => {
+    if (selectedIds.length > 0) {
+      const found = devices.find((d) => d.id === selectedIds[0]);
+      if (found) return found;
+    }
+    return devices.find((d) => d.online) ?? devices[0];
+  }, [devices, selectedIds]);
+  const previewWatermarkText = useMemo(
+    () => resolveWatermarkPreviewText(wm.text, sampleDevice),
+    [wm.text, sampleDevice],
+  );
+  const presets = presetsQ.data?.list ?? [];
 
   return (
     <PageShell>
@@ -511,6 +631,20 @@ export function WallpaperSettingsPage() {
         subtitle="向受管 Windows 与银河麒麟（UKUI / MATE / GNOME / XFCE）终端统一下发桌面壁纸，支持拖拽水印、实时屏幕预览与多种适配模式。"
         actions={
           <div className="flex flex-wrap items-center gap-2">
+            <Button
+              kind="secondary"
+              disabled={!file && !serverFilePath}
+              onClick={() => {
+                if (!activePresetId) {
+                  setPresetName('');
+                  setPresetDesc('');
+                }
+                setPresetModalOpen(true);
+              }}
+            >
+              <Icon name="plus" size={14} />
+              <span>{activePresetId ? '更新预设' : '存为预设'}</span>
+            </Button>
             <Button
               kind="secondary"
               disabled={savePolicyMutation.isPending}
@@ -536,6 +670,77 @@ export function WallpaperSettingsPage() {
       />
 
       <PageContent size="wide" className="space-y-4">
+        {/* Saved Wallpaper Presets Strip */}
+        {presets.length > 0 && (
+          <div className="rounded-xl border border-border-seam bg-card px-4 py-3">
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-semibold text-foreground">壁纸预设 ({presets.length})</span>
+                <span className="text-[11px] text-muted-foreground">
+                  点击一键载入壁纸、动态水印规则与适配模式
+                </span>
+              </div>
+              {activePresetId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActivePresetId(null);
+                    setPresetName('');
+                    setPresetDesc('');
+                  }}
+                  className="cursor-pointer text-[11px] text-muted-foreground hover:text-foreground"
+                >
+                  新建预设模式
+                </button>
+              )}
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {presets.map((p) => {
+                const active = activePresetId === p.id;
+                const hasDyn = Boolean(p.watermarkJson && hasDynamicWatermarkVars(p.watermarkJson));
+                return (
+                  <div
+                    key={p.id}
+                    className={cn(
+                      'group flex items-center gap-2 rounded-lg border px-3 py-2 text-xs transition-colors',
+                      active
+                        ? 'border-primary bg-primary/10 text-foreground'
+                        : 'border-border-seam bg-surface-recessed hover:border-foreground/25',
+                    )}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => applyPresetToStudio(p)}
+                      className="flex cursor-pointer items-center gap-2 text-left"
+                    >
+                      <Icon name="monitor" size={14} className={active ? 'text-primary' : 'text-muted-foreground'} />
+                      <div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-medium text-foreground">{p.name}</span>
+                          {hasDyn && <Badge pill tone="info">动态水印</Badge>}
+                          {p.autoOnEnroll && <Badge pill tone="positive">注册自动</Badge>}
+                          {p.autoOnOnline && <Badge pill tone="positive">上线自动</Badge>}
+                        </div>
+                        {p.description && (
+                          <p className="text-[10px] text-muted-foreground">{p.description}</p>
+                        )}
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => deletePresetMutation.mutate(p.id)}
+                      title="删除预设"
+                      className="ml-1 cursor-pointer rounded p-1 text-muted-foreground opacity-60 transition-opacity hover:bg-state-hover hover:text-destructive group-hover:opacity-100"
+                    >
+                      <Icon name="delete" size={12} />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         <div className="grid items-stretch gap-4 lg:grid-cols-[minmax(0,1fr)_340px] xl:grid-cols-[minmax(0,1fr)_360px]">
           {/* Left: Wallpaper Studio & Live Monitor Preview */}
           <Card className="overflow-hidden">
@@ -689,7 +894,7 @@ export function WallpaperSettingsPage() {
                               }}
                               className="whitespace-pre-wrap text-center font-semibold leading-tight"
                             >
-                              {wm.text}
+                              {previewWatermarkText}
                             </div>
                           )}
                         </div>
@@ -724,7 +929,7 @@ export function WallpaperSettingsPage() {
                                   }}
                                   className="whitespace-pre-wrap text-center font-semibold leading-tight"
                                 >
-                                  {wm.text}
+                                  {previewWatermarkText}
                                 </div>
                               )}
                             </div>
@@ -860,42 +1065,73 @@ export function WallpaperSettingsPage() {
 
                     {/* Text Watermark Controls */}
                     {(wm.mode === 'text' || wm.mode === 'both') && (
-                      <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
-                        <div className="space-y-1">
-                          <label className="block text-[11px] text-muted-foreground">水印文字内容</label>
-                          <Input
-                            value={wm.text}
-                            onChange={(e) => setWm((prev) => ({ ...prev, text: e.target.value }))}
-                            placeholder="例如：AuroraOps · 内部专用"
-                            className="h-8 text-xs"
-                          />
-                        </div>
-                        <div className="space-y-1">
-                          <label className="block text-[11px] text-muted-foreground">文字颜色</label>
-                          <div className="flex h-8 items-center gap-1.5">
-                            {WATERMARK_COLORS.map((c) => (
-                              <button
-                                key={c}
-                                type="button"
-                                onClick={() => setWm((prev) => ({ ...prev, color: c }))}
-                                style={{ backgroundColor: c }}
-                                className={cn(
-                                  'size-5 cursor-pointer rounded-full border transition-transform',
-                                  wm.color.toLowerCase() === c
-                                    ? 'scale-110 border-primary ring-2 ring-primary/40'
-                                    : 'border-border-seam',
-                                )}
-                                aria-label={`选择颜色 ${c}`}
-                              />
-                            ))}
-                            <input
-                              type="color"
-                              value={wm.color}
-                              onChange={(e) => setWm((prev) => ({ ...prev, color: e.target.value }))}
-                              className="h-6 w-7 cursor-pointer rounded border border-border-seam bg-transparent p-0"
-                              title="自定义颜色"
+                      <div className="space-y-2">
+                        <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
+                          <div className="space-y-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <label className="block text-[11px] text-muted-foreground">
+                                水印文字规则（支持动态变量，按每台设备自动替换）
+                              </label>
+                              {hasDynamicWatermarkVars(wm.text) && (
+                                <span className="text-[10px] text-primary">
+                                  示例预览：{previewWatermarkText}
+                                </span>
+                              )}
+                            </div>
+                            <Input
+                              value={wm.text}
+                              onChange={(e) => setWm((prev) => ({ ...prev, text: e.target.value }))}
+                              placeholder="例如：{deviceName} · 内部专用"
+                              className="h-8 text-xs"
                             />
                           </div>
+                          <div className="space-y-1">
+                            <label className="block text-[11px] text-muted-foreground">文字颜色</label>
+                            <div className="flex h-8 items-center gap-1.5">
+                              {WATERMARK_COLORS.map((c) => (
+                                <button
+                                  key={c}
+                                  type="button"
+                                  onClick={() => setWm((prev) => ({ ...prev, color: c }))}
+                                  style={{ backgroundColor: c }}
+                                  className={cn(
+                                    'size-5 cursor-pointer rounded-full border transition-transform',
+                                    wm.color.toLowerCase() === c
+                                      ? 'scale-110 border-primary ring-2 ring-primary/40'
+                                      : 'border-border-seam',
+                                  )}
+                                  aria-label={`选择颜色 ${c}`}
+                                />
+                              ))}
+                              <input
+                                type="color"
+                                value={wm.color}
+                                onChange={(e) => setWm((prev) => ({ ...prev, color: e.target.value }))}
+                                className="h-6 w-7 cursor-pointer rounded border border-border-seam bg-transparent p-0"
+                                title="自定义颜色"
+                              />
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Clickable dynamic variable insertion chips */}
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[11px] text-muted-foreground">点击插入变量：</span>
+                          {WATERMARK_VARIABLES.map((v) => (
+                            <button
+                              key={v.token}
+                              type="button"
+                              onClick={() =>
+                                setWm((prev) => ({
+                                  ...prev,
+                                  text: prev.text ? `${prev.text}${v.token}` : `${v.token} · 内部专用`,
+                                }))
+                              }
+                              className="cursor-pointer rounded-md border border-border-seam bg-card px-2 py-0.5 text-[11px] text-foreground transition-colors hover:border-primary/50 hover:text-primary"
+                            >
+                              + {v.label}
+                            </button>
+                          ))}
                         </div>
                       </div>
                     )}
@@ -923,10 +1159,16 @@ export function WallpaperSettingsPage() {
                             type="file"
                             accept=".png,.svg,.webp,.jpg,.jpeg,image/*"
                             className="hidden"
-                            onChange={(e) => {
+                            onChange={async (e) => {
                               const f = e.target.files?.[0];
                               if (!f) return;
-                              setWm((prev) => ({ ...prev, logoUrl: URL.createObjectURL(f) }));
+                              const localUrl = URL.createObjectURL(f);
+                              setWm((prev) => ({ ...prev, logoUrl: localUrl }));
+                              const stored = await uploadToServerWallpaperDir(f, '壁纸/logos');
+                              if (stored) {
+                                setWm((prev) => ({ ...prev, logoServerFilePath: stored }));
+                                appToast.success(`Logo 已归档至「${stored}」`);
+                              }
                               e.currentTarget.value = '';
                             }}
                           />
@@ -1328,6 +1570,48 @@ export function WallpaperSettingsPage() {
             setPickerOpen(false);
           }}
         />
+      )}
+
+      {presetModalOpen && (
+        <AdminDialog
+          title={activePresetId ? '更新壁纸预设' : '保存为壁纸预设'}
+          caption="保存当前壁纸、动态水印规则、画面适配模式与自动下发开关，方便随时一键复用。"
+          onClose={() => setPresetModalOpen(false)}
+          pending={savePresetMutation.isPending}
+        >
+          <form
+            className="space-y-4 px-5 py-4"
+            onSubmit={(e) => {
+              e.preventDefault();
+              savePresetMutation.mutate();
+            }}
+          >
+            <div className="space-y-1.5">
+              <label className="block text-xs font-medium text-foreground">预设名称 *</label>
+              <Input
+                data-dialog-focus
+                value={presetName}
+                onChange={(e) => setPresetName(e.target.value)}
+                placeholder="例如：办公终端统一壁纸 / 脉点防泄密水印"
+                required
+              />
+            </div>
+            <div className="space-y-1.5">
+              <label className="block text-xs font-medium text-foreground">备注说明（选填）</label>
+              <Input
+                value={presetDesc}
+                onChange={(e) => setPresetDesc(e.target.value)}
+                placeholder="例如：含 {deviceName} 动态水印，适用于全体办公电脑"
+              />
+            </div>
+            <FormActions
+              saving={savePresetMutation.isPending}
+              cancel={() => setPresetModalOpen(false)}
+              text={activePresetId ? '保存更新' : '确认保存预设'}
+              disabled={!presetName.trim()}
+            />
+          </form>
+        </AdminDialog>
       )}
     </PageShell>
   );

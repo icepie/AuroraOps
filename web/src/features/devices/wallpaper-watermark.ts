@@ -26,23 +26,58 @@ export interface WallpaperWatermarkConfig {
   angle: number;
   /** Logo preview URL (object URL, data URL, or same-origin branding URL) */
   logoUrl: string;
+  /** Archived Logo path in Server Files (壁纸/logos/...) for server-side per-device rendering */
+  logoServerFilePath?: string;
   /** Logo width as percentage of wallpaper width (4..35) */
   logoScalePct: number;
   /** Spacing factor for tile mode (1.0..2.5) */
   tileGap: number;
 }
 
+export const WATERMARK_VARIABLES: Array<{ token: string; label: string }> = [
+  { token: '{deviceName}', label: '电脑名称' },
+  { token: '{hostname}', label: '主机名' },
+  { token: '{ip}', label: 'IP 地址' },
+  { token: '{department}', label: '部门' },
+  { token: '{location}', label: '位置' },
+  { token: '{os}', label: '操作系统' },
+  { token: '{date}', label: '日期' },
+];
+
+export function hasDynamicWatermarkVars(text: string): boolean {
+  return WATERMARK_VARIABLES.some((v) => text.includes(v.token));
+}
+
+export function resolveWatermarkPreviewText(
+  tpl: string,
+  sample?: { name?: string; hostname?: string; ip?: string; osName?: string; location?: string },
+): string {
+  const devName = sample?.name?.trim() || sample?.hostname?.trim() || '脉点电脑';
+  const host = sample?.hostname?.trim() || devName;
+  const today = new Date().toISOString().slice(0, 10);
+  return tpl
+    .replaceAll('{deviceName}', devName)
+    .replaceAll('{hostname}', host)
+    .replaceAll('{ip}', sample?.ip?.trim() || '192.168.1.100')
+    .replaceAll('{mac}', '00:11:22:33:44:55')
+    .replaceAll('{department}', '研发部')
+    .replaceAll('{location}', sample?.location?.trim() || '默认机房')
+    .replaceAll('{os}', sample?.osName?.trim() || 'Kylin V10')
+    .replaceAll('{date}', today);
+}
+
 export const DEFAULT_WATERMARK_CONFIG: WallpaperWatermarkConfig = {
   mode: 'off',
   layout: 'single',
-  xPct: 86,
+  xPct: 84,
   yPct: 86,
-  text: 'AuroraOps · 内部专用',
+  text: '{deviceName} · 内部专用',
   fontSizePct: 3.2,
   color: '#ffffff',
   opacity: 0.72,
   angle: 0,
   logoUrl: '',
+  logoServerFilePath: '',
   logoScalePct: 12,
   tileGap: 1.5,
 };
