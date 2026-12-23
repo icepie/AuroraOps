@@ -2690,17 +2690,21 @@ export function DesktopWorkspace({
               deltaY: Math.round(e.deltaY),
             });
           }}
-          style={controlling && remoteCssCursor ? { cursor: remoteCssCursor } : undefined}
+          style={
+            controlling && settings.showCursor && remoteCssCursor
+              ? { cursor: remoteCssCursor }
+              : undefined
+          }
           className={cn(
             'rounded-lg border border-border-seam bg-black',
             (protocol === 'weylus' || !hasFrame) && 'hidden',
             settings.fit === 'fit' ? 'max-h-full max-w-full object-contain' : 'max-w-none',
             controlling
-              ? remoteCssCursor
-                ? undefined
-                : settings.showCursor
-                  ? 'cursor-none'
-                  : 'cursor-crosshair'
+              ? !settings.showCursor
+                ? 'cursor-none'
+                : remoteCssCursor
+                  ? undefined
+                  : 'cursor-default'
               : 'cursor-default',
           )}
         />
