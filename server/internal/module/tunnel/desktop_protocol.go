@@ -18,27 +18,13 @@ type DesktopCapabilities struct {
 // (Airhand QUIC/WS, Weylus GPU, MJPEG) available for deviceID.
 func (m *Manager) DesktopCapabilities(deviceID uint64, transportPref string) DesktopCapabilities {
 	m.mu.RLock()
-	_, hasQuic := m.airhandQUIC[deviceID]
-	_, hasWS := m.airhandWS[deviceID]
-	_, hasWeylus := m.gpuTunnels[deviceID]
+	hasQuic := m.airhandQUIC[deviceID] != nil
+	hasWS := m.airhandWS[deviceID] != nil
+	hasWeylus := m.gpuTunnels[deviceID] != nil
 	m.mu.RUnlock()
 
 	hasAirhand := hasQuic || hasWS
-	airhandTransport := ""
-	switch strings.ToLower(strings.TrimSpace(transportPref)) {
-	case "ws":
-		if hasWS {
-			airhandTransport = "ws"
-		} else if hasQuic {
-			airhandTransport = "quic"
-		}
-	default:
-		if hasQuic {
-			airhandTransport = "quic"
-		} else if hasWS {
-			airhandTransport = "ws"
-		}
-	}
+	airhandTransport := selectAirhandTransport(transportPref, hasQuic, hasWS)
 
 	supported := make([]string, 0, 3)
 	if hasAirhand {
@@ -57,4 +43,14 @@ func (m *Manager) DesktopCapabilities(deviceID uint64, transportPref string) Des
 		AirhandTransport:   airhandTransport,
 		SupportedProtocols: supported,
 	}
+}
+
+func selectAirhandTransport(preferred string, quic, ws bool) string {
+	if ws && (!quic || strings.EqualFold(strings.TrimSpace(preferred), "ws")) {
+		return "ws"
+	}
+	if quic {
+		return "quic"
+	}
+	return ""
 }

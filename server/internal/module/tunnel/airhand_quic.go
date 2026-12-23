@@ -193,11 +193,11 @@ type airhandQUICPeer struct {
 	codecs   []string
 	audio    bool
 
-	mu       sync.RWMutex
-	streams  map[uint64]*airhandBrowserStream
-	nextID   atomic.Uint64
-	closed   chan struct{}
-	once     sync.Once
+	mu      sync.RWMutex
+	streams map[uint64]*airhandBrowserStream
+	nextID  atomic.Uint64
+	closed  chan struct{}
+	once    sync.Once
 }
 
 func newAirhandQUICPeer(deviceID uint64, conn *quic.Conn, sig *quic.Stream, codecs []string, audio bool) *airhandQUICPeer {
@@ -622,42 +622,13 @@ func (m *Manager) HasAirhandWS(deviceID uint64) bool {
 func (m *Manager) HasAirhandDesktopTunnel(deviceID uint64) bool {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	if _, ok := m.airhandQUIC[deviceID]; ok {
-		return true
-	}
-	_, ok := m.airhandWS[deviceID]
-	return ok
+	return m.airhandQUIC[deviceID] != nil || m.airhandWS[deviceID] != nil
 }
 
 func (m *Manager) AirhandTransportForDevice(deviceID uint64, preferred string) string {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	_, hasQ := m.airhandQUIC[deviceID]
-	_, hasW := m.airhandWS[deviceID]
-	switch strings.ToLower(strings.TrimSpace(preferred)) {
-	case "quic":
-		if hasQ {
-			return "quic"
-		}
-		if hasW {
-			return "ws"
-		}
-	case "ws":
-		if hasW {
-			return "ws"
-		}
-		if hasQ {
-			return "quic"
-		}
-	default:
-		if hasQ {
-			return "quic"
-		}
-		if hasW {
-			return "ws"
-		}
-	}
-	return ""
+	return selectAirhandTransport(preferred, m.airhandQUIC[deviceID] != nil, m.airhandWS[deviceID] != nil)
 }
 
 func (m *Manager) AirhandQUICStatus() AirhandQUICStatus {
@@ -676,19 +647,10 @@ func (m *Manager) getAirhandPeer(deviceID uint64, preferred string) airhandPeer 
 	defer m.mu.RUnlock()
 	q := m.airhandQUIC[deviceID]
 	w := m.airhandWS[deviceID]
-	if strings.EqualFold(strings.TrimSpace(preferred), "ws") {
-		if w != nil {
-			return w
-		}
-		if q != nil {
-			return q
-		}
-		return nil
-	}
-	if q != nil {
+	switch selectAirhandTransport(preferred, q != nil, w != nil) {
+	case "quic":
 		return q
-	}
-	if w != nil {
+	case "ws":
 		return w
 	}
 	return nil
