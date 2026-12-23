@@ -124,6 +124,9 @@ type TaskItem struct {
 	Code          string `gorm:"size:32" json:"code"`
 	Message       string `gorm:"size:500" json:"message"`
 	ExitCode      int    `gorm:"not null" json:"exitCode"`
+	Progress      int    `gorm:"not null;default:0" json:"progress"` // 0..100
+	Stage         string `gorm:"size:32" json:"stage,omitempty"`     // queued | matching | downloading | installing | succeeded | failed
+	Command       string `gorm:"type:text" json:"command,omitempty"` // readable shell/PowerShell script executed
 	Stdout        string `gorm:"type:text" json:"stdout,omitempty"`
 	Stderr        string `gorm:"type:text" json:"stderr,omitempty"`
 	DurationMs    int64  `gorm:"not null" json:"durationMs"`
@@ -1087,6 +1090,47 @@ func buildDeviceInstallCommand(pkg Package, dev ops.OpsDevice, downloadURL, args
 	)
 }
 
+func redactSigInCommand(raw string) string {
+	idx := strings.Index(raw, "sig=")
+	for idx >= 0 {
+		end := idx + 4
+		for end < len(raw) && ((raw[end] >= '0' && raw[end] <= '9') || (raw[end] >= 'a' && raw[end] <= 'f') || (raw[end] >= 'A' && raw[end] <= 'F')) {
+			end++
+		}
+		raw = raw[:idx+4] + "***" + raw[end:]
+		next := strings.Index(raw[idx+7:], "sig=")
+		if next < 0 {
+			break
+		}
+		idx = idx + 7 + next
+	}
+	return raw
+}
+
+func buildReadableInstallCommand(pkg Package, dev ops.OpsDevice, downloadURL, argsOverride, customCmd string) string {
+	pkg.hydrateScripts()
+	isWin := isWindowsDevice(dev)
+	matched := matchPlatformScript(pkg.InstallScripts, devicePlatform(dev), deviceArch(dev))
+	body := composeLifecycleBody(pkg, isWin, matched, argsOverride, customCmd)
+	safeURL := redactSigInCommand(downloadURL)
+	if pkg.StorageName == "" {
+		if isWin {
+			return "$ErrorActionPreference='Stop';\n" + body
+		}
+		return "set -e\nif [ \"$(id -u)\" -eq 0 ]; then sudo() { \"$@\"; }; fi\n" + body
+	}
+	if isWin {
+		return fmt.Sprintf(
+			"$ErrorActionPreference='Stop'\n$tmp = Join-Path $env:TEMP 'ao-%d-%s'\nInvoke-WebRequest -UseBasicParsing -Uri '%s' -OutFile $tmp\n# SHA256 verify (%s)\n%s",
+			pkg.ID, pkg.Filename, safeURL, strings.ToLower(pkg.SHA256[:min(12, len(pkg.SHA256))]), body,
+		)
+	}
+	return fmt.Sprintf(
+		"set -e\nif [ \"$(id -u)\" -eq 0 ]; then sudo() { \"$@\"; }; fi\ntmp=\"/tmp/ao-%d-%s\"\ntrap 'rm -f \"$tmp\"' EXIT\n(curl -fsSLk '%s' -o \"$tmp\" || wget -qO \"$tmp\" --no-check-certificate '%s')\ngot=$(sha256sum \"$tmp\" | awk '{print $1}')\n[ \"$got\" = \"%s\" ]\n%s",
+		pkg.ID, pkg.Filename, safeURL, safeURL, strings.ToLower(pkg.SHA256), body,
+	)
+}
+
 func (h *Handler) executeForDevice(ctx context.Context, pkg Package, dev ops.OpsDevice, baseURL, installArgs, customCmd string, timeoutSec int) TaskItem {
 	h.hydratePackageFull(ctx, &pkg)
 	devPlat := devicePlatform(dev)
@@ -1154,6 +1198,7 @@ func (h *Handler) executeForDevice(ctx context.Context, pkg Package, dev ops.Ops
 		downloadURL = fmt.Sprintf("%s/admin/opsSoftware/packages/%d/agent-download?exp=%d&sig=%s", baseURL, pkg.ID, exp, sig)
 	}
 	cmd := buildDeviceInstallCommand(execPkg, dev, downloadURL, installArgs, customCmd)
+	readableCmd := buildReadableInstallCommand(execPkg, dev, downloadURL, installArgs, customCmd)
 	payloadRaw, _ := json.Marshal(map[string]any{
 		"command":    cmd,
 		"timeoutSec": timeoutSec,
@@ -1170,9 +1215,12 @@ func (h *Handler) executeForDevice(ctx context.Context, pkg Package, dev ops.Ops
 			DeviceID:   dev.ID,
 			DeviceName: dev.Name,
 			Status:     "failed",
+			Stage:      "failed",
+			Progress:   100,
 			OK:         false,
 			Code:       "rpc_failed",
 			Message:    err.Error(),
+			Command:    readableCmd,
 			ExitCode:   -1,
 		}
 	}
@@ -1220,9 +1268,12 @@ func (h *Handler) executeForDevice(ctx context.Context, pkg Package, dev ops.Ops
 		DeviceID:   dev.ID,
 		DeviceName: dev.Name,
 		Status:     status,
+		Stage:      status,
+		Progress:   100,
 		OK:         ok,
 		Code:       code,
 		Message:    msg,
+		Command:    readableCmd,
 		ExitCode:   out.ExitCode,
 		Stdout:     out.Stdout,
 		Stderr:     out.Stderr,
@@ -1529,22 +1580,82 @@ func (h *Handler) Deploy(c *gin.Context) {
 				sem <- struct{}{}
 				defer func() { <-sem }()
 				itemID := persistedItems[j.itemIdx].ID
-				startLog := fmt.Sprintf("[%s] 开始向 %s (%s/%s) 下发应用「%s」，正在下载校验并执行安装…\n",
-					time.Now().Format("15:04:05"), j.dev.Name, devicePlatform(j.dev), deviceArch(j.dev), p.Name)
-				_ = h.db.WithContext(bgCtx).Model(&TaskItem{}).Where("id = ?", itemID).Update("stdout", startLog).Error
+				pCopy := p
+				h.hydratePackageFull(bgCtx, &pCopy)
+				devPlat, devArch := devicePlatform(j.dev), deviceArch(j.dev)
+				matchedArt := selectBestArtifact(pCopy.Artifacts, devPlat, devArch)
+				previewPkg := pCopy
+				previewURL := fmt.Sprintf("%s/admin/opsSoftware/packages/%d/agent-download?exp=0&sig=***", bURL, pCopy.ID)
+				artLabel := pCopy.Filename
+				if matchedArt != nil {
+					previewPkg.Filename = matchedArt.Filename
+					previewPkg.SHA256 = matchedArt.SHA256
+					previewPkg.InstallPreset = matchedArt.InstallPreset
+					previewPkg.StorageName = matchedArt.StorageName
+					previewURL = fmt.Sprintf("%s/admin/opsSoftware/artifacts/%d/agent-download?exp=0&sig=***", bURL, matchedArt.ID)
+					artLabel = fmt.Sprintf("%s (%s/%s)", matchedArt.Filename, matchedArt.Platform, matchedArt.Arch)
+				}
+				previewCmd := buildReadableInstallCommand(previewPkg, j.dev, previewURL, args, custom)
+				startLog := fmt.Sprintf("[%s] 目标设备：%s (%s/%s)\n[%s] 匹配安装包：%s\n[%s] 正在下载校验并执行安装命令…\n",
+					time.Now().Format("15:04:05"), j.dev.Name, devPlat, devArch,
+					time.Now().Format("15:04:05"), artLabel,
+					time.Now().Format("15:04:05"))
+				_ = h.db.WithContext(bgCtx).Model(&TaskItem{}).Where("id = ?", itemID).Updates(map[string]any{
+					"stage":    "downloading",
+					"progress": 15,
+					"command":  previewCmd,
+					"stdout":   startLog,
+				}).Error
+
+				// Smooth stage progress updater while remote download & install is running.
+				doneProg := make(chan struct{})
+				go func(id uint64) {
+					ticker := time.NewTicker(3 * time.Second)
+					defer ticker.Stop()
+					prog := 15
+					for {
+						select {
+						case <-doneProg:
+							return
+						case <-ticker.C:
+							if prog < 55 {
+								prog += 10
+								_ = h.db.WithContext(bgCtx).Model(&TaskItem{}).Where("id = ? AND status = ?", id, "running").Updates(map[string]any{
+									"stage":    "downloading",
+									"progress": prog,
+								}).Error
+							} else if prog < 90 {
+								prog += 5
+								_ = h.db.WithContext(bgCtx).Model(&TaskItem{}).Where("id = ? AND status = ?", id, "running").Updates(map[string]any{
+									"stage":    "installing",
+									"progress": prog,
+								}).Error
+							}
+						}
+					}
+				}(itemID)
 
 				out := h.executeForDevice(bgCtx, p, j.dev, bURL, args, custom, tSec)
+				close(doneProg)
+
 				fullStdout := startLog + out.Stdout
 				if out.OK {
-					fullStdout += fmt.Sprintf("\n[%s] 安装完成（耗时 %d ms）", time.Now().Format("15:04:05"), out.DurationMs)
+					fullStdout += fmt.Sprintf("\n[%s] ✓ 安装完成（耗时 %d ms）", time.Now().Format("15:04:05"), out.DurationMs)
 				} else {
-					fullStdout += fmt.Sprintf("\n[%s] 执行结束：%s", time.Now().Format("15:04:05"), out.Message)
+					fullStdout += fmt.Sprintf("\n[%s] ✗ 执行失败：%s", time.Now().Format("15:04:05"), out.Message)
+				}
+				finalCmd := out.Command
+				if finalCmd == "" {
+					finalCmd = previewCmd
 				}
 				_ = h.db.WithContext(bgCtx).Model(&TaskItem{}).Where("id = ?", itemID).Updates(map[string]any{
 					"status":      out.Status,
+					"stage":       out.Status,
+					"progress":    100,
 					"ok":          out.OK,
 					"code":        out.Code,
 					"message":     out.Message,
+					"command":     finalCmd,
 					"exit_code":   out.ExitCode,
 					"stdout":      fullStdout,
 					"stderr":      out.Stderr,

@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createApiClient } from '../../api/client';
 import { getDevices } from '../../api/operations';
 import { OsIcon } from '../../components/bb/os-icon';
+import { TerminalLogViewer } from '../../components/bb/TerminalLogViewer';
 import { PageContent, PageHeader, PageShell, SearchField, SingleSelect } from '../../components/patterns';
 import {
   appToast,
@@ -56,10 +57,22 @@ export interface SoftwareTaskItem {
   code: string;
   message: string;
   exitCode: number;
+  progress?: number;
+  stage?: string;
+  command?: string;
   stdout?: string;
   stderr?: string;
   durationMs: number;
 }
+
+const STAGE_LABELS: Record<string, string> = {
+  queued: '排队等待设备上线',
+  matching: '匹配安装包',
+  downloading: '正在下载并校验安装包',
+  installing: '正在执行安装脚本',
+  succeeded: '安装完成',
+  failed: '安装失败',
+};
 
 function formatBytes(n: number): string {
   if (!Number.isFinite(n) || n <= 0) return '纯脚本';
@@ -854,42 +867,112 @@ export function SoftwareDeployPage() {
                 )}
               </div>
             </CardHeader>
-            <CardContent className="space-y-2 pt-3">
-              {activeTask.items.map((it) => (
-                <div key={`${it.taskId}-${it.deviceId}`} className="rounded-md border border-border-seam p-2.5 text-xs">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-medium text-foreground">
-                      #{it.deviceId} {it.deviceName}
-                    </span>
-                    <Badge
-                      pill
-                      tone={
-                        it.status === 'succeeded'
-                          ? 'positive'
-                          : it.status === 'running'
-                            ? 'info'
-                            : it.status === 'queued'
-                              ? 'warning'
-                              : 'destructive'
-                      }
-                    >
-                      {it.status === 'succeeded'
-                        ? '成功'
-                        : it.status === 'running'
-                          ? '执行中…'
-                          : it.status === 'queued'
-                            ? '待上线执行'
-                            : `失败 (${it.code})`}
-                    </Badge>
+            <CardContent className="space-y-3 pt-3">
+              {/* Overall Task Progress Bar */}
+              {(() => {
+                const total = Math.max(1, activeTask.items.length);
+                const sumProg = activeTask.items.reduce(
+                  (acc, it) =>
+                    acc +
+                    (it.status === 'succeeded' || it.status === 'failed'
+                      ? 100
+                      : Math.max(0, Math.min(99, it.progress ?? (it.status === 'running' ? 15 : 0)))),
+                  0,
+                );
+                const overallPct = Math.round(sumProg / total);
+                const doneCount = activeTask.items.filter(
+                  (it) => it.status === 'succeeded' || it.status === 'failed',
+                ).length;
+                return (
+                  <div className="space-y-1.5 rounded-lg border border-border-seam bg-surface-recessed p-3 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="font-medium text-foreground">
+                        总进度：{doneCount} / {activeTask.items.length} 台已完成
+                      </span>
+                      <span className="font-mono font-semibold text-primary">{overallPct}%</span>
+                    </div>
+                    <div className="h-2 w-full overflow-hidden rounded-full bg-border-seam">
+                      <div
+                        className={`h-full rounded-full transition-all duration-500 ${
+                          activeTask.task.failed > 0 && doneCount === activeTask.items.length
+                            ? 'bg-amber-500'
+                            : 'bg-primary'
+                        }`}
+                        style={{ width: `${overallPct}%` }}
+                      />
+                    </div>
                   </div>
-                  <p className="mt-1 text-muted-foreground">{it.message}</p>
-                  {(it.stdout || it.stderr) && (
-                    <pre className="mt-1.5 max-h-48 overflow-y-auto whitespace-pre-wrap break-all rounded-md bg-surface-recessed p-2.5 font-mono text-[11px] leading-relaxed">
-                      {[it.stdout, it.stderr].filter(Boolean).join('\n')}
-                    </pre>
-                  )}
-                </div>
-              ))}
+                );
+              })()}
+
+              {activeTask.items.map((it) => {
+                const pct =
+                  it.status === 'succeeded' || it.status === 'failed'
+                    ? 100
+                    : Math.max(0, Math.min(99, it.progress ?? (it.status === 'running' ? 15 : 0)));
+                const stageText = STAGE_LABELS[it.stage || it.status] || it.message;
+                return (
+                  <div key={`${it.taskId}-${it.deviceId}`} className="rounded-lg border border-border-seam p-3 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-medium text-foreground">
+                        #{it.deviceId} {it.deviceName}
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-[11px] text-muted-foreground">
+                          {stageText} · {pct}%
+                        </span>
+                        <Badge
+                          pill
+                          tone={
+                            it.status === 'succeeded'
+                              ? 'positive'
+                              : it.status === 'running'
+                                ? 'info'
+                                : it.status === 'queued'
+                                  ? 'warning'
+                                  : 'destructive'
+                          }
+                        >
+                          {it.status === 'succeeded'
+                            ? '成功'
+                            : it.status === 'running'
+                              ? '执行中…'
+                              : it.status === 'queued'
+                                ? '待上线执行'
+                                : `失败 (${it.code})`}
+                        </Badge>
+                      </div>
+                    </div>
+
+                    {/* Per-device progress bar */}
+                    <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-surface-recessed">
+                      <div
+                        className={`h-full rounded-full transition-all duration-500 ${
+                          it.status === 'failed'
+                            ? 'bg-destructive'
+                            : it.status === 'succeeded'
+                              ? 'bg-emerald-500'
+                              : 'bg-sky-500'
+                        }`}
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+
+                    <p className="mt-1.5 text-muted-foreground">{it.message}</p>
+
+                    {(it.command || it.stdout || it.stderr || it.status === 'running') && (
+                      <TerminalLogViewer
+                        title={`#${it.deviceId} ${it.deviceName} · 安装终端`}
+                        command={it.command}
+                        stdout={it.stdout}
+                        stderr={it.stderr}
+                        running={it.status === 'running'}
+                        height={190}
+                      />
+                    )}
+                  </div>
+                );
+              })}
             </CardContent>
           </Card>
         )}

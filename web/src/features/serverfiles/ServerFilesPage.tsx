@@ -165,20 +165,6 @@ export function ServerFilesPage() {
     onError: (err) => appToast.error(err instanceof Error ? err.message : '删除失败'),
   });
 
-  const addToSoftwareMutation = useMutation({
-    mutationFn: async (entry: ServerFileEntry) =>
-      api()('/opsSoftware/packages/from-server-file', {
-        method: 'POST',
-        token,
-        body: { serverFilePath: entry.path, name: entry.name },
-      }),
-    onSuccess: async (_, entry) => {
-      appToast.success(`已将「${entry.name}」加入软件下发库`);
-      await queryClient.invalidateQueries({ queryKey: ['software-packages'] });
-    },
-    onError: (err) => appToast.error(err instanceof Error ? err.message : '加入软件下发库失败'),
-  });
-
   const downloadFile = async (entry: ServerFileEntry) => {
     try {
       const res = await fetch(
@@ -373,24 +359,13 @@ export function ServerFilesPage() {
 
                     <div className="flex flex-wrap items-center gap-1.5">
                       {!entry.isDir && (
-                        <>
-                          <Button
-                            kind="quiet"
-                            className="h-7 px-2 text-xs"
-                            disabled={addToSoftwareMutation.isPending}
-                            onClick={() => addToSoftwareMutation.mutate(entry)}
-                          >
-                            <Icon name="download" size={12} />
-                            <span>设为下发包</span>
-                          </Button>
-                          <Button
-                            kind="quiet"
-                            className="h-7 px-2 text-xs"
-                            onClick={() => void downloadFile(entry)}
-                          >
-                            <span>下载</span>
-                          </Button>
-                        </>
+                        <Button
+                          kind="quiet"
+                          className="h-7 px-2 text-xs"
+                          onClick={() => void downloadFile(entry)}
+                        >
+                          <span>下载</span>
+                        </Button>
                       )}
                       <Button
                         kind="quiet"
