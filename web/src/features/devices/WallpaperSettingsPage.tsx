@@ -1,4 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { getDevices } from '../../api/operations';
 import { OsIcon } from '../../components/bb/os-icon';
@@ -17,9 +24,16 @@ import {
   cn,
 } from '../../components/ui';
 import { useSession } from '../../state/session';
+import { useBranding } from '../settings/branding';
 import { ServerFilePickerDialog } from '../serverfiles/ServerFilePickerDialog';
 import { overlayDeviceStatuses } from './status-stream';
 import { useDeviceStatus } from './use-device-status';
+import {
+  DEFAULT_WATERMARK_CONFIG,
+  renderWatermarkedWallpaper,
+  type WallpaperWatermarkConfig,
+  type WatermarkMode,
+} from './wallpaper-watermark';
 
 type FitMode = 'fill' | 'fit' | 'stretch' | 'center' | 'tile';
 
@@ -38,6 +52,16 @@ const FIT_MODES: Array<{ value: FitMode; label: string; desc: string }> = [
   { value: 'tile', label: '平铺', desc: '重复平铺铺满桌面' },
 ];
 
+const WATERMARK_ANCHORS: Array<{ label: string; xPct: number; yPct: number }> = [
+  { label: '左上', xPct: 14, yPct: 14 },
+  { label: '右上', xPct: 86, yPct: 14 },
+  { label: '居中', xPct: 50, yPct: 50 },
+  { label: '左下', xPct: 14, yPct: 84 },
+  { label: '右下', xPct: 86, yPct: 84 },
+];
+
+const WATERMARK_COLORS = ['#ffffff', '#0f172a', '#38bdf8', '#facc15', '#f43f5e'];
+
 function formatBytes(n: number): string {
   if (!Number.isFinite(n) || n <= 0) return '';
   const units = ['B', 'KiB', 'MiB', 'GiB'];
@@ -53,6 +77,7 @@ function formatBytes(n: number): string {
 export function WallpaperSettingsPage() {
   const { session } = useSession();
   const token = session?.token ?? '';
+  const branding = useBranding();
 
   const [file, setFile] = useState<File | null>(null);
   const [serverFilePath, setServerFilePath] = useState('');
@@ -61,12 +86,24 @@ export function WallpaperSettingsPage() {
   const [fit, setFit] = useState<FitMode>('fill');
   const [dragging, setDragging] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [uploadingFile, setUploadingFile] = useState(false);
+
+  // Watermark Studio state
+  const [wm, setWm] = useState<WallpaperWatermarkConfig>(() => ({
+    ...DEFAULT_WATERMARK_CONFIG,
+    text: `${branding.name || 'AuroraOps'} · 内部专用`,
+  }));
+  const [wmDragging, setWmDragging] = useState(false);
+  const [compositing, setCompositing] = useState(false);
 
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [deviceSearch, setDeviceSearch] = useState('');
   const [osFilter, setOsFilter] = useState<'all' | 'windows' | 'linux'>('all');
   const [results, setResults] = useState<WallpaperPushResult[]>([]);
+
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const logoInputRef = useRef<HTMLInputElement>(null);
+  const monitorRef = useRef<HTMLDivElement>(null);
 
   const devicesQ = useQuery({
     queryKey: ['ops-devices-all-for-wallpaper'],
@@ -114,16 +151,7 @@ export function WallpaperSettingsPage() {
     };
   }, [serverFilePath, token]);
 
-  const [uploadingFile, setUploadingFile] = useState(false);
-
-  const applyLocalFile = async (f: File) => {
-    if (!f.type.startsWith('image/')) {
-      appToast.error('请选择图片文件（PNG / JPG / WebP / BMP）');
-      return;
-    }
-    setImageDims(null);
-    setPreviewUrl(URL.createObjectURL(f));
-    setUploadingFile(true);
+  const uploadToServerWallpaperDir = async (f: File): Promise<string | null> => {
     try {
       const form = new FormData();
       form.set('path', '壁纸');
@@ -134,16 +162,32 @@ export function WallpaperSettingsPage() {
         body: form,
         credentials: 'same-origin',
       });
-      const json = (await res.json()) as { code: number; message?: string; data?: { path?: string } };
+      const json = (await res.json()) as { code: number; data?: { path?: string } };
       if (res.ok && json.code === 0) {
-        const storedPath = json.data?.path || `壁纸/${f.name}`;
+        return json.data?.path || `壁纸/${f.name}`;
+      }
+    } catch {
+      // ignore
+    }
+    return null;
+  };
+
+  const applyLocalFile = async (f: File) => {
+    if (!f.type.startsWith('image/')) {
+      appToast.error('请选择图片文件（PNG / JPG / WebP / BMP）');
+      return;
+    }
+    setImageDims(null);
+    setPreviewUrl(URL.createObjectURL(f));
+    setUploadingFile(true);
+    try {
+      const storedPath = await uploadToServerWallpaperDir(f);
+      if (storedPath) {
         setServerFilePath(storedPath);
         setFile(null);
         appToast.success(`已归档至服务端文件「${storedPath}」`);
         return;
       }
-    } catch {
-      // Fallback to direct local upload if server files upload fails
     } finally {
       setUploadingFile(false);
     }
@@ -158,15 +202,65 @@ export function WallpaperSettingsPage() {
     setImageDims(null);
   };
 
+  const watermarkActive =
+    wm.mode !== 'off' &&
+    Boolean(previewUrl) &&
+    ((wm.mode === 'text' && wm.text.trim().length > 0) ||
+      (wm.mode === 'logo' && Boolean(wm.logoUrl)) ||
+      (wm.mode === 'both' && (wm.text.trim().length > 0 || Boolean(wm.logoUrl))));
+
+  const handleSaveWatermarkedToLibrary = async () => {
+    if (!previewUrl || !watermarkActive) return;
+    setCompositing(true);
+    try {
+      const baseName = file?.name || serverFilePath.split('/').pop() || 'wallpaper.png';
+      const composited = await renderWatermarkedWallpaper(previewUrl, baseName, wm);
+      const storedPath = await uploadToServerWallpaperDir(composited);
+      if (storedPath) {
+        setServerFilePath(storedPath);
+        setFile(null);
+        setWm((prev) => ({ ...prev, mode: 'off' }));
+        appToast.success(`已合成带水印壁纸并归档至「${storedPath}」`);
+      } else {
+        setFile(composited);
+        setServerFilePath('');
+        setPreviewUrl(URL.createObjectURL(composited));
+        setWm((prev) => ({ ...prev, mode: 'off' }));
+        appToast.success('已合成带水印壁纸');
+      }
+    } catch (err) {
+      appToast.error(err instanceof Error ? err.message : '合成水印失败');
+    } finally {
+      setCompositing(false);
+    }
+  };
+
   const pushMutation = useMutation({
     mutationFn: async (targetIds: number[]) => {
+      let pushFile = file;
+      let pushServerPath = serverFilePath;
+
+      // If watermark is enabled, composite at full resolution & archive to "壁纸/" before pushing
+      if (watermarkActive && previewUrl) {
+        const baseName = file?.name || serverFilePath.split('/').pop() || 'wallpaper.png';
+        const composited = await renderWatermarkedWallpaper(previewUrl, baseName, wm);
+        const archived = await uploadToServerWallpaperDir(composited);
+        if (archived) {
+          pushServerPath = archived;
+          pushFile = null;
+        } else {
+          pushFile = composited;
+          pushServerPath = '';
+        }
+      }
+
       const form = new FormData();
       form.set('deviceIds', JSON.stringify(targetIds));
       form.set('fit', fit);
-      if (file) {
-        form.set('file', file);
-      } else if (serverFilePath) {
-        form.set('serverFilePath', serverFilePath);
+      if (pushFile) {
+        form.set('file', pushFile);
+      } else if (pushServerPath) {
+        form.set('serverFilePath', pushServerPath);
       } else {
         throw new Error('请先选择壁纸图片');
       }
@@ -202,6 +296,42 @@ export function WallpaperSettingsPage() {
     onError: (err) => appToast.error(err instanceof Error ? err.message : '下发壁纸失败'),
   });
 
+  // Pointer drag handler for single-mode watermark positioning on the 16:9 monitor
+  const updateWatermarkPosFromPointer = (clientX: number, clientY: number) => {
+    const el = monitorRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const xPct = Math.round(Math.min(96, Math.max(4, ((clientX - rect.left) / rect.width) * 100)));
+    const yPct = Math.round(Math.min(92, Math.max(6, ((clientY - rect.top) / rect.height) * 100)));
+    setWm((prev) => ({ ...prev, xPct, yPct }));
+  };
+
+  const handleWatermarkPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (wm.layout !== 'single') return;
+    e.stopPropagation();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setWmDragging(true);
+    updateWatermarkPosFromPointer(e.clientX, e.clientY);
+  };
+
+  const handleWatermarkPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!wmDragging) return;
+    e.stopPropagation();
+    updateWatermarkPosFromPointer(e.clientX, e.clientY);
+  };
+
+  const handleWatermarkPointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!wmDragging) return;
+    e.stopPropagation();
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+    setWmDragging(false);
+  };
+
   const filteredDevices = useMemo(() => {
     const q = deviceSearch.trim().toLowerCase();
     return devices.filter((d) => {
@@ -226,7 +356,7 @@ export function WallpaperSettingsPage() {
     e.preventDefault();
     setDragging(false);
     const f = e.dataTransfer.files?.[0];
-    if (f) applyLocalFile(f);
+    if (f) void applyLocalFile(f);
   };
 
   const failedIds = useMemo(
@@ -238,13 +368,17 @@ export function WallpaperSettingsPage() {
     [results],
   );
 
-  const canPush = selectedIds.length > 0 && Boolean(file || serverFilePath) && !pushMutation.isPending;
+  const canPush =
+    selectedIds.length > 0 && Boolean(file || serverFilePath) && !pushMutation.isPending && !compositing;
+
+  const showWmLogo = (wm.mode === 'logo' || wm.mode === 'both') && Boolean(wm.logoUrl);
+  const showWmText = (wm.mode === 'text' || wm.mode === 'both') && wm.text.trim().length > 0;
 
   return (
     <PageShell>
       <PageHeader
         title="壁纸设置"
-        subtitle="向受管 Windows 与银河麒麟（UKUI / MATE / GNOME / XFCE）终端统一下发桌面壁纸，支持实时屏幕预览与多种适配模式。"
+        subtitle="向受管 Windows 与银河麒麟（UKUI / MATE / GNOME / XFCE）终端统一下发桌面壁纸，支持拖拽水印、实时屏幕预览与多种适配模式。"
         actions={
           <Button
             kind="primary"
@@ -254,7 +388,7 @@ export function WallpaperSettingsPage() {
             <Icon name="monitor" size={14} />
             <span>
               {pushMutation.isPending
-                ? '正在下发壁纸…'
+                ? '正在合成并下发…'
                 : `立即下发壁纸 (${selectedIds.length} 台)`}
             </span>
           </Button>
@@ -262,66 +396,69 @@ export function WallpaperSettingsPage() {
       />
 
       <PageContent size="wide" className="space-y-4">
-        <div className="grid gap-4 xl:grid-cols-[minmax(0,1.3fr)_380px]">
+        <div className="grid items-stretch gap-4 xl:grid-cols-[minmax(0,1fr)_400px]">
           {/* Left: Wallpaper Studio & Live Monitor Preview */}
           <Card className="overflow-hidden">
-            <CardHeader className="flex flex-wrap items-center justify-between gap-2 border-b border-border-seam py-3">
-              <div className="flex items-center gap-2">
-                <CardTitle className="text-sm">桌面效果预览</CardTitle>
-                {imageDims && (
-                  <Badge pill tone="neutral">
-                    {imageDims.w} × {imageDims.h}
-                  </Badge>
-                )}
-                {file && (
-                  <Badge pill tone="info">
-                    {file.name} · {formatBytes(file.size)}
-                  </Badge>
-                )}
-                {!file && serverFilePath && (
-                  <Badge pill tone="info">
-                    服务端文件 · {serverFilePath.split('/').pop()}
-                  </Badge>
-                )}
-              </div>
+            <CardHeader className="border-b border-border-seam py-3">
+              <div className="flex w-full flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <CardTitle className="text-sm">桌面效果预览</CardTitle>
+                  {imageDims && (
+                    <Badge pill tone="neutral">
+                      {imageDims.w} × {imageDims.h}
+                    </Badge>
+                  )}
+                  {file && (
+                    <Badge pill tone="info">
+                      {file.name} · {formatBytes(file.size)}
+                    </Badge>
+                  )}
+                  {!file && serverFilePath && (
+                    <Badge pill tone="info">
+                      服务端文件 · {serverFilePath.split('/').pop()}
+                    </Badge>
+                  )}
+                </div>
 
-              <div className="flex items-center gap-2">
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp,image/bmp"
-                  className="hidden"
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) applyLocalFile(f);
-                    e.currentTarget.value = '';
-                  }}
-                />
-                <Button
-                  kind="secondary"
-                  className="h-8 text-xs"
-                  disabled={uploadingFile}
-                  onClick={() => fileInputRef.current?.click()}
-                >
-                  <Icon name="plus" size={13} />
-                  <span>{uploadingFile ? '上传归档中…' : '上传壁纸到库'}</span>
-                </Button>
-                <Button kind="secondary" className="h-8 text-xs" onClick={() => setPickerOpen(true)}>
-                  <Icon name="folder" size={13} />
-                  <span>从服务端文件选择</span>
-                </Button>
-                {(file || serverFilePath) && (
-                  <Button kind="quiet" className="h-8 px-2 text-xs text-muted-foreground" onClick={clearWallpaper}>
-                    清除
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp,image/bmp"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) void applyLocalFile(f);
+                      e.currentTarget.value = '';
+                    }}
+                  />
+                  <Button
+                    kind="secondary"
+                    className="h-8 text-xs"
+                    disabled={uploadingFile}
+                    onClick={() => fileInputRef.current?.click()}
+                  >
+                    <Icon name="plus" size={13} />
+                    <span>{uploadingFile ? '上传归档中…' : '上传壁纸到库'}</span>
                   </Button>
-                )}
+                  <Button kind="secondary" className="h-8 text-xs" onClick={() => setPickerOpen(true)}>
+                    <Icon name="folder" size={13} />
+                    <span>从服务端文件选择</span>
+                  </Button>
+                  {(file || serverFilePath) && (
+                    <Button kind="quiet" className="h-8 px-2 text-xs text-muted-foreground" onClick={clearWallpaper}>
+                      清除
+                    </Button>
+                  )}
+                </div>
               </div>
             </CardHeader>
 
             <CardContent className="space-y-5 p-5">
-              {/* Realistic 16:9 Monitor Bezel with Drag & Drop */}
+              {/* Realistic 16:9 Monitor Bezel with Drag & Drop + Interactive Draggable Watermark */}
               <div className="mx-auto max-w-2xl">
                 <div
+                  ref={monitorRef}
                   onDragOver={(e) => {
                     e.preventDefault();
                     setDragging(true);
@@ -336,7 +473,7 @@ export function WallpaperSettingsPage() {
                     if (!previewUrl) fileInputRef.current?.click();
                   }}
                   className={cn(
-                    'relative aspect-video w-full overflow-hidden rounded-2xl border-[6px] border-zinc-800 bg-zinc-950 shadow-xl transition-all',
+                    'relative aspect-video w-full overflow-hidden rounded-2xl border-[6px] border-zinc-800 bg-zinc-950 shadow-xl transition-all select-none',
                     dragging && 'ring-2 ring-primary ring-offset-2 ring-offset-background',
                     !previewUrl && 'cursor-pointer hover:border-zinc-700',
                   )}
@@ -356,6 +493,7 @@ export function WallpaperSettingsPage() {
                         <img
                           src={previewUrl}
                           alt="壁纸实时预览"
+                          draggable={false}
                           onLoad={(e) =>
                             setImageDims({
                               w: e.currentTarget.naturalWidth,
@@ -370,6 +508,88 @@ export function WallpaperSettingsPage() {
                             fit === 'center' && 'object-none object-center',
                           )}
                         />
+                      )}
+
+                      {/* Live Watermark Overlay (Draggable in single mode, tiled grid in tile mode) */}
+                      {watermarkActive && wm.layout === 'single' && (
+                        <div
+                          onPointerDown={handleWatermarkPointerDown}
+                          onPointerMove={handleWatermarkPointerMove}
+                          onPointerUp={handleWatermarkPointerUp}
+                          onPointerCancel={handleWatermarkPointerUp}
+                          style={{
+                            left: `${wm.xPct}%`,
+                            top: `${wm.yPct}%`,
+                            opacity: wm.opacity,
+                            transform: `translate(-50%, -50%) rotate(${wm.angle}deg)`,
+                          }}
+                          title="按住鼠标可直接拖拽调整水印位置"
+                          className={cn(
+                            'absolute z-10 flex cursor-grab flex-col items-center gap-1 rounded-md border border-dashed px-2 py-1 transition-shadow active:cursor-grabbing',
+                            wmDragging
+                              ? 'border-sky-400 bg-black/25 shadow-lg'
+                              : 'border-white/30 hover:border-sky-400/80 hover:bg-black/15',
+                          )}
+                        >
+                          {showWmLogo && (
+                            <img
+                              src={wm.logoUrl}
+                              alt="水印 Logo"
+                              draggable={false}
+                              style={{ width: `${Math.max(24, wm.logoScalePct * 5.2)}px` }}
+                              className="h-auto object-contain"
+                            />
+                          )}
+                          {showWmText && (
+                            <div
+                              style={{
+                                color: wm.color,
+                                fontSize: `${Math.max(10, wm.fontSizePct * 3.6)}px`,
+                                textShadow: '0 1px 4px rgba(0,0,0,0.55)',
+                              }}
+                              className="whitespace-pre-wrap text-center font-semibold leading-tight"
+                            >
+                              {wm.text}
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {watermarkActive && wm.layout === 'tile' && (
+                        <div
+                          className="pointer-events-none absolute inset-0 z-10 grid grid-cols-3 grid-rows-3 items-center justify-items-center overflow-hidden p-4"
+                          style={{ opacity: wm.opacity }}
+                        >
+                          {Array.from({ length: 9 }).map((_, idx) => (
+                            <div
+                              key={idx}
+                              style={{ transform: `rotate(${wm.angle}deg)` }}
+                              className="flex flex-col items-center gap-0.5"
+                            >
+                              {showWmLogo && (
+                                <img
+                                  src={wm.logoUrl}
+                                  alt=""
+                                  draggable={false}
+                                  style={{ width: `${Math.max(18, wm.logoScalePct * 3.2)}px` }}
+                                  className="h-auto object-contain"
+                                />
+                              )}
+                              {showWmText && (
+                                <div
+                                  style={{
+                                    color: wm.color,
+                                    fontSize: `${Math.max(9, wm.fontSizePct * 2.6)}px`,
+                                    textShadow: '0 1px 3px rgba(0,0,0,0.45)',
+                                  }}
+                                  className="whitespace-pre-wrap text-center font-semibold leading-tight"
+                                >
+                                  {wm.text}
+                                </div>
+                              )}
+                            </div>
+                          ))}
+                        </div>
                       )}
 
                       {/* Simulated Desktop Icons */}
@@ -394,6 +614,11 @@ export function WallpaperSettingsPage() {
                         </div>
                         <div className="flex items-center gap-2 font-mono text-[10px] opacity-85">
                           <span>{FIT_MODES.find((m) => m.value === fit)?.label}</span>
+                          {watermarkActive && (
+                            <span className="text-sky-300">
+                              {wm.layout === 'tile' ? '平铺水印' : `水印 (${wm.xPct}%, ${wm.yPct}%)`}
+                            </span>
+                          )}
                           <span>15:30</span>
                         </div>
                       </div>
@@ -418,6 +643,243 @@ export function WallpaperSettingsPage() {
                 {/* Minimal Monitor Stand */}
                 <div className="mx-auto h-3 w-20 rounded-b-md bg-zinc-800/80" />
                 <div className="mx-auto h-1.5 w-36 rounded-full bg-zinc-800/60" />
+              </div>
+
+              {/* Watermark Studio Panel */}
+              <div className="space-y-3 rounded-xl border border-border-seam bg-surface-recessed p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-semibold text-foreground">水印设置</span>
+                    {watermarkActive && wm.layout === 'single' && (
+                      <span className="text-[11px] text-muted-foreground">
+                        可在上方屏幕中直接拖拽水印调整位置
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <SegmentedControl<WatermarkMode>
+                      ariaLabel="水印类型"
+                      value={wm.mode}
+                      onChange={(mode) => setWm((prev) => ({ ...prev, mode }))}
+                      options={[
+                        { value: 'off', label: '关闭' },
+                        { value: 'text', label: '文字' },
+                        { value: 'logo', label: 'Logo' },
+                        { value: 'both', label: '文字+Logo' },
+                      ]}
+                    />
+                    {watermarkActive && (
+                      <Button
+                        kind="secondary"
+                        className="h-7 px-2.5 text-xs"
+                        disabled={compositing}
+                        onClick={() => void handleSaveWatermarkedToLibrary()}
+                      >
+                        <Icon name="download" size={12} />
+                        <span>{compositing ? '合成中…' : '合成并存库'}</span>
+                      </Button>
+                    )}
+                  </div>
+                </div>
+
+                {wm.mode !== 'off' && (
+                  <div className="space-y-3 border-t border-border-seam pt-3">
+                    {/* Layout + Quick Anchors */}
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <SegmentedControl
+                        ariaLabel="水印排布"
+                        value={wm.layout}
+                        onChange={(layout) =>
+                          setWm((prev) => ({
+                            ...prev,
+                            layout: layout as 'single' | 'tile',
+                            angle: layout === 'tile' && prev.angle === 0 ? -24 : layout === 'single' && prev.angle === -24 ? 0 : prev.angle,
+                          }))
+                        }
+                        options={[
+                          { value: 'single', label: '单点自由拖拽' },
+                          { value: 'tile', label: '全屏斜纹平铺' },
+                        ]}
+                      />
+
+                      {wm.layout === 'single' && (
+                        <div className="flex flex-wrap items-center gap-1">
+                          {WATERMARK_ANCHORS.map((a) => (
+                            <button
+                              key={a.label}
+                              type="button"
+                              onClick={() => setWm((prev) => ({ ...prev, xPct: a.xPct, yPct: a.yPct }))}
+                              className="cursor-pointer rounded-md border border-border-seam bg-card px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:border-primary/50 hover:text-foreground"
+                            >
+                              {a.label}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Text Watermark Controls */}
+                    {(wm.mode === 'text' || wm.mode === 'both') && (
+                      <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
+                        <div className="space-y-1">
+                          <label className="block text-[11px] text-muted-foreground">水印文字内容</label>
+                          <Input
+                            value={wm.text}
+                            onChange={(e) => setWm((prev) => ({ ...prev, text: e.target.value }))}
+                            placeholder="例如：AuroraOps · 内部专用"
+                            className="h-8 text-xs"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="block text-[11px] text-muted-foreground">文字颜色</label>
+                          <div className="flex h-8 items-center gap-1.5">
+                            {WATERMARK_COLORS.map((c) => (
+                              <button
+                                key={c}
+                                type="button"
+                                onClick={() => setWm((prev) => ({ ...prev, color: c }))}
+                                style={{ backgroundColor: c }}
+                                className={cn(
+                                  'size-5 cursor-pointer rounded-full border transition-transform',
+                                  wm.color.toLowerCase() === c
+                                    ? 'scale-110 border-primary ring-2 ring-primary/40'
+                                    : 'border-border-seam',
+                                )}
+                                aria-label={`选择颜色 ${c}`}
+                              />
+                            ))}
+                            <input
+                              type="color"
+                              value={wm.color}
+                              onChange={(e) => setWm((prev) => ({ ...prev, color: e.target.value }))}
+                              className="h-6 w-7 cursor-pointer rounded border border-border-seam bg-transparent p-0"
+                              title="自定义颜色"
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Logo Watermark Controls */}
+                    {(wm.mode === 'logo' || wm.mode === 'both') && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border-seam bg-card px-3 py-2">
+                        <div className="flex items-center gap-2.5">
+                          <div className="flex size-9 items-center justify-center overflow-hidden rounded-md border border-border-seam bg-surface-recessed">
+                            {wm.logoUrl ? (
+                              <img src={wm.logoUrl} alt="Logo" className="max-h-7 max-w-7 object-contain" />
+                            ) : (
+                              <Icon name="shield" size={16} className="text-muted-foreground" />
+                            )}
+                          </div>
+                          <div>
+                            <p className="text-xs font-medium text-foreground">Logo 水印图片</p>
+                            <p className="text-[11px] text-muted-foreground">支持透明 PNG / SVG，或直接复用平台品牌 Logo</p>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <input
+                            ref={logoInputRef}
+                            type="file"
+                            accept="image/png,image/svg+xml,image/webp,image/jpeg"
+                            className="hidden"
+                            onChange={(e) => {
+                              const f = e.target.files?.[0];
+                              if (!f) return;
+                              setWm((prev) => ({ ...prev, logoUrl: URL.createObjectURL(f) }));
+                              e.currentTarget.value = '';
+                            }}
+                          />
+                          <Button
+                            kind="secondary"
+                            className="h-7 px-2 text-xs"
+                            onClick={() => logoInputRef.current?.click()}
+                          >
+                            上传 Logo
+                          </Button>
+                          <Button
+                            kind="quiet"
+                            className="h-7 px-2 text-xs"
+                            onClick={() =>
+                              setWm((prev) => ({ ...prev, logoUrl: branding.logoUrl }))
+                            }
+                          >
+                            使用品牌 Logo
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Fine-tune Sliders */}
+                    <div className="grid gap-3 sm:grid-cols-3">
+                      <label className="space-y-1 text-[11px] text-muted-foreground">
+                        <div className="flex justify-between">
+                          <span>透明度</span>
+                          <span className="font-mono text-foreground">{Math.round(wm.opacity * 100)}%</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0.1}
+                          max={1}
+                          step={0.05}
+                          value={wm.opacity}
+                          onChange={(e) => setWm((prev) => ({ ...prev, opacity: Number(e.target.value) }))}
+                          className="w-full accent-primary"
+                        />
+                      </label>
+
+                      {(wm.mode === 'text' || wm.mode === 'both') ? (
+                        <label className="space-y-1 text-[11px] text-muted-foreground">
+                          <div className="flex justify-between">
+                            <span>字号大小</span>
+                            <span className="font-mono text-foreground">{wm.fontSizePct.toFixed(1)}%</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={1.5}
+                            max={8}
+                            step={0.2}
+                            value={wm.fontSizePct}
+                            onChange={(e) => setWm((prev) => ({ ...prev, fontSizePct: Number(e.target.value) }))}
+                            className="w-full accent-primary"
+                          />
+                        </label>
+                      ) : (
+                        <label className="space-y-1 text-[11px] text-muted-foreground">
+                          <div className="flex justify-between">
+                            <span>Logo 尺寸</span>
+                            <span className="font-mono text-foreground">{wm.logoScalePct}%</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={5}
+                            max={30}
+                            step={1}
+                            value={wm.logoScalePct}
+                            onChange={(e) => setWm((prev) => ({ ...prev, logoScalePct: Number(e.target.value) }))}
+                            className="w-full accent-primary"
+                          />
+                        </label>
+                      )}
+
+                      <label className="space-y-1 text-[11px] text-muted-foreground">
+                        <div className="flex justify-between">
+                          <span>旋转角度</span>
+                          <span className="font-mono text-foreground">{wm.angle}°</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={-45}
+                          max={45}
+                          step={1}
+                          value={wm.angle}
+                          onChange={(e) => setWm((prev) => ({ ...prev, angle: Number(e.target.value) }))}
+                          className="w-full accent-primary"
+                        />
+                      </label>
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Display Mode Cards */}
@@ -456,41 +918,46 @@ export function WallpaperSettingsPage() {
           </Card>
 
           {/* Right: Target Device Selector */}
-          <Card className="flex flex-col">
-            <CardHeader className="space-y-2.5 border-b border-border-seam py-3">
-              <div className="flex items-center justify-between gap-2">
-                <CardTitle className="text-sm">
-                  目标终端 <span className="text-muted-foreground font-normal">({selectedIds.length} / {devices.length})</span>
-                </CardTitle>
-                <div className="flex items-center gap-2 text-xs">
-                  <button
-                    type="button"
-                    className="cursor-pointer text-primary hover:underline"
-                    onClick={() =>
-                      setSelectedIds(filteredDevices.filter((d) => d.online).map((d) => d.id))
-                    }
-                  >
-                    选在线
-                  </button>
-                  <button
-                    type="button"
-                    className="cursor-pointer text-muted-foreground hover:text-foreground"
-                    onClick={() => setSelectedIds([])}
-                  >
-                    清空
-                  </button>
+          <Card className="flex flex-col overflow-hidden">
+            <CardHeader className="border-b border-border-seam py-3">
+              <div className="w-full space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <CardTitle className="text-sm whitespace-nowrap">
+                    目标终端{' '}
+                    <span className="font-normal text-muted-foreground">
+                      ({selectedIds.length} / {devices.length})
+                    </span>
+                  </CardTitle>
+                  <div className="flex shrink-0 items-center gap-2.5 text-xs whitespace-nowrap">
+                    <button
+                      type="button"
+                      className="cursor-pointer text-primary hover:underline"
+                      onClick={() =>
+                        setSelectedIds(filteredDevices.filter((d) => d.online).map((d) => d.id))
+                      }
+                    >
+                      选在线
+                    </button>
+                    <button
+                      type="button"
+                      className="cursor-pointer text-muted-foreground hover:text-foreground"
+                      onClick={() => setSelectedIds([])}
+                    >
+                      清空
+                    </button>
+                  </div>
                 </div>
-              </div>
 
-              <div className="space-y-2">
                 <Input
                   value={deviceSearch}
                   onChange={(e) => setDeviceSearch(e.target.value)}
                   placeholder="筛选设备名、主机名或 IP…"
                   className="h-8 text-xs"
                 />
+
                 <SegmentedControl
                   ariaLabel="按操作系统筛选"
+                  className="w-full"
                   value={osFilter}
                   onChange={(v) => setOsFilter(v as typeof osFilter)}
                   options={[
@@ -503,7 +970,7 @@ export function WallpaperSettingsPage() {
             </CardHeader>
 
             <CardContent className="flex-1 overflow-y-auto p-3">
-              <div className="max-h-[460px] space-y-1.5 overflow-y-auto pr-0.5">
+              <div className="max-h-[600px] space-y-2 overflow-y-auto pr-0.5">
                 {filteredDevices.length === 0 ? (
                   <p className="py-10 text-center text-xs text-muted-foreground">
                     暂无符合条件的受管终端
@@ -544,7 +1011,7 @@ export function WallpaperSettingsPage() {
                               'flex size-4 items-center justify-center rounded border text-[10px]',
                               checked
                                 ? 'border-primary bg-primary text-primary-foreground'
-                                : 'border-border-seam',
+                                : 'border-muted-foreground/40 bg-background',
                             )}
                           >
                             {checked ? '✓' : ''}
@@ -562,24 +1029,26 @@ export function WallpaperSettingsPage() {
         {/* Push Receipt Panel */}
         {results.length > 0 && (
           <Card>
-            <CardHeader className="flex flex-wrap items-center justify-between gap-2 border-b border-border-seam py-3">
-              <div className="flex items-center gap-2">
-                <CardTitle className="text-sm">本次壁纸下发回执</CardTitle>
-                <Badge pill tone={failedIds.length === 0 ? 'positive' : 'warning'}>
-                  成功 {succeededCount} / {results.length}
-                </Badge>
+            <CardHeader className="border-b border-border-seam py-3">
+              <div className="flex w-full flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <CardTitle className="text-sm">本次壁纸下发回执</CardTitle>
+                  <Badge pill tone={failedIds.length === 0 ? 'positive' : 'warning'}>
+                    成功 {succeededCount} / {results.length}
+                  </Badge>
+                </div>
+                {failedIds.length > 0 && (
+                  <Button
+                    kind="secondary"
+                    className="h-7 px-2.5 text-xs"
+                    disabled={pushMutation.isPending}
+                    onClick={() => pushMutation.mutate(failedIds)}
+                  >
+                    <Icon name="refresh" size={12} />
+                    <span>重试失败设备 ({failedIds.length})</span>
+                  </Button>
+                )}
               </div>
-              {failedIds.length > 0 && (
-                <Button
-                  kind="secondary"
-                  className="h-7 px-2.5 text-xs"
-                  disabled={pushMutation.isPending}
-                  onClick={() => pushMutation.mutate(failedIds)}
-                >
-                  <Icon name="refresh" size={12} />
-                  <span>重试失败设备 ({failedIds.length})</span>
-                </Button>
-              )}
             </CardHeader>
             <CardContent className="grid gap-2 p-4 sm:grid-cols-2 lg:grid-cols-3">
               {results.map((r) => (
