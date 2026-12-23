@@ -1,102 +1,186 @@
-import { Suspense, lazy, useLayoutEffect } from 'react';
+import { Component, Suspense, lazy, useLayoutEffect, type ComponentType, type ErrorInfo, type ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { HashRouter, Navigate, Route, Routes, useSearchParams } from 'react-router-dom';
 import { LoginPage } from '../features/login/LoginPage';
 import { SessionProvider } from '../state/session';
-import { PendingRows, Toaster, TooltipProvider } from '../components/ui';
+import { Button, Feedback, PendingRows, Toaster, TooltipProvider } from '../components/ui';
 import { useWorkspace } from '../state/workspace';
 import { AccessDenied, CustomLinkPage, RouteAccess, WorkspaceIndex, WorkspaceShell } from './WorkspaceShell';
 import { BrandingDocument } from '../features/settings/branding';
 
-const DashboardPage = lazy(() =>
+const CHUNK_RELOAD_KEY = 'auroraops.chunk-reload';
+
+function lazyWithRetry<T extends ComponentType<any>>(
+  loader: () => Promise<{ default: T }>,
+) {
+  return lazy(async () => {
+    try {
+      const mod = await loader();
+      try {
+        window.sessionStorage.removeItem(CHUNK_RELOAD_KEY);
+      } catch {
+        /* ignore */
+      }
+      return mod;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const isChunkError =
+        /dynamically imported module|Importing a module script failed|ChunkLoadError|Failed to fetch/i.test(
+          msg,
+        );
+      if (isChunkError && typeof window !== 'undefined') {
+        try {
+          if (!window.sessionStorage.getItem(CHUNK_RELOAD_KEY)) {
+            window.sessionStorage.setItem(CHUNK_RELOAD_KEY, '1');
+            window.location.reload();
+            return new Promise<{ default: T }>(() => {});
+          }
+        } catch {
+          /* ignore */
+        }
+      }
+      throw err;
+    }
+  });
+}
+
+class RouteErrorBoundary extends Component<
+  { children: ReactNode },
+  { hasError: boolean; message: string }
+> {
+  state = { hasError: false, message: '' };
+
+  static getDerivedStateFromError(error: unknown) {
+    return {
+      hasError: true,
+      message: error instanceof Error ? error.message : '页面渲染异常',
+    };
+  }
+
+  componentDidCatch(_error: unknown, _info: ErrorInfo) {
+    /* surfaced via fallback UI */
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="flex min-h-[60vh] items-center justify-center p-6">
+          <div className="w-full max-w-md">
+            <Feedback title="页面加载异常或版本已更新">
+              <p className="mb-3 text-xs text-muted-foreground">
+                {this.state.message || '请刷新页面以获取最新前端资源。'}
+              </p>
+              <Button
+                kind="primary"
+                onClick={() => {
+                  try {
+                    window.sessionStorage.removeItem(CHUNK_RELOAD_KEY);
+                  } catch {
+                    /* ignore */
+                  }
+                  window.location.reload();
+                }}
+              >
+                刷新页面
+              </Button>
+            </Feedback>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+const DashboardPage = lazyWithRetry(() =>
   import('../features/dashboard/DashboardPage').then((m) => ({ default: m.DashboardPage })),
 );
-const DevicesPage = lazy(() =>
+const DevicesPage = lazyWithRetry(() =>
   import('../features/devices/DevicesPage').then((m) => ({ default: m.DevicesPage })),
 );
-const DeviceDetails = lazy(() =>
+const DeviceDetails = lazyWithRetry(() =>
   import('../features/devices/DeviceDetails').then((m) => ({ default: m.DeviceDetails })),
 );
-const DeviceContextWorkspacePage = lazy(() =>
+const DeviceContextWorkspacePage = lazyWithRetry(() =>
   import('../features/devices/DeviceContextPages').then((m) => ({ default: m.DeviceContextWorkspacePage })),
 );
-const DeviceScanPage = lazy(() =>
+const DeviceScanPage = lazyWithRetry(() =>
   import('../features/devices/DeviceScanPage').then((m) => ({ default: m.DeviceScanPage })),
 );
-const BatchOperationsPage = lazy(() =>
+const BatchOperationsPage = lazyWithRetry(() =>
   import('../features/devices/BatchOperationsPage').then((m) => ({ default: m.BatchOperationsPage })),
 );
-const ChatWorkspacePage = lazy(() =>
+const ChatWorkspacePage = lazyWithRetry(() =>
   import('../features/chat/ChatWorkspacePage').then((m) => ({ default: m.ChatWorkspacePage })),
 );
-const DeviceControlSettingsPage = lazy(() =>
+const DeviceControlSettingsPage = lazyWithRetry(() =>
   import('../features/devices/DeviceControlSettingsPage').then((m) => ({
     default: m.DeviceControlSettingsPage,
   })),
 );
-const EnrollmentSettingsPage = lazy(() =>
+const EnrollmentSettingsPage = lazyWithRetry(() =>
   import('../features/enrollment/EnrollmentSettingsPage').then((m) => ({ default: m.EnrollmentSettingsPage })),
 );
-const LoginAppearanceSettingsPage = lazy(() =>
+const LoginAppearanceSettingsPage = lazyWithRetry(() =>
   import('../features/settings/login-appearance-settings-page').then((m) => ({ default: m.LoginAppearanceSettingsPage })),
 );
-const BrandingSettingsPage = lazy(() =>
+const BrandingSettingsPage = lazyWithRetry(() =>
   import('../features/settings/branding-settings-page').then((m) => ({ default: m.BrandingSettingsPage })),
 );
-const AccessSettingsPage = lazy(() =>
+const AccessSettingsPage = lazyWithRetry(() =>
   import('../features/settings/access-settings-page').then((m) => ({ default: m.AccessSettingsPage })),
 );
-const DeptAdminPage = lazy(() =>
+const DeptAdminPage = lazyWithRetry(() =>
   import('../features/admin/related').then((m) => ({ default: m.DeptAdminPage })),
 );
-const AssetOverviewPage = lazy(() =>
+const AssetOverviewPage = lazyWithRetry(() =>
   import('../features/assets/AssetOverviewPage').then((m) => ({
     default: m.AssetOverviewPage,
   })),
 );
-const AssetLedgerPage = lazy(() =>
+const AssetLedgerPage = lazyWithRetry(() =>
   import('../features/assets/AssetLedgerPage').then((m) => ({
     default: m.AssetLedgerPage,
   })),
 );
-const AssetPeripheralsPage = lazy(() =>
+const AssetPeripheralsPage = lazyWithRetry(() =>
   import('../features/assets/AssetPeripheralsPage').then((m) => ({
     default: m.AssetPeripheralsPage,
   })),
 );
-const AssetChangesPage = lazy(() =>
+const AssetChangesPage = lazyWithRetry(() =>
   import('../features/assets/AssetChangesPage').then((m) => ({
     default: m.AssetChangesPage,
   })),
 );
-const PostAdminPage = lazy(() =>
+const PostAdminPage = lazyWithRetry(() =>
   import('../features/admin/related').then((m) => ({ default: m.PostAdminPage })),
 );
-const UserAdminPage = lazy(() =>
+const UserAdminPage = lazyWithRetry(() =>
   import('../features/admin').then((m) => ({ default: m.UserAdminPage })),
 );
-const RoleAdminPage = lazy(() =>
+const RoleAdminPage = lazyWithRetry(() =>
   import('../features/admin').then((m) => ({ default: m.RoleAdminPage })),
 );
-const MenuAdminPage = lazy(() =>
+const MenuAdminPage = lazyWithRetry(() =>
   import('../features/admin').then((m) => ({ default: m.MenuAdminPage })),
 );
-const LocationAdminPage = lazy(() =>
+const LocationAdminPage = lazyWithRetry(() =>
   import('../features/locations/LocationAdminPage').then((m) => ({ default: m.LocationAdminPage })),
 );
-const ReleaseAdminPage = lazy(() =>
+const ReleaseAdminPage = lazyWithRetry(() =>
   import('../features/releases/release-admin-page').then((m) => ({ default: m.ReleaseAdminPage })),
 );
-const OnlineUsersPage = lazy(() =>
+const OnlineUsersPage = lazyWithRetry(() =>
   import('../features/monitor').then((m) => ({ default: m.OnlineUsersPage })),
 );
-const ServiceMonitorPage = lazy(() =>
+const ServiceMonitorPage = lazyWithRetry(() =>
   import('../features/monitor').then((m) => ({ default: m.ServiceMonitorPage })),
 );
-const PersonalSettingsPage = lazy(() =>
+const PersonalSettingsPage = lazyWithRetry(() =>
   import('../features/profile/personal-settings-page').then((m) => ({ default: m.PersonalSettingsPage })),
 );
-const DownloadEntry = lazy(() =>
+const DownloadEntry = lazyWithRetry(() =>
   Promise.all([
     import('../features/settings/access-settings-page'),
     import('../features/releases/public-download-page'),
@@ -169,13 +253,16 @@ export function App() {
       <BrandingDocument />
       <TooltipProvider>
         {window.location.pathname === "/" ? (
-          <Suspense fallback={<RouteFallback />}>
-            <DownloadEntry />
-          </Suspense>
+          <RouteErrorBoundary>
+            <Suspense fallback={<RouteFallback />}>
+              <DownloadEntry />
+            </Suspense>
+          </RouteErrorBoundary>
         ) : <SessionProvider>
           <HashRouter>
-            <Suspense fallback={<RouteFallback />}>
-              <Routes>
+            <RouteErrorBoundary>
+              <Suspense fallback={<RouteFallback />}>
+                <Routes>
               <Route path="/login" element={<LoginPage />} />
               <Route element={<WorkspaceShell />}>
                 <Route index element={<WorkspaceIndex />} />
@@ -273,7 +360,8 @@ export function App() {
                 <Route path="*" element={<AccessDenied />} />
               </Route>
               </Routes>
-            </Suspense>
+              </Suspense>
+            </RouteErrorBoundary>
           </HashRouter>
         </SessionProvider>}
         <Toaster ariaLabel="操作通知" />

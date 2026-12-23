@@ -799,6 +799,12 @@ export function TerminalWorkspace({
                     hostsRef={leafHostsRef}
                     onResize={handleLeafResize}
                   />
+                  {activeMeta?.status === 'connecting' && (
+                    <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 bg-sidebar/75 px-4 text-center text-xs text-muted-foreground backdrop-blur-[1px]">
+                      <Icon name="terminal" size={20} className="animate-pulse opacity-80" />
+                      <span>正在连接受控端并启动 Shell 会话…</span>
+                    </div>
+                  )}
                   {!activeMeta && (
                     <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 px-4 text-center text-xs text-muted-foreground">
                       <span>{online ? '当前分屏暂无活动终端' : '设备当前离线'}</span>
