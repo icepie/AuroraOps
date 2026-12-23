@@ -24,8 +24,21 @@ type toolDeps struct {
 	selectedDeviceIDs []uint64
 	canAccess         func(c *gin.Context, deviceID uint64) bool
 	filterIDs         func(c *gin.Context, ids []uint64) []uint64
+	allowedDeviceIDs  map[uint64]bool
 	ask               askFunc
 	onTodos           func(raw json.RawMessage)
+}
+
+// canUseDevice checks the caller's device access snapshot captured when the
+// run started. Background runs must not depend on a gin.Context lifetime.
+func (d *toolDeps) canUseDevice(id uint64) bool {
+	if d.allowedDeviceIDs != nil {
+		return d.allowedDeviceIDs[id]
+	}
+	if d.canAccess != nil && d.ginCtx != nil {
+		return d.canAccess(d.ginCtx, id)
+	}
+	return true
 }
 
 func (d *toolDeps) resolveDeviceID(explicit uint64) (uint64, error) {
@@ -42,7 +55,7 @@ func (d *toolDeps) resolveDeviceID(explicit uint64) (uint64, error) {
 	if id == 0 {
 		return 0, fmt.Errorf("未指定目标设备 ID（请先选择设备或在参数中提供 device_id）")
 	}
-	if d.canAccess != nil && d.ginCtx != nil && !d.canAccess(d.ginCtx, id) {
+	if !d.canUseDevice(id) {
 		return 0, fmt.Errorf("无权访问设备 #%d", id)
 	}
 	return id, nil
@@ -106,20 +119,6 @@ func (t *listDevicesTool) Execute(ctx context.Context, args json.RawMessage) (st
 	if err := t.deps.db.WithContext(ctx).Order("id asc").Find(&devs).Error; err != nil {
 		return "", err
 	}
-	allIDs := make([]uint64, 0, len(devs))
-	for _, dev := range devs {
-		allIDs = append(allIDs, dev.ID)
-	}
-	allowedSet := map[uint64]bool{}
-	if t.deps.filterIDs != nil && t.deps.ginCtx != nil {
-		for _, id := range t.deps.filterIDs(t.deps.ginCtx, allIDs) {
-			allowedSet[id] = true
-		}
-	} else {
-		for _, id := range allIDs {
-			allowedSet[id] = true
-		}
-	}
 	kw := strings.ToLower(strings.TrimSpace(in.Keyword))
 	type row struct {
 		ID            uint64 `json:"id"`
@@ -133,7 +132,7 @@ func (t *listDevicesTool) Execute(ctx context.Context, args json.RawMessage) (st
 	}
 	out := make([]row, 0, len(devs))
 	for _, d := range devs {
-		if !allowedSet[d.ID] {
+		if !t.deps.canUseDevice(d.ID) {
 			continue
 		}
 		online := t.deps.tunnel != nil && t.deps.tunnel.HasAgentChannel(d.ID)
@@ -237,9 +236,6 @@ func (t *execCommandTool) Execute(ctx context.Context, args json.RawMessage) (st
 	devID, err := t.deps.resolveDeviceID(in.DeviceID)
 	if err != nil {
 		return "", err
-	}
-	if t.deps.tunnel == nil || !t.deps.tunnel.HasAgentChannel(devID) {
-		return "", fmt.Errorf("设备 #%d 当前离线", devID)
 	}
 	out, err := runDeviceShell(ctx, t.deps, devID, in.Command, in.TimeoutSec)
 	if err != nil {

@@ -83,7 +83,7 @@ func (t *todoWriteTool) Description() string {
 func (t *todoWriteTool) Schema() json.RawMessage {
 	return json.RawMessage(`{"type":"object","required":["todos"],"properties":{"todos":{"type":"array","items":{"type":"object","required":["content","status"],"properties":{"content":{"type":"string"},"status":{"type":"string","enum":["pending","in_progress","completed","blocked","abandoned"]},"blocker":{"type":"string"}}}}},"additionalProperties":false}`)
 }
-func (t *todoWriteTool) Dangerous() bool { return false }
+func (t *todoWriteTool) Dangerous() bool                    { return false }
 func (t *todoWriteTool) Summary(raw json.RawMessage) string { return "更新任务清单" }
 func (t *todoWriteTool) Execute(_ context.Context, raw json.RawMessage) (string, error) {
 	var args struct {
@@ -285,7 +285,7 @@ func (t *batchExecCommandTool) Execute(ctx context.Context, raw json.RawMessage)
 	// Filter by RBAC access & online status
 	var targets []ops.OpsDevice
 	for _, d := range devs {
-		if t.deps.canAccess != nil && t.deps.ginCtx != nil && !t.deps.canAccess(t.deps.ginCtx, d.ID) {
+		if !t.deps.canUseDevice(d.ID) {
 			continue
 		}
 		if t.deps.tunnel != nil && t.deps.tunnel.HasAgentChannel(d.ID) {

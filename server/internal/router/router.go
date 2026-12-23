@@ -27,8 +27,8 @@ import (
 	"auroraops/internal/module/software"
 	"auroraops/internal/module/system"
 	"auroraops/internal/module/tunnel"
-	jwtpkg "auroraops/internal/pkg/jwt"
 	"auroraops/internal/pkg/agentproto"
+	jwtpkg "auroraops/internal/pkg/jwt"
 	"auroraops/internal/pkg/offlineupdate"
 	"auroraops/internal/pkg/rbac"
 	"auroraops/internal/pkg/statuswire"
@@ -485,6 +485,7 @@ func New(deps Dependencies) *gin.Engine {
 				protected.POST("/opsAgent/threads/:id/update", deps.AgentH.UpdateThread)
 				protected.POST("/opsAgent/threads/:id/delete", deps.AgentH.DeleteThread)
 				protected.POST("/opsAgent/threads/:id/chat", deps.AgentH.Chat)
+				protected.GET("/opsAgent/threads/:id/live", deps.AgentH.Live)
 				protected.POST("/opsAgent/threads/:id/approve", deps.AgentH.Approve)
 				protected.POST("/opsAgent/threads/:id/answer", deps.AgentH.Answer)
 				protected.POST("/opsAgent/threads/:id/steer", deps.AgentH.Steer)

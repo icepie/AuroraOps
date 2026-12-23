@@ -93,6 +93,7 @@ export interface AgentImageAttachment {
 }
 
 export type AgentStreamEvent =
+  | { type: 'user_message'; text: string }
   | { type: 'assistant_start'; messageId: string }
   | { type: 'user_input'; messageId: string; text: string }
   | { type: 'reasoning'; delta: string }
@@ -101,12 +102,14 @@ export type AgentStreamEvent =
   | { type: 'tool_end'; id: string; name: string; result: string; diff?: string; isError?: boolean }
   | { type: 'todo'; todos: Array<{ content: string; status: string; blocker?: string }> }
   | { type: 'approval_request'; id: string; name: string; args: string; summary?: string }
+  | { type: 'approval_resolved'; id: string; decision: string }
   | {
       type: 'ask_request';
       id: string;
       question: string;
       options?: Array<{ label: string; description?: string }>;
     }
+  | { type: 'ask_resolved'; id: string; answer: string }
   | { type: 'done'; thread?: AgentThread; usage?: { inputTokens: number; outputTokens: number } }
   | { type: 'error'; message: string };
 
@@ -145,10 +148,10 @@ export function createAgentThread(
 }
 
 export function getAgentThread(token: string, id: number, signal?: AbortSignal) {
-  return request<{ thread: AgentThread; messages: AgentMessage[] }>(`/opsAgent/threads/${id}`, {
-    token,
-    signal,
-  });
+  return request<{ thread: AgentThread; messages: AgentMessage[]; running?: boolean }>(
+    `/opsAgent/threads/${id}`,
+    { token, signal },
+  );
 }
 
 export function updateAgentThread(
@@ -254,6 +257,13 @@ export async function streamAgentChat(
     return;
   }
 
+  await readAgentSSE(res, onEvent);
+}
+
+async function readAgentSSE(
+  res: Response,
+  onEvent: (ev: AgentStreamEvent) => void,
+): Promise<void> {
   const reader = res.body?.getReader();
   if (!reader) return;
   const decoder = new TextDecoder();
@@ -293,4 +303,39 @@ export async function streamAgentChat(
     }
   }
   dispatch();
+}
+
+/** Attach to an already-running turn (e.g. after refresh) and replay its events. */
+export async function streamAgentLive(
+  token: string,
+  threadId: number,
+  onEvent: (ev: AgentStreamEvent) => void,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  const url = new URL(`/admin/opsAgent/threads/${threadId}/live`, window.location.href);
+  const res = await fetch(url, {
+    method: 'GET',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: 'text/event-stream',
+    },
+    credentials: 'same-origin',
+    cache: 'no-store',
+    signal,
+  });
+  if (res.status === 204) return false;
+  if (!res.ok) {
+    let msg = `请求失败 (${res.status})`;
+    try {
+      const json = (await res.json()) as { message?: string };
+      if (json?.message) msg = json.message;
+    } catch {
+      /* ignore */
+    }
+    throw new ApiError(res.status, msg);
+  }
+  const contentType = res.headers.get('content-type') || '';
+  if (!contentType.includes('text/event-stream')) return false;
+  await readAgentSSE(res, onEvent);
+  return true;
 }

@@ -43,6 +43,7 @@ func setupTestEnv(t *testing.T) (*gin.Engine, *gorm.DB) {
 	r.POST("/opsAgent/threads", h.CreateThread)
 	r.GET("/opsAgent/threads/:id", h.GetThread)
 	r.POST("/opsAgent/threads/:id/chat", h.Chat)
+	r.GET("/opsAgent/threads/:id/live", h.Live)
 	r.POST("/opsAgent/threads/:id/delete", h.DeleteThread)
 	return r, gdb
 }

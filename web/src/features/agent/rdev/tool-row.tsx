@@ -1,9 +1,12 @@
 import { Fragment, useState } from 'react';
+import { Icon } from '../../../components/ui';
 import { DisclosureBody } from './disclosure-body';
 import { CommandOutputBody } from './command-output';
 import { SyntaxCode } from './syntax-code';
+import { ToolIcon } from './tool-icon';
 import { cn } from './compat';
 import {
+  PAST_ROW_DIM_CLASS,
   bundleSegment,
   diffStatsOf,
   formatDuration,
@@ -110,18 +113,47 @@ function ResultCard({ tool, embedded = false }: { tool: ToolItem; embedded?: boo
       : /^[\s]*[{[]/.test(result)
         ? 'json'
         : 'text';
-  const content = (
+  return (
     <div
       className={cn(
-        'max-h-72 overflow-auto font-mono text-xs leading-5 whitespace-pre-wrap break-words text-foreground select-text',
-        !embedded && 'rounded-lg border border-border bg-card px-3 py-2.5',
-        embedded && tool.isError && 'text-destructive-text',
+        !embedded && 'overflow-hidden rounded-lg border bg-card',
+        !embedded && (tool.isError ? 'border-surface-destructive-border' : 'border-border'),
       )}
     >
-      <SyntaxCode code={result || '…'} language={lang} />
+      <div
+        className={cn(
+          'max-h-72 overflow-auto font-mono text-xs leading-tight whitespace-pre text-foreground select-text',
+          !embedded && 'px-4 py-3',
+          embedded && tool.isError && 'text-destructive-text',
+        )}
+      >
+        <SyntaxCode code={result || '…'} language={lang} />
+      </div>
     </div>
   );
-  return content;
+}
+
+function ToolRowBody({ tool, t }: { tool: ToolItem; t: Translator }) {
+  const kind = workKindOf(tool.name);
+  if (kind === 'command') return <CommandOutputBody tool={tool} />;
+  const hasArgs = argsEntries(tool.args).length > 0;
+  const hasResult = tool.done || Boolean(tool.result);
+  if (!hasArgs && !hasResult) return null;
+  return (
+    <div
+      className={cn(
+        'overflow-hidden rounded-lg border bg-card px-4 py-3',
+        tool.isError ? 'border-surface-destructive-border' : 'border-border',
+      )}
+    >
+      {hasArgs && <ArgsBlock tool={tool} t={t} />}
+      {hasResult && (
+        <div className={cn(hasArgs && 'mt-2 border-t border-border pt-2')}>
+          <ResultCard tool={tool} embedded />
+        </div>
+      )}
+    </div>
+  );
 }
 
 export function ToolRow({
@@ -134,112 +166,104 @@ export function ToolRow({
   dimmed?: boolean;
 }) {
   const [userOpen, setUserOpen] = useState<boolean | null>(null);
-  const open = userOpen ?? (!tool.done || tool.isError);
   const kind = workKindOf(tool.name);
+  const open = userOpen ?? (kind === 'command' && !tool.done);
   const verb = rowVerb(tool, t);
   const target = rowTarget(tool);
   const dur = toolDurationMs(tool);
   const stats = diffStatsOf(tool.diff);
-  const hasArgs = argsEntries(tool.args).length > 0;
-  const hasResult = tool.done || Boolean(tool.result);
+  const running = !tool.done;
+
+  const trailing = (
+    <>
+      {stats && (
+        <span className="shrink-0 tabular-nums">
+          {stats.added > 0 && <span className="text-diff-added">+{stats.added}</span>}
+          {stats.added > 0 && stats.removed > 0 && ' '}
+          {stats.removed > 0 && <span className="text-diff-removed">-{stats.removed}</span>}
+        </span>
+      )}
+      {dur !== null && dur > 1000 && (
+        <span className="shrink-0 tabular-nums text-muted-foreground">
+          {formatDuration(dur)}
+        </span>
+      )}
+      {running ? (
+        <Icon name="spinner" className="size-3.5 shrink-0 animate-spin motion-reduce:animate-none" />
+      ) : tool.isError ? (
+        <Icon name="circleX" className="size-3.5 shrink-0 text-destructive-text" />
+      ) : (
+        <Icon name="circleCheck" className="size-3.5 shrink-0 text-success-foreground" />
+      )}
+      <Icon
+        name="chevronRight"
+        className={cn(
+          'pointer-events-none size-3 shrink-0 origin-center text-subtle-foreground/60 transition-[opacity,rotate] duration-200 ease-out',
+          open
+            ? 'rotate-90'
+            : 'opacity-0 group-hover/toggle:opacity-100 group-focus-within/toggle:opacity-100',
+        )}
+      />
+    </>
+  );
 
   return (
-    <div className={cn('w-full', dimmed && 'opacity-80')}>
+    <div className={cn('w-full', dimmed && !open && PAST_ROW_DIM_CLASS)}>
       <button
         type="button"
         onClick={() => setUserOpen(!open)}
         aria-expanded={open}
-        className="group/toggle flex w-full cursor-pointer items-center gap-1.5 px-1 py-0.5 text-left text-xs leading-5 text-muted-foreground transition-colors hover:text-foreground"
+        className="group/toggle flex w-full max-w-full cursor-pointer items-center gap-1 overflow-hidden px-2 py-0 text-left text-sm leading-5 text-muted-foreground transition-colors hover:text-foreground"
       >
-        <span
-          className={cn(
-            'inline-block size-1.5 shrink-0 rounded-full',
-            !tool.done
-              ? 'animate-pulse bg-amber-500'
-              : tool.isError
-                ? 'bg-red-500'
-                : 'bg-emerald-500',
-          )}
-        />
-        <span className={cn('shrink-0 font-medium', !tool.done && 'animate-shine')}>{verb}</span>
-        {target && (
-          <span className="min-w-0 truncate font-mono text-[11px] text-foreground/85">
-            {target}
-          </span>
-        )}
-        {stats && (
-          <span className="shrink-0 font-mono text-[11px] tabular-nums">
-            <span className="text-emerald-500">+{stats.added}</span>{' '}
-            <span className="text-red-400">-{stats.removed}</span>
-          </span>
-        )}
-        {dur !== null && dur > 1000 && (
-          <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
-            {formatDuration(dur)}
-          </span>
-        )}
-        <span
-          className={cn(
-            'ml-auto text-[10px] text-muted-foreground/70 transition-transform duration-200',
-            open ? 'rotate-90' : '',
-          )}
-        >
-          ▸
+        <ToolIcon name={tool.name} className="size-3.5 shrink-0 text-muted-foreground" />
+        <span className="shrink-0">{verb}</span>
+        <span className="min-w-0 flex-1 truncate font-medium text-foreground opacity-70">
+          {target}
         </span>
+        {trailing}
       </button>
-
       <DisclosureBody open={open}>
-        <div className="px-1 pt-1 pb-2">
-          <div className="ms-1.5 space-y-2 border-l border-border-seam pl-3">
-            {kind === 'command' ? (
-              <CommandOutputBody tool={tool} />
-            ) : (hasArgs || hasResult) && (
-              <div
-                className={cn(
-                  'overflow-hidden rounded-lg border bg-card px-4 py-3',
-                  tool.isError ? 'border-surface-destructive-border' : 'border-border',
-                )}
-              >
-                {hasArgs && <ArgsBlock tool={tool} t={t} />}
-                {hasResult && (
-                  <div className={cn(hasArgs && 'mt-2 border-t border-border pt-2')}>
-                    <ResultCard tool={tool} embedded />
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
+        <div className="flex flex-col gap-1.5 px-2 pb-1 pt-0.5">
+          <ToolRowBody tool={tool} t={t} />
         </div>
       </DisclosureBody>
     </div>
   );
 }
 
-export function BundleRow({ bundle, t }: { bundle: ToolBundle; t: Translator }) {
+export function BundleRow({
+  bundle,
+  t,
+  dimmed = false,
+}: {
+  bundle: ToolBundle;
+  t: Translator;
+  dimmed?: boolean;
+}) {
   const [open, setOpen] = useState(false);
   return (
-    <div className="w-full">
+    <div className={cn('w-full', dimmed && !open && PAST_ROW_DIM_CLASS)}>
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
-        className="flex w-full cursor-pointer items-center gap-1.5 px-1 py-0.5 text-left text-xs leading-5 text-muted-foreground transition-colors hover:text-foreground"
+        className="group/toggle flex w-full max-w-full cursor-pointer items-center gap-1 overflow-hidden px-2 py-0 text-left text-sm leading-5 text-muted-foreground transition-colors hover:text-foreground"
       >
-        <span className="inline-block size-1.5 shrink-0 rounded-full bg-emerald-500/80" />
-        <span>{bundleSegment(bundle, t)}</span>
-        <span
+        <ToolIcon name={bundle.tools[0].name} className="size-3.5 shrink-0 text-muted-foreground" />
+        <span className="shrink-0">{bundleSegment(bundle, t)}</span>
+        <span className="min-w-0 flex-1" />
+        <Icon
+          name="chevronRight"
           className={cn(
-            'ml-auto text-[10px] text-muted-foreground/70 transition-transform duration-200',
-            open ? 'rotate-90' : '',
+            'pointer-events-none size-3 shrink-0 origin-center text-subtle-foreground/60 transition-[opacity,rotate] duration-200 ease-out',
+            open ? 'rotate-90' : 'opacity-0 group-hover/toggle:opacity-100 group-focus-within/toggle:opacity-100',
           )}
-        >
-          ▸
-        </span>
+        />
       </button>
       <DisclosureBody open={open}>
-        <div className="ms-1.5 space-y-1 border-l border-border-seam py-1 pl-3">
+        <div className="flex flex-col">
           {bundle.tools.map((tool) => (
-            <ToolRow key={tool.id} tool={tool} t={t} dimmed />
+            <ToolRow key={tool.id} tool={tool} t={t} />
           ))}
         </div>
       </DisclosureBody>

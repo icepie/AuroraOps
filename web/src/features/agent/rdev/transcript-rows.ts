@@ -13,23 +13,30 @@ export type WorkKind =
 const TOOL_WORK_KIND: Record<string, WorkKind> = {
   shell: 'command',
   exec_command: 'command',
+  batch_exec_command: 'command',
   read_file: 'file-read',
   write_file: 'file-change',
   edit: 'file-change',
+  edit_file: 'file-change',
   grep: 'search',
   glob: 'search',
   list_dir: 'search',
   list_files: 'search',
   list_devices: 'search',
   device_telemetry: 'search',
+  web_fetch: 'search',
+  web_search: 'search',
   cua_list_tools: 'desktop',
   cua_call: 'desktop',
+  cua: 'desktop',
   todo_write: 'todo',
   ask: 'question',
 };
 
+export const PAST_ROW_DIM_CLASS = 'opacity-40';
+
 export function workKindOf(toolName: string): WorkKind {
-  return TOOL_WORK_KIND[toolName] ?? 'generic';
+  return TOOL_WORK_KIND[toolName] ?? (toolName.startsWith('cua_') ? 'desktop' : 'generic');
 }
 
 export function rowTarget(tool: ToolItem): string {
@@ -48,11 +55,9 @@ export function rowTarget(tool: ToolItem): string {
   };
   const target =
     pick('command') ??
-    pick('tool') ??
     pick('path') ??
     pick('pattern') ??
     pick('dir') ??
-    pick('keyword') ??
     pick('question') ??
     tool.summary ??
     '';

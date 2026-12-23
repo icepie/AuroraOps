@@ -5,6 +5,7 @@ import { HugeiconsIcon } from '@hugeicons/react';
 import Activity01Icon from '@hugeicons/core-free-icons/Activity01Icon';
 import Add01Icon from '@hugeicons/core-free-icons/Add01Icon';
 import AlertCircleIcon from '@hugeicons/core-free-icons/AlertCircleIcon';
+import AppWindowIcon from '@hugeicons/core-free-icons/AppWindowIcon';
 import ArrowDown01Icon from '@hugeicons/core-free-icons/ArrowDown01Icon';
 import ArrowDown02Icon from '@hugeicons/core-free-icons/ArrowDown02Icon';
 import ArrowLeft01Icon from '@hugeicons/core-free-icons/ArrowLeft01Icon';
@@ -20,6 +21,8 @@ import CornerDownLeftIcon from '@hugeicons/core-free-icons/CornerDownLeftIcon';
 import CdIcon from '@hugeicons/core-free-icons/CdIcon';
 import ChartLineData01Icon from '@hugeicons/core-free-icons/ChartLineData01Icon';
 import CheckListIcon from '@hugeicons/core-free-icons/CheckListIcon';
+import CircleCheckIcon from '@hugeicons/core-free-icons/CircleCheckIcon';
+import CircleXIcon from '@hugeicons/core-free-icons/CircleXIcon';
 import Clock01Icon from '@hugeicons/core-free-icons/Clock01Icon';
 import ComputerIcon from '@hugeicons/core-free-icons/ComputerIcon';
 import ComputerTerminal01Icon from '@hugeicons/core-free-icons/ComputerTerminal01Icon';
@@ -31,18 +34,22 @@ import Delete02Icon from '@hugeicons/core-free-icons/Delete02Icon';
 import Download01Icon from '@hugeicons/core-free-icons/Download01Icon';
 import Edit02Icon from '@hugeicons/core-free-icons/Edit02Icon';
 import File01Icon from '@hugeicons/core-free-icons/File01Icon';
+import FileEditIcon from '@hugeicons/core-free-icons/FileEditIcon';
 import FileExportIcon from '@hugeicons/core-free-icons/FileExportIcon';
 import FilterHorizontalIcon from '@hugeicons/core-free-icons/FilterHorizontalIcon';
 import Folder01Icon from '@hugeicons/core-free-icons/Folder01Icon';
 import FolderEditIcon from '@hugeicons/core-free-icons/FolderEditIcon';
+import FolderOpenIcon from '@hugeicons/core-free-icons/FolderOpenIcon';
 import GlobalIcon from '@hugeicons/core-free-icons/GlobalIcon';
 import HardDriveIcon from '@hugeicons/core-free-icons/HardDriveIcon';
+import HelpCircleIcon from '@hugeicons/core-free-icons/HelpCircleIcon';
 import InformationCircleIcon from '@hugeicons/core-free-icons/InformationCircleIcon';
 import KeyboardIcon from '@hugeicons/core-free-icons/KeyboardIcon';
 import LayoutBottomIcon from '@hugeicons/core-free-icons/LayoutBottomIcon';
 import LayoutRightIcon from '@hugeicons/core-free-icons/LayoutRightIcon';
 import LayoutTable01Icon from '@hugeicons/core-free-icons/LayoutTable01Icon';
 import LinkSquare02Icon from '@hugeicons/core-free-icons/LinkSquare02Icon';
+import Loading03Icon from '@hugeicons/core-free-icons/Loading03Icon';
 import LockIcon from '@hugeicons/core-free-icons/LockIcon';
 import Logout01Icon from '@hugeicons/core-free-icons/Logout01Icon';
 import Menu01Icon from '@hugeicons/core-free-icons/Menu01Icon';
@@ -68,6 +75,7 @@ import StopIcon from '@hugeicons/core-free-icons/StopIcon';
 import Shield01Icon from '@hugeicons/core-free-icons/Shield01Icon';
 import Sun03Icon from '@hugeicons/core-free-icons/Sun03Icon';
 import Tick02Icon from '@hugeicons/core-free-icons/Tick02Icon';
+import ToolboxIcon from '@hugeicons/core-free-icons/ToolboxIcon';
 import TrashIcon from '@hugeicons/core-free-icons/TrashIcon';
 import Tv01Icon from '@hugeicons/core-free-icons/Tv01Icon';
 import UsbConnected01Icon from '@hugeicons/core-free-icons/UsbConnected01Icon';
@@ -167,6 +175,14 @@ const icons = {
   stop: StopIcon,
   trash: TrashIcon,
   zap: ZapIcon,
+  circleCheck: CircleCheckIcon,
+  circleX: CircleXIcon,
+  spinner: Loading03Icon,
+  toolbox: ToolboxIcon,
+  helpCircle: HelpCircleIcon,
+  folderOpen: FolderOpenIcon,
+  appWindow: AppWindowIcon,
+  fileEdit: FileEditIcon,
 } as const;
 
 export type IconName = keyof typeof icons;

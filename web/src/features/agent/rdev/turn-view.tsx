@@ -82,16 +82,19 @@ export function TurnView({
       ) : null}
 
       {groups.length > 0 && (
-        <div className="relative my-1 pl-3 pr-2 before:pointer-events-none before:absolute before:bottom-1 before:left-1.5 before:top-0 before:w-px before:bg-border-seam before:content-['']">
-          <div className={cn('space-y-1', dimmed && 'opacity-40')}>
-            {groups.map((g, idx) =>
-              g.type === 'bundle' ? (
-                <BundleRow key={`b-${idx}`} bundle={g.bundle} t={t} />
-              ) : (
-                <ToolRow key={g.tool.id || g.tool.name} tool={g.tool} t={t} />
-              ),
-            )}
-          </div>
+        <div className="[--md-table-start-offset:0px] relative my-1 pl-3 pr-2 before:pointer-events-none before:absolute before:bottom-1 before:left-1.5 before:top-0 before:w-px before:bg-border-seam before:content-['']">
+          {groups.map((g, idx) =>
+            g.type === 'bundle' ? (
+              <BundleRow key={`b-${idx}`} bundle={g.bundle} t={t} dimmed={dimmed} />
+            ) : (
+              <ToolRow
+                key={g.tool.id || g.tool.name}
+                tool={g.tool}
+                t={t}
+                dimmed={dimmed}
+              />
+            ),
+          )}
         </div>
       )}
 

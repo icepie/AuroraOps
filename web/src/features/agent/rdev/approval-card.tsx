@@ -1,7 +1,12 @@
-import { Button } from '../../../components/ui';
+import { useState } from 'react';
+import { Button, Icon } from '../../../components/ui';
 import { CodeBlock } from './code-block';
+import { cn } from './compat';
+import { ToolIcon } from './tool-icon';
 import type { ApprovalItem, Translator } from './types';
 
+/* Inline approval card for dangerous tool calls, matching rdev's layout:
+ * tool icon + name + summary, collapsible arguments, and allow actions. */
 export function ApprovalCard({
   item,
   onDecide,
@@ -11,34 +16,79 @@ export function ApprovalCard({
   onDecide?: (decision: 'approved' | 'always' | 'denied') => void;
   t: Translator;
 }) {
+  const [showArgs, setShowArgs] = useState(false);
+  let prettyArgs = item.args;
+  try {
+    prettyArgs = JSON.stringify(JSON.parse(item.args), null, 2);
+  } catch {
+    /* keep raw */
+  }
+  const pending = item.state === 'pending';
   return (
-    <div className="rounded-lg border border-warning-text/40 bg-card p-3 text-xs">
-      <div className="flex items-center justify-between gap-2">
-        <div className="font-semibold text-foreground">
-          需要确认操作 · <span className="font-mono">{item.name}</span>
-        </div>
-        {item.state !== 'pending' && (
-          <span className="text-muted-foreground">
-            {item.state === 'denied' ? t('agent.denied') : t('agent.approved')}
+    <div
+      className={cn(
+        'w-full rounded-lg border px-3.5 py-2.5 text-xs',
+        pending
+          ? 'border-border bg-surface-recessed'
+          : item.state === 'denied'
+            ? 'border-destructive'
+            : 'border-success',
+      )}
+    >
+      <div className="flex items-center gap-2 text-xs leading-5 text-muted-foreground">
+        {pending && (
+          <span className="size-2 shrink-0 rounded-full bg-attention ring-[3px] ring-surface-attention" />
+        )}
+        <ToolIcon name={item.name} className="size-3.5 shrink-0 text-muted-foreground" />
+        <span className="shrink-0 font-medium text-foreground">{item.name}</span>
+        <span className="flex-1 truncate font-medium text-foreground">
+          {item.summary || item.args.replace(/\s+/g, ' ').trim()}
+        </span>
+        {!pending && (
+          <span
+            className={cn(
+              'shrink-0 text-xs font-medium',
+              item.state === 'denied' ? 'text-destructive-text' : 'text-success-foreground',
+            )}
+          >
+            {item.state === 'denied'
+              ? t('agent.denied')
+              : item.state === 'always'
+                ? t('agent.alwaysApproved')
+                : t('agent.approved')}
           </span>
         )}
       </div>
-      {item.summary && <div className="mt-1 text-muted-foreground">{item.summary}</div>}
-      {item.args && (
-        <div className="mt-2">
-          <CodeBlock language="json">{item.args}</CodeBlock>
-        </div>
+      <button
+        type="button"
+        onClick={() => setShowArgs((o) => !o)}
+        aria-expanded={showArgs}
+        className="mt-1 flex cursor-pointer items-center gap-1 text-2xs tracking-wide text-muted-foreground uppercase transition-colors hover:text-foreground"
+      >
+        <Icon
+          name="chevronRight"
+          className={cn(
+            'size-3 shrink-0 text-subtle-foreground/60 transition-transform',
+            showArgs && 'rotate-90',
+          )}
+        />
+        {t('agent.toolArgs')}
+      </button>
+      {showArgs && (
+        <CodeBlock className="mt-1 max-h-60 overflow-auto break-words whitespace-pre-wrap select-text">
+          {prettyArgs}
+        </CodeBlock>
       )}
-      {item.state === 'pending' && onDecide && (
-        <div className="mt-2.5 flex flex-wrap items-center gap-2">
+      {pending && onDecide && (
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <Button kind="quiet" className="mr-auto" onClick={() => onDecide('denied')}>
+            {t('agent.deny')}
+          </Button>
           <Button kind="primary" onClick={() => onDecide('approved')}>
             {t('agent.approve')}
           </Button>
           <Button kind="secondary" onClick={() => onDecide('always')}>
             {t('agent.approveAlways')}
-          </Button>
-          <Button kind="destructive" onClick={() => onDecide('denied')}>
-            {t('agent.deny')}
           </Button>
         </div>
       )}

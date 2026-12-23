@@ -1,4 +1,4 @@
-import { Fragment, Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import {
@@ -13,6 +13,7 @@ import {
   steerAgentThread,
   stopAgentThread,
   streamAgentChat,
+  streamAgentLive,
   updateAgentThread,
   type AgentImageAttachment,
   type AgentMessage,
@@ -345,6 +346,9 @@ export function AgentWorkspacePage() {
   const [approvals, setApprovals] = useState<ApprovalItem[]>([]);
   const [asks, setAsks] = useState<AskItem[]>([]);
   const abortRef = useRef<AbortController | null>(null);
+  const streamThreadRef = useRef<number | null>(null);
+  const liveAttachedRef = useRef<number | null>(null);
+  const applyAgentEventRef = useRef<(ev: AgentStreamEvent) => void>(() => {});
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
   const transcriptRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
@@ -436,6 +440,92 @@ export function AgentWorkspacePage() {
     const ids = th.deviceIds?.length ? th.deviceIds : th.deviceId ? [th.deviceId] : [];
     setSelectedDeviceIds(ids);
   }, [threadDetailQuery.data?.thread]);
+
+  // Switching threads only detaches the local SSE listener; the server-owned
+  // run keeps executing in the background.
+  useEffect(() => {
+    const previous = streamThreadRef.current;
+    if (previous !== null && previous !== activeThreadId) {
+      abortRef.current?.abort();
+      abortRef.current = null;
+      liveAttachedRef.current = null;
+      setStreaming(false);
+      setLiveUserMsg(null);
+      setLiveTurn(null);
+      setTodos([]);
+      setApprovals([]);
+      setAsks([]);
+    }
+    streamThreadRef.current = activeThreadId;
+  }, [activeThreadId]);
+
+  // Once a thread is observed idle, allow a future run to be attached again.
+  useEffect(() => {
+    if (!streaming && threadDetailQuery.data?.running === false) {
+      liveAttachedRef.current = null;
+    }
+  }, [streaming, threadDetailQuery.data?.running]);
+
+  // After a refresh or navigation back, reattach to a run that is still
+  // executing server-side. The server replays buffered events from the turn
+  // start, then continues streaming live frames.
+  useEffect(() => {
+    if (!token || !activeThreadId) return;
+    if (threadDetailQuery.data?.thread?.id !== activeThreadId) return;
+    if (!threadDetailQuery.data?.running) return;
+    if (streaming) return;
+    if (liveAttachedRef.current === activeThreadId) return;
+
+    const tid = activeThreadId;
+    liveAttachedRef.current = tid;
+    streamThreadRef.current = tid;
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const startTime = Date.now();
+    setStreaming(true);
+    setTodos([]);
+    setApprovals([]);
+    setAsks([]);
+    setLiveUserMsg(null);
+    setLiveTurn({
+      kind: 'turn',
+      key: startTime,
+      text: '',
+      reasoning: '',
+      streaming: true,
+      streamingReasoning: false,
+      tools: [],
+      time: startTime,
+    });
+
+    void (async () => {
+      try {
+        await streamAgentLive(token, tid, (ev) => applyAgentEventRef.current(ev), controller.signal);
+      } catch (err) {
+        if (!controller.signal.aborted) {
+          appToast.error(err instanceof Error ? err.message : '恢复执行流失败');
+        }
+      } finally {
+        if (abortRef.current === controller) abortRef.current = null;
+        if (!controller.signal.aborted && streamThreadRef.current === tid) {
+          setStreaming(false);
+          setLiveUserMsg(null);
+          setLiveTurn(null);
+          setApprovals([]);
+          setAsks([]);
+          void qc.invalidateQueries({ queryKey: ['ops-agent-thread', tid] });
+          void qc.invalidateQueries({ queryKey: ['ops-agent-threads'] });
+        }
+      }
+    })();
+  }, [
+    activeThreadId,
+    qc,
+    streaming,
+    threadDetailQuery.data?.running,
+    threadDetailQuery.data?.thread?.id,
+    token,
+  ]);
 
   const effectivePanelDeviceId = useMemo(() => {
     if (panelDeviceId && devices.some((d) => d.id === panelDeviceId)) return panelDeviceId;
@@ -698,6 +788,130 @@ export function AgentWorkspacePage() {
     setInput((prev) => (prev ? `${prev}\n${snippet}\n` : `${snippet}\n`));
   };
 
+  const applyAgentEvent = useCallback((ev: AgentStreamEvent) => {
+    const now = Date.now();
+    if (ev.type === 'todo' && Array.isArray(ev.todos)) {
+      setTodos(ev.todos);
+      return;
+    }
+    if (ev.type === 'user_message') {
+      setLiveUserMsg(ev.text || '');
+      return;
+    }
+    if (ev.type === 'approval_request') {
+      setApprovals((prev) => {
+        if (prev.some((a) => a.id === ev.id)) return prev;
+        return [
+          ...prev,
+          {
+            kind: 'approval',
+            key: now,
+            id: ev.id,
+            name: ev.name,
+            args: ev.args || '{}',
+            summary: ev.summary || '',
+            state: 'pending',
+          },
+        ];
+      });
+      return;
+    }
+    if (ev.type === 'approval_resolved') {
+      setApprovals((prev) => prev.filter((a) => a.id !== ev.id));
+      return;
+    }
+    if (ev.type === 'ask_request') {
+      setAsks((prev) => {
+        if (prev.some((a) => a.id === ev.id)) return prev;
+        return [
+          ...prev,
+          {
+            kind: 'ask',
+            key: now,
+            id: ev.id,
+            question: ev.question,
+            options: ev.options ?? [],
+            answer: null,
+          },
+        ];
+      });
+      return;
+    }
+    if (ev.type === 'ask_resolved') {
+      setAsks((prev) => prev.filter((a) => a.id !== ev.id));
+      return;
+    }
+    setLiveTurn((prev) => {
+      if (!prev) return prev;
+      switch (ev.type) {
+        case 'reasoning':
+          return {
+            ...prev,
+            reasoning: prev.reasoning + (ev.delta || ''),
+            streamingReasoning: true,
+            reasoningStartedAt: prev.reasoningStartedAt ?? now,
+          };
+        case 'text_delta':
+          return {
+            ...prev,
+            text: prev.text + (ev.delta || ''),
+            streamingReasoning: false,
+            reasoningEndedAt:
+              prev.reasoningStartedAt && !prev.reasoningEndedAt ? now : prev.reasoningEndedAt,
+          };
+        case 'tool_start': {
+          const nextTool: ToolItem = {
+            id: ev.id,
+            name: ev.name,
+            args: ev.args || '{}',
+            summary: ev.summary || '',
+            result: '',
+            diff: '',
+            done: false,
+            isError: false,
+            startedAt: now,
+          };
+          return {
+            ...prev,
+            streamingReasoning: false,
+            reasoningEndedAt:
+              prev.reasoningStartedAt && !prev.reasoningEndedAt ? now : prev.reasoningEndedAt,
+            tools: [...prev.tools, nextTool],
+          };
+        }
+        case 'tool_end':
+          return {
+            ...prev,
+            tools: prev.tools.map((item) =>
+              item.id === ev.id
+                ? {
+                    ...item,
+                    result: ev.result,
+                    diff: ev.diff || item.diff,
+                    isError: Boolean(ev.isError),
+                    done: true,
+                    doneAt: now,
+                  }
+                : item,
+            ),
+          };
+        case 'done':
+          return {
+            ...prev,
+            streaming: false,
+            streamingReasoning: false,
+            endedAt: now,
+          };
+        default:
+          return prev;
+      }
+    });
+    if (ev.type === 'error') {
+      appToast.error(ev.message || '智能体执行出错');
+    }
+  }, []);
+  applyAgentEventRef.current = applyAgentEvent;
+
   const handleSend = async (overrideText?: string) => {
     const text = (overrideText ?? input).trim();
     if ((!text && images.length === 0) || !token) return;
@@ -762,7 +976,10 @@ export function AgentWorkspacePage() {
     setComposerError('');
     setScrollAtBottom(true);
     setStreaming(true);
+    streamThreadRef.current = tid;
+    liveAttachedRef.current = tid;
     setLiveUserMsg(text || `[图片 × ${attachedImages.length}]`);
+    setTodos([]);
     setApprovals([]);
     setAsks([]);
     setLiveTurn({
@@ -790,110 +1007,7 @@ export function AgentWorkspacePage() {
           permMode,
           images: attachedImages.length > 0 ? attachedImages : undefined,
         },
-        (ev: AgentStreamEvent) => {
-          const now = Date.now();
-          if (ev.type === 'todo' && Array.isArray(ev.todos)) {
-            setTodos(ev.todos);
-            return;
-          }
-          if (ev.type === 'approval_request') {
-            setApprovals((prev) => [
-              ...prev,
-              {
-                kind: 'approval',
-                key: now,
-                id: ev.id,
-                name: ev.name,
-                args: ev.args || '{}',
-                summary: ev.summary || '',
-                state: 'pending',
-              },
-            ]);
-            return;
-          }
-          if (ev.type === 'ask_request') {
-            setAsks((prev) => [
-              ...prev,
-              {
-                kind: 'ask',
-                key: now,
-                id: ev.id,
-                question: ev.question,
-                options: ev.options ?? [],
-                answer: null,
-              },
-            ]);
-            return;
-          }
-          setLiveTurn((prev) => {
-            if (!prev) return prev;
-            switch (ev.type) {
-              case 'reasoning':
-                return {
-                  ...prev,
-                  reasoning: prev.reasoning + (ev.delta || ''),
-                  streamingReasoning: true,
-                  reasoningStartedAt: prev.reasoningStartedAt ?? now,
-                };
-              case 'text_delta':
-                return {
-                  ...prev,
-                  text: prev.text + (ev.delta || ''),
-                  streamingReasoning: false,
-                  reasoningEndedAt:
-                    prev.reasoningStartedAt && !prev.reasoningEndedAt ? now : prev.reasoningEndedAt,
-                };
-              case 'tool_start': {
-                const nextTool: ToolItem = {
-                  id: ev.id,
-                  name: ev.name,
-                  args: ev.args || '{}',
-                  summary: ev.summary || '',
-                  result: '',
-                  diff: '',
-                  done: false,
-                  isError: false,
-                  startedAt: now,
-                };
-                return {
-                  ...prev,
-                  streamingReasoning: false,
-                  reasoningEndedAt:
-                    prev.reasoningStartedAt && !prev.reasoningEndedAt ? now : prev.reasoningEndedAt,
-                  tools: [...prev.tools, nextTool],
-                };
-              }
-              case 'tool_end':
-                return {
-                  ...prev,
-                  tools: prev.tools.map((item) =>
-                    item.id === ev.id
-                      ? {
-                          ...item,
-                          result: ev.result,
-                          diff: ev.diff || item.diff,
-                          isError: Boolean(ev.isError),
-                          done: true,
-                          doneAt: now,
-                        }
-                      : item,
-                  ),
-                };
-              case 'done':
-                return {
-                  ...prev,
-                  streaming: false,
-                  streamingReasoning: false,
-                  endedAt: now,
-                };
-              default:
-                return prev;
-            }
-          });
-          if (ev.type === 'error') {
-            appToast.error(ev.message || '智能体执行出错');
-          }
-        },
+        applyAgentEvent,
         controller.signal,
       );
     } catch (err) {
@@ -901,14 +1015,16 @@ export function AgentWorkspacePage() {
         appToast.error(err instanceof Error ? err.message : '智能体请求失败');
       }
     } finally {
-      abortRef.current = null;
-      setStreaming(false);
-      setLiveUserMsg(null);
-      setLiveTurn(null);
-      setApprovals([]);
-      setAsks([]);
-      void qc.invalidateQueries({ queryKey: ['ops-agent-thread', tid] });
-      void qc.invalidateQueries({ queryKey: ['ops-agent-threads'] });
+      if (abortRef.current === controller) abortRef.current = null;
+      if (streamThreadRef.current === tid) {
+        setStreaming(false);
+        setLiveUserMsg(null);
+        setLiveTurn(null);
+        setApprovals([]);
+        setAsks([]);
+        void qc.invalidateQueries({ queryKey: ['ops-agent-thread', tid] });
+        void qc.invalidateQueries({ queryKey: ['ops-agent-threads'] });
+      }
     }
   };
 
@@ -1531,12 +1647,13 @@ export function AgentWorkspacePage() {
                   t={agentT}
                   onDecide={(decision) => {
                     if (!activeThreadId || !token) return;
-                    setApprovals((prev) =>
-                      prev.map((a) => (a.id === item.id ? { ...a, state: decision } : a)),
-                    );
+                    setApprovals((prev) => prev.filter((a) => a.id !== item.id));
                     if (decision === 'always') setPermMode('auto');
                     void approveAgentTool(token, activeThreadId, item.id, decision).catch(
                       (err) => {
+                        setApprovals((prev) =>
+                          prev.some((a) => a.id === item.id) ? prev : [...prev, item],
+                        );
                         appToast.error(err instanceof Error ? err.message : '审批提交失败');
                       },
                     );
@@ -1550,11 +1667,12 @@ export function AgentWorkspacePage() {
                   t={agentT}
                   onAnswer={(answer) => {
                     if (!activeThreadId || !token) return;
-                    setAsks((prev) =>
-                      prev.map((a) => (a.id === item.id ? { ...a, answer } : a)),
-                    );
+                    setAsks((prev) => prev.filter((a) => a.id !== item.id));
                     void answerAgentAsk(token, activeThreadId, item.id, answer).catch(
                       (err) => {
+                        setAsks((prev) =>
+                          prev.some((a) => a.id === item.id) ? prev : [...prev, item],
+                        );
                         appToast.error(err instanceof Error ? err.message : '提交回答失败');
                       },
                     );
