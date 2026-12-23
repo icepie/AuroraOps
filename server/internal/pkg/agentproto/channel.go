@@ -34,6 +34,8 @@ const (
 	FrameExecCommandRes      = "exec_command_res"
 	FrameCollectInventory    = "collect_inventory"
 	FrameCollectInventoryRes = "collect_inventory_res"
+	FrameSetWallpaper        = "set_wallpaper"
+	FrameSetWallpaperRes     = "set_wallpaper_res"
 
 	FrameTermOpen   = "term_open"
 	FrameTermInput  = "term_input"

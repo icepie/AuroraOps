@@ -640,6 +640,8 @@ func (c *Channel) connectAndServe(ctx context.Context, st state.MachineState) er
 			go c.handlePowerCommand(send, frame)
 		case agentproto.FrameExecCommand:
 			go handleExecCommand(connCtx, send, frame)
+		case agentproto.FrameSetWallpaper:
+			go c.handleSetWallpaper(connCtx, send, frame)
 		case agentproto.FrameTermOpen, agentproto.FrameTermInput, agentproto.FrameTermResize, agentproto.FrameTermClose:
 			if c.cfg.OnTermFrame != nil {
 				c.cfg.OnTermFrame(connCtx, send, frame)

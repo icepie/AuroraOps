@@ -253,6 +253,40 @@ func (h *Handler) applyWallpaperToDevice(ctx context.Context, dev OpsDevice, dow
 	if h.tunnel == nil || !h.tunnel.HasAgentChannel(dev.ID) {
 		return scheduledItemResult{DeviceID: dev.ID, DeviceName: dev.Name, OK: false, Message: "设备离线"}
 	}
+
+	// 1. Prefer native de-shell RPC (Win32 API / Linux D-Bus/gsettings directly in the client agent).
+	nativePayload, _ := json.Marshal(map[string]any{
+		"url": downloadURL,
+		"fit": fit,
+		"ext": ext,
+	})
+	nativeCtx, nativeCancel := context.WithTimeout(ctx, 18*time.Second)
+	nativeResp, nativeErr := h.tunnel.SendRPC(nativeCtx, dev.ID, agentproto.Frame{
+		Type:    agentproto.FrameSetWallpaper,
+		Payload: nativePayload,
+	})
+	nativeCancel()
+	if nativeErr == nil {
+		if strings.TrimSpace(nativeResp.Error) != "" {
+			return scheduledItemResult{DeviceID: dev.ID, DeviceName: dev.Name, OK: false, Message: strings.TrimSpace(nativeResp.Error)}
+		}
+		var out struct {
+			OK      bool   `json:"ok"`
+			Message string `json:"message"`
+		}
+		_ = json.Unmarshal(nativeResp.Payload, &out)
+		msg := strings.TrimSpace(out.Message)
+		if msg == "" {
+			msg = "壁纸已通过系统 API 下发并生效"
+		}
+		return scheduledItemResult{DeviceID: dev.ID, DeviceName: dev.Name, OK: true, Message: msg}
+	}
+	// If the client doesn't support native FrameSetWallpaper yet (timed out waiting for response),
+	// fall back transparently to the legacy command path for older agents.
+	if ctx.Err() != nil {
+		return scheduledItemResult{DeviceID: dev.ID, DeviceName: dev.Name, OK: false, Message: nativeErr.Error()}
+	}
+
 	isWin := strings.Contains(strings.ToLower(dev.OsName), "win")
 	cmd := buildWallpaperCommand(isWin, downloadURL, ext, fit)
 	payloadRaw, _ := json.Marshal(map[string]any{"command": cmd, "timeoutSec": 45})

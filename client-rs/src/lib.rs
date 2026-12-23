@@ -26,6 +26,7 @@ mod telemetry_proc_detail;
 mod terminal;
 pub mod tray;
 pub mod virtual_display;
+pub mod wallpaper;
 mod weylus_service;
 mod weylus_tunnel;
 mod windows_service;

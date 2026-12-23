@@ -384,6 +384,36 @@ impl AgentChannel {
                                             let _ = tx_clone.send(res).await;
                                         });
                                     }
+                                    "set_wallpaper" => {
+                                        let tx_clone = tx.clone();
+                                        let srv = server_url.to_string();
+                                        tokio::spawn(async move {
+                                            let mut res = AgentFrame {
+                                                frame_type: "set_wallpaper_res".into(),
+                                                request_id: frame.request_id,
+                                                ..Default::default()
+                                            };
+                                            match frame.payload.and_then(|v| {
+                                                serde_json::from_value::<crate::wallpaper::SetWallpaperRequest>(v).ok()
+                                            }) {
+                                                None => {
+                                                    res.error = Some("壁纸参数无效".into());
+                                                }
+                                                Some(req) => match crate::wallpaper::apply_wallpaper_from_request(req, &srv).await {
+                                                    Ok(msg) => {
+                                                        res.payload = Some(serde_json::json!({
+                                                            "ok": true,
+                                                            "message": msg,
+                                                        }));
+                                                    }
+                                                    Err(err) => {
+                                                        res.error = Some(err);
+                                                    }
+                                                },
+                                            }
+                                            let _ = tx_clone.send(res).await;
+                                        });
+                                    }
                                     "power_command" => {
                                         let tx_clone = tx.clone();
                                         tokio::spawn(async move {
