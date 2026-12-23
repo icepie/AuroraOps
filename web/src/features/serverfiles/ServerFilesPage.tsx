@@ -417,19 +417,22 @@ export function ServerFilesPage() {
           pending={mkdirMutation.isPending}
         >
           <form
-            className="admin-editor"
+            className="admin-editor space-y-4 px-5 py-4"
             onSubmit={(e) => {
               e.preventDefault();
               mkdirMutation.mutate(newDirName);
             }}
           >
-            <Input
-              data-dialog-focus
-              value={newDirName}
-              onChange={(e) => setNewDirName(e.target.value)}
-              placeholder="例如：installers/windows"
-              required
-            />
+            <div className="space-y-1.5">
+              <label className="block text-xs font-medium text-foreground">文件夹名称或相对路径</label>
+              <Input
+                data-dialog-focus
+                value={newDirName}
+                onChange={(e) => setNewDirName(e.target.value)}
+                placeholder="例如：installers/windows"
+                required
+              />
+            </div>
             <FormActions
               saving={mkdirMutation.isPending}
               cancel={() => setMkdirOpen(false)}
@@ -447,18 +450,21 @@ export function ServerFilesPage() {
           pending={renameMutation.isPending}
         >
           <form
-            className="admin-editor"
+            className="admin-editor space-y-4 px-5 py-4"
             onSubmit={(e) => {
               e.preventDefault();
               renameMutation.mutate();
             }}
           >
-            <Input
-              data-dialog-focus
-              value={renameValue}
-              onChange={(e) => setRenameValue(e.target.value)}
-              required
-            />
+            <div className="space-y-1.5">
+              <label className="block text-xs font-medium text-foreground">新名称</label>
+              <Input
+                data-dialog-focus
+                value={renameValue}
+                onChange={(e) => setRenameValue(e.target.value)}
+                required
+              />
+            </div>
             <FormActions
               saving={renameMutation.isPending}
               cancel={() => setRenaming(null)}
