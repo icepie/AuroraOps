@@ -914,6 +914,13 @@ export function AgentWorkspacePage() {
 
   const persistedMessages = threadDetailQuery.data?.messages ?? [];
   const transcript = useMemo(() => buildTranscript(persistedMessages), [persistedMessages]);
+  const lastTurnKey = useMemo(() => {
+    for (let i = transcript.length - 1; i >= 0; i--) {
+      const entry = transcript[i];
+      if (entry.kind === 'turn') return entry.turn.key;
+    }
+    return null;
+  }, [transcript]);
 
   const filteredDevices = useMemo(() => {
     const kw = deviceSearch.trim().toLowerCase();
@@ -990,13 +997,6 @@ export function AgentWorkspacePage() {
   }
 
   const activeThread = threads.find((t) => t.id === activeThreadId) ?? null;
-  const lastTurnKey = useMemo(() => {
-    for (let i = transcript.length - 1; i >= 0; i--) {
-      const entry = transcript[i];
-      if (entry.kind === 'turn') return entry.turn.key;
-    }
-    return null;
-  }, [transcript]);
   const onlineCount = devices.filter((d) => d.online).length;
   const selectedDeviceLabel =
     selectedDeviceIds.length === 0
