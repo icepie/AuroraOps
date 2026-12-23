@@ -2,28 +2,47 @@
 .release-portal-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 62px; padding: 10px clamp(14px, 5vw, 56px); background: var(--ao-paper); border-bottom: 1px solid var(--ao-seam); }
 .release-portal-brand { display: flex; align-items: center; min-width: 0; gap: 10px; font-weight: 650; }
 .release-portal-brand span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.release-portal-main { max-width: 1100px; margin: 0 auto; padding: 0 clamp(14px, 5vw, 40px) 38px; }
-.release-hero { display: grid; gap: 10px; padding: clamp(30px, 8vw, 78px) 0 clamp(20px, 4vw, 42px); }
-.release-hero h1 { font-size: clamp(27px, 5vw, 43px); font-weight: 670; line-height: 1.1; }
-.release-eyebrow { font-size: 13px; letter-spacing: .08em; font-weight: 620; }
+.release-portal-main { max-width: 1160px; margin: 0 auto; padding: 0 clamp(14px, 5vw, 40px) 48px; }
+.release-hero-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); align-items: center; gap: 24px; padding: clamp(24px, 5vw, 52px) 0 clamp(20px, 4vw, 34px); }
+.release-hero { display: grid; gap: 12px; }
+.release-hero h1 { font-size: clamp(26px, 4.2vw, 38px); font-weight: 680; line-height: 1.15; letter-spacing: -0.02em; }
+.release-eyebrow { font-size: 12px; letter-spacing: .08em; font-weight: 650; color: var(--ao-muted); }
 .release-hero p, .release-package-heading p, .release-status, .release-admin-heading p, .release-admin-file p { color: var(--ao-muted); }
-.release-hero p { max-width: 55ch; line-height: 1.6; }
-.release-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 14px; }
-.release-empty, .release-package, .release-editor, .release-admin-item { border: 1px solid var(--ao-seam); border-radius: 8px; background: var(--ao-paper); }
+.release-hero p { max-width: 56ch; line-height: 1.65; }
+.release-env-pill { display: inline-flex; align-items: center; gap: 8px; justify-self: start; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--ao-seam); background: var(--ao-paper); font-size: 12px; font-weight: 500; color: var(--ao-ink); }
+.release-recommend-card { display: grid; gap: 12px; padding: 18px; border-radius: 12px; border: 1px solid var(--ao-border); background: var(--ao-paper); box-shadow: 0 8px 24px -12px rgba(0, 0, 0, 0.08); }
+.release-recommend-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.release-recommend-ver { font-size: 12px; font-family: ui-monospace, monospace; color: var(--ao-muted); }
+.release-recommend-title { display: flex; align-items: center; gap: 12px; }
+.release-recommend-title h2 { font-size: 16px; font-weight: 650; }
+.release-recommend-title p { font-size: 12px; color: var(--ao-muted); margin-top: 2px; }
+.release-recommend-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 4px; }
+.release-alt-btn { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; text-decoration: none; }
+.release-compat-note { font-size: 12px; line-height: 1.5; padding: 6px 10px; border-radius: 6px; background: var(--ao-rail); color: var(--ao-muted); }
+.release-catalog { display: grid; gap: 16px; }
+.release-tabs { display: flex; flex-wrap: wrap; gap: 8px; border-bottom: 1px solid var(--ao-seam); padding-bottom: 12px; }
+.release-tab { appearance: none; border: 1px solid var(--border, #e4e4e7); background: var(--card, #ffffff); color: var(--muted-foreground, #71717a); border-radius: 999px; padding: 6px 14px; font-size: 13px; font-weight: 500; cursor: pointer; transition: all 140ms ease; }
+.release-tab:hover { color: var(--foreground, #18181b); border-color: var(--ring, #a1a1aa); }
+.release-tab--active { background: var(--foreground, #18181b); color: var(--background, #ffffff); border-color: var(--foreground, #18181b); }
+.release-tab--active:hover { color: var(--background, #ffffff); }
+.release-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 14px; }
+.release-empty, .release-package, .release-editor, .release-admin-item { border: 1px solid var(--ao-seam); border-radius: 10px; background: var(--ao-paper); }
 .release-package { display: flex; flex-direction: column; min-width: 0; padding: 16px; gap: 12px; }
+.release-package--rec { border-color: var(--ao-border); box-shadow: 0 4px 16px -8px rgba(0, 0, 0, 0.08); }
 .release-package-heading { display: flex; align-items: center; gap: 10px; }
-.release-package-os { display: grid; flex: 0 0 38px; height: 38px; place-items: center; background: var(--ao-hover); border-radius: 6px; }
+.release-package-os { display: grid; flex: 0 0 40px; height: 40px; place-items: center; background: var(--ao-hover); border-radius: 8px; }
 .release-package-heading h2, .release-editor h2, .release-admin-file h2, .release-admin-heading h1 { font-size: 16px; font-weight: 650; overflow-wrap: anywhere; }
 .release-package-heading p, .release-meta, .release-status, .release-admin-heading p, .release-admin-file p { font-size: 13px; overflow-wrap: anywhere; }
 .release-meta { display: grid; gap: 5px; }
 .release-meta > div { display: grid; grid-template-columns: 60px minmax(0, 1fr); align-items: baseline; gap: 8px; }
 .release-meta dt, .release-notes { color: var(--ao-muted); }
 .release-meta dd, .release-notes :is(p, code) { overflow-wrap: anywhere; }
+.release-sha-row { display: flex; align-items: flex-start; gap: 8px; }
 .release-notes { font-size: 12px; }
 .release-notes summary { cursor: pointer; }
 .release-notes p { white-space: pre-wrap; }
 .release-notes :is(p, code) { display: block; margin: 6px 0 0; padding: 8px; border-radius: 4px; background: var(--ao-rail); color: var(--ao-ink); }
-.release-cta { align-self: start; display: inline-flex; align-items: center; margin-top: auto; min-height: 40px; text-decoration: none; }
+.release-cta { align-self: start; display: inline-flex; align-items: center; gap: 6px; margin-top: auto; min-height: 40px; text-decoration: none; }
 .release-admin-heading { flex-wrap: wrap; padding-block: 12px; }
 .release-admin-body { max-width: 1040px; display: grid; gap: 12px; padding: 12px clamp(10px, 2vw, 20px); }
 .release-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
@@ -43,6 +62,9 @@
 .release-notice { color: var(--ao-success); }
 .release-error { color: var(--ao-error); }
 .release-confirm { display: grid; gap: 6px; border: 1px solid var(--ao-border); border-radius: 6px; padding: 10px; background: var(--ao-rail); font-size: 13px; }
+@media (max-width: 860px) {
+  .release-hero-grid { grid-template-columns: 1fr; }
+}
 @media (max-width: 520px) {
   .release-portal-header > a { min-height: 40px; }
   .release-cta { justify-content: center; align-self: stretch; }

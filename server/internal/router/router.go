@@ -268,6 +268,7 @@ func New(deps Dependencies) *gin.Engine {
 				superOnly.POST("/settings/releases/:id/edit", deps.ReleasesH.UpdateDraft)
 				superOnly.POST("/settings/releases/:id/publish", deps.ReleasesH.Publish)
 				superOnly.POST("/settings/releases/:id/unpublish", deps.ReleasesH.Unpublish)
+				superOnly.POST("/settings/releases/:id/delete", deps.ReleasesH.Delete)
 				superOnly.POST("/settings/releases/:id/push", deps.ReleasesH.Push)
 			}
 			if deps.MonitorH != nil {

@@ -31,6 +31,7 @@ import {
   architectures,
   artifactError,
   createDraft,
+  deleteRelease,
   displayBytes,
   displayDate,
   getAdminReleases,
@@ -68,7 +69,7 @@ export function ReleaseAdminPage() {
 function ReleaseManager({ token }: { token: string }) {
   const { invalidate } = useSession();
   const query = useQueryClient();
-  const [confirmation, setConfirmation] = useState<{ item: ClientRelease; action: ReleaseAction }>();
+  const [confirmation, setConfirmation] = useState<{ item: ClientRelease; action: ReleaseAction | 'delete' }>();
   const [editor, setEditor] = useState<ClientRelease | 'new'>();
   const showForm = !!editor;
   const addButton = useRef<HTMLButtonElement>(null);
@@ -82,16 +83,28 @@ function ReleaseManager({ token }: { token: string }) {
   }
 
   const publication = useMutation({
-    mutationFn: ({ item, action }: { item: ClientRelease; action: ReleaseAction }) =>
-      setReleasePublication(token, item.id, action),
-    onSuccess: async (item) => {
+    mutationFn: async ({ item, action }: { item: ClientRelease; action: ReleaseAction | 'delete' }) => {
+      if (action === 'delete') {
+        await deleteRelease(token, item.id);
+        return { deleted: true as const, item };
+      }
+      const updated = await setReleasePublication(token, item.id, action);
+      return { deleted: false as const, item: updated };
+    },
+    onSuccess: async (res) => {
       setConfirmation(undefined);
-      appToast.success(
-        item.published
-          ? `${item.filename} 已发布，公开下载页已可获取。`
-          : `${item.filename} 已下架，公开下载页和原链接已停止提供下载。`,
-        { id: `release-publication-${item.id}` },
-      );
+      if (res.deleted) {
+        appToast.success(`${res.item.filename} (${res.item.version}) 已永久删除。`, {
+          id: `release-delete-${res.item.id}`,
+        });
+      } else {
+        appToast.success(
+          res.item.published
+            ? `${res.item.filename} 已发布，公开下载页已可获取。`
+            : `${res.item.filename} 已下架，公开下载页和原链接已停止提供下载。`,
+          { id: `release-publication-${res.item.id}` },
+        );
+      }
       await refresh();
     },
     onError: (error) => notifyExpiredMutation(error, invalidate),
@@ -232,6 +245,16 @@ function ReleaseManager({ token }: { token: string }) {
                               推送到在线设备
                             </Button>
                           )}
+                          <Button
+                            kind="quiet"
+                            disabled={publication.isPending || !!confirmation || showForm}
+                            onClick={() => {
+                              publication.reset();
+                              setConfirmation({ item, action: 'delete' });
+                            }}
+                          >
+                            删除
+                          </Button>
                         </div>
                       </div>
 
@@ -277,7 +300,7 @@ function PublishConfirmation({
   cancel,
   confirm,
 }: {
-  target: { item: ClientRelease; action: ReleaseAction };
+  target: { item: ClientRelease; action: ReleaseAction | 'delete' };
   busy: boolean;
   error?: string;
   cancel(): void;
@@ -288,26 +311,29 @@ function PublishConfirmation({
     cancelButton.current?.focus();
   }, []);
   const publish = target.action === 'publish';
+  const isDelete = target.action === 'delete';
   return (
     <AlertBanner
       tone={publish ? 'info' : 'warning'}
-      title={publish ? '确认发布该版本？' : '确认下架该版本？'}
-      aria-label={publish ? '确认发布' : '确认下架'}
+      title={isDelete ? '确认永久删除该版本？' : publish ? '确认发布该版本？' : '确认下架该版本？'}
+      aria-label={isDelete ? '确认删除' : publish ? '确认发布' : '确认下架'}
       action={
         <>
           <Button ref={cancelButton} disabled={busy} onClick={cancel}>
             取消
           </Button>
           <Button kind={publish ? 'primary' : 'destructive'} disabled={busy} onClick={confirm}>
-            {busy ? '处理中…' : publish ? '确认发布' : '确认下架'}
+            {busy ? '处理中…' : isDelete ? '确认删除' : publish ? '确认发布' : '确认下架'}
           </Button>
         </>
       }
     >
       <p>
-        {publish
-          ? '发布后，访问下载页的用户均可下载该安装包并查看发布说明。'
-          : '下架后将从下载页移除，原下载链接随即失效；后续可随时重新发布。'}
+        {isDelete
+          ? `删除后将移除 ${target.item.filename} (${target.item.version}) 的记录与安装包文件，且不可恢复。`
+          : publish
+            ? '发布后，访问下载页的用户均可下载该安装包并查看发布说明。'
+            : '下架后将从下载页移除，原下载链接随即失效；后续可随时重新发布。'}
       </p>
       {error && <p role="alert" className="mt-1 text-destructive-text">{error}</p>}
     </AlertBanner>

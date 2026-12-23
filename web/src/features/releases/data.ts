@@ -140,6 +140,10 @@ export async function setReleasePublication(token: string, id: string, action: R
   if (!releaseID.test(id)) throw new ApiError(0, '版本记录无效，请刷新列表后重试。');
   return releaseFrom(await api()(`/settings/releases/${id}/${action}`, { method: 'POST', token }));
 }
+export async function deleteRelease(token: string, id: string) {
+  if (!releaseID.test(id)) throw new ApiError(0, '版本记录无效，请刷新列表后重试。');
+  await api()(`/settings/releases/${id}/delete`, { method: 'POST', token });
+}
 export interface ReleasePushResult {
   releaseId: string;
   version: string;

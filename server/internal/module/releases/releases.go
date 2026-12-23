@@ -432,6 +432,40 @@ func (h *Handler) UpdateDraft(c *gin.Context) {
 func (h *Handler) Publish(c *gin.Context)   { h.setPublication(c, true) }
 func (h *Handler) Unpublish(c *gin.Context) { h.setPublication(c, false) }
 
+// Delete removes a release record and its stored artifact permanently.
+func (h *Handler) Delete(c *gin.Context) {
+	id := c.Param("id")
+	if !idPattern.MatchString(id) {
+		response.Fail(c, response.CodeNotFound, "未找到安装包")
+		return
+	}
+	q := h.db.WithContext(c.Request.Context())
+	var r release
+	if err := q.First(&r, "id = ?", id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			response.Fail(c, response.CodeNotFound, "未找到安装包")
+		} else {
+			internal(c, err)
+		}
+		return
+	}
+	if err := q.Delete(&release{}, "id = ?", id).Error; err != nil {
+		internal(c, err)
+		return
+	}
+	if r.Remote && h.remote != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := h.remote.DeleteRelease(ctx, r.ID); err != nil {
+			slog.Warn("failed to delete remote release artifact", "id", r.ID, "error", err)
+		}
+	} else if root, err := h.store(false); err == nil {
+		_ = root.Remove(r.ID)
+		_ = root.Close()
+	}
+	response.OK(c, gin.H{"id": id})
+}
+
 func (h *Handler) setPublication(c *gin.Context, publish bool) {
 	id := c.Param("id")
 	if !idPattern.MatchString(id) {
