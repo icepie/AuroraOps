@@ -64,7 +64,7 @@ const sections = [
 
 const menuIconNames = [
   'out', 'folder', 'file', 'bell', 'globe', 'overview', 'menu', 'users', 'device', 'rows', 'shield', 'settings', 'signal',
-  'activity', 'cpu', 'download', 'server', 'pin', 'terminal',
+  'activity', 'cpu', 'download', 'server', 'pin', 'terminal', 'clock', 'monitor',
 ] as const;
 type MenuIconName = (typeof menuIconNames)[number];
 
@@ -90,7 +90,8 @@ const pageIcons: Record<string, MenuIconName> = {
   '/ops/desktop': 'device',
   '/ops/terminal': 'terminal',
   '/ops/files': 'folder',
-  '/ops/batch': 'rows',
+  '/ops/schedule': 'clock',
+  '/ops/wallpaper': 'monitor',
   '/ops/software': 'download',
   '/ops/server-files': 'folder',
   '/ops/chat': 'bell',

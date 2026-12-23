@@ -868,49 +868,8 @@ export function SoftwareDeployPage() {
               </div>
             </CardHeader>
             <CardContent className="space-y-3 pt-3">
-              {/* Overall Task Progress Bar */}
-              {(() => {
-                const total = Math.max(1, activeTask.items.length);
-                const sumProg = activeTask.items.reduce(
-                  (acc, it) =>
-                    acc +
-                    (it.status === 'succeeded' || it.status === 'failed'
-                      ? 100
-                      : Math.max(0, Math.min(99, it.progress ?? (it.status === 'running' ? 15 : 0)))),
-                  0,
-                );
-                const overallPct = Math.round(sumProg / total);
-                const doneCount = activeTask.items.filter(
-                  (it) => it.status === 'succeeded' || it.status === 'failed',
-                ).length;
-                return (
-                  <div className="space-y-1.5 rounded-lg border border-border-seam bg-surface-recessed p-3 text-xs">
-                    <div className="flex items-center justify-between">
-                      <span className="font-medium text-foreground">
-                        总进度：{doneCount} / {activeTask.items.length} 台已完成
-                      </span>
-                      <span className="font-mono font-semibold text-primary">{overallPct}%</span>
-                    </div>
-                    <div className="h-2 w-full overflow-hidden rounded-full bg-border-seam">
-                      <div
-                        className={`h-full rounded-full transition-all duration-500 ${
-                          activeTask.task.failed > 0 && doneCount === activeTask.items.length
-                            ? 'bg-amber-500'
-                            : 'bg-primary'
-                        }`}
-                        style={{ width: `${overallPct}%` }}
-                      />
-                    </div>
-                  </div>
-                );
-              })()}
-
               {activeTask.items.map((it) => {
-                const pct =
-                  it.status === 'succeeded' || it.status === 'failed'
-                    ? 100
-                    : Math.max(0, Math.min(99, it.progress ?? (it.status === 'running' ? 15 : 0)));
-                const stageText = STAGE_LABELS[it.stage || it.status] || it.message;
+                const stageText = STAGE_LABELS[it.stage || it.status] || '';
                 return (
                   <div key={`${it.taskId}-${it.deviceId}`} className="rounded-lg border border-border-seam p-3 text-xs">
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -918,9 +877,9 @@ export function SoftwareDeployPage() {
                         #{it.deviceId} {it.deviceName}
                       </span>
                       <div className="flex items-center gap-2">
-                        <span className="font-mono text-[11px] text-muted-foreground">
-                          {stageText} · {pct}%
-                        </span>
+                        {stageText && (
+                          <span className="text-[11px] text-muted-foreground">{stageText}</span>
+                        )}
                         <Badge
                           pill
                           tone={
@@ -942,20 +901,6 @@ export function SoftwareDeployPage() {
                                 : `失败 (${it.code})`}
                         </Badge>
                       </div>
-                    </div>
-
-                    {/* Per-device progress bar */}
-                    <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-surface-recessed">
-                      <div
-                        className={`h-full rounded-full transition-all duration-500 ${
-                          it.status === 'failed'
-                            ? 'bg-destructive'
-                            : it.status === 'succeeded'
-                              ? 'bg-emerald-500'
-                              : 'bg-sky-500'
-                        }`}
-                        style={{ width: `${pct}%` }}
-                      />
                     </div>
 
                     <p className="mt-1.5 text-muted-foreground">{it.message}</p>
@@ -1036,6 +981,7 @@ export function SoftwareDeployPage() {
         <ServerFilePickerDialog
           token={token}
           title="从服务端文件库选择安装包"
+          initialPath="软件"
           onClose={() => setServerPickerOpen(false)}
           onSelect={(entry) => {
             if (!fromServerFileMutation.isPending) {

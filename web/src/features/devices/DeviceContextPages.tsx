@@ -2,7 +2,7 @@ import { Suspense, lazy, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { getDevice, getDevices, getLocationOptions } from '../../api/operations';
-import { PageContent, PageHeader, PageShell, SingleSelect } from '../../components/patterns';
+import { PageContent, PageHeader, PageShell } from '../../components/patterns';
 import {
   Badge,
   Button,
@@ -172,26 +172,14 @@ export function DeviceContextWorkspacePage({ kind }: { kind: DeviceContextKind }
                       <span>{railCollapsed ? '展开设备栏' : '收起设备栏'}</span>
                     </Button>
                   )}
-                  <SingleSelect
-                    id={`selector-${kind}`}
-                    layout="inline"
-                    label="目标设备"
-                    value={validId}
-                    placeholder="请选择设备…"
-                    triggerClassName="min-w-64"
-                    options={[
-                      { value: '', label: '请选择设备…' },
-                      ...deviceList.map((d) => ({
-                        value: String(d.id),
-                        label: `#${d.id} · ${d.name} (${d.online ? '在线' : '未连接'})`,
-                      })),
-                    ]}
-                    onValueChange={selectDevice}
-                  />
-                  {validId && (
-                    <Badge dot tone={selectedOnline ? 'positive' : 'neutral'}>
-                      {selectedOnline ? '在线' : '离线'}
-                    </Badge>
+                  {validId && selectedDeviceRow && (
+                    <div className="flex items-center gap-2 text-sm font-medium text-foreground">
+                      <OsIcon osName={selectedDeviceRow.osName} className="size-4 shrink-0" />
+                      <span>#{selectedDeviceRow.id} · {selectedDeviceRow.name}</span>
+                      <Badge dot tone={selectedOnline ? 'positive' : 'neutral'}>
+                        {selectedOnline ? '在线' : '离线'}
+                      </Badge>
+                    </div>
                   )}
                 </div>
 
@@ -218,7 +206,7 @@ export function DeviceContextWorkspacePage({ kind }: { kind: DeviceContextKind }
             {!validId ? (
               <div className="space-y-4">
                 <Feedback tone="info" title="请先选择一台设备">
-                  可从左侧设备栏、上方下拉框或下方在线设备卡片一键进入{meta.title}。
+                  可从左侧设备栏或下方在线设备卡片一键进入{meta.title}。
                 </Feedback>
                 {quickDevices.length > 0 && (
                   <Card>

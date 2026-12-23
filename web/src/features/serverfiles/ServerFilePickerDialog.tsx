@@ -14,15 +14,17 @@ interface ListResponse {
 export function ServerFilePickerDialog({
   token,
   title = '从服务端文件库选择',
+  initialPath = '',
   onClose,
   onSelect,
 }: {
   token: string;
   title?: string;
+  initialPath?: string;
   onClose(): void;
   onSelect(entry: ServerFileEntry): void;
 }) {
-  const [curPath, setCurPath] = useState('');
+  const [curPath, setCurPath] = useState(initialPath);
 
   const listQ = useQuery({
     queryKey: ['server-files', 'picker', curPath],

@@ -7,6 +7,8 @@ type RouteId =
   | 'deviceTerminal'
   | 'deviceFiles'
   | 'deviceBatch'
+  | 'deviceSchedule'
+  | 'deviceWallpaper'
   | 'deviceSoftware'
   | 'serverFiles'
   | 'deviceChat'
@@ -40,6 +42,8 @@ const routes = {
   deviceTerminal: { name: 'opsDeviceTerminal', serverPath: '/ops/terminal', path: '/ops/terminal', title: '终端控制', section: 'control', api: '/opsDevice/view' },
   deviceFiles: { name: 'opsDeviceFiles', serverPath: '/ops/files', path: '/ops/files', title: '文件管理', section: 'control', api: '/opsDevice/view' },
   deviceBatch: { name: 'opsDeviceBatch', serverPath: '/ops/batch', path: '/ops/batch', title: '批量控制', section: 'control', api: '/opsDevice/list' },
+  deviceSchedule: { name: 'opsSchedule', serverPath: '/ops/schedule', path: '/ops/schedule', title: '定时任务', section: 'control', api: '/opsSchedule/list' },
+  deviceWallpaper: { name: 'opsWallpaper', serverPath: '/ops/wallpaper', path: '/ops/wallpaper', title: '壁纸设置', section: 'control', api: '/opsDevice/list' },
   deviceSoftware: { name: 'opsDeviceSoftware', serverPath: '/ops/software', path: '/ops/software', title: '软件下发', section: 'control', api: '/opsSoftware/packages' },
   serverFiles: { name: 'opsServerFiles', serverPath: '/ops/server-files', path: '/ops/server-files', title: '服务端文件', section: 'control', api: '/serverFiles/list' },
   deviceChat: { name: 'opsChat', serverPath: '/ops/chat', path: '/ops/chat', title: '协助与消息', section: 'control', api: '/opsChat/conversations' },
@@ -166,7 +170,8 @@ export function buildAccess(member: unknown, tree: unknown): AccessModel {
         const matchesName = node.name === rule.name || (id === 'users' && node.name === 'org_user');
         if (node.meta.type === 2 && matchesName && path === rule.serverPath && (!rule.api || can(rule.api))) {
           allowed.add(id);
-          if (!hidden && !visible.has(id)) {
+          // Never show legacy deviceBatch in sidebar navigation (replaced by standalone deviceSchedule + deviceWallpaper).
+          if (!hidden && id !== 'deviceBatch' && !visible.has(id)) {
             visible.set(id, { title: title || rule.title, ...menuIcon(node.meta) });
           }
         }
@@ -182,10 +187,18 @@ export function buildAccess(member: unknown, tree: unknown): AccessModel {
     (can('/opsDevice/batchPower', 'POST') || can('/opsDevice/batchExec', 'POST'))
   ) {
     allowed.add('deviceBatch');
+    allowed.add('deviceSchedule');
+    if (!visible.has('deviceSchedule')) visible.set('deviceSchedule', { title: routes.deviceSchedule.title });
+    allowed.add('deviceWallpaper');
+    if (!visible.has('deviceWallpaper')) visible.set('deviceWallpaper', { title: routes.deviceWallpaper.title });
     allowed.add('deviceSoftware');
     visible.set('deviceSoftware', { title: routes.deviceSoftware.title });
   }
   if (superGrant) {
+    allowed.add('deviceSchedule');
+    if (!visible.has('deviceSchedule')) visible.set('deviceSchedule', { title: routes.deviceSchedule.title });
+    allowed.add('deviceWallpaper');
+    if (!visible.has('deviceWallpaper')) visible.set('deviceWallpaper', { title: routes.deviceWallpaper.title });
     allowed.add('deviceSoftware');
     visible.set('deviceSoftware', { title: routes.deviceSoftware.title });
     allowed.add('serverFiles');
@@ -214,7 +227,7 @@ export function buildAccess(member: unknown, tree: unknown): AccessModel {
 export function safeReturnTo(value: unknown): string {
   if (typeof value !== 'string' || !value.startsWith('/') || /[\\#\u0000-\u0020]/.test(value)) return '/';
   const path = value.split('?')[0];
-  if (path === '/account/settings' || path === '/ops/batch' || path === '/ops/software' || path === '/ops/control-settings') return value;
+  if (path === '/account/settings' || path === '/ops/batch' || path === '/ops/schedule' || path === '/ops/wallpaper' || path === '/ops/software' || path === '/ops/control-settings') return value;
   return Object.values(routes).some((route) => path === route.path || path === route.serverPath) ||
     /^\/(?:devices|links)\/[1-9][0-9]*$/.test(path) ? value : '/';
 }

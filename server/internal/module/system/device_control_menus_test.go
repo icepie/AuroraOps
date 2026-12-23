@@ -46,7 +46,7 @@ func TestEnsureDeviceControlMenusVisibleAndIdempotent(t *testing.T) {
 		byName[m.Name] = m
 	}
 
-	for _, name := range []string{"opsDeviceDesktop", "opsDeviceTerminal", "opsDeviceFiles", "opsDeviceBatch", "opsControlSettings"} {
+	for _, name := range []string{"opsDeviceDesktop", "opsDeviceTerminal", "opsDeviceFiles", "opsSchedule", "opsWallpaper", "opsControlSettings"} {
 		m, ok := byName[name]
 		if !ok {
 			t.Fatalf("missing device control menu %s", name)
@@ -57,5 +57,8 @@ func TestEnsureDeviceControlMenusVisibleAndIdempotent(t *testing.T) {
 		if !m.Builtin {
 			t.Fatalf("expected %s to be marked builtin", name)
 		}
+	}
+	if legacy, ok := byName["opsDeviceBatch"]; ok && legacy.Hidden != 1 {
+		t.Fatalf("expected legacy opsDeviceBatch to be hidden, got %d", legacy.Hidden)
 	}
 }

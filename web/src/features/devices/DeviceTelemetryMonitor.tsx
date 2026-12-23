@@ -143,6 +143,10 @@ export function DeviceTelemetryMonitor({
   pausedRef.current = paused;
 
   useEffect(() => {
+    setPaused(false);
+  }, [device.id]);
+
+  useEffect(() => {
     setStreamOnline(initialOnline);
   }, [initialOnline]);
 
@@ -622,10 +626,24 @@ export function DeviceTelemetryMonitor({
                 ]}
               />
 
-              <Button onClick={() => setPaused((p) => !p)}>
-                <Icon name={paused ? 'activity' : 'clock'} size={14} />
-                <span>{paused ? '恢复实时' : '实时'}</span>
-              </Button>
+              <Tooltip label={paused ? '点击恢复实时刷新' : '实时采样已开启，点击暂停'}>
+                <Button
+                  kind={paused ? 'secondary' : 'quiet'}
+                  className={
+                    paused
+                      ? undefined
+                      : 'border border-emerald-500/35 bg-emerald-500/10 text-emerald-500 hover:bg-emerald-500/15'
+                  }
+                  onClick={() => setPaused((p) => !p)}
+                >
+                  {paused ? (
+                    <Icon name="activity" size={14} />
+                  ) : (
+                    <span className="size-2 animate-pulse rounded-full bg-emerald-500" />
+                  )}
+                  <span>{paused ? '恢复实时' : '实时中'}</span>
+                </Button>
+              </Tooltip>
 
               <SegmentedControl<MonitorDisplayMode>
                 value={displayMode}

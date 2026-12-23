@@ -26,7 +26,8 @@ import * as monitor from '../monitor/data';
 const routeIcons: Record<string, IconName> = {
   '/devices': 'device',
   '/ops/hardware': 'cpu',
-  '/ops/batch': 'terminal',
+  '/ops/schedule': 'clock',
+  '/ops/wallpaper': 'monitor',
   '/ops/chat': 'bell',
   '/ops/software': 'download',
   '/ops/server-files': 'folder',
@@ -53,7 +54,8 @@ const routeIcons: Record<string, IconName> = {
 const routeDescriptions: Record<string, string> = {
   '/devices': '查看与管理已登记运维终端',
   '/ops/hardware': '查看设备硬件、外设清单、手工台账与变更审计',
-  '/ops/batch': '批量电源操作、命令执行、定时开关机调度与统一更换壁纸',
+  '/ops/schedule': '按日、按周或单次自动触发设备开机、关机、重启与命令调度',
+  '/ops/wallpaper': '实时预览并向受管 Windows 与信创终端统一下发桌面壁纸',
   '/ops/chat': '一对一远程协助申请、实时消息文件传输与全员公告推送',
   '/ops/software': '分类管理软件商店安装包、自定义脚本与批量静默下发',
   '/ops/server-files': '集中管理服务端软件包、脚本与对象存储共享文件',

@@ -7,11 +7,17 @@ import {
   Badge,
   Button,
   Card,
+  Checkbox,
   Empty,
   Feedback,
   Icon,
   Input,
   PendingRows,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
   Textarea,
   appToast,
   cn,
@@ -723,23 +729,28 @@ export function ChatWorkspacePage() {
                       <Icon name="plus" size={13} />
                       图片 / 文件
                     </Button>
-                    <select
-                      aria-label="通知级别"
+                    <Select
                       value={level}
-                      onChange={(e) => setLevel(e.target.value as 'info' | 'warning' | 'urgent')}
-                      className="h-7 rounded-md border border-border-seam bg-background px-2 text-xs text-foreground"
+                      onValueChange={(v) => setLevel(v as 'info' | 'warning' | 'urgent')}
                     >
-                      <option value="info">普通通知</option>
-                      <option value="warning">警告提醒</option>
-                      <option value="urgent">紧急通知</option>
-                    </select>
-                    <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
-                      <input
-                        type="checkbox"
+                      <SelectTrigger
+                        aria-label="通知级别"
+                        className="h-8 w-28 text-xs"
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="info">普通通知</SelectItem>
+                        <SelectItem value="warning">警告提醒</SelectItem>
+                        <SelectItem value="urgent">紧急通知</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground select-none">
+                      <Checkbox
                         checked={requireAck}
-                        onChange={(e) => setRequireAck(e.target.checked)}
+                        onCheckedChange={(v) => setRequireAck(Boolean(v))}
                       />
-                      需确认已读
+                      <span>需确认已读</span>
                     </label>
                   </div>
                   <Button

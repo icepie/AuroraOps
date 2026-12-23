@@ -110,6 +110,12 @@ const DeviceScanPage = lazyWithRetry(() =>
 const BatchOperationsPage = lazyWithRetry(() =>
   import('../features/devices/BatchOperationsPage').then((m) => ({ default: m.BatchOperationsPage })),
 );
+const ScheduledTasksPage = lazyWithRetry(() =>
+  import('../features/devices/ScheduledTasksPage').then((m) => ({ default: m.ScheduledTasksPage })),
+);
+const WallpaperSettingsPage = lazyWithRetry(() =>
+  import('../features/devices/WallpaperSettingsPage').then((m) => ({ default: m.WallpaperSettingsPage })),
+);
 const SoftwareDeployPage = lazyWithRetry(() =>
   import('../features/software/SoftwareDeployPage').then((m) => ({ default: m.SoftwareDeployPage })),
 );
@@ -300,6 +306,12 @@ export function App() {
                 </Route>
                 <Route element={<RouteAccess route="deviceBatch" />}>
                   <Route path="/ops/batch" element={<BatchOperationsPage />} />
+                </Route>
+                <Route element={<RouteAccess route="deviceSchedule" />}>
+                  <Route path="/ops/schedule" element={<ScheduledTasksPage />} />
+                </Route>
+                <Route element={<RouteAccess route="deviceWallpaper" />}>
+                  <Route path="/ops/wallpaper" element={<WallpaperSettingsPage />} />
                 </Route>
                 <Route element={<RouteAccess route="deviceSoftware" />}>
                   <Route path="/ops/software" element={<SoftwareDeployPage />} />

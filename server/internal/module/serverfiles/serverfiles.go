@@ -390,6 +390,11 @@ type Handler struct {
 }
 
 func NewHandler(backend Backend) *Handler {
+	if backend != nil {
+		ctx := context.Background()
+		_ = backend.Mkdir(ctx, "软件")
+		_ = backend.Mkdir(ctx, "壁纸")
+	}
 	return &Handler{backend: backend}
 }
 

@@ -22,13 +22,17 @@ func EnsureDeviceAndEnrollmentMenus(ctx context.Context, db *gorm.DB) error {
 			{Title: "桌面控制", Name: "opsDeviceDesktop", Path: "desktop", Permissions: "GET:/opsDevice/view", Sort: 14},
 			{Title: "终端控制", Name: "opsDeviceTerminal", Path: "terminal", Permissions: "GET:/opsDevice/view", Sort: 15},
 			{Title: "文件管理", Name: "opsDeviceFiles", Path: "files", Permissions: "GET:/opsDevice/view", Sort: 16},
-			{Title: "批量控制", Name: "opsDeviceBatch", Path: "batch", Permissions: "GET:/opsDevice/list,POST:/opsDevice/batchPower,POST:/opsDevice/batchExec,POST:/opsDevice/wake", Sort: 17},
-			{Title: "协助与消息", Name: "opsChat", Path: "chat", Permissions: "GET:/opsChat/conversations,GET:/opsChat/messages,GET:/opsChat/attachment/*,POST:/opsChat/send,POST:/opsChat/upload,POST:/opsChat/read,POST:/opsChat/clear,POST:/opsChat/support/handle", Sort: 18},
-			{Title: "其他设置", Name: "opsControlSettings", Path: "control-settings", Permissions: "GET:/opsDevice/list", Sort: 19},
-			{Title: "性能监控", Name: "opsDeviceTelemetry", Path: "telemetry", Permissions: "GET:/opsDevice/view", Sort: 20, Hidden: 1},
+			{Title: "定时任务", Name: "opsSchedule", Path: "schedule", Permissions: "GET:/opsSchedule/list,POST:/opsSchedule/save,POST:/opsSchedule/*/toggle,POST:/opsSchedule/*/delete,POST:/opsSchedule/*/run,GET:/opsSchedule/*/runs,GET:/opsDevice/list", Sort: 17},
+			{Title: "壁纸设置", Name: "opsWallpaper", Path: "wallpaper", Permissions: "GET:/opsDevice/list,POST:/opsDevice/batchWallpaper,GET:/serverFiles/list", Sort: 18},
+			{Title: "协助与消息", Name: "opsChat", Path: "chat", Permissions: "GET:/opsChat/conversations,GET:/opsChat/messages,GET:/opsChat/attachment/*,POST:/opsChat/send,POST:/opsChat/upload,POST:/opsChat/read,POST:/opsChat/clear,POST:/opsChat/support/handle", Sort: 19},
+			{Title: "其他设置", Name: "opsControlSettings", Path: "control-settings", Permissions: "GET:/opsDevice/list", Sort: 20},
+			{Title: "性能监控", Name: "opsDeviceTelemetry", Path: "telemetry", Permissions: "GET:/opsDevice/view", Sort: 21, Hidden: 1},
 		}); err != nil {
 			return err
 		}
+
+		// Hide legacy opsDeviceBatch menu on existing installations (replaced by opsSchedule + opsWallpaper).
+		_ = tx.Model(&AdminMenu{}).Where("name = ? AND type = ?", "opsDeviceBatch", 2).Update("hidden", 1).Error
 
 		// Reveal opsDeviceFiles on existing installations where it was previously hidden.
 		var filesMenu AdminMenu

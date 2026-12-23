@@ -239,9 +239,9 @@ export function DeviceControlSettingsPage() {
           <div className="space-y-4">
             <Card>
               <CardHeader className="flex flex-row items-center justify-between border-b border-border-seam py-3">
-                <CardTitle className="text-sm">批量控制与安全策略</CardTitle>
-                <Link to="/ops/batch" className="text-xs font-medium text-primary hover:underline">
-                  前往批量控制
+                <CardTitle className="text-sm">命令超时与安全策略</CardTitle>
+                <Link to="/ops/schedule" className="text-xs font-medium text-primary hover:underline">
+                  前往定时任务
                 </Link>
               </CardHeader>
               <CardContent className="space-y-4 pt-4">

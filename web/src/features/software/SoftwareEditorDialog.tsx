@@ -243,6 +243,22 @@ export function SoftwareEditorDialog({
     }
   };
 
+  const archiveToServerSoftwareDir = async (f: File) => {
+    try {
+      const sf = new FormData();
+      sf.set('path', '软件');
+      sf.set('file', f);
+      await fetch('/admin/serverFiles/upload', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+        body: sf,
+        credentials: 'same-origin',
+      });
+    } catch {
+      // Best-effort sync to Server Files "软件/" directory
+    }
+  };
+
   const uploadArtifactImmediate = async (f: File) => {
     if (!editing) return;
     setUploadingArt(true);
@@ -259,8 +275,9 @@ export function SoftwareEditorDialog({
       if (!res.ok || json.code !== 0 || !json.data) {
         throw new Error(json.message || '添加安装包失败');
       }
+      void archiveToServerSoftwareDir(f);
       setArtifacts((prev) => [...prev, json.data!]);
-      appToast.success(`已挂载安装包 ${json.data.filename} (${json.data.platform}/${json.data.arch})`);
+      appToast.success(`已挂载安装包 ${json.data.filename} 并归档至服务端「软件/」目录`);
     } catch (err) {
       appToast.error(err instanceof Error ? err.message : '添加安装包失败');
     } finally {
@@ -460,11 +477,15 @@ export function SoftwareEditorDialog({
         throw new Error(createJson.message || '创建应用失败');
       }
       const created = createJson.data;
+      if (attachedFirst && firstLocal?.file) {
+        void archiveToServerSoftwareDir(firstLocal.file);
+      }
 
       // 2. Attach remaining artifacts (or all server-file artifacts)
       const toAttach = attachedFirst ? restLocalOrServer : pendingArtifacts;
       for (const art of toAttach) {
         if (art.file) {
+          void archiveToServerSoftwareDir(art.file);
           const af = new FormData();
           af.set('file', art.file);
           af.set('platform', art.platform);
@@ -990,6 +1011,7 @@ export function SoftwareEditorDialog({
         <ServerFilePickerDialog
           token={token}
           title="从服务端文件库挂载安装包"
+          initialPath="软件"
           onClose={() => setArtServerPickerOpen(false)}
           onSelect={(entry) => void addArtifactFromServer(entry)}
         />

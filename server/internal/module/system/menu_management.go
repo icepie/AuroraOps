@@ -18,7 +18,7 @@ var menuStableKeys = map[string]bool{
 	"dashboard": true, "dashboard_console": true, "org": true, "user": true,
 	"org_dept": true, "org_post": true, "opsmanage": true, "opsdevice": true,
 	"opsdevicescan": true, "opsdevicedesktop": true, "opsdeviceterminal": true,
-	"opsdevicefiles": true, "opsdevicebatch": true, "opscontrolsettings": true, "opsdevicetelemetry": true,
+	"opsdevicefiles": true, "opsdevicebatch": true, "opsschedule": true, "opswallpaper": true, "opscontrolsettings": true, "opsdevicetelemetry": true,
 	"opshardware": true, "opsinventorysnapshot": true, "opsinventorychanges": true,
 	"opslocation": true, "permission": true, "permission_menu": true, "permission_role": true,
 	"monitor_system": true, "monitor_online": true, "monitor_serve_monitor": true,
