@@ -2001,6 +2001,26 @@ export function DesktopWorkspace({
               仅查看（设备未开放输入权限）
             </Badge>
           )}
+          {controlling && (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-timeline-accent/40 bg-timeline-accent/10 px-2 py-0.5 text-2xs text-timeline-accent">
+              <span aria-hidden="true" className="size-1.5 rounded-full bg-timeline-accent" />
+              正在控制中
+              <button
+                type="button"
+                onClick={() => updateSettings({ control: false })}
+                className="cursor-pointer rounded underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                释放控制
+              </button>
+            </span>
+          )}
+          {(streamInfo || frameLine) && (
+            <Tooltip label={[streamInfo, frameLine].filter(Boolean).join(' · ')}>
+              <span className="hidden cursor-help rounded border border-border-seam bg-surface-recessed px-1.5 py-0.5 font-mono text-2xs text-muted-foreground xl:inline-flex">
+                {frameLine || `${meta?.width || ''}×${meta?.height || ''}` || '流信息'}
+              </span>
+            </Tooltip>
+          )}
           {!online && (
             <Badge pill tone="warning">
               设备离线
@@ -2699,33 +2719,6 @@ export function DesktopWorkspace({
           </div>
         )}
       </div>
-
-      {/* Row 3: RDev DesktopSessionBar */}
-      {(controlling || streamInfo || frameLine) && (
-        <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-t border-border-seam bg-sidebar px-3.5 py-1.5 text-xs text-muted-foreground">
-          {controlling && (
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-timeline-accent/40 bg-timeline-accent/10 px-2 py-0.5 text-timeline-accent">
-              <span aria-hidden="true" className="size-1.5 rounded-full bg-timeline-accent" />
-              正在控制中
-              <button
-                type="button"
-                onClick={() => updateSettings({ control: false })}
-                className="cursor-pointer rounded underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                释放控制
-              </button>
-            </span>
-          )}
-          {streamInfo && (
-            <span className="min-w-0 truncate font-mono text-2xs" title={streamInfo}>
-              {streamInfo}
-            </span>
-          )}
-          {frameLine && (
-            <span className="ml-auto shrink-0 font-mono text-2xs tabular-nums">{frameLine}</span>
-          )}
-        </div>
-      )}
     </Card>
   );
 }
