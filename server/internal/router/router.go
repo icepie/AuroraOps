@@ -10,6 +10,7 @@ import (
 
 	"auroraops/internal/config"
 	"auroraops/internal/middleware"
+	agentmod "auroraops/internal/module/agent"
 	"auroraops/internal/module/appearance"
 	"auroraops/internal/module/auditlog"
 	"auroraops/internal/module/auth"
@@ -55,6 +56,7 @@ type Dependencies struct {
 	EnrollH        *enrollment.Handler
 	InventoryH     *inventory.Handler
 	ChatH          *chat.Handler
+	AgentH         *agentmod.Handler
 	Tunnel         *tunnel.Manager
 }
 
@@ -470,6 +472,19 @@ func New(deps Dependencies) *gin.Engine {
 				protected.POST("/opsChat/read", deps.ChatH.MarkRead)
 				protected.POST("/opsChat/clear", deps.ChatH.Clear)
 				protected.POST("/opsChat/support/handle", deps.ChatH.HandleSupport)
+			}
+			if deps.AgentH != nil {
+				superOnly.GET("/opsAgent/config", deps.AgentH.GetConfig)
+				superOnly.POST("/opsAgent/config", deps.AgentH.SaveConfig)
+				superOnly.POST("/opsAgent/config/test", deps.AgentH.TestConfig)
+
+				protected.GET("/opsAgent/status", deps.AgentH.Status)
+				protected.GET("/opsAgent/threads", deps.AgentH.ListThreads)
+				protected.POST("/opsAgent/threads", deps.AgentH.CreateThread)
+				protected.GET("/opsAgent/threads/:id", deps.AgentH.GetThread)
+				protected.POST("/opsAgent/threads/:id/update", deps.AgentH.UpdateThread)
+				protected.POST("/opsAgent/threads/:id/delete", deps.AgentH.DeleteThread)
+				protected.POST("/opsAgent/threads/:id/chat", deps.AgentH.Chat)
 			}
 
 			// Device enrollment, registration schema, conflict/revocation & diagnostics (RBAC)

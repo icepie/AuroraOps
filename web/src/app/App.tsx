@@ -125,6 +125,12 @@ const ServerFilesPage = lazyWithRetry(() =>
 const ChatWorkspacePage = lazyWithRetry(() =>
   import('../features/chat/ChatWorkspacePage').then((m) => ({ default: m.ChatWorkspacePage })),
 );
+const AgentWorkspacePage = lazyWithRetry(() =>
+  import('../features/agent/AgentWorkspacePage').then((m) => ({ default: m.AgentWorkspacePage })),
+);
+const AgentSettingsPage = lazyWithRetry(() =>
+  import('../features/settings/agent-settings-page').then((m) => ({ default: m.AgentSettingsPage })),
+);
 const DeviceControlSettingsPage = lazyWithRetry(() =>
   import('../features/devices/DeviceControlSettingsPage').then((m) => ({
     default: m.DeviceControlSettingsPage,
@@ -322,6 +328,9 @@ export function App() {
                 <Route element={<RouteAccess route="deviceChat" />}>
                   <Route path="/ops/chat" element={<ChatWorkspacePage />} />
                 </Route>
+                <Route element={<RouteAccess route="opsAgent" />}>
+                  <Route path="/ops/agent" element={<AgentWorkspacePage />} />
+                </Route>
                 <Route element={<RouteAccess route="deviceControlSettings" />}>
                   <Route path="/ops/control-settings" element={<DeviceControlSettingsPage />} />
                 </Route>
@@ -366,6 +375,9 @@ export function App() {
                 </Route>
                 <Route element={<RouteAccess route="deviceEnrollment" />}>
                   <Route path="/settings/enrollment" element={<EnrollmentSettingsPage />} />
+                </Route>
+                <Route element={<RouteAccess route="agentSettings" />}>
+                  <Route path="/settings/agent" element={<AgentSettingsPage />} />
                 </Route>
                 <Route element={<RouteAccess route="loginAppearance" />}>
                   <Route path="/settings/login-appearance" element={<LoginAppearanceSettingsPage />} />

@@ -1,0 +1,536 @@
+package agentmod
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+
+	"auroraops/internal/module/ops"
+	"auroraops/internal/module/tunnel"
+	"auroraops/internal/pkg/agent"
+	"auroraops/internal/pkg/agentproto"
+	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
+)
+
+type toolDeps struct {
+	db              *gorm.DB
+	tunnel          *tunnel.Manager
+	ginCtx          *gin.Context
+	defaultDeviceID uint64
+	canAccess       func(c *gin.Context, deviceID uint64) bool
+	filterIDs       func(c *gin.Context, ids []uint64) []uint64
+}
+
+func (d *toolDeps) resolveDeviceID(explicit uint64) (uint64, error) {
+	id := explicit
+	if id == 0 {
+		id = d.defaultDeviceID
+	}
+	if id == 0 {
+		return 0, fmt.Errorf("未指定目标设备 ID（请先选择设备或在参数中提供 device_id）")
+	}
+	if d.canAccess != nil && d.ginCtx != nil && !d.canAccess(d.ginCtx, id) {
+		return 0, fmt.Errorf("无权访问设备 #%d", id)
+	}
+	return id, nil
+}
+
+func buildTools(cfg OpsAgentConfig, deps *toolDeps) []agent.Tool {
+	tools := []agent.Tool{
+		&listDevicesTool{deps: deps},
+	}
+	if cfg.AllowTelemetry {
+		tools = append(tools, &deviceTelemetryTool{deps: deps})
+	}
+	if cfg.AllowExec {
+		tools = append(tools, &execCommandTool{deps: deps})
+	}
+	if cfg.AllowFiles {
+		tools = append(tools,
+			&listFilesTool{deps: deps},
+			&readFileTool{deps: deps},
+			&writeFileTool{deps: deps},
+		)
+	}
+	if cfg.AllowCua {
+		tools = append(tools,
+			&cuaListToolsTool{deps: deps},
+			&cuaCallTool{deps: deps},
+		)
+	}
+	return tools
+}
+
+// --- 1. list_devices ---
+
+type listDevicesTool struct{ deps *toolDeps }
+
+func (t *listDevicesTool) Name() string { return "list_devices" }
+func (t *listDevicesTool) Description() string {
+	return "列出当前管理员有权访问的纳管设备列表，包含设备 ID、名称、IP、操作系统、架构、客户端版本及在线状态。"
+}
+func (t *listDevicesTool) Schema() json.RawMessage {
+	return json.RawMessage(`{"type":"object","properties":{"keyword":{"type":"string","description":"可选关键字（按名称/主机名/IP 过滤）"},"online_only":{"type":"boolean","description":"是否仅返回在线设备"}},"additionalProperties":false}`)
+}
+func (t *listDevicesTool) Summary(args json.RawMessage) string { return "查询纳管设备列表" }
+func (t *listDevicesTool) Execute(ctx context.Context, args json.RawMessage) (string, error) {
+	var in struct {
+		Keyword    string `json:"keyword"`
+		OnlineOnly bool   `json:"online_only"`
+	}
+	_ = json.Unmarshal(args, &in)
+	var devs []ops.OpsDevice
+	if err := t.deps.db.WithContext(ctx).Order("id asc").Find(&devs).Error; err != nil {
+		return "", err
+	}
+	allIDs := make([]uint64, 0, len(devs))
+	for _, dev := range devs {
+		allIDs = append(allIDs, dev.ID)
+	}
+	allowedSet := map[uint64]bool{}
+	if t.deps.filterIDs != nil && t.deps.ginCtx != nil {
+		for _, id := range t.deps.filterIDs(t.deps.ginCtx, allIDs) {
+			allowedSet[id] = true
+		}
+	} else {
+		for _, id := range allIDs {
+			allowedSet[id] = true
+		}
+	}
+	kw := strings.ToLower(strings.TrimSpace(in.Keyword))
+	type row struct {
+		ID            uint64 `json:"id"`
+		Name          string `json:"name"`
+		Hostname      string `json:"hostname"`
+		IP            string `json:"ip"`
+		OsName        string `json:"osName"`
+		Architecture  string `json:"architecture"`
+		ClientVersion string `json:"clientVersion"`
+		Online        bool   `json:"online"`
+	}
+	out := make([]row, 0, len(devs))
+	for _, d := range devs {
+		if !allowedSet[d.ID] {
+			continue
+		}
+		online := t.deps.tunnel != nil && t.deps.tunnel.HasAgentChannel(d.ID)
+		if in.OnlineOnly && !online {
+			continue
+		}
+		if kw != "" {
+			hay := strings.ToLower(d.Name + " " + d.Hostname + " " + d.IP + " " + d.OsName)
+			if !strings.Contains(hay, kw) {
+				continue
+			}
+		}
+		out = append(out, row{
+			ID:            d.ID,
+			Name:          d.Name,
+			Hostname:      d.Hostname,
+			IP:            d.IP,
+			OsName:        d.OsName,
+			Architecture:  d.Architecture,
+			ClientVersion: d.ClientVersion,
+			Online:        online,
+		})
+	}
+	b, _ := json.MarshalIndent(out, "", "  ")
+	return string(b), nil
+}
+
+// --- 2. device_telemetry ---
+
+type deviceTelemetryTool struct{ deps *toolDeps }
+
+func (t *deviceTelemetryTool) Name() string { return "device_telemetry" }
+func (t *deviceTelemetryTool) Description() string {
+	return "获取指定设备的实时性能监控快照（CPU、内存、磁盘、网络负载及系统概览）。"
+}
+func (t *deviceTelemetryTool) Schema() json.RawMessage {
+	return json.RawMessage(`{"type":"object","properties":{"device_id":{"type":"integer","description":"设备 ID（留空则使用当前会话默认设备）"}},"additionalProperties":false}`)
+}
+func (t *deviceTelemetryTool) Summary(args json.RawMessage) string { return "获取设备实时监控指标" }
+func (t *deviceTelemetryTool) Execute(ctx context.Context, args json.RawMessage) (string, error) {
+	var in struct {
+		DeviceID uint64 `json:"device_id"`
+	}
+	_ = json.Unmarshal(args, &in)
+	devID, err := t.deps.resolveDeviceID(in.DeviceID)
+	if err != nil {
+		return "", err
+	}
+	if t.deps.tunnel == nil {
+		return "", fmt.Errorf("通道服务不可用")
+	}
+	online := t.deps.tunnel.HasAgentChannel(devID)
+	snap := t.deps.tunnel.Telemetry().Snapshot(devID, online)
+	out := map[string]any{
+		"deviceId": devID,
+		"online":   online,
+		"profile":  snap.Profile,
+		"latest":   snap.Latest,
+	}
+	b, _ := json.MarshalIndent(out, "", "  ")
+	return string(b), nil
+}
+
+// --- 3. exec_command ---
+
+type execCommandTool struct{ deps *toolDeps }
+
+func (t *execCommandTool) Name() string { return "exec_command" }
+func (t *execCommandTool) Description() string {
+	return "在目标在线设备上执行 Shell / PowerShell 命令并返回退出码、标准输出与错误输出。"
+}
+func (t *execCommandTool) Schema() json.RawMessage {
+	return json.RawMessage(`{"type":"object","required":["command"],"properties":{"device_id":{"type":"integer","description":"设备 ID（留空则使用当前会话默认设备）"},"command":{"type":"string","description":"要执行的命令内容"},"timeout_sec":{"type":"integer","description":"超时秒数（默认 30，最大 120）"}},"additionalProperties":false}`)
+}
+func (t *execCommandTool) Summary(args json.RawMessage) string {
+	var in struct {
+		Command string `json:"command"`
+	}
+	_ = json.Unmarshal(args, &in)
+	cmd := strings.TrimSpace(in.Command)
+	if len(cmd) > 60 {
+		cmd = cmd[:60] + "..."
+	}
+	return "执行命令: " + cmd
+}
+func (t *execCommandTool) Execute(ctx context.Context, args json.RawMessage) (string, error) {
+	var in struct {
+		DeviceID   uint64 `json:"device_id"`
+		Command    string `json:"command"`
+		TimeoutSec int    `json:"timeout_sec"`
+	}
+	if err := json.Unmarshal(args, &in); err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(in.Command) == "" {
+		return "", fmt.Errorf("command 不能为空")
+	}
+	devID, err := t.deps.resolveDeviceID(in.DeviceID)
+	if err != nil {
+		return "", err
+	}
+	if t.deps.tunnel == nil || !t.deps.tunnel.HasAgentChannel(devID) {
+		return "", fmt.Errorf("设备 #%d 当前离线", devID)
+	}
+	timeout := in.TimeoutSec
+	if timeout < 5 || timeout > 120 {
+		timeout = 30
+	}
+	payloadRaw, _ := json.Marshal(map[string]any{
+		"command":    in.Command,
+		"timeoutSec": timeout,
+	})
+	rpcCtx, cancel := context.WithTimeout(ctx, time.Duration(timeout+5)*time.Second)
+	defer cancel()
+	resp, err := t.deps.tunnel.SendRPC(rpcCtx, devID, agentproto.Frame{
+		Type:    agentproto.FrameExecCommand,
+		Payload: payloadRaw,
+	})
+	if err != nil {
+		return "", fmt.Errorf("命令 RPC 失败: %w", err)
+	}
+	if strings.TrimSpace(resp.Error) != "" {
+		return "", fmt.Errorf("设备返回错误: %s", resp.Error)
+	}
+	var out struct {
+		ExitCode int    `json:"exitCode"`
+		Stdout   string `json:"stdout"`
+		Stderr   string `json:"stderr"`
+		Error    string `json:"error"`
+	}
+	_ = json.Unmarshal(resp.Payload, &out)
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "exit_code: %d\n", out.ExitCode)
+	if out.Error != "" {
+		fmt.Fprintf(&sb, "error: %s\n", out.Error)
+	}
+	if out.Stdout != "" {
+		sb.WriteString("stdout:\n")
+		sb.WriteString(truncateToolText(out.Stdout, 12000))
+		sb.WriteString("\n")
+	}
+	if out.Stderr != "" {
+		sb.WriteString("stderr:\n")
+		sb.WriteString(truncateToolText(out.Stderr, 6000))
+		sb.WriteString("\n")
+	}
+	return sb.String(), nil
+}
+
+// --- 4. list_files ---
+
+type listFilesTool struct{ deps *toolDeps }
+
+func (t *listFilesTool) Name() string        { return "list_files" }
+func (t *listFilesTool) Description() string { return "列出目标设备指定目录中的文件和子目录。" }
+func (t *listFilesTool) Schema() json.RawMessage {
+	return json.RawMessage(`{"type":"object","properties":{"device_id":{"type":"integer","description":"设备 ID（留空则使用当前会话默认设备）"},"path":{"type":"string","description":"目录路径（留空表示默认主目录）"}},"additionalProperties":false}`)
+}
+func (t *listFilesTool) Summary(args json.RawMessage) string {
+	var in struct {
+		Path string `json:"path"`
+	}
+	_ = json.Unmarshal(args, &in)
+	if in.Path == "" {
+		return "列出主目录文件"
+	}
+	return "列出目录: " + in.Path
+}
+func (t *listFilesTool) Execute(ctx context.Context, args json.RawMessage) (string, error) {
+	var in struct {
+		DeviceID uint64 `json:"device_id"`
+		Path     string `json:"path"`
+	}
+	_ = json.Unmarshal(args, &in)
+	devID, err := t.deps.resolveDeviceID(in.DeviceID)
+	if err != nil {
+		return "", err
+	}
+	if t.deps.tunnel == nil || !t.deps.tunnel.HasAgentChannel(devID) {
+		return "", fmt.Errorf("设备 #%d 当前离线", devID)
+	}
+	action := "list"
+	var payload json.RawMessage
+	if strings.TrimSpace(in.Path) == "" {
+		action = "home"
+	} else {
+		payload, _ = json.Marshal(map[string]string{"path": in.Path})
+	}
+	rpcCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	resp, err := t.deps.tunnel.SendRPC(rpcCtx, devID, agentproto.Frame{
+		Type:    agentproto.FrameFileReq,
+		Action:  action,
+		Payload: payload,
+	})
+	if err != nil {
+		return "", err
+	}
+	if resp.Error != "" {
+		return "", fmt.Errorf("%s", resp.Error)
+	}
+	return truncateToolText(string(resp.Payload), 12000), nil
+}
+
+// --- 5. read_file ---
+
+type readFileTool struct{ deps *toolDeps }
+
+func (t *readFileTool) Name() string        { return "read_file" }
+func (t *readFileTool) Description() string { return "读取目标设备上的文本文件内容。" }
+func (t *readFileTool) Schema() json.RawMessage {
+	return json.RawMessage(`{"type":"object","required":["path"],"properties":{"device_id":{"type":"integer","description":"设备 ID（留空则使用当前会话默认设备）"},"path":{"type":"string","description":"文件完整路径"}},"additionalProperties":false}`)
+}
+func (t *readFileTool) Summary(args json.RawMessage) string {
+	var in struct {
+		Path string `json:"path"`
+	}
+	_ = json.Unmarshal(args, &in)
+	return "读取文件: " + in.Path
+}
+func (t *readFileTool) Execute(ctx context.Context, args json.RawMessage) (string, error) {
+	var in struct {
+		DeviceID uint64 `json:"device_id"`
+		Path     string `json:"path"`
+	}
+	if err := json.Unmarshal(args, &in); err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(in.Path) == "" {
+		return "", fmt.Errorf("path 不能为空")
+	}
+	devID, err := t.deps.resolveDeviceID(in.DeviceID)
+	if err != nil {
+		return "", err
+	}
+	if t.deps.tunnel == nil || !t.deps.tunnel.HasAgentChannel(devID) {
+		return "", fmt.Errorf("设备 #%d 当前离线", devID)
+	}
+	payload, _ := json.Marshal(map[string]string{"path": in.Path})
+	rpcCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	resp, err := t.deps.tunnel.SendRPC(rpcCtx, devID, agentproto.Frame{
+		Type:    agentproto.FrameFileReq,
+		Action:  "read",
+		Payload: payload,
+	})
+	if err != nil {
+		return "", err
+	}
+	if resp.Error != "" {
+		return "", fmt.Errorf("%s", resp.Error)
+	}
+	raw, err := base64.StdEncoding.DecodeString(resp.Data)
+	if err != nil {
+		return "", fmt.Errorf("解码文件内容失败: %w", err)
+	}
+	return truncateToolText(string(raw), 16000), nil
+}
+
+// --- 6. write_file ---
+
+type writeFileTool struct{ deps *toolDeps }
+
+func (t *writeFileTool) Name() string        { return "write_file" }
+func (t *writeFileTool) Description() string { return "向目标设备写入文本文件内容（覆盖写入）。" }
+func (t *writeFileTool) Schema() json.RawMessage {
+	return json.RawMessage(`{"type":"object","required":["path","content"],"properties":{"device_id":{"type":"integer","description":"设备 ID（留空则使用当前会话默认设备）"},"path":{"type":"string","description":"目标文件完整路径"},"content":{"type":"string","description":"要写入的文本内容"}},"additionalProperties":false}`)
+}
+func (t *writeFileTool) Summary(args json.RawMessage) string {
+	var in struct {
+		Path string `json:"path"`
+	}
+	_ = json.Unmarshal(args, &in)
+	return "写入文件: " + in.Path
+}
+func (t *writeFileTool) Execute(ctx context.Context, args json.RawMessage) (string, error) {
+	var in struct {
+		DeviceID uint64 `json:"device_id"`
+		Path     string `json:"path"`
+		Content  string `json:"content"`
+	}
+	if err := json.Unmarshal(args, &in); err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(in.Path) == "" {
+		return "", fmt.Errorf("path 不能为空")
+	}
+	devID, err := t.deps.resolveDeviceID(in.DeviceID)
+	if err != nil {
+		return "", err
+	}
+	if t.deps.tunnel == nil || !t.deps.tunnel.HasAgentChannel(devID) {
+		return "", fmt.Errorf("设备 #%d 当前离线", devID)
+	}
+	payload, _ := json.Marshal(map[string]string{"path": in.Path})
+	dataB64 := base64.StdEncoding.EncodeToString([]byte(in.Content))
+	rpcCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	resp, err := t.deps.tunnel.SendRPC(rpcCtx, devID, agentproto.Frame{
+		Type:    agentproto.FrameFileReq,
+		Action:  "write",
+		Payload: payload,
+		Data:    dataB64,
+	})
+	if err != nil {
+		return "", err
+	}
+	if resp.Error != "" {
+		return "", fmt.Errorf("%s", resp.Error)
+	}
+	return fmt.Sprintf("已写入 %d 字节到 %s", len(in.Content), in.Path), nil
+}
+
+// --- 7. cua_list_tools ---
+
+type cuaListToolsTool struct{ deps *toolDeps }
+
+func (t *cuaListToolsTool) Name() string { return "cua_list_tools" }
+func (t *cuaListToolsTool) Description() string {
+	return "查询目标设备内嵌 CUA Driver 原生桌面自动化支持的工具目录与参数定义。"
+}
+func (t *cuaListToolsTool) Schema() json.RawMessage {
+	return json.RawMessage(`{"type":"object","properties":{"device_id":{"type":"integer","description":"设备 ID（留空则使用当前会话默认设备）"}},"additionalProperties":false}`)
+}
+func (t *cuaListToolsTool) Summary(args json.RawMessage) string { return "获取 CUA 桌面工具列表" }
+func (t *cuaListToolsTool) Execute(ctx context.Context, args json.RawMessage) (string, error) {
+	var in struct {
+		DeviceID uint64 `json:"device_id"`
+	}
+	_ = json.Unmarshal(args, &in)
+	devID, err := t.deps.resolveDeviceID(in.DeviceID)
+	if err != nil {
+		return "", err
+	}
+	if t.deps.tunnel == nil || !t.deps.tunnel.HasAgentChannel(devID) {
+		return "", fmt.Errorf("设备 #%d 当前离线", devID)
+	}
+	payload, _ := json.Marshal(map[string]any{"action": "tools"})
+	rpcCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
+	resp, err := t.deps.tunnel.SendRPC(rpcCtx, devID, agentproto.Frame{
+		Type:    agentproto.FrameCuaReq,
+		Payload: payload,
+	})
+	if err != nil {
+		return "", err
+	}
+	if resp.Error != "" {
+		return "", fmt.Errorf("%s", resp.Error)
+	}
+	return truncateToolText(string(resp.Payload), 16000), nil
+}
+
+// --- 8. cua_call ---
+
+type cuaCallTool struct{ deps *toolDeps }
+
+func (t *cuaCallTool) Name() string { return "cua_call" }
+func (t *cuaCallTool) Description() string {
+	return "调用目标设备的 CUA Driver 原生桌面操作（如 screenshot、click、type_text、press_key 等；具体工具名可通过 cua_list_tools 查询）。"
+}
+func (t *cuaCallTool) Schema() json.RawMessage {
+	return json.RawMessage(`{"type":"object","required":["tool"],"properties":{"device_id":{"type":"integer","description":"设备 ID（留空则使用当前会话默认设备）"},"tool":{"type":"string","description":"CUA 工具名"},"arguments":{"type":"object","description":"传递给该 CUA 工具的 JSON 参数对象"}},"additionalProperties":false}`)
+}
+func (t *cuaCallTool) Summary(args json.RawMessage) string {
+	var in struct {
+		Tool string `json:"tool"`
+	}
+	_ = json.Unmarshal(args, &in)
+	return "执行 CUA 操作: " + in.Tool
+}
+func (t *cuaCallTool) Execute(ctx context.Context, args json.RawMessage) (string, error) {
+	var in struct {
+		DeviceID  uint64         `json:"device_id"`
+		Tool      string         `json:"tool"`
+		Arguments map[string]any `json:"arguments"`
+	}
+	if err := json.Unmarshal(args, &in); err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(in.Tool) == "" {
+		return "", fmt.Errorf("tool 不能为空")
+	}
+	devID, err := t.deps.resolveDeviceID(in.DeviceID)
+	if err != nil {
+		return "", err
+	}
+	if t.deps.tunnel == nil || !t.deps.tunnel.HasAgentChannel(devID) {
+		return "", fmt.Errorf("设备 #%d 当前离线", devID)
+	}
+	if in.Arguments == nil {
+		in.Arguments = map[string]any{}
+	}
+	payload, _ := json.Marshal(map[string]any{
+		"action":    "call",
+		"name":      in.Tool,
+		"arguments": in.Arguments,
+	})
+	rpcCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	resp, err := t.deps.tunnel.SendRPC(rpcCtx, devID, agentproto.Frame{
+		Type:    agentproto.FrameCuaReq,
+		Payload: payload,
+	})
+	if err != nil {
+		return "", err
+	}
+	if resp.Error != "" {
+		return "", fmt.Errorf("%s", resp.Error)
+	}
+	return truncateToolText(string(resp.Payload), 16000), nil
+}
+
+func truncateToolText(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	return s[:maxBytes] + fmt.Sprintf("\n... (已截断，总长度 %d 字节)", len(s))
+}

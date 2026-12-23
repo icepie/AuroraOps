@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"auroraops/internal/config"
+	agentmod "auroraops/internal/module/agent"
 	"auroraops/internal/module/appearance"
 	"auroraops/internal/module/auditlog"
 	"auroraops/internal/module/auth"
@@ -396,6 +397,10 @@ func main() {
 		KCPAddr:    cfg.Server.KCPAddress,
 	}, gdb, enrollSvc, tunnelMgr)
 	discoveryHandler := discovery.NewHandler(discoverySvc)
+	agentHandler := agentmod.NewHandler(gdb, tunnelMgr).WithDeviceAccess(
+		opsHandler.CanAccessDevice,
+		opsHandler.FilterAccessibleDeviceIDs,
+	)
 	engine := router.New(router.Dependencies{
 		Config:         cfg,
 		OfflineUpdateH: offlineUpdateHandler,
@@ -417,6 +422,7 @@ func main() {
 		EnrollH:        enrollHandler,
 		InventoryH:     invHandler,
 		ChatH:          chatHandler,
+		AgentH:         agentHandler,
 		Tunnel:         tunnelMgr,
 	})
 

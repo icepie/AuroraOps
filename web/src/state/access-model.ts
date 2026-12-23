@@ -12,6 +12,7 @@ type RouteId =
   | 'deviceSoftware'
   | 'serverFiles'
   | 'deviceChat'
+  | 'opsAgent'
   | 'deviceControlSettings'
   | 'deviceTelemetry'
   | 'users'
@@ -30,6 +31,7 @@ type RouteId =
   | 'monitor'
   | 'monitorLogs'
   | 'accessSettings'
+  | 'agentSettings'
   | 'releases'
   | 'loginAppearance'
   | 'deviceEnrollment';
@@ -43,6 +45,7 @@ const routes = {
   deviceFiles: { name: 'opsDeviceFiles', serverPath: '/ops/files', path: '/ops/files', title: '文件管理', section: 'control', api: '/opsDevice/view' },
   deviceTelemetry: { name: 'opsDeviceTelemetry', serverPath: '/ops/telemetry', path: '/ops/telemetry', title: '性能监控', section: 'control', api: '/opsDevice/view' },
   deviceChat: { name: 'opsChat', serverPath: '/ops/chat', path: '/ops/chat', title: '协助与消息', section: 'control', api: '/opsChat/conversations' },
+  opsAgent: { name: 'opsAgent', serverPath: '/ops/agent', path: '/ops/agent', title: '智能体', section: 'control', api: '/opsAgent/status' },
   deviceBatch: { name: 'opsDeviceBatch', serverPath: '/ops/batch', path: '/ops/batch', title: '批量控制', section: 'delivery', api: '/opsDevice/list' },
   deviceSoftware: { name: 'opsDeviceSoftware', serverPath: '/ops/software', path: '/ops/software', title: '软件下发', section: 'delivery', api: '/opsSoftware/packages' },
   deviceSchedule: { name: 'opsSchedule', serverPath: '/ops/schedule', path: '/ops/schedule', title: '定时任务', section: 'delivery', api: '/opsSchedule/list' },
@@ -63,6 +66,7 @@ const routes = {
   monitor: { name: 'monitor_serve_monitor', serverPath: '/monitor/serve_monitor', path: '/monitor/service', title: '服务监控', section: 'monitor', api: '/monitor/service' },
   monitorLogs: { name: 'monitor_logs', serverPath: '/monitor/logs', path: '/monitor/logs', title: '日志中心', section: 'monitor', api: '/monitor/logs' },
   deviceEnrollment: { name: 'settings_enrollment', serverPath: '/settings/enrollment', path: '/settings/enrollment', title: '设备注册信息', section: 'settings', api: '/enrollment/tokens' },
+  agentSettings: { name: null, serverPath: null, path: '/settings/agent', title: '智能体配置', section: 'settings', api: null },
   accessSettings: { name: null, serverPath: null, path: '/settings/access', title: '访问入口', section: 'settings', api: null },
   releases: { name: null, serverPath: null, path: '/settings/releases', title: '客户端发布', section: 'settings', api: null },
   loginAppearance: { name: null, serverPath: null, path: '/settings/login-appearance', title: '登录页外观', section: 'settings', api: null },
@@ -195,6 +199,8 @@ export function buildAccess(member: unknown, tree: unknown): AccessModel {
     visible.set('deviceSoftware', { title: routes.deviceSoftware.title });
   }
   if (superGrant) {
+    allowed.add('opsAgent');
+    if (!visible.has('opsAgent')) visible.set('opsAgent', { title: routes.opsAgent.title });
     allowed.add('deviceSchedule');
     if (!visible.has('deviceSchedule')) visible.set('deviceSchedule', { title: routes.deviceSchedule.title });
     allowed.add('deviceWallpaper');
@@ -206,7 +212,7 @@ export function buildAccess(member: unknown, tree: unknown): AccessModel {
   }
   // Branding has a dedicated admin-only API and does not rely on a synthetic menu record.
   if (superGrant) {
-    for (const id of ['branding', 'accessSettings', 'releases', 'loginAppearance'] as const) {
+    for (const id of ['agentSettings', 'branding', 'accessSettings', 'releases', 'loginAppearance'] as const) {
       allowed.add(id);
       visible.set(id, { title: routes[id].title });
     }
