@@ -155,6 +155,9 @@ mod native {
         tray: Option<Tray>,
         started: bool,
         start_hidden: bool,
+        activate_requested: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        activate_waker: std::sync::Arc<std::sync::Mutex<Option<cpui::Waker>>>,
+        _single_instance: Option<crate::single_instance::SingleInstanceGuard>,
         last_dark: bool,
         last_tray_key: Option<(TrayIconStyle, bool)>,
         last_tray_tooltip: String,
@@ -240,6 +243,9 @@ mod native {
                 tray: None,
                 started: false,
                 start_hidden: false,
+                activate_requested: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                activate_waker: std::sync::Arc::new(std::sync::Mutex::new(None)),
+                _single_instance: None,
                 last_dark: false,
                 last_tray_key: None,
                 last_tray_tooltip: String::new(),
@@ -1354,8 +1360,17 @@ mod native {
 
     impl App for AuroraCpuiApp {
         fn update(&mut self, app: &mut AppControl<'_>) {
+            if self
+                .activate_requested
+                .swap(false, std::sync::atomic::Ordering::SeqCst)
+            {
+                self.show_or_open_main(app);
+            }
             if !self.started {
                 self.started = true;
+                if let Ok(mut guard) = self.activate_waker.lock() {
+                    *guard = Some(app.waker());
+                }
 
                 if let Some(icon) = self.build_tray_bitmap(self.last_dark) {
                     if let Ok(tray) = Tray::new("cn.auroraops.client", &icon) {
@@ -2409,6 +2424,28 @@ mod native {
         }
         let mut app = AuroraCpuiApp::new(ipc_addr, version, &initial_page, &initial_mode);
         app.start_hidden = start_hidden;
+        let sock_path = crate::single_instance::default_instance_socket_path();
+        let act_flag = app.activate_requested.clone();
+        let act_waker = app.activate_waker.clone();
+        match crate::single_instance::acquire_single_instance(&sock_path, move || {
+            act_flag.store(true, std::sync::atomic::Ordering::SeqCst);
+            if let Ok(guard) = act_waker.lock() {
+                if let Some(w) = guard.as_ref() {
+                    w.wake();
+                }
+            }
+        }) {
+            Ok(None) => {
+                // Existing GUI instance is already running and has been signaled to focus.
+                return Ok(());
+            }
+            Ok(Some(guard)) => {
+                app._single_instance = Some(guard);
+            }
+            Err(_) => {
+                // Non-fatal fallback: continue launching GUI if socket bind fails.
+            }
+        }
         let options = main_window_options();
         cpui::run_in_background(options, app)
             .map_err(|e| anyhow::anyhow!("cpui run failed: {e}"))
