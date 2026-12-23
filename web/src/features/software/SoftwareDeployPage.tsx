@@ -18,6 +18,7 @@ import {
   Input,
 } from '../../components/ui';
 import { useSession } from '../../state/session';
+import { ServerFilePickerDialog } from '../serverfiles/ServerFilePickerDialog';
 import { overlayDeviceStatuses } from '../devices/status-stream';
 import { useDeviceStatus } from '../devices/use-device-status';
 
@@ -121,6 +122,7 @@ export function SoftwareDeployPage() {
 
   // Upload draft state
   const [uploadOpen, setUploadOpen] = useState(false);
+  const [serverPickerOpen, setServerPickerOpen] = useState(false);
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [uploadName, setUploadName] = useState('');
   const [uploadVersion, setUploadVersion] = useState('1.0.0');
@@ -207,6 +209,24 @@ export function SoftwareDeployPage() {
     },
   });
 
+  const fromServerFileMutation = useMutation({
+    mutationFn: async (serverFilePath: string) =>
+      api('/opsSoftware/packages/from-server-file', {
+        method: 'POST',
+        token,
+        body: { serverFilePath },
+      }) as Promise<SoftwarePackage>,
+    onSuccess: async (pkg) => {
+      appToast.success(`已从服务端文件库导入「${pkg.name}」`);
+      setServerPickerOpen(false);
+      setSelectedPkgId(pkg.id);
+      await queryClient.invalidateQueries({ queryKey: ['software-packages'] });
+    },
+    onError: (err) => {
+      appToast.error(err instanceof Error ? err.message : '导入失败');
+    },
+  });
+
   const deletePkgMutation = useMutation({
     mutationFn: (id: number) => api(`/opsSoftware/packages/${id}/delete`, { method: 'POST', token }),
     onSuccess: async () => {
@@ -259,10 +279,16 @@ export function SoftwareDeployPage() {
         title="软件下发"
         subtitle="集中上传安装包或脚本，配置静默安装参数并批量下发到在线受控终端，自动校验 SHA-256 并回收安装回执。"
         actions={
-          <Button kind="primary" onClick={() => setUploadOpen((v) => !v)}>
-            <Icon name="plus" size={14} />
-            <span>{uploadOpen ? '收起上传' : '上传软件包'}</span>
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button kind="secondary" onClick={() => setServerPickerOpen(true)}>
+              <Icon name="folder" size={14} />
+              <span>从服务端文件选择</span>
+            </Button>
+            <Button kind="primary" onClick={() => setUploadOpen((v) => !v)}>
+              <Icon name="plus" size={14} />
+              <span>{uploadOpen ? '收起上传' : '上传软件包'}</span>
+            </Button>
+          </div>
         }
       />
 
@@ -599,6 +625,19 @@ export function SoftwareDeployPage() {
           </Card>
         )}
       </PageContent>
+
+      {serverPickerOpen && token && (
+        <ServerFilePickerDialog
+          token={token}
+          title="从服务端文件库选择安装包"
+          onClose={() => setServerPickerOpen(false)}
+          onSelect={(entry) => {
+            if (!fromServerFileMutation.isPending) {
+              fromServerFileMutation.mutate(entry.path);
+            }
+          }}
+        />
+      )}
     </PageShell>
   );
 }

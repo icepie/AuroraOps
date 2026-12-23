@@ -92,6 +92,7 @@ const pageIcons: Record<string, MenuIconName> = {
   '/ops/files': 'folder',
   '/ops/batch': 'rows',
   '/ops/software': 'download',
+  '/ops/server-files': 'folder',
   '/ops/chat': 'bell',
   '/ops/control-settings': 'settings',
   '/ops/telemetry': 'activity',

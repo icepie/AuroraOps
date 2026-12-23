@@ -8,6 +8,7 @@ type RouteId =
   | 'deviceFiles'
   | 'deviceBatch'
   | 'deviceSoftware'
+  | 'serverFiles'
   | 'deviceChat'
   | 'deviceControlSettings'
   | 'deviceTelemetry'
@@ -39,6 +40,7 @@ const routes = {
   deviceFiles: { name: 'opsDeviceFiles', serverPath: '/ops/files', path: '/ops/files', title: '文件管理', section: 'control', api: '/opsDevice/view' },
   deviceBatch: { name: 'opsDeviceBatch', serverPath: '/ops/batch', path: '/ops/batch', title: '批量控制', section: 'control', api: '/opsDevice/list' },
   deviceSoftware: { name: 'opsDeviceSoftware', serverPath: '/ops/software', path: '/ops/software', title: '软件下发', section: 'control', api: '/opsSoftware/packages' },
+  serverFiles: { name: 'opsServerFiles', serverPath: '/ops/server-files', path: '/ops/server-files', title: '服务端文件', section: 'control', api: '/serverFiles/list' },
   deviceChat: { name: 'opsChat', serverPath: '/ops/chat', path: '/ops/chat', title: '协助与消息', section: 'control', api: '/opsChat/conversations' },
   deviceControlSettings: { name: 'opsControlSettings', serverPath: '/ops/control-settings', path: '/ops/control-settings', title: '其他设置', section: 'control', api: '/opsDevice/list' },
   deviceTelemetry: { name: 'opsDeviceTelemetry', serverPath: '/ops/telemetry', path: '/ops/telemetry', title: '性能监控', section: 'control', api: '/opsDevice/view' },
@@ -184,6 +186,8 @@ export function buildAccess(member: unknown, tree: unknown): AccessModel {
   if (superGrant) {
     allowed.add('deviceSoftware');
     visible.set('deviceSoftware', { title: routes.deviceSoftware.title });
+    allowed.add('serverFiles');
+    visible.set('serverFiles', { title: routes.serverFiles.title });
   }
   // Branding has a dedicated admin-only API and does not rely on a synthetic menu record.
   if (superGrant) {

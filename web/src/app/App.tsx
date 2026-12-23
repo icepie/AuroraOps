@@ -113,6 +113,9 @@ const BatchOperationsPage = lazyWithRetry(() =>
 const SoftwareDeployPage = lazyWithRetry(() =>
   import('../features/software/SoftwareDeployPage').then((m) => ({ default: m.SoftwareDeployPage })),
 );
+const ServerFilesPage = lazyWithRetry(() =>
+  import('../features/serverfiles/ServerFilesPage').then((m) => ({ default: m.ServerFilesPage })),
+);
 const ChatWorkspacePage = lazyWithRetry(() =>
   import('../features/chat/ChatWorkspacePage').then((m) => ({ default: m.ChatWorkspacePage })),
 );
@@ -297,6 +300,9 @@ export function App() {
                 </Route>
                 <Route element={<RouteAccess route="deviceSoftware" />}>
                   <Route path="/ops/software" element={<SoftwareDeployPage />} />
+                </Route>
+                <Route element={<RouteAccess route="serverFiles" />}>
+                  <Route path="/ops/server-files" element={<ServerFilesPage />} />
                 </Route>
                 <Route element={<RouteAccess route="deviceChat" />}>
                   <Route path="/ops/chat" element={<ChatWorkspacePage />} />

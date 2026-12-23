@@ -91,11 +91,19 @@ func AutoMigrate(db *gorm.DB) error {
 	return db.AutoMigrate(&Package{}, &Task{}, &TaskItem{})
 }
 
+type FileSourceFunc func(ctx context.Context, relPath string) (io.ReadCloser, int64, string, error)
+
 type Handler struct {
 	db         *gorm.DB
 	tunnel     *tunnel.Manager
 	dir        string
 	signSecret []byte
+	fileSource FileSourceFunc
+}
+
+func (h *Handler) WithFileSource(fn FileSourceFunc) *Handler {
+	h.fileSource = fn
+	return h
 }
 
 // NewHandler creates a software repository and deployment handler.
@@ -296,6 +304,111 @@ func (h *Handler) CreatePackage(c *gin.Context) {
 		SHA256:        hex.EncodeToString(hasher.Sum(nil)),
 		InstallPreset: preset,
 		InstallArgs:   installArgs,
+		StorageName:   storageName,
+		CreatedBy:     createdBy,
+	}
+	if err := h.db.WithContext(c.Request.Context()).Create(&pkg).Error; err != nil {
+		_ = root.Remove(storageName)
+		response.Fail(c, response.CodeInternal, err.Error())
+		return
+	}
+	response.OK(c, pkg)
+}
+
+// CreatePackageFromServerFile registers a software package directly from a file in Server File Manager.
+func (h *Handler) CreatePackageFromServerFile(c *gin.Context) {
+	if h.fileSource == nil {
+		response.Fail(c, response.CodeInternal, "服务端文件库未就绪")
+		return
+	}
+	var req struct {
+		ServerFilePath string `json:"serverFilePath" binding:"required"`
+		Name           string `json:"name"`
+		Version        string `json:"version"`
+		Platform       string `json:"platform"`
+		Arch           string `json:"arch"`
+		InstallPreset  string `json:"installPreset"`
+		InstallArgs    string `json:"installArgs"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.Fail(c, response.CodeBadRequest, "请选择服务端文件")
+		return
+	}
+	rc, size, origName, err := h.fileSource(c.Request.Context(), req.ServerFilePath)
+	if err != nil {
+		response.Fail(c, response.CodeNotFound, err.Error())
+		return
+	}
+	defer rc.Close()
+
+	if size > maxPackageUploadBytes {
+		response.Fail(c, response.CodeBadRequest, "软件包大小须小于或等于 512 MiB")
+		return
+	}
+
+	filename := sanitizeFilename(origName)
+	name := strings.TrimSpace(req.Name)
+	if name == "" {
+		name = filename
+	}
+	platform := strings.ToLower(strings.TrimSpace(req.Platform))
+	if platform == "" {
+		lower := strings.ToLower(filename)
+		switch {
+		case strings.HasSuffix(lower, ".exe"), strings.HasSuffix(lower, ".msi"):
+			platform = "windows"
+		case strings.HasSuffix(lower, ".deb"), strings.HasSuffix(lower, ".rpm"), strings.HasSuffix(lower, ".sh"):
+			platform = "linux"
+		default:
+			platform = "all"
+		}
+	}
+	arch := strings.ToLower(strings.TrimSpace(req.Arch))
+	if arch == "" {
+		arch = "all"
+	}
+	preset := inferPreset(filename, req.InstallPreset)
+
+	storageName, err := randomHex(16)
+	if err != nil {
+		response.Fail(c, response.CodeInternal, err.Error())
+		return
+	}
+	root, err := h.root(true)
+	if err != nil {
+		response.Fail(c, response.CodeInternal, err.Error())
+		return
+	}
+	defer root.Close()
+
+	dst, err := root.OpenFile(storageName, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
+	if err != nil {
+		response.Fail(c, response.CodeInternal, err.Error())
+		return
+	}
+	hasher := sha256.New()
+	written, copyErr := io.Copy(io.MultiWriter(dst, hasher), io.LimitReader(rc, maxPackageUploadBytes+1))
+	closeErr := dst.Close()
+	if copyErr != nil || closeErr != nil || written <= 0 || written > maxPackageUploadBytes {
+		_ = root.Remove(storageName)
+		response.Fail(c, response.CodeBadRequest, "读取或保存服务端文件失败")
+		return
+	}
+
+	createdBy := ""
+	if claims, ok := middleware.CurrentClaims(c); ok && claims != nil {
+		createdBy = claims.Username
+	}
+	pkg := Package{
+		Name:          name,
+		Version:       strings.TrimSpace(req.Version),
+		Platform:      platform,
+		Arch:          arch,
+		Filename:      filename,
+		Size:          written,
+		SHA256:        hex.EncodeToString(hasher.Sum(nil)),
+		InstallPreset: preset,
+		InstallArgs:   strings.TrimSpace(req.InstallArgs),
 		StorageName:   storageName,
 		CreatedBy:     createdBy,
 	}

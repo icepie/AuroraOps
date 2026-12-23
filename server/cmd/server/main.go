@@ -26,6 +26,7 @@ import (
 	"auroraops/internal/module/monitor"
 	"auroraops/internal/module/ops"
 	"auroraops/internal/module/releases"
+	"auroraops/internal/module/serverfiles"
 	"auroraops/internal/module/software"
 	"auroraops/internal/module/system"
 	"auroraops/internal/module/tunnel"
@@ -252,6 +253,19 @@ func main() {
 		slog.Error("init software handler failed", "error", err)
 		os.Exit(1)
 	}
+	var sfBackend serverfiles.Backend
+	if store != nil {
+		sfBackend = serverfiles.NewS3Backend(store, cfg.Storage.Endpoint)
+	} else {
+		lb, lbErr := serverfiles.NewLocalBackend(cfg.Storage.LocalDir)
+		if lbErr != nil {
+			slog.Error("init serverfiles local backend failed", "error", lbErr)
+			os.Exit(1)
+		}
+		sfBackend = lb
+	}
+	serverFilesHandler := serverfiles.NewHandler(sfBackend)
+	softwareHandler.WithFileSource(sfBackend.Open)
 	chatStore, err := chat.NewLocalStorage("storage/chat-attachments")
 	if err != nil {
 		slog.Error("invalid chat attachment storage", "error", err)
@@ -292,6 +306,7 @@ func main() {
 		SysH:           system.NewHandler(sysSvc),
 		OpsH:           opsHandler,
 		SoftwareH:      softwareHandler,
+		ServerFilesH:   serverFilesHandler,
 		DiscoveryH:     discoveryHandler,
 		EnrollH:        enrollHandler,
 		InventoryH:     invHandler,

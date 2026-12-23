@@ -21,6 +21,7 @@ import (
 	"auroraops/internal/module/monitor"
 	"auroraops/internal/module/ops"
 	"auroraops/internal/module/releases"
+	"auroraops/internal/module/serverfiles"
 	"auroraops/internal/module/software"
 	"auroraops/internal/module/system"
 	"auroraops/internal/module/tunnel"
@@ -46,6 +47,7 @@ type Dependencies struct {
 	SysH           *system.Handler
 	OpsH           *ops.Handler
 	SoftwareH      *software.Handler
+	ServerFilesH   *serverfiles.Handler
 	DiscoveryH     *discovery.Handler
 	EnrollH        *enrollment.Handler
 	InventoryH     *inventory.Handler
@@ -352,10 +354,20 @@ func New(deps Dependencies) *gin.Engine {
 				if deps.SoftwareH != nil {
 					protected.GET("/opsSoftware/packages", deps.SoftwareH.ListPackages)
 					protected.POST("/opsSoftware/packages", deps.SoftwareH.CreatePackage)
+					protected.POST("/opsSoftware/packages/from-server-file", deps.SoftwareH.CreatePackageFromServerFile)
 					protected.POST("/opsSoftware/packages/:id/delete", deps.SoftwareH.DeletePackage)
 					protected.POST("/opsSoftware/deploy", deps.SoftwareH.Deploy)
 					protected.GET("/opsSoftware/tasks", deps.SoftwareH.ListTasks)
 					protected.GET("/opsSoftware/tasks/:id", deps.SoftwareH.GetTask)
+				}
+				if deps.ServerFilesH != nil {
+					protected.GET("/serverFiles/info", deps.ServerFilesH.Info)
+					protected.GET("/serverFiles/list", deps.ServerFilesH.List)
+					protected.POST("/serverFiles/mkdir", deps.ServerFilesH.Mkdir)
+					protected.POST("/serverFiles/upload", deps.ServerFilesH.Upload)
+					protected.POST("/serverFiles/rename", deps.ServerFilesH.Rename)
+					protected.POST("/serverFiles/delete", deps.ServerFilesH.Delete)
+					protected.GET("/serverFiles/download", deps.ServerFilesH.Download)
 				}
 
 				protected.GET("/opsDeviceGroup/list", deps.OpsH.GroupList)

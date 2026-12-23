@@ -46,11 +46,11 @@ var (
 // static configuration; the deployment provisions the bucket separately.
 func New(cfg config.StorageConfig) (*Store, error) {
 	switch cfg.Driver {
-	case "", "database":
+	case "", "database", "local":
 		return nil, nil
 	case "s3":
 	default:
-		return nil, errors.New("storage driver must be database or s3")
+		return nil, errors.New("storage driver must be database, local, or s3")
 	}
 	endpoint, err := validateEndpoint(cfg.Endpoint)
 	if err != nil {
@@ -193,4 +193,136 @@ func (s *Store) Get(ctx context.Context, key string) ([]byte, error) {
 		return nil, errors.New("invalid image object size")
 	}
 	return data, nil
+}
+
+// ObjectEntry describes a file or virtual directory stored in S3/MinIO/RustFS.
+type ObjectEntry struct {
+	Key     string
+	Size    int64
+	ModTime time.Time
+	IsDir   bool
+}
+
+func (s *Store) Bucket() string { return s.bucket }
+func (s *Store) Prefix() string { return s.prefix }
+
+func (s *Store) fullKey(relKey string) string {
+	k := strings.TrimLeft(relKey, "/")
+	if s.prefix == "" {
+		return k
+	}
+	return s.prefix + "/" + k
+}
+
+// ListObjects lists direct children (files and CommonPrefixes directories) under relPrefix.
+func (s *Store) ListObjects(ctx context.Context, relPrefix string) ([]ObjectEntry, error) {
+	prefix := s.fullKey(relPrefix)
+	if prefix != "" && !strings.HasSuffix(prefix, "/") {
+		prefix += "/"
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+
+	var entries []ObjectEntry
+	var token *string
+	for {
+		out, err := s.client.ListObjectsV2(ctx, &s3.ListObjectsV2Input{
+			Bucket:            aws.String(s.bucket),
+			Prefix:            aws.String(prefix),
+			Delimiter:         aws.String("/"),
+			ContinuationToken: token,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("S3 ListObjectsV2: %w", err)
+		}
+		for _, cp := range out.CommonPrefixes {
+			k := aws.ToString(cp.Prefix)
+			entries = append(entries, ObjectEntry{
+				Key:   strings.TrimPrefix(k, s.fullKey("")),
+				IsDir: true,
+			})
+		}
+		for _, obj := range out.Contents {
+			k := aws.ToString(obj.Key)
+			if k == prefix || strings.HasSuffix(k, "/.aurora_keep") {
+				continue
+			}
+			var mt time.Time
+			if obj.LastModified != nil {
+				mt = *obj.LastModified
+			}
+			entries = append(entries, ObjectEntry{
+				Key:     strings.TrimPrefix(k, s.fullKey("")),
+				Size:    aws.ToInt64(obj.Size),
+				ModTime: mt,
+			})
+		}
+		if !aws.ToBool(out.IsTruncated) || out.NextContinuationToken == nil {
+			break
+		}
+		token = out.NextContinuationToken
+	}
+	return entries, nil
+}
+
+// PutObjectStream uploads an arbitrary object stream (e.g. installer or shared file).
+func (s *Store) PutObjectStream(ctx context.Context, relKey string, r io.Reader, size int64, contentType string) error {
+	if strings.TrimSpace(contentType) == "" {
+		contentType = "application/octet-stream"
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	in := &s3.PutObjectInput{
+		Bucket:      aws.String(s.bucket),
+		Key:         aws.String(s.fullKey(relKey)),
+		Body:        r,
+		ContentType: aws.String(contentType),
+	}
+	if size >= 0 {
+		in.ContentLength = aws.Int64(size)
+	}
+	if _, err := s.client.PutObject(ctx, in); err != nil {
+		return fmt.Errorf("S3 PutObject: %w", err)
+	}
+	return nil
+}
+
+// OpenObjectStream opens an object stream for reading. Caller must close the returned ReadCloser.
+func (s *Store) OpenObjectStream(ctx context.Context, relKey string) (io.ReadCloser, int64, error) {
+	out, err := s.client.GetObject(ctx, &s3.GetObjectInput{
+		Bucket: aws.String(s.bucket),
+		Key:    aws.String(s.fullKey(relKey)),
+	})
+	if err != nil {
+		return nil, 0, fmt.Errorf("S3 GetObject: %w", err)
+	}
+	return out.Body, aws.ToInt64(out.ContentLength), nil
+}
+
+// DeleteObject removes a single object key.
+func (s *Store) DeleteObject(ctx context.Context, relKey string) error {
+	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
+	defer cancel()
+	if _, err := s.client.DeleteObject(ctx, &s3.DeleteObjectInput{
+		Bucket: aws.String(s.bucket),
+		Key:    aws.String(s.fullKey(relKey)),
+	}); err != nil {
+		return fmt.Errorf("S3 DeleteObject: %w", err)
+	}
+	return nil
+}
+
+// CopyObject copies an object within the same bucket.
+func (s *Store) CopyObject(ctx context.Context, srcRelKey, dstRelKey string) error {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	copySrc := url.PathEscape(s.bucket + "/" + s.fullKey(srcRelKey))
+	if _, err := s.client.CopyObject(ctx, &s3.CopyObjectInput{
+		Bucket:     aws.String(s.bucket),
+		CopySource: aws.String(copySrc),
+		Key:        aws.String(s.fullKey(dstRelKey)),
+	}); err != nil {
+		return fmt.Errorf("S3 CopyObject: %w", err)
+	}
+	return nil
 }
