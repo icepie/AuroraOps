@@ -994,7 +994,13 @@ impl Daemon {
         let _ = std::fs::remove_file(&addr);
         let listener = UnixListener::bind(&addr)
             .with_context(|| format!("bind unix IPC socket {}", addr.display()))?;
-        std::fs::set_permissions(&addr, std::fs::Permissions::from_mode(0o660))?;
+        // When running as root system service, allow local desktop GUI users to connect to the IPC socket.
+        let sock_mode = if unsafe { libc::geteuid() } == 0 {
+            0o666
+        } else {
+            0o660
+        };
+        std::fs::set_permissions(&addr, std::fs::Permissions::from_mode(sock_mode))?;
 
         let channel = Arc::clone(&self.channel);
         tokio::spawn(async move {

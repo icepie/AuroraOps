@@ -46,6 +46,7 @@ Wants=network-online.target
 Type=simple
 User=root
 ExecStart=/usr/local/bin/${bin_name} service --state-dir /var/lib/auroraops/state --ipc-addr /run/auroraops-client.sock
+ExecStartPost=/bin/sh -c 'for i in 1 2 3 4 5 6; do [ -S /run/auroraops-client.sock ] && chmod 0666 /run/auroraops-client.sock && break; sleep 0.5; done'
 Restart=always
 RestartSec=3
 
