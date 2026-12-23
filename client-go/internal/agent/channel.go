@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"auroraops-client/internal/agentproto"
+	"auroraops-client/internal/tamper"
 	"auroraops-client/internal/enrollclient"
 	"auroraops-client/internal/state"
 	"auroraops-client/internal/telemetry"
@@ -705,6 +706,48 @@ func (c *Channel) connectAndServe(ctx context.Context, st state.MachineState) er
 			if len(frame.Payload) > 0 {
 				go c.handleClientUpdate(send, frame.Payload)
 			}
+		case agentproto.FrameTamperPolicy:
+			var pol tamper.Policy
+			if len(frame.Payload) > 0 && json.Unmarshal(frame.Payload, &pol) == nil {
+				dir := tamper.DefaultStateDir()
+				_ = tamper.SavePolicy(dir, pol)
+				if pol.Enabled && pol.ImmutableFiles {
+					tamper.ApplyAllImmutable(dir)
+				} else {
+					tamper.ReleaseAllImmutable(dir)
+				}
+			}
+		case agentproto.FrameTamperLease:
+			var lease tamper.Lease
+			if len(frame.Payload) > 0 && json.Unmarshal(frame.Payload, &lease) == nil {
+				dir := tamper.DefaultStateDir()
+				_ = tamper.WriteLease(dir, lease)
+				tamper.ReleaseAllImmutable(dir)
+			}
+		case agentproto.FrameClientUninstall:
+			go func(req agentproto.Frame) {
+				var p struct {
+					UninstallLease tamper.Lease `json:"uninstallLease"`
+					PurgeData      bool         `json:"purgeData"`
+				}
+				if err := json.Unmarshal(req.Payload, &p); err != nil || p.UninstallLease.ExpiresAt <= time.Now().Unix() {
+					_ = send(agentproto.Frame{
+						Type:      agentproto.FrameClientUninstallRes,
+						RequestID: req.RequestID,
+						Error:     "invalid or expired uninstall lease",
+					})
+					return
+				}
+				dir := tamper.DefaultStateDir()
+				_ = tamper.WriteLease(dir, p.UninstallLease)
+				ack, _ := json.Marshal(map[string]any{"accepted": true, "status": "scheduled"})
+				_ = send(agentproto.Frame{
+					Type:      agentproto.FrameClientUninstallRes,
+					RequestID: req.RequestID,
+					Payload:   ack,
+				})
+				_ = tamper.LaunchDetachedSelfUninstall(dir, p.PurgeData)
+			}(frame)
 		}
 	}
 }

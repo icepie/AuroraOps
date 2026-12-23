@@ -79,9 +79,34 @@ X-GNOME-Autostart-enabled=true
 NoDisplay=false
 EOF
 
-  cat >"$stage/postinstall.sh" <<'EOF'
+  cat >"$stage/preremove.sh" <<EOF
 #!/bin/sh
 set -e
+# DEB passes "remove"/"purge"/"upgrade"; RPM passes \$1=0 (remove) or \$1>=1 (upgrade)
+if [ "\$1" = "remove" ] || [ "\$1" = "purge" ] || [ "\$1" = "0" ]; then
+  if [ -x "/usr/local/bin/${bin_name}" ]; then
+    "/usr/local/bin/${bin_name}" tamper check-uninstall
+    "/usr/local/bin/${bin_name}" tamper release-immutable || true
+  fi
+  if command -v systemctl >/dev/null 2>&1; then
+    systemctl stop auroraops-agent.service 2>/dev/null || true
+    systemctl disable auroraops-agent.service 2>/dev/null || true
+  fi
+else
+  # Upgrade path: release immutable bit so package manager can replace binaries cleanly
+  if [ -x "/usr/local/bin/${bin_name}" ]; then
+    "/usr/local/bin/${bin_name}" tamper release-immutable || true
+  fi
+fi
+EOF
+  chmod 0755 "$stage/preremove.sh"
+
+  cat >"$stage/postinstall.sh" <<EOF
+#!/bin/sh
+set -e
+if [ -x "/usr/local/bin/${bin_name}" ]; then
+  "/usr/local/bin/${bin_name}" tamper apply-immutable || true
+fi
 if command -v systemctl >/dev/null 2>&1; then
   systemctl daemon-reload || true
   systemctl enable --now auroraops-agent.service || true
@@ -94,13 +119,13 @@ if command -v update-desktop-database >/dev/null 2>&1; then
 fi
 # Create Desktop shortcuts for existing local users (supports Chinese 桌面 and English Desktop)
 for home_dir in /home/*; do
-  [ -d "$home_dir" ] || continue
-  user="$(basename "$home_dir")"
-  for desk in "$home_dir/桌面" "$home_dir/Desktop"; do
-    if [ -d "$desk" ]; then
-      cp -f /usr/share/applications/auroraops-client.desktop "$desk/AuroraOps.desktop" || true
-      chmod 0755 "$desk/AuroraOps.desktop" || true
-      chown "$user:$user" "$desk/AuroraOps.desktop" 2>/dev/null || true
+  [ -d "\$home_dir" ] || continue
+  user="\$(basename "\$home_dir")"
+  for desk in "\$home_dir/桌面" "\$home_dir/Desktop"; do
+    if [ -d "\$desk" ]; then
+      cp -f /usr/share/applications/auroraops-client.desktop "\$desk/AuroraOps.desktop" || true
+      chmod 0755 "\$desk/AuroraOps.desktop" || true
+      chown "\$user:\$user" "\$desk/AuroraOps.desktop" 2>/dev/null || true
     fi
   done
 done
@@ -143,6 +168,7 @@ contents:
     file_info:
       mode: 0644
 scripts:
+  preremove: "${stage}/preremove.sh"
   postinstall: "${stage}/postinstall.sh"
 EOF
 

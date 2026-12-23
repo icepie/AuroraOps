@@ -14,6 +14,7 @@ import {
   saveControlPreferences,
   type DeviceControlPreferences,
 } from './control-preferences';
+import { TamperProtectionPanel } from './TamperProtectionPanel';
 import {
   Badge,
   Button,
@@ -336,6 +337,9 @@ export function DeviceControlSettingsPage() {
               </CardContent>
             </Card>
           </div>
+        </div>
+        <div className="mt-4">
+          <TamperProtectionPanel />
         </div>
       </PageContent>
     </PageShell>

@@ -70,4 +70,10 @@ const (
 
 	FrameClientUpdate    = "client_update"
 	FrameClientUpdateRes = "client_update_res"
+
+	FrameTamperPolicy       = "tamper_policy"
+	FrameTamperLease        = "tamper_lease"
+	FrameClientUninstall    = "client_uninstall"
+	FrameClientUninstallRes = "client_uninstall_res"
+	FrameTamperAlert        = "tamper_alert"
 )

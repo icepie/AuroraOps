@@ -18,6 +18,7 @@ pub mod session_guard;
 pub mod single_instance;
 mod state;
 mod system_mode;
+pub mod tamper;
 mod telemetry;
 mod telemetry_extra;
 mod telemetry_gpu;
@@ -104,6 +105,15 @@ enum Commands {
         #[arg(long, alias = "silent", default_value_t = false)]
         start_hidden: bool,
     },
+    /// Anti-uninstall / tamper protection CLI (verify, check-uninstall, apply-immutable, release-immutable)
+    Tamper {
+        /// Action: verify | check-uninstall | apply-immutable | release-immutable
+        action: String,
+        #[arg(long, default_value = "")]
+        code: String,
+        #[arg(long)]
+        state_dir: Option<PathBuf>,
+    },
     /// Print build variant & IPC metadata
     Version,
 }
@@ -160,6 +170,15 @@ enum ServiceCommands {
     },
     /// Stop & remove the Windows SCM service (requires Administrator)
     UninstallService,
+    /// Anti-uninstall / tamper protection CLI (verify, check-uninstall, apply-immutable, release-immutable)
+    Tamper {
+        /// Action: verify | check-uninstall | apply-immutable | release-immutable
+        action: String,
+        #[arg(long, default_value = "")]
+        code: String,
+        #[arg(long)]
+        state_dir: Option<PathBuf>,
+    },
     /// Print build variant & IPC metadata
     Version,
 }
@@ -307,7 +326,39 @@ pub fn run_unified_cli() -> Result<()> {
             ca_cert,
             helper_addr,
         } => windows_service::install_service(state_dir, ipc_addr, ca_cert, helper_addr),
-        Commands::UninstallService => windows_service::uninstall_service(),
+        Commands::UninstallService => {
+            let dir = tamper::default_state_dir();
+            tamper::check_uninstall_allowed(&dir, tamper::now_unix())?;
+            windows_service::uninstall_service()
+        }
+        Commands::Tamper {
+            action,
+            code,
+            state_dir,
+        } => {
+            let dir = state_dir.unwrap_or_else(tamper::default_state_dir);
+            match action.as_str() {
+                "verify" => {
+                    tamper::verify_code_and_issue_lease(&dir, &code, tamper::now_unix())?;
+                    println!("tamper unlock lease issued (10m)");
+                    Ok(())
+                }
+                "check-uninstall" => tamper::check_uninstall_allowed(&dir, tamper::now_unix()),
+                "apply-immutable" => {
+                    if let Ok(pol) = tamper::load_policy(&dir) {
+                        if pol.enabled && pol.immutable_files {
+                            tamper::apply_all_immutable(&dir);
+                        }
+                    }
+                    Ok(())
+                }
+                "release-immutable" => {
+                    tamper::release_all_immutable(&dir);
+                    Ok(())
+                }
+                other => Err(anyhow::anyhow!("unknown tamper action: {other}")),
+            }
+        }
         Commands::Gui {
             ipc_addr,
             page,
@@ -356,7 +407,39 @@ pub fn run_service_cli() -> Result<()> {
             ca_cert,
             helper_addr,
         } => windows_service::install_service(state_dir, ipc_addr, ca_cert, helper_addr),
-        ServiceCommands::UninstallService => windows_service::uninstall_service(),
+        ServiceCommands::UninstallService => {
+            let dir = tamper::default_state_dir();
+            tamper::check_uninstall_allowed(&dir, tamper::now_unix())?;
+            windows_service::uninstall_service()
+        }
+        ServiceCommands::Tamper {
+            action,
+            code,
+            state_dir,
+        } => {
+            let dir = state_dir.unwrap_or_else(tamper::default_state_dir);
+            match action.as_str() {
+                "verify" => {
+                    tamper::verify_code_and_issue_lease(&dir, &code, tamper::now_unix())?;
+                    println!("tamper unlock lease issued (10m)");
+                    Ok(())
+                }
+                "check-uninstall" => tamper::check_uninstall_allowed(&dir, tamper::now_unix()),
+                "apply-immutable" => {
+                    if let Ok(pol) = tamper::load_policy(&dir) {
+                        if pol.enabled && pol.immutable_files {
+                            tamper::apply_all_immutable(&dir);
+                        }
+                    }
+                    Ok(())
+                }
+                "release-immutable" => {
+                    tamper::release_all_immutable(&dir);
+                    Ok(())
+                }
+                other => Err(anyhow::anyhow!("unknown tamper action: {other}")),
+            }
+        }
     }
 }
 

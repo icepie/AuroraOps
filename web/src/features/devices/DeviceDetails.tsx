@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useLocation, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { ApiError } from '../../api/client';
 import type { Device, LocationChoice } from '../../api/contracts';
 import { getDevice, getLocationOptions, saveDevice, saveDeviceDepartment } from '../../api/operations';
@@ -28,6 +28,7 @@ import { flattenLocationChoices } from '../locations/data';
 import { DeviceObservedInventorySection } from '../inventory/ObservedInventoryPanel';
 import { departmentChoices, useDeviceDepartments } from './DeviceDepartment';
 import { DeviceRenameDialog } from './DeviceRenameDialog';
+import { DeviceTamperActionsCard } from './TamperProtectionPanel';
 import { deviceId, missing, statusText, timeLabel } from './device-model';
 
 function DetailCard({ title, fields }: { title: string; fields: [string, string, boolean?][] }) {
@@ -49,6 +50,7 @@ export function DeviceDetails() {
   const route = useParams<{ id: string }>();
   const id = deviceId(route.id);
   const location = useLocation();
+  const navigate = useNavigate();
   const state = location.state as { returnTo?: string } | null;
   const listPath = state?.returnTo?.startsWith('/devices?') ? state.returnTo : '/devices';
   const { session, invalidate } = useSession();
@@ -284,6 +286,14 @@ export function DeviceDetails() {
               </div>
               <div className="lg:col-span-2">
                 <DeviceObservedInventorySection deviceId={id} />
+              </div>
+              <div className="lg:col-span-2">
+                <DeviceTamperActionsCard
+                  deviceId={Number(data.id)}
+                  deviceName={data.name || data.hostname || `#${data.id}`}
+                  online={data.status === 1}
+                  onUnregistered={() => navigate(listPath)}
+                />
               </div>
             </div>
           )

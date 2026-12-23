@@ -1,5 +1,15 @@
 #!/bin/sh
 set -eu
-if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
-    deb-systemd-invoke stop auroraops-client.service
+if [ "$1" = remove ] || [ "$1" = purge ]; then
+    if [ -x /usr/libexec/auroraops/client ]; then
+        /usr/libexec/auroraops/client tamper check-uninstall
+        /usr/libexec/auroraops/client tamper release-immutable || true
+    fi
+    if [ -d /run/systemd/system ]; then
+        deb-systemd-invoke stop auroraops-client.service
+    fi
+elif [ "$1" = upgrade ]; then
+    if [ -x /usr/libexec/auroraops/client ]; then
+        /usr/libexec/auroraops/client tamper release-immutable || true
+    fi
 fi

@@ -569,6 +569,71 @@ impl AgentChannel {
                                             });
                                         }
                                     }
+                                    "tamper_policy" => {
+                                        if let Some(payload) = frame.payload.as_ref() {
+                                            if let Ok(pol) = serde_json::from_value::<crate::tamper::TamperPolicy>(payload.clone()) {
+                                                let dir = crate::tamper::default_state_dir();
+                                                let _ = crate::tamper::save_policy(&dir, &pol);
+                                                if pol.enabled && pol.immutable_files {
+                                                    crate::tamper::apply_all_immutable(&dir);
+                                                } else {
+                                                    crate::tamper::release_all_immutable(&dir);
+                                                }
+                                            }
+                                        }
+                                    }
+                                    "tamper_lease" => {
+                                        if let Some(payload) = frame.payload.as_ref() {
+                                            if let Ok(lease) = serde_json::from_value::<crate::tamper::TamperLease>(payload.clone()) {
+                                                let dir = crate::tamper::default_state_dir();
+                                                let _ = crate::tamper::write_lease(&dir, &lease);
+                                                crate::tamper::release_all_immutable(&dir);
+                                            }
+                                        }
+                                    }
+                                    "client_uninstall" => {
+                                        let tx_un = tx.clone();
+                                        let req_id = frame.request_id.clone();
+                                        let payload = frame.payload.clone();
+                                        tokio::spawn(async move {
+                                            let lease_opt = payload
+                                                .as_ref()
+                                                .and_then(|v| v.get("uninstallLease"))
+                                                .and_then(|v| serde_json::from_value::<crate::tamper::TamperLease>(v.clone()).ok());
+                                            let purge_data = payload
+                                                .as_ref()
+                                                .and_then(|v| v.get("purgeData"))
+                                                .and_then(|v| v.as_bool())
+                                                .unwrap_or(false);
+                                            let Some(lease) = lease_opt else {
+                                                let _ = tx_un.send(AgentFrame {
+                                                    frame_type: "client_uninstall_res".into(),
+                                                    request_id: req_id,
+                                                    error: Some("missing uninstall lease".into()),
+                                                    ..Default::default()
+                                                }).await;
+                                                return;
+                                            };
+                                            if lease.expires_at <= crate::tamper::now_unix() {
+                                                let _ = tx_un.send(AgentFrame {
+                                                    frame_type: "client_uninstall_res".into(),
+                                                    request_id: req_id,
+                                                    error: Some("expired uninstall lease".into()),
+                                                    ..Default::default()
+                                                }).await;
+                                                return;
+                                            }
+                                            let dir = crate::tamper::default_state_dir();
+                                            let _ = crate::tamper::write_lease(&dir, &lease);
+                                            let _ = tx_un.send(AgentFrame {
+                                                frame_type: "client_uninstall_res".into(),
+                                                request_id: req_id,
+                                                payload: Some(json!({ "accepted": true, "status": "scheduled" })),
+                                                ..Default::default()
+                                            }).await;
+                                            let _ = crate::tamper::launch_detached_self_uninstall(&dir, purge_data);
+                                        });
+                                    }
                                     _ => {}
                                 }
                             }

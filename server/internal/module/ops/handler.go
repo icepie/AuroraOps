@@ -30,6 +30,8 @@ type Handler struct {
 	wallpaperSecret         []byte
 	fileSource              FileSourceFunc
 	wallpaperEnforceRunning atomic.Bool
+	tamperMu                sync.Mutex
+	uninstallTokens         map[string]uninstallPrepareEntry
 }
 
 func NewHandler(db *gorm.DB, tm *tunnel.Manager) *Handler {

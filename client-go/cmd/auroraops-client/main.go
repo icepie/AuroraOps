@@ -10,10 +10,12 @@ import (
 	"path/filepath"
 	"runtime"
 	"syscall"
+	"time"
 
 	"auroraops-client/internal/gui"
 	"auroraops-client/internal/ipc"
 	"auroraops-client/internal/service"
+	"auroraops-client/internal/tamper"
 )
 
 var version = "0.2.5"
@@ -40,6 +42,8 @@ func main() {
 		}
 	case "gui":
 		runGUI(os.Args[2:])
+	case "tamper":
+		runTamperCLI(os.Args[2:])
 	case "version", "--version", "-v":
 		fmt.Printf("auroraops-client version=%s core=go gui=mygo gui_built=%v ipc=%s\n",
 			version, gui.Supported(), ipc.TransportName)
@@ -56,8 +60,47 @@ func printUsage() {
 Usage:
   auroraops-client service [--state-dir DIR] [--ipc-addr ADDR] [--ca-cert PEM]
   auroraops-client gui     [--ipc-addr ADDR]
+  auroraops-client tamper  <verify --code 6DIGIT | check-uninstall | apply-immutable | release-immutable>
   auroraops-client version
 `)
+}
+
+func runTamperCLI(args []string) {
+	if len(args) == 0 {
+		fmt.Fprintln(os.Stderr, "usage: auroraops-client tamper <verify|check-uninstall|apply-immutable|release-immutable> [--state-dir DIR] [--code CODE]")
+		os.Exit(2)
+	}
+	sub := args[0]
+	fs := flag.NewFlagSet("tamper "+sub, flag.ExitOnError)
+	stateDir := fs.String("state-dir", "", "tamper state directory")
+	code := fs.String("code", "", "6-digit 2FA TOTP or emergency recovery code")
+	_ = fs.Parse(args[1:])
+	dir := *stateDir
+	if dir == "" {
+		dir = tamper.DefaultStateDir()
+	}
+	switch sub {
+	case "verify":
+		if err := tamper.VerifyCodeAndIssueLease(dir, *code, time.Now()); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println("tamper unlock lease issued (10m)")
+	case "check-uninstall":
+		if err := tamper.CheckUninstallAllowed(dir, time.Now()); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+	case "apply-immutable":
+		if pol, err := tamper.LoadPolicy(dir); err == nil && pol.Enabled && pol.ImmutableFiles {
+			tamper.ApplyAllImmutable(dir)
+		}
+	case "release-immutable":
+		tamper.ReleaseAllImmutable(dir)
+	default:
+		fmt.Fprintf(os.Stderr, "unknown tamper subcommand %q\n", sub)
+		os.Exit(2)
+	}
 }
 
 func defaultStateDir() string {

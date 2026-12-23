@@ -366,8 +366,26 @@ func main() {
 			chatSvc.FlushQueuedForDevice(ctx, deviceID)
 			go softwareHandler.OnDeviceOnline(runCtx, deviceID)
 			go opsHandler.OnDeviceOnline(runCtx, deviceID)
+			go opsHandler.OnDeviceOnlineTamper(runCtx, deviceID)
 		},
 		func(ctx context.Context, deviceID uint64, frame agentproto.Frame) {
+			if frame.Type == agentproto.FrameTamperAlert {
+				var alert map[string]any
+				_ = json.Unmarshal(frame.Payload, &alert)
+				title := "检测到终端未授权卸载或防篡改告警"
+				if m, ok := alert["message"].(string); ok && strings.TrimSpace(m) != "" {
+					title = m
+				}
+				auditLogger.LogDevice(auditlog.Entry{
+					Level:    auditlog.LevelWarn,
+					Action:   "device.tamper_alert",
+					Title:    title,
+					DeviceID: deviceID,
+					Status:   "failed",
+					Detail:   alert,
+				})
+				return
+			}
 			chatSvc.HandleAgentFrame(ctx, deviceID, frame)
 		},
 	)

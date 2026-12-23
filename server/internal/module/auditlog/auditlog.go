@@ -256,6 +256,12 @@ func classifyAdminRoute(method, path string) (action, title, category string) {
 		return "device.terminal", "开启远程终端会话", CategoryDevice
 	case strings.Contains(p, "/opsdevice/desktop"):
 		return "device.desktop", "开启远程桌面会话", CategoryDevice
+	case strings.Contains(p, "/tamper/uninstall-confirm"):
+		return "device.remote_uninstall", "执行远端卸载客户端", CategoryDevice
+	case strings.Contains(p, "/tamper/unlock"):
+		return "device.tamper_unlock", "下发客户端临时解除保护租约", CategoryDevice
+	case strings.Contains(p, "/tamper/"):
+		return "system.tamper_policy", "修改防卸载与 2FA 保护策略", CategorySystem
 	case strings.Contains(p, "/opsschedule/"):
 		return "device.schedule", "管理定时调度任务", CategoryDevice
 	case strings.Contains(p, "/opssoftware/deploy"):

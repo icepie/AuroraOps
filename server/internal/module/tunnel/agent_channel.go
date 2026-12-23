@@ -361,11 +361,11 @@ func (m *Manager) serveAgentConnectionWithBaseURL(
 					onHeartbeat(context.Background(), deviceID, nil)
 				}
 			}
-		case agentproto.FrameTelemetryInspectRes, agentproto.FramePowerCommandRes, agentproto.FrameFileRes, agentproto.FrameExecCommandRes, agentproto.FrameCollectInventoryRes, agentproto.FrameSetWallpaperRes, agentproto.FrameGetWallpaperRes:
+		case agentproto.FrameTelemetryInspectRes, agentproto.FramePowerCommandRes, agentproto.FrameFileRes, agentproto.FrameExecCommandRes, agentproto.FrameCollectInventoryRes, agentproto.FrameSetWallpaperRes, agentproto.FrameGetWallpaperRes, agentproto.FrameClientUninstallRes:
 			m.resolveRPC(frame)
 		case agentproto.FrameTermOutput, agentproto.FrameTermExit, agentproto.FrameDesktopFrame, agentproto.FrameDesktopClosed, agentproto.FrameDesktopClipboard:
 			m.routeStreamFrame(frame)
-		case agentproto.FrameChatSend, agentproto.FrameChatAck, agentproto.FrameSupportRequest, agentproto.FrameSupportCancel:
+		case agentproto.FrameChatSend, agentproto.FrameChatAck, agentproto.FrameSupportRequest, agentproto.FrameSupportCancel, agentproto.FrameTamperAlert:
 			m.mu.RLock()
 			handler := m.onAgentMessage
 			m.mu.RUnlock()

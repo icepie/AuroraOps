@@ -25,4 +25,7 @@ if [ "$1" = configure ]; then
             deb-systemd-invoke restart "$unit"
         fi
     fi
+    if [ -x /usr/libexec/auroraops/client ]; then
+        /usr/libexec/auroraops/client tamper apply-immutable || true
+    fi
 fi
