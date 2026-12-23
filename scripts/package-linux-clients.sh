@@ -57,12 +57,54 @@ EOF
 [Desktop Entry]
 Type=Application
 Name=AuroraOps
+GenericName=运维客户端
+Comment=AuroraOps 运维客户端
+Exec=/usr/local/bin/${bin_name} gui --ipc-addr /run/auroraops-client.sock
+Icon=auroraops
+Terminal=false
+Categories=System;Utility;
+StartupNotify=true
+EOF
+
+  cat >"$stage/auroraops-client-autostart.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=AuroraOps
 Comment=AuroraOps 运维客户端（静默托盘自启）
 Exec=/usr/local/bin/${bin_name} gui --ipc-addr /run/auroraops-client.sock --start-hidden
+Icon=auroraops
 Terminal=false
 X-GNOME-Autostart-enabled=true
 NoDisplay=false
 EOF
+
+  cat >"$stage/postinstall.sh" <<'EOF'
+#!/bin/sh
+set -e
+if command -v systemctl >/dev/null 2>&1; then
+  systemctl daemon-reload || true
+  systemctl enable --now auroraops-agent.service || true
+fi
+if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+  gtk-update-icon-cache -f -t /usr/share/icons/hicolor >/dev/null 2>&1 || true
+fi
+if command -v update-desktop-database >/dev/null 2>&1; then
+  update-desktop-database /usr/share/applications >/dev/null 2>&1 || true
+fi
+# Create Desktop shortcuts for existing local users (supports Chinese 桌面 and English Desktop)
+for home_dir in /home/*; do
+  [ -d "$home_dir" ] || continue
+  user="$(basename "$home_dir")"
+  for desk in "$home_dir/桌面" "$home_dir/Desktop"; do
+    if [ -d "$desk" ]; then
+      cp -f /usr/share/applications/auroraops-client.desktop "$desk/AuroraOps.desktop" || true
+      chmod 0755 "$desk/AuroraOps.desktop" || true
+      chown "$user:$user" "$desk/AuroraOps.desktop" 2>/dev/null || true
+    fi
+  done
+done
+EOF
+  chmod 0755 "$stage/postinstall.sh"
 
   local nfpm_yaml="$stage/nfpm.yaml"
   cat >"$nfpm_yaml" <<EOF
@@ -84,9 +126,23 @@ contents:
     file_info:
       mode: 0644
   - src: "${stage}/auroraops-client.desktop"
+    dst: "/usr/share/applications/auroraops-client.desktop"
+    file_info:
+      mode: 0644
+  - src: "${stage}/auroraops-client-autostart.desktop"
     dst: "/etc/xdg/autostart/auroraops-client.desktop"
     file_info:
       mode: 0644
+  - src: "${ROOT}/client-rs/assets/brand-color-128.png"
+    dst: "/usr/share/icons/hicolor/128x128/apps/auroraops.png"
+    file_info:
+      mode: 0644
+  - src: "${ROOT}/client-rs/assets/brand-color-64.png"
+    dst: "/usr/share/icons/hicolor/64x64/apps/auroraops.png"
+    file_info:
+      mode: 0644
+scripts:
+  postinstall: "${stage}/postinstall.sh"
 EOF
 
   "$NFPM_BIN" pkg -f "$nfpm_yaml" -p deb -t "$OUT_DIR/${pkg_name}_${ver}_linux_${arch}.deb"

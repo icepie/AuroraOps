@@ -5,7 +5,7 @@ use std::sync::{Mutex, OnceLock};
 use base64::engine::general_purpose::STANDARD as BASE64_STD;
 use base64::Engine;
 
-const MAX_ICON_RAW_BYTES: usize = 24 * 1024;
+const MAX_ICON_RAW_BYTES: usize = 96 * 1024;
 const MAX_ICON_CACHE_SIZE: usize = 256;
 
 fn icon_cache() -> &'static Mutex<HashMap<String, String>> {
@@ -336,49 +336,62 @@ mod linux {
                 };
             }
             let themes = [
+                "ukui-icon-theme-default",
+                "ukui-icon-theme-fashion",
+                "ukui-icon-theme-classical",
+                "kylin-icon-theme",
+                "bloom",
+                "bloom-classic",
                 "hicolor",
+                "gnome",
                 "Adwaita",
                 "Papirus",
                 "breeze",
                 "Yaru",
                 "elementary",
             ];
-            let sizes = ["32x32", "48x48", "64x64", "scalable", "24x24", "128x128"];
+            let sizes = [
+                "32x32", "48x48", "64x64", "96x96", "128x128", "256x256", "512x512", "scalable",
+                "24x24", "16x16",
+            ];
             let exts = [".png", ".svg"];
             let lower = icon_name.to_ascii_lowercase();
             let has_ext = lower.ends_with(".png") || lower.ends_with(".svg");
 
-            for root in &self.icon_dirs {
-                if root.file_name().and_then(|s| s.to_str()) == Some("pixmaps") {
-                    if has_ext {
-                        let cand = root.join(icon_name);
+            let check_dir = |dir: &Path| -> Option<PathBuf> {
+                if has_ext {
+                    let cand = dir.join(icon_name);
+                    if cand.is_file() {
+                        return Some(cand);
+                    }
+                } else {
+                    for ext in exts {
+                        let cand = dir.join(format!("{icon_name}{ext}"));
                         if cand.is_file() {
                             return Some(cand);
                         }
-                    } else {
-                        for ext in exts {
-                            let cand = root.join(format!("{icon_name}{ext}"));
-                            if cand.is_file() {
-                                return Some(cand);
-                            }
-                        }
+                    }
+                }
+                None
+            };
+
+            for root in &self.icon_dirs {
+                if root.file_name().and_then(|s| s.to_str()) == Some("pixmaps") {
+                    if let Some(found) = check_dir(root) {
+                        return Some(found);
                     }
                     continue;
                 }
                 for theme in themes {
+                    let theme_dir = root.join(theme);
+                    if !theme_dir.is_dir() {
+                        continue;
+                    }
                     for sz in sizes {
-                        let dir = root.join(theme).join(sz).join("apps");
-                        if has_ext {
-                            let cand = dir.join(icon_name);
-                            if cand.is_file() {
-                                return Some(cand);
-                            }
-                        } else {
-                            for ext in exts {
-                                let cand = dir.join(format!("{icon_name}{ext}"));
-                                if cand.is_file() {
-                                    return Some(cand);
-                                }
+                        for dir in [theme_dir.join(sz).join("apps"), theme_dir.join("apps").join(sz)]
+                        {
+                            if let Some(found) = check_dir(&dir) {
+                                return Some(found);
                             }
                         }
                     }

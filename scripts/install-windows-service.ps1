@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Install AuroraOps Rust Client as a formal Windows SCM Service (LocalSystem)
     with an interactive SYSTEM desktop helper (supports elevated windows, UAC,
@@ -129,6 +129,25 @@ $GuiTrigger = New-ScheduledTaskTrigger -AtLogOn
 $GuiPrincipal = New-ScheduledTaskPrincipal -GroupId 'BUILTIN\Users' -RunLevel Limited
 $GuiSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
 Register-ScheduledTask -TaskName 'AuroraOpsClientGui' -Action $GuiAction -Trigger $GuiTrigger -Principal $GuiPrincipal -Settings $GuiSettings -Force | Out-Null
+
+# 6. Create Start Menu and Public Desktop shortcuts
+try {
+    $WshShell = New-Object -ComObject WScript.Shell
+    foreach ($lnkPath in @(
+        'C:\Users\Public\Desktop\AuroraOps.lnk',
+        'C:\ProgramData\Microsoft\Windows\Start Menu\Programs\AuroraOps.lnk'
+    )) {
+        $sc = $WshShell.CreateShortcut($lnkPath)
+        $sc.TargetPath = $TargetExe
+        $sc.Arguments = 'gui'
+        $sc.WorkingDirectory = $InstallDir
+        $sc.IconLocation = "$TargetExe,0"
+        $sc.Description = 'AuroraOps 运维客户端'
+        $sc.Save()
+    }
+} catch {
+    Write-Warning "Failed to create desktop/start-menu shortcuts: $_"
+}
 
 Start-Sleep -Seconds 2
 $svc = Get-Service -Name 'AuroraOpsAgent'
