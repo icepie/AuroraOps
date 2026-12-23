@@ -245,7 +245,7 @@ export function AssetExportDialog<T>({
         </div>
 
         {/* Column Config */}
-        <div className="max-h-72 space-y-1.5 overflow-y-auto pr-1">
+        <div className="max-h-56 space-y-1.5 overflow-y-auto pr-1">
           {items.map((it, idx) => (
             <div
               key={it.key}
@@ -289,6 +289,62 @@ export function AssetExportDialog<T>({
             </div>
           ))}
         </div>
+
+        {/* Live Table Preview */}
+        {(() => {
+          const activeCols = items.filter((i) => i.enabled && byKey.has(i.key));
+          const sampleRows = rows.slice(0, 5);
+          return (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-medium text-foreground">
+                  导出表格实时预览（前 {sampleRows.length} / {rows.length} 行 · {activeCols.length} 列）
+                </span>
+                <span className="text-[11px] text-muted-foreground">随列勾选、排序与表头改名实时更新</span>
+              </div>
+              {activeCols.length === 0 ? (
+                <div className="rounded-md border border-border-seam bg-surface-recessed py-4 text-center text-xs text-muted-foreground">
+                  请至少勾选一个导出字段以预览表格
+                </div>
+              ) : (
+                <div className="max-h-44 overflow-auto rounded-md border border-border-seam bg-card">
+                  <table className="w-full border-collapse text-left text-[11px]">
+                    <thead className="sticky top-0 bg-surface-recessed text-foreground">
+                      <tr>
+                        {activeCols.map((c) => (
+                          <th
+                            key={c.key}
+                            className="whitespace-nowrap border-b border-r border-border-seam px-2.5 py-1.5 font-medium last:border-r-0"
+                          >
+                            {c.label || c.key}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {sampleRows.map((row, rIdx) => (
+                        <tr key={rIdx} className="border-b border-border-seam last:border-b-0">
+                          {activeCols.map((c) => {
+                            const val = byKey.get(c.key)?.getValue(row) ?? '';
+                            return (
+                              <td
+                                key={c.key}
+                                className="max-w-[200px] truncate whitespace-nowrap border-r border-border-seam px-2.5 py-1.5 text-muted-foreground last:border-r-0"
+                                title={val}
+                              >
+                                {val || '—'}
+                              </td>
+                            );
+                          })}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          );
+        })()}
 
         <div className="flex justify-end gap-2 border-t border-border-seam pt-3">
           <Button kind="secondary" onClick={onClose}>
