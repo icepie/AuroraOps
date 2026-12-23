@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"auroraops/internal/middleware"
+	"auroraops/internal/module/ops"
 	"auroraops/internal/module/tunnel"
 	"auroraops/internal/pkg/agent"
 	"auroraops/internal/pkg/response"
@@ -254,6 +255,43 @@ func (h *Handler) TestConfig(c *gin.Context) {
 	})
 }
 
+func hydrateThread(t *OpsAgentThread) {
+	if t == nil {
+		return
+	}
+	var ids []uint64
+	if strings.TrimSpace(t.DeviceIDsJSON) != "" {
+		_ = json.Unmarshal([]byte(t.DeviceIDsJSON), &ids)
+	}
+	if len(ids) == 0 && t.DeviceID > 0 {
+		ids = []uint64{t.DeviceID}
+	}
+	if ids == nil {
+		ids = []uint64{}
+	}
+	t.DeviceIDs = ids
+}
+
+func normalizeDeviceIDs(ids []uint64, single uint64) ([]uint64, string, uint64) {
+	seen := map[uint64]bool{}
+	out := make([]uint64, 0, len(ids)+1)
+	for _, id := range ids {
+		if id > 0 && !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	if len(out) == 0 && single > 0 {
+		out = append(out, single)
+	}
+	b, _ := json.Marshal(out)
+	primary := uint64(0)
+	if len(out) == 1 {
+		primary = out[0]
+	}
+	return out, string(b), primary
+}
+
 // ListThreads returns all threads belonging to the current user.
 // GET /admin/opsAgent/threads
 func (h *Handler) ListThreads(c *gin.Context) {
@@ -267,6 +305,9 @@ func (h *Handler) ListThreads(c *gin.Context) {
 		response.Fail(c, response.CodeInternal, err.Error())
 		return
 	}
+	for i := range list {
+		hydrateThread(&list[i])
+	}
 	response.OK(c, gin.H{"list": list})
 }
 
@@ -279,8 +320,9 @@ func (h *Handler) CreateThread(c *gin.Context) {
 		return
 	}
 	var req struct {
-		Title    string `json:"title"`
-		DeviceID uint64 `json:"deviceId"`
+		Title     string   `json:"title"`
+		DeviceID  uint64   `json:"deviceId"`
+		DeviceIDs []uint64 `json:"deviceIds"`
 	}
 	_ = c.ShouldBindJSON(&req)
 	title := strings.TrimSpace(req.Title)
@@ -290,18 +332,23 @@ func (h *Handler) CreateThread(c *gin.Context) {
 	if len([]rune(title)) > 80 {
 		title = string([]rune(title)[:80])
 	}
-	if req.DeviceID > 0 && h.canAccess != nil && !h.canAccess(c, req.DeviceID) {
-		response.Fail(c, response.CodeForbidden, "无权访问所选设备")
-		return
+	ids, idsJSON, primaryID := normalizeDeviceIDs(req.DeviceIDs, req.DeviceID)
+	for _, id := range ids {
+		if h.canAccess != nil && !h.canAccess(c, id) {
+			response.Fail(c, response.CodeForbidden, fmt.Sprintf("无权访问设备 #%d", id))
+			return
+		}
 	}
 	now := time.Now()
 	row := OpsAgentThread{
-		UserID:    callerUserID(c),
-		Title:     title,
-		DeviceID:  req.DeviceID,
-		Model:     cfg.Model,
-		CreatedAt: now,
-		UpdatedAt: now,
+		UserID:        callerUserID(c),
+		Title:         title,
+		DeviceID:      primaryID,
+		DeviceIDsJSON: idsJSON,
+		DeviceIDs:     ids,
+		Model:         cfg.Model,
+		CreatedAt:     now,
+		UpdatedAt:     now,
 	}
 	if err := h.db.WithContext(c.Request.Context()).Create(&row).Error; err != nil {
 		response.Fail(c, response.CodeInternal, err.Error())
@@ -325,6 +372,7 @@ func (h *Handler) loadOwnedThread(c *gin.Context) (*OpsAgentThread, bool) {
 		response.Fail(c, response.CodeForbidden, "无权访问该会话")
 		return nil, false
 	}
+	hydrateThread(&row)
 	return &row, true
 }
 
@@ -349,7 +397,7 @@ func (h *Handler) GetThread(c *gin.Context) {
 	})
 }
 
-// UpdateThread renames a thread or changes its bound default device.
+// UpdateThread renames a thread or changes its bound target devices.
 // POST /admin/opsAgent/threads/:id/update
 func (h *Handler) UpdateThread(c *gin.Context) {
 	thread, ok := h.loadOwnedThread(c)
@@ -357,8 +405,9 @@ func (h *Handler) UpdateThread(c *gin.Context) {
 		return
 	}
 	var req struct {
-		Title    *string `json:"title"`
-		DeviceID *uint64 `json:"deviceId"`
+		Title     *string   `json:"title"`
+		DeviceID  *uint64   `json:"deviceId"`
+		DeviceIDs *[]uint64 `json:"deviceIds"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.Fail(c, response.CodeBadRequest, err.Error())
@@ -373,12 +422,28 @@ func (h *Handler) UpdateThread(c *gin.Context) {
 			thread.Title = t
 		}
 	}
-	if req.DeviceID != nil {
-		if *req.DeviceID > 0 && h.canAccess != nil && !h.canAccess(c, *req.DeviceID) {
-			response.Fail(c, response.CodeForbidden, "无权访问所选设备")
-			return
+	if req.DeviceIDs != nil {
+		ids, idsJSON, primaryID := normalizeDeviceIDs(*req.DeviceIDs, 0)
+		for _, id := range ids {
+			if h.canAccess != nil && !h.canAccess(c, id) {
+				response.Fail(c, response.CodeForbidden, fmt.Sprintf("无权访问设备 #%d", id))
+				return
+			}
 		}
-		thread.DeviceID = *req.DeviceID
+		thread.DeviceIDs = ids
+		thread.DeviceIDsJSON = idsJSON
+		thread.DeviceID = primaryID
+	} else if req.DeviceID != nil {
+		ids, idsJSON, primaryID := normalizeDeviceIDs(nil, *req.DeviceID)
+		for _, id := range ids {
+			if h.canAccess != nil && !h.canAccess(c, id) {
+				response.Fail(c, response.CodeForbidden, fmt.Sprintf("无权访问设备 #%d", id))
+				return
+			}
+		}
+		thread.DeviceIDs = ids
+		thread.DeviceIDsJSON = idsJSON
+		thread.DeviceID = primaryID
 	}
 	thread.UpdatedAt = time.Now()
 	if err := h.db.WithContext(c.Request.Context()).Save(thread).Error; err != nil {
@@ -425,8 +490,10 @@ func (h *Handler) Chat(c *gin.Context) {
 		return
 	}
 	var req struct {
-		Message  string `json:"message" binding:"required"`
-		DeviceID *uint64 `json:"deviceId"`
+		Message         string    `json:"message" binding:"required"`
+		DeviceID        *uint64   `json:"deviceId"`
+		DeviceIDs       *[]uint64 `json:"deviceIds"`
+		ReasoningEffort string    `json:"reasoningEffort"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.Fail(c, response.CodeBadRequest, "请输入消息内容")
@@ -437,12 +504,28 @@ func (h *Handler) Chat(c *gin.Context) {
 		response.Fail(c, response.CodeBadRequest, "消息内容不能为空")
 		return
 	}
-	if req.DeviceID != nil {
-		if *req.DeviceID > 0 && h.canAccess != nil && !h.canAccess(c, *req.DeviceID) {
-			response.Fail(c, response.CodeForbidden, "无权访问所选设备")
-			return
+	if req.DeviceIDs != nil {
+		ids, idsJSON, primaryID := normalizeDeviceIDs(*req.DeviceIDs, 0)
+		for _, id := range ids {
+			if h.canAccess != nil && !h.canAccess(c, id) {
+				response.Fail(c, response.CodeForbidden, fmt.Sprintf("无权访问设备 #%d", id))
+				return
+			}
 		}
-		thread.DeviceID = *req.DeviceID
+		thread.DeviceIDs = ids
+		thread.DeviceIDsJSON = idsJSON
+		thread.DeviceID = primaryID
+	} else if req.DeviceID != nil {
+		ids, idsJSON, primaryID := normalizeDeviceIDs(nil, *req.DeviceID)
+		for _, id := range ids {
+			if h.canAccess != nil && !h.canAccess(c, id) {
+				response.Fail(c, response.CodeForbidden, fmt.Sprintf("无权访问设备 #%d", id))
+				return
+			}
+		}
+		thread.DeviceIDs = ids
+		thread.DeviceIDsJSON = idsJSON
+		thread.DeviceID = primaryID
 	}
 
 	// Load prior history from DB.
@@ -486,18 +569,43 @@ func (h *Handler) Chat(c *gin.Context) {
 	if sysPrompt == "" {
 		sysPrompt = DefaultSystemPrompt
 	}
-	if thread.DeviceID > 0 {
-		sysPrompt += fmt.Sprintf("\n当前会话默认绑定的目标设备 ID 为 #%d。调用设备工具时如未指定 device_id 将自动作用于该设备。", thread.DeviceID)
+	if len(thread.DeviceIDs) > 0 {
+		var selectedDevs []ops.OpsDevice
+		_ = h.db.WithContext(c.Request.Context()).Where("id IN ?", thread.DeviceIDs).Order("id asc").Find(&selectedDevs).Error
+		var lines []string
+		for _, d := range selectedDevs {
+			st := "离线"
+			if h.tunnel != nil && h.tunnel.HasAgentChannel(d.ID) {
+				st = "在线"
+			}
+			lines = append(lines, fmt.Sprintf("- #%d %s (%s, %s/%s, %s)", d.ID, d.Name, d.IP, d.OsName, d.Architecture, st))
+		}
+		if len(thread.DeviceIDs) == 1 {
+			sysPrompt += fmt.Sprintf("\n当前会话绑定的目标设备：\n%s\n调用设备工具时如未指定 device_id 将默认作用于 #%d。", strings.Join(lines, "\n"), thread.DeviceIDs[0])
+		} else {
+			sysPrompt += fmt.Sprintf("\n当前会话已选定 %d 台目标设备：\n%s\n请按需对这些设备分别调用工具或汇总执行结果。", len(thread.DeviceIDs), strings.Join(lines, "\n"))
+		}
+	} else {
+		sysPrompt += "\n当前会话模式为「全部设备」：可通过 list_devices 查询全部可访问设备并按需操作任意目标设备。"
 	}
 
 	tools := buildTools(cfg, &toolDeps{
-		db:              h.db,
-		tunnel:          h.tunnel,
-		ginCtx:          c,
-		defaultDeviceID: thread.DeviceID,
-		canAccess:       h.canAccess,
-		filterIDs:       h.filterIDs,
+		db:                h.db,
+		tunnel:            h.tunnel,
+		ginCtx:            c,
+		defaultDeviceID:   thread.DeviceID,
+		selectedDeviceIDs: thread.DeviceIDs,
+		canAccess:         h.canAccess,
+		filterIDs:         h.filterIDs,
 	})
+
+	effort := cfg.ReasoningEffort
+	switch strings.ToLower(strings.TrimSpace(req.ReasoningEffort)) {
+	case "off":
+		effort = ""
+	case "low", "medium", "high":
+		effort = strings.ToLower(strings.TrimSpace(req.ReasoningEffort))
+	}
 
 	sess := agent.New(agent.Config{
 		API:             cfg.API,
@@ -506,7 +614,7 @@ func (h *Handler) Chat(c *gin.Context) {
 		Model:           cfg.Model,
 		MaxOutputTokens: cfg.MaxOutputTokens,
 		MaxTurns:        cfg.MaxTurns,
-		ReasoningEffort: cfg.ReasoningEffort,
+		ReasoningEffort: effort,
 		SystemPrompt:    sysPrompt,
 		Tools:           tools,
 	})

@@ -15,6 +15,7 @@ import {
   Badge,
   Button,
   Card,
+  CardAction,
   CardContent,
   CardDescription,
   CardHeader,
@@ -176,12 +177,10 @@ export function AgentSettingsPage() {
         title="智能体配置"
         subtitle="统一管理 AuroraOps 智能体功能开关、大语言模型接入参数与设备工具授权（默认关闭）。"
         actions={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {query.data.enabled && (
               <Link to="/ops/agent">
-                <Button kind="secondary">
-                  前往智能体工作台
-                </Button>
+                <Button kind="secondary">前往智能体工作台</Button>
               </Link>
             )}
             <Button kind="primary" onClick={handleSave} disabled={saveMut.isPending}>
@@ -195,42 +194,49 @@ export function AgentSettingsPage() {
         {/* 1. Master Feature Switch */}
         <Card>
           <CardHeader>
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <div className="flex items-center gap-2">
-                  <CardTitle>功能总开关</CardTitle>
-                  <Badge tone={enabled ? 'positive' : 'neutral'}>{enabled ? '已开启' : '已关闭（默认）'}</Badge>
-                </div>
-                <CardDescription className="mt-1">
-                  关闭状态下，所有智能体对话与自动工具调用接口均会被服务端拒绝，确保生产环境零意外调用。
-                </CardDescription>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <CardTitle>功能总开关</CardTitle>
+                <Badge pill tone={enabled ? 'positive' : 'neutral'}>
+                  {enabled ? '已开启' : '已关闭（默认）'}
+                </Badge>
               </div>
+              <CardDescription className="mt-1">
+                关闭状态下，所有智能体对话与自动工具调用接口均会被服务端拒绝，确保生产环境零意外调用。
+              </CardDescription>
+            </div>
+            <CardAction>
               <button
                 type="button"
                 role="switch"
                 aria-checked={enabled}
+                aria-label="切换智能体总开关"
                 onClick={() => setEnabled((v) => !v)}
-                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors ${
-                  enabled ? 'bg-[var(--accent)]' : 'bg-[var(--border-strong)]'
+                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors ${
+                  enabled
+                    ? 'border-emerald-500/60 bg-emerald-600'
+                    : 'border-border bg-surface-recessed'
                 }`}
               >
                 <span
-                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
-                    enabled ? 'translate-x-6' : 'translate-x-1'
+                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-sm transition-transform ${
+                    enabled ? 'translate-x-5' : 'translate-x-1'
                   }`}
                 />
               </button>
-            </div>
+            </CardAction>
           </CardHeader>
         </Card>
 
         {/* 2. LLM Model Settings */}
         <Card>
           <CardHeader>
-            <CardTitle>模型接入配置</CardTitle>
-            <CardDescription>
-              完整支持 OpenAI Chat Completions、OpenAI Responses API 以及 Anthropic Messages 协议，兼容 DeepSeek、通义千问、Ollama、vLLM 等兼容接口。
-            </CardDescription>
+            <div className="min-w-0">
+              <CardTitle>模型接入配置</CardTitle>
+              <CardDescription>
+                完整支持 OpenAI Chat Completions、OpenAI Responses API 与 Anthropic Messages 协议，兼容 DeepSeek、通义千问、Ollama、vLLM 等服务。
+              </CardDescription>
+            </div>
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
@@ -273,7 +279,7 @@ export function AgentSettingsPage() {
               hint={
                 query.data.hasApiKey && !clearApiKey
                   ? `已保存密钥（${query.data.apiKeyMasked}），留空则保持不变。`
-                  : '密钥仅在服务端加密存储并用于后端请求，不会回传给浏览器。'
+                  : '密钥仅在服务端保存并用于后端发起请求，不会回传给浏览器。'
               }
             >
               <div className="flex items-center gap-2">
@@ -351,38 +357,52 @@ export function AgentSettingsPage() {
         {/* 3. Tool Permissions */}
         <Card>
           <CardHeader>
-            <CardTitle>智能体工具授权</CardTitle>
-            <CardDescription>
-              控制智能体在执行任务时允许调用的终端能力。所有工具仍受当前登录管理员的部门与设备权限严格隔离。
-            </CardDescription>
+            <div className="min-w-0">
+              <CardTitle>智能体工具授权</CardTitle>
+              <CardDescription>
+                控制智能体在执行任务时允许调用的终端能力。所有工具均严格受当前登录管理员的部门与设备权限隔离。
+              </CardDescription>
+            </div>
           </CardHeader>
           <CardContent className="grid grid-cols-1 gap-3 md:grid-cols-2">
-            <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-[var(--border)] p-3 hover:bg-[var(--surface-hover)]">
-              <Checkbox checked={allowCua} onCheckedChange={(v) => setAllowCua(Boolean(v))} />
-              <div>
-                <div className="text-sm font-medium">CUA 原生桌面控制</div>
-                <div className="text-xs text-[var(--muted)]">允许通过内嵌 CUA Driver 截屏、点击与输入操作远程桌面</div>
+            <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border bg-surface-recessed/50 p-3.5 transition-colors hover:bg-surface-raised-solid">
+              <Checkbox checked={allowCua} onCheckedChange={(v) => setAllowCua(Boolean(v))} className="mt-0.5" />
+              <div className="min-w-0">
+                <div className="text-sm font-medium text-foreground">CUA 原生桌面控制</div>
+                <div className="mt-0.5 text-xs leading-5 text-muted-foreground">
+                  允许通过内嵌 CUA Driver 截屏、点击与输入操作远程桌面
+                </div>
               </div>
             </label>
-            <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-[var(--border)] p-3 hover:bg-[var(--surface-hover)]">
-              <Checkbox checked={allowExec} onCheckedChange={(v) => setAllowExec(Boolean(v))} />
-              <div>
-                <div className="text-sm font-medium">远程命令执行</div>
-                <div className="text-xs text-[var(--muted)]">允许在在线终端执行 Shell / PowerShell 诊断与运维命令</div>
+            <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border bg-surface-recessed/50 p-3.5 transition-colors hover:bg-surface-raised-solid">
+              <Checkbox checked={allowExec} onCheckedChange={(v) => setAllowExec(Boolean(v))} className="mt-0.5" />
+              <div className="min-w-0">
+                <div className="text-sm font-medium text-foreground">远程命令执行</div>
+                <div className="mt-0.5 text-xs leading-5 text-muted-foreground">
+                  允许在在线终端执行 Shell / PowerShell 诊断与运维命令
+                </div>
               </div>
             </label>
-            <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-[var(--border)] p-3 hover:bg-[var(--surface-hover)]">
-              <Checkbox checked={allowFiles} onCheckedChange={(v) => setAllowFiles(Boolean(v))} />
-              <div>
-                <div className="text-sm font-medium">远程文件读写</div>
-                <div className="text-xs text-[var(--muted)]">允许列目录、读取日志与配置文件或写入脚本</div>
+            <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border bg-surface-recessed/50 p-3.5 transition-colors hover:bg-surface-raised-solid">
+              <Checkbox checked={allowFiles} onCheckedChange={(v) => setAllowFiles(Boolean(v))} className="mt-0.5" />
+              <div className="min-w-0">
+                <div className="text-sm font-medium text-foreground">远程文件读写</div>
+                <div className="mt-0.5 text-xs leading-5 text-muted-foreground">
+                  允许列目录、读取日志与配置文件或写入脚本
+                </div>
               </div>
             </label>
-            <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-[var(--border)] p-3 hover:bg-[var(--surface-hover)]">
-              <Checkbox checked={allowTelemetry} onCheckedChange={(v) => setAllowTelemetry(Boolean(v))} />
-              <div>
-                <div className="text-sm font-medium">设备实时性能监控</div>
-                <div className="text-xs text-[var(--muted)]">允许读取终端 CPU、内存、磁盘、网络等实时遥测快照</div>
+            <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border bg-surface-recessed/50 p-3.5 transition-colors hover:bg-surface-raised-solid">
+              <Checkbox
+                checked={allowTelemetry}
+                onCheckedChange={(v) => setAllowTelemetry(Boolean(v))}
+                className="mt-0.5"
+              />
+              <div className="min-w-0">
+                <div className="text-sm font-medium text-foreground">设备实时性能监控</div>
+                <div className="mt-0.5 text-xs leading-5 text-muted-foreground">
+                  允许读取终端 CPU、内存、磁盘、网络等实时遥测快照
+                </div>
               </div>
             </label>
           </CardContent>
@@ -391,8 +411,10 @@ export function AgentSettingsPage() {
         {/* 4. System Prompt */}
         <Card>
           <CardHeader>
-            <CardTitle>系统提示词（System Prompt）</CardTitle>
-            <CardDescription>自定义智能体的角色设定与安全操作约束；留空保存将恢复系统默认提示词。</CardDescription>
+            <div className="min-w-0">
+              <CardTitle>系统提示词（System Prompt）</CardTitle>
+              <CardDescription>自定义智能体的角色设定与安全操作约束；留空保存将恢复系统默认提示词。</CardDescription>
+            </div>
           </CardHeader>
           <CardContent>
             <Textarea

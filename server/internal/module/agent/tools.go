@@ -17,18 +17,25 @@ import (
 )
 
 type toolDeps struct {
-	db              *gorm.DB
-	tunnel          *tunnel.Manager
-	ginCtx          *gin.Context
-	defaultDeviceID uint64
-	canAccess       func(c *gin.Context, deviceID uint64) bool
-	filterIDs       func(c *gin.Context, ids []uint64) []uint64
+	db                *gorm.DB
+	tunnel            *tunnel.Manager
+	ginCtx            *gin.Context
+	defaultDeviceID   uint64
+	selectedDeviceIDs []uint64
+	canAccess         func(c *gin.Context, deviceID uint64) bool
+	filterIDs         func(c *gin.Context, ids []uint64) []uint64
 }
 
 func (d *toolDeps) resolveDeviceID(explicit uint64) (uint64, error) {
 	id := explicit
 	if id == 0 {
-		id = d.defaultDeviceID
+		if len(d.selectedDeviceIDs) == 1 {
+			id = d.selectedDeviceIDs[0]
+		} else if len(d.selectedDeviceIDs) > 1 {
+			return 0, fmt.Errorf("当前会话选择了多台设备 %v，请在参数中明确指定 device_id", d.selectedDeviceIDs)
+		} else {
+			id = d.defaultDeviceID
+		}
 	}
 	if id == 0 {
 		return 0, fmt.Errorf("未指定目标设备 ID（请先选择设备或在参数中提供 device_id）")

@@ -39,15 +39,17 @@ func (OpsAgentConfig) TableName() string { return "hg_ops_agent_config" }
 
 // OpsAgentThread represents one persistent conversation thread in「智能体」.
 type OpsAgentThread struct {
-	ID           uint64    `gorm:"primaryKey;autoIncrement" json:"id"`
-	UserID       int64     `gorm:"index;not null;default:0" json:"userId"`
-	Title        string    `gorm:"size:200;not null;default:'新对话'" json:"title"`
-	DeviceID     uint64    `gorm:"index;not null;default:0" json:"deviceId"`
-	Model        string    `gorm:"size:128;not null;default:''" json:"model"`
-	InputTokens  int       `gorm:"not null;default:0" json:"inputTokens"`
-	OutputTokens int       `gorm:"not null;default:0" json:"outputTokens"`
-	CreatedAt    time.Time `json:"createdAt"`
-	UpdatedAt    time.Time `gorm:"index" json:"updatedAt"`
+	ID            uint64    `gorm:"primaryKey;autoIncrement" json:"id"`
+	UserID        int64     `gorm:"index;not null;default:0" json:"userId"`
+	Title         string    `gorm:"size:200;not null;default:'新对话'" json:"title"`
+	DeviceID      uint64    `gorm:"index;not null;default:0" json:"deviceId"`
+	DeviceIDsJSON string    `gorm:"size:2048;not null;default:'[]'" json:"-"`
+	DeviceIDs     []uint64  `gorm:"-" json:"deviceIds"`
+	Model         string    `gorm:"size:128;not null;default:''" json:"model"`
+	InputTokens   int       `gorm:"not null;default:0" json:"inputTokens"`
+	OutputTokens  int       `gorm:"not null;default:0" json:"outputTokens"`
+	CreatedAt     time.Time `json:"createdAt"`
+	UpdatedAt     time.Time `gorm:"index" json:"updatedAt"`
 }
 
 func (OpsAgentThread) TableName() string { return "hg_ops_agent_thread" }

@@ -56,6 +56,7 @@ export interface AgentThread {
   userId: number;
   title: string;
   deviceId: number;
+  deviceIds?: number[];
   model: string;
   inputTokens: number;
   outputTokens: number;
@@ -118,7 +119,10 @@ export function listAgentThreads(token: string, signal?: AbortSignal) {
   return request<{ list: AgentThread[] }>('/opsAgent/threads', { token, signal });
 }
 
-export function createAgentThread(token: string, body: { title?: string; deviceId?: number }) {
+export function createAgentThread(
+  token: string,
+  body: { title?: string; deviceId?: number; deviceIds?: number[] },
+) {
   return request<AgentThread>('/opsAgent/threads', { method: 'POST', body, token });
 }
 
@@ -129,7 +133,11 @@ export function getAgentThread(token: string, id: number, signal?: AbortSignal) 
   });
 }
 
-export function updateAgentThread(token: string, id: number, body: { title?: string; deviceId?: number }) {
+export function updateAgentThread(
+  token: string,
+  id: number,
+  body: { title?: string; deviceId?: number; deviceIds?: number[] },
+) {
   return request<AgentThread>(`/opsAgent/threads/${id}/update`, { method: 'POST', body, token });
 }
 
@@ -140,7 +148,7 @@ export function deleteAgentThread(token: string, id: number) {
 export async function streamAgentChat(
   token: string,
   threadId: number,
-  body: { message: string; deviceId?: number },
+  body: { message: string; deviceId?: number; deviceIds?: number[]; reasoningEffort?: string },
   onEvent: (ev: AgentStreamEvent) => void,
   signal?: AbortSignal,
 ): Promise<void> {
