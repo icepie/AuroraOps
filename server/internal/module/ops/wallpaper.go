@@ -107,90 +107,33 @@ func buildWallpaperCommand(isWin bool, downloadURL, ext, fit string) string {
 			style = "0"
 			tile = "1"
 		}
-		ps := fmt.Sprintf(`$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue';
-foreach ($proto in @(3072, 768, 192)) { try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor $proto } catch {} };
-try { [System.Net.ServicePointManager]::ServerCertificateValidationCallback = {$true} } catch {};
-$dir='C:\ProgramData\AuroraOps\wallpapers';
-if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null };
-Get-ChildItem -Path $dir -Filter 'wallpaper-*' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue;
-$rawDst=Join-Path $dir ('wallpaper-%d%s');
-$downloaded=$false;
-try {
-  $wc = New-Object System.Net.WebClient;
-  $wc.DownloadFile('%s', $rawDst);
-  $downloaded=$true;
-} catch {};
-if (-not $downloaded) {
-  try { Invoke-WebRequest -UseBasicParsing -Uri '%s' -OutFile $rawDst; $downloaded=$true } catch {};
+		// Keep script compact so UTF-16LE Base64 stays well under Windows cmd.exe's 8191-char limit.
+		// Compatible with Windows 7 (PowerShell 2.0 / .NET 3.5+) through Windows 11, including Session 0 SYSTEM service.
+		ps := fmt.Sprintf(`$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';[Console]::OutputEncoding=[Text.Encoding]::UTF8;
+foreach($p in 3072,768,192){try{[Net.ServicePointManager]::SecurityProtocol=[Net.ServicePointManager]::SecurityProtocol -bor $p}catch{}};
+try{[Net.ServicePointManager]::ServerCertificateValidationCallback={$true}}catch{};
+$d='C:\ProgramData\AuroraOps\wp';md $d -Force|Out-Null;del "$d\w-*" -Force -EA 0;
+$r="$d\w-%d%s";$u='%s';$ok=0;
+try{(New-Object Net.WebClient).DownloadFile($u,$r);$ok=1}catch{};
+if(!$ok){& certutil -urlcache -split -f $u $r 2>$null|Out-Null;if(Test-Path $r){$ok=1}};
+if(!$ok){throw 'Download failed'};
+$f=$r;try{Add-Type -AN System.Drawing -EA Stop;$b="$d\w-%d.bmp";$i=[Drawing.Image]::FromFile($r);$i.Save($b,[Drawing.Imaging.ImageFormat]::Bmp);$i.Dispose();if(Test-Path $b){$f=$b}}catch{};
+$s='HKCU:\Control Panel\Desktop';$sc="$d\a.ps1";
+$sb="sp '$s' Wallpaper '$f' -EA 0;sp '$s' WallpaperStyle '%s' -EA 0;sp '$s' TileWallpaper '%s' -EA 0;rp '$s' TranscodedImageCache -EA 0;Add-Type 'using System.Runtime.InteropServices;public class W{[DllImport(\"user32.dll\",CharSet=CharSet.Auto)]public static extern int SystemParametersInfo(int a,int b,string c,int d);}';[W]::SystemParametersInfo(20,0,'$f',3)|Out-Null";
+sc $sc $sb -Encoding ASCII;
+gci Registry::HKEY_USERS -EA 0|?{$_.PSChildName -match '^S-1-5-21-' -and $_.PSChildName -notmatch '_Classes$'}|%%{$k="Registry::$($_.Name)\Control Panel\Desktop";if(Test-Path $k){sp $k Wallpaper $f -EA 0;sp $k WallpaperStyle '%s' -EA 0;sp $k TileWallpaper '%s' -EA 0;rp $k TranscodedImageCache -EA 0}};
+try{& $sc}catch{};
+$au='';try{$e=gwmi Win32_Process -Filter "Name='explorer.exe'" -EA 0|select -First 1;if($e){$o=$e.GetOwner();if($o.User){$au=if($o.Domain){"$($o.Domain)\$($o.User)"}else{$o.User}}}}catch{};
+if(!$au){try{$au=(gwmi Win32_ComputerSystem -EA 0).UserName}catch{}};
+if($au -and [Security.Principal.WindowsIdentity]::GetCurrent().IsSystem){
+  $t='AoWpRef';& schtasks /Create /TN $t /TR ('powershell -W Hidden -NoP -EP Bypass -File "'+$sc+'"') /SC ONCE /ST 00:00 /RU $au /IT /RL LIMITED /F 2>$null|Out-Null;
+  & schtasks /Run /TN $t 2>$null|Out-Null;sleep 2;& schtasks /Delete /TN $t /F 2>$null|Out-Null
 };
-if (-not $downloaded) {
-  & certutil.exe -urlcache -split -f '%s' "$rawDst" 2>$null | Out-Null;
-  if (Test-Path $rawDst) { $downloaded=$true };
-};
-if (-not $downloaded -or -not (Test-Path $rawDst)) { throw 'Download wallpaper failed' };
-$dst=$rawDst;
-try {
-  Add-Type -AssemblyName System.Drawing -ErrorAction Stop;
-  $bmpDst=Join-Path $dir ('wallpaper-%d.bmp');
-  $img=[System.Drawing.Image]::FromFile($rawDst);
-  $img.Save($bmpDst, [System.Drawing.Imaging.ImageFormat]::Bmp);
-  $img.Dispose();
-  if (Test-Path $bmpDst) { $dst=$bmpDst };
-} catch {};
-$refreshScript = Join-Path $dir 'apply-wallpaper.ps1';
-$scriptBody = @"
-Set-ItemProperty -Path 'HKCU:\Control Panel\Desktop' -Name Wallpaper -Value '$dst' -ErrorAction SilentlyContinue
-Set-ItemProperty -Path 'HKCU:\Control Panel\Desktop' -Name WallpaperStyle -Value '%s' -ErrorAction SilentlyContinue
-Set-ItemProperty -Path 'HKCU:\Control Panel\Desktop' -Name TileWallpaper -Value '%s' -ErrorAction SilentlyContinue
-Remove-ItemProperty -Path 'HKCU:\Control Panel\Desktop' -Name TranscodedImageCache -ErrorAction SilentlyContinue
-Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class AoWp { [DllImport("user32.dll", CharSet=CharSet.Auto)] public static extern int SystemParametersInfo(int uAction, int uParam, string lpvParam, int fuWinIni); }'
-[AoWp]::SystemParametersInfo(20, 0, '$dst', 3) | Out-Null
-"@;
-Set-Content -Path $refreshScript -Value $scriptBody -Encoding ASCII;
-Set-ItemProperty -Path 'HKCU:\Control Panel\Desktop' -Name Wallpaper -Value $dst -ErrorAction SilentlyContinue;
-Set-ItemProperty -Path 'HKCU:\Control Panel\Desktop' -Name WallpaperStyle -Value '%s' -ErrorAction SilentlyContinue;
-Set-ItemProperty -Path 'HKCU:\Control Panel\Desktop' -Name TileWallpaper -Value '%s' -ErrorAction SilentlyContinue;
-Get-ChildItem Registry::HKEY_USERS -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -match '^S-1-5-21-' -and $_.PSChildName -notmatch '_Classes$' } | ForEach-Object {
-  $p = "Registry::$($_.Name)\Control Panel\Desktop";
-  if (Test-Path $p) {
-    Set-ItemProperty -Path $p -Name Wallpaper -Value $dst -ErrorAction SilentlyContinue;
-    Set-ItemProperty -Path $p -Name WallpaperStyle -Value '%s' -ErrorAction SilentlyContinue;
-    Set-ItemProperty -Path $p -Name TileWallpaper -Value '%s' -ErrorAction SilentlyContinue;
-    Remove-ItemProperty -Path $p -Name TranscodedImageCache -ErrorAction SilentlyContinue;
-  }
-};
-try {
-  Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class AoWpLocal { [DllImport("user32.dll", CharSet=CharSet.Auto)] public static extern int SystemParametersInfo(int uAction, int uParam, string lpvParam, int fuWinIni); }';
-  [AoWpLocal]::SystemParametersInfo(20, 0, $dst, 3) | Out-Null;
-} catch {};
-$activeUser = $null;
-try {
-  $exp = Get-WmiObject Win32_Process -Filter "Name='explorer.exe'" -ErrorAction SilentlyContinue | Select-Object -First 1;
-  if ($exp) {
-    $owner = $exp.GetOwner();
-    if ($owner -and $owner.User) {
-      if ($owner.Domain) { $activeUser = "$($owner.Domain)\$($owner.User)" } else { $activeUser = $owner.User };
-    }
-  }
-} catch {};
-if (-not $activeUser) {
-  try { $activeUser = (Get-WmiObject Win32_ComputerSystem -ErrorAction SilentlyContinue).UserName } catch {};
-};
-if ($activeUser -and ($env:USERNAME -eq 'SYSTEM' -or [System.Security.Principal.WindowsIdentity]::GetCurrent().IsSystem)) {
-  $tn = 'AuroraOpsWallpaperRefresh';
-  $tr = 'powershell.exe -WindowStyle Hidden -NoProfile -ExecutionPolicy Bypass -File "' + $refreshScript + '"';
-  & schtasks.exe /Create /TN $tn /TR $tr /SC ONCE /ST 00:00 /RU "$activeUser" /IT /RL LIMITED /F 2>$null | Out-Null;
-  & schtasks.exe /Run /TN $tn 2>$null | Out-Null;
-  Start-Sleep -Seconds 2;
-  & schtasks.exe /Delete /TN $tn /F 2>$null | Out-Null;
-};
-Write-Output ("WALLPAPER_APPLIED:" + $dst)`,
+"WALLPAPER_APPLIED:$f"`,
 			ts, ext,
 			strings.ReplaceAll(downloadURL, "'", "''"),
-			strings.ReplaceAll(downloadURL, "'", "''"),
-			strings.ReplaceAll(downloadURL, "'", "''"),
 			ts,
-			style, tile, style, tile, style, tile)
+			style, tile, style, tile)
 		return encodePSUTF16LE(ps)
 	}
 
