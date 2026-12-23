@@ -183,6 +183,9 @@ const OnlineUsersPage = lazyWithRetry(() =>
 const ServiceMonitorPage = lazyWithRetry(() =>
   import('../features/monitor').then((m) => ({ default: m.ServiceMonitorPage })),
 );
+const AuditLogsPage = lazyWithRetry(() =>
+  import('../features/monitor/AuditLogsPage').then((m) => ({ default: m.AuditLogsPage })),
+);
 const PersonalSettingsPage = lazyWithRetry(() =>
   import('../features/profile/personal-settings-page').then((m) => ({ default: m.PersonalSettingsPage })),
 );
@@ -366,6 +369,9 @@ export function App() {
                 </Route>
                 <Route element={<RouteAccess route="monitor" />}>
                   <Route path="/monitor/service" element={<ServiceMonitorPage />} />
+                </Route>
+                <Route element={<RouteAccess route="monitorLogs" />}>
+                  <Route path="/monitor/logs" element={<AuditLogsPage />} />
                 </Route>
                 <Route path="/account/settings" element={<PersonalSettingsPage />} />
                 <Route path="/links/:id" element={<CustomLinkPage />} />

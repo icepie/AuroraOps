@@ -25,6 +25,7 @@ func EnsureMonitorMenus(ctx context.Context, db *gorm.DB) error {
 		for _, child := range []AdminMenu{
 			{Title: "在线用户", Name: "monitor_online", Path: "online", Permissions: "GET:/monitor/online", Sort: 10},
 			{Title: "服务监控", Name: "monitor_serve_monitor", Path: "serve_monitor", Permissions: "GET:/monitor/service", Sort: 20},
+			{Title: "日志中心", Name: "monitor_logs", Path: "logs", Permissions: "GET:/monitor/logs", Sort: 30},
 		} {
 			var existing AdminMenu
 			err := tx.Where("name = ?", child.Name).First(&existing).Error

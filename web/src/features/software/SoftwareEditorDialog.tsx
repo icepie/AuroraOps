@@ -4,6 +4,21 @@ import { createApiClient } from '../../api/client';
 import { FormField, SingleSelect } from '../../components/patterns';
 import { appToast, Badge, Button, Checkbox, FilePicker, Icon, Input } from '../../components/ui';
 import { AdminDialog, FormActions } from '../admin/AdminDialog';
+import { ServerFilePickerDialog } from '../serverfiles/ServerFilePickerDialog';
+
+export interface SoftwareArtifact {
+  id: number;
+  packageId: number;
+  platform: string;
+  arch: string;
+  version: string;
+  filename: string;
+  size: number;
+  sha256: string;
+  installPreset: string;
+  installArgs: string;
+  createdAt?: string;
+}
 
 export interface PlatformScript {
   platform: string;
@@ -33,6 +48,7 @@ export interface SoftwarePackage {
   installPreset: string;
   installArgs: string;
   installScripts?: PlatformScript[];
+  artifacts?: SoftwareArtifact[];
   autoInstallOnEnroll: boolean;
   autoInstallOnOnline: boolean;
   createdBy: string;
@@ -112,8 +128,69 @@ export function SoftwareEditorDialog({
     Boolean(editing?.autoInstallOnOnline),
   );
   const [scripts, setScripts] = useState<PlatformScript[]>(editing?.installScripts ?? []);
+  const [artifacts, setArtifacts] = useState<SoftwareArtifact[]>(editing?.artifacts ?? []);
+  const [uploadingArt, setUploadingArt] = useState(false);
+  const [artServerPickerOpen, setArtServerPickerOpen] = useState(false);
   const [reinspecting, setReinspecting] = useState(false);
   const iconInputRef = useRef<HTMLInputElement>(null);
+  const artUploadRef = useRef<HTMLInputElement>(null);
+
+  const uploadArtifactFile = async (f: File) => {
+    if (!editing) return;
+    setUploadingArt(true);
+    try {
+      const form = new FormData();
+      form.set('file', f);
+      const res = await fetch(`/admin/opsSoftware/packages/${editing.id}/artifacts`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+        body: form,
+        credentials: 'same-origin',
+      });
+      const json = (await res.json()) as { code: number; message?: string; data?: SoftwareArtifact };
+      if (!res.ok || json.code !== 0 || !json.data) {
+        throw new Error(json.message || '添加安装包失败');
+      }
+      setArtifacts((prev) => [...prev, json.data!]);
+      appToast.success(`已添加安装包 ${json.data.filename} (${json.data.platform}/${json.data.arch})`);
+    } catch (err) {
+      appToast.error(err instanceof Error ? err.message : '添加安装包失败');
+    } finally {
+      setUploadingArt(false);
+    }
+  };
+
+  const addArtifactFromServer = async (serverFilePath: string) => {
+    if (!editing) return;
+    setUploadingArt(true);
+    try {
+      const art = await createApiClient(window.location.href)<SoftwareArtifact>(
+        `/opsSoftware/packages/${editing.id}/artifacts/from-server-file`,
+        { method: 'POST', token, body: { serverFilePath } },
+      );
+      setArtifacts((prev) => [...prev, art]);
+      setArtServerPickerOpen(false);
+      appToast.success(`已从服务端文件库挂载 ${art.filename} (${art.platform}/${art.arch})`);
+    } catch (err) {
+      appToast.error(err instanceof Error ? err.message : '添加安装包失败');
+    } finally {
+      setUploadingArt(false);
+    }
+  };
+
+  const removeArtifact = async (artifactId: number) => {
+    if (!editing) return;
+    try {
+      await createApiClient(window.location.href)(
+        `/opsSoftware/packages/${editing.id}/artifacts/${artifactId}/delete`,
+        { method: 'POST', token },
+      );
+      setArtifacts((prev) => prev.filter((a) => a.id !== artifactId));
+      appToast.success('已移除该安装包');
+    } catch (err) {
+      appToast.error(err instanceof Error ? err.message : '移除安装包失败');
+    }
+  };
 
   const reinspectExisting = async () => {
     if (!editing) return;
@@ -440,6 +517,86 @@ export function SoftwareEditorDialog({
           </FormField>
         </fieldset>
 
+        {/* Multi-Artifact Manager (1 App -> N Platform/Arch Installers) */}
+        {isEdit && editing && (
+          <div className="space-y-2.5 rounded-lg border border-border-seam bg-surface-recessed p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-xs font-medium text-foreground">
+                  关联安装包（{artifacts.length} 个 · 按目标设备系统/架构自动匹配下发）
+                </p>
+                <p className="text-[11px] text-muted-foreground">
+                  可为同一应用挂载 Windows / Linux / 信创不同架构（amd64、arm64、loong64）的安装包。
+                </p>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <input
+                  ref={artUploadRef}
+                  type="file"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) void uploadArtifactFile(f);
+                    e.currentTarget.value = '';
+                  }}
+                />
+                <Button
+                  kind="secondary"
+                  type="button"
+                  disabled={uploadingArt}
+                  onClick={() => setArtServerPickerOpen(true)}
+                >
+                  <Icon name="folder" size={12} />
+                  <span>从服务端文件添加</span>
+                </Button>
+                <Button
+                  kind="secondary"
+                  type="button"
+                  disabled={uploadingArt}
+                  onClick={() => artUploadRef.current?.click()}
+                >
+                  <Icon name="plus" size={12} />
+                  <span>{uploadingArt ? '上传中…' : '上传安装包'}</span>
+                </Button>
+              </div>
+            </div>
+
+            {artifacts.length === 0 ? (
+              <p className="py-2 text-center text-[11px] text-muted-foreground">
+                当前未关联安装包（纯脚本应用）。
+              </p>
+            ) : (
+              <div className="space-y-1.5">
+                {artifacts.map((art) => (
+                  <div
+                    key={art.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border-seam bg-card px-2.5 py-2 text-xs"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Badge pill tone="info">{art.platform}/{art.arch}</Badge>
+                        {art.version && <Badge pill tone="neutral">v{art.version}</Badge>}
+                        <span className="truncate font-mono text-[11px] text-foreground">{art.filename}</span>
+                      </div>
+                      <p className="mt-0.5 text-[11px] text-muted-foreground">
+                        {(art.size / (1024 * 1024)).toFixed(1)} MiB · {art.installPreset}
+                      </p>
+                    </div>
+                    <Button
+                      kind="quiet"
+                      type="button"
+                      className="h-7 px-2 text-xs text-destructive"
+                      onClick={() => void removeArtifact(art.id)}
+                    >
+                      <Icon name="delete" size={12} />
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Auto-install switches */}
         <div className="space-y-2 rounded-md border border-border-seam bg-surface-recessed p-3">
           <p className="text-xs font-medium text-foreground">自动安装策略（仅对匹配系统与架构的设备生效）</p>
@@ -664,6 +821,16 @@ export function SoftwareEditorDialog({
           disabled={!name.trim() && !file}
         />
       </form>
+      {artServerPickerOpen && (
+        <ServerFilePickerDialog
+          token={token}
+          title="从服务端文件库挂载安装包"
+          onClose={() => setArtServerPickerOpen(false)}
+          onSelect={(entry) => {
+            if (!uploadingArt) void addArtifactFromServer(entry.path);
+          }}
+        />
+      )}
     </AdminDialog>
   );
 }

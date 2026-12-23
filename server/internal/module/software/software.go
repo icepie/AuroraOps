@@ -71,6 +71,7 @@ type Package struct {
 	InstallArgs         string           `gorm:"size:500" json:"installArgs"`
 	InstallScriptsJSON  string           `gorm:"type:text" json:"-"`
 	InstallScripts      []PlatformScript `gorm:"-" json:"installScripts,omitempty"`
+	Artifacts           []Artifact       `gorm:"-" json:"artifacts"`
 	AutoInstallOnEnroll bool             `gorm:"not null;default:false" json:"autoInstallOnEnroll"`
 	AutoInstallOnOnline bool             `gorm:"not null;default:false" json:"autoInstallOnOnline"`
 	StorageName         string           `gorm:"size:64;not null" json:"-"`
@@ -193,6 +194,10 @@ func NewHandler(db *gorm.DB, tun *tunnel.Manager, dir, signSecret string) (*Hand
 		_, _ = rand.Read(buf)
 		secret = hex.EncodeToString(buf)
 	}
+	if db != nil {
+		_ = db.AutoMigrate(&Package{}, &Artifact{}, &Task{}, &TaskItem{})
+		migrateLegacyArtifacts(db)
+	}
 	return &Handler{
 		db:         db,
 		tunnel:     tun,
@@ -289,6 +294,7 @@ func (h *Handler) ListPackages(c *gin.Context) {
 	for i := range list {
 		list[i].hydrateScripts()
 	}
+	h.hydrateArtifacts(c.Request.Context(), list)
 	response.OK(c, gin.H{"list": list})
 }
 
@@ -390,7 +396,7 @@ func (h *Handler) EditPackage(c *gin.Context) {
 		response.Fail(c, response.CodeInternal, err.Error())
 		return
 	}
-	pkg.hydrateScripts()
+	h.hydratePackageFull(c.Request.Context(), &pkg)
 	response.OK(c, pkg)
 }
 
@@ -546,7 +552,22 @@ func (h *Handler) CreatePackage(c *gin.Context) {
 		response.Fail(c, response.CodeInternal, err.Error())
 		return
 	}
-	pkg.hydrateScripts()
+	if storageName != "" {
+		art := Artifact{
+			PackageID:     pkg.ID,
+			Platform:      pkg.Platform,
+			Arch:          pkg.Arch,
+			Version:       pkg.Version,
+			Filename:      pkg.Filename,
+			Size:          pkg.Size,
+			SHA256:        pkg.SHA256,
+			InstallPreset: pkg.InstallPreset,
+			InstallArgs:   pkg.InstallArgs,
+			StorageName:   pkg.StorageName,
+		}
+		_ = h.db.WithContext(c.Request.Context()).Create(&art).Error
+	}
+	h.hydratePackageFull(c.Request.Context(), &pkg)
 	response.OK(c, pkg)
 }
 
@@ -664,7 +685,20 @@ func (h *Handler) CreatePackageFromServerFile(c *gin.Context) {
 		response.Fail(c, response.CodeInternal, err.Error())
 		return
 	}
-	pkg.hydrateScripts()
+	art := Artifact{
+		PackageID:     pkg.ID,
+		Platform:      pkg.Platform,
+		Arch:          pkg.Arch,
+		Version:       pkg.Version,
+		Filename:      pkg.Filename,
+		Size:          pkg.Size,
+		SHA256:        pkg.SHA256,
+		InstallPreset: pkg.InstallPreset,
+		InstallArgs:   pkg.InstallArgs,
+		StorageName:   pkg.StorageName,
+	}
+	_ = h.db.WithContext(c.Request.Context()).Create(&art).Error
+	h.hydratePackageFull(c.Request.Context(), &pkg)
 	response.OK(c, pkg)
 }
 
@@ -719,7 +753,7 @@ func (h *Handler) ReinspectPackage(c *gin.Context) {
 		return
 	}
 	_ = h.db.WithContext(c.Request.Context()).First(&pkg, "id = ?", id).Error
-	pkg.hydrateScripts()
+	h.hydratePackageFull(c.Request.Context(), &pkg)
 	response.OK(c, pkg)
 }
 
@@ -1046,11 +1080,44 @@ func buildDeviceInstallCommand(pkg Package, dev ops.OpsDevice, downloadURL, args
 }
 
 func (h *Handler) executeForDevice(ctx context.Context, pkg Package, dev ops.OpsDevice, baseURL, installArgs, customCmd string, timeoutSec int) TaskItem {
-	pkg.hydrateScripts()
+	h.hydratePackageFull(ctx, &pkg)
 	devPlat := devicePlatform(dev)
 	devArch := deviceArch(dev)
 	matchedScript := matchPlatformScript(pkg.InstallScripts, devPlat, devArch)
-	if strings.TrimSpace(customCmd) == "" && matchedScript == nil && !packageMatchesDevice(pkg, dev) {
+
+	// Select best matching Artifact from 1:N artifacts list when present.
+	execPkg := pkg
+	var selectedArt *Artifact
+	if len(pkg.Artifacts) > 0 {
+		selectedArt = selectBestArtifact(pkg.Artifacts, devPlat, devArch)
+		if selectedArt != nil {
+			execPkg.Platform = selectedArt.Platform
+			execPkg.Arch = selectedArt.Arch
+			execPkg.Version = selectedArt.Version
+			execPkg.Filename = selectedArt.Filename
+			execPkg.Size = selectedArt.Size
+			execPkg.SHA256 = selectedArt.SHA256
+			execPkg.InstallPreset = selectedArt.InstallPreset
+			if strings.TrimSpace(selectedArt.InstallArgs) != "" {
+				execPkg.InstallArgs = selectedArt.InstallArgs
+			}
+			execPkg.StorageName = selectedArt.StorageName
+		} else if strings.TrimSpace(customCmd) == "" && matchedScript == nil {
+			return TaskItem{
+				PackageID:  pkg.ID,
+				DeviceID:   dev.ID,
+				DeviceName: dev.Name,
+				Status:     "failed",
+				OK:         false,
+				Code:       "no_matching_artifact",
+				Message:    fmt.Sprintf("应用「%s」未包含适配 %s/%s 的安装包", pkg.Name, devPlat, devArch),
+				ExitCode:   -1,
+			}
+		} else {
+			// Script-only fallback when no artifact matches
+			execPkg.StorageName = ""
+		}
+	} else if strings.TrimSpace(customCmd) == "" && matchedScript == nil && !packageMatchesDevice(pkg, dev) {
 		pkgPlat := normalizePlatform(pkg.Platform)
 		pkgArch := normalizeArch(pkg.Arch)
 		code := "platform_mismatch"
@@ -1068,10 +1135,17 @@ func (h *Handler) executeForDevice(ctx context.Context, pkg Package, dev ops.Ops
 			ExitCode:   -1,
 		}
 	}
-	exp := time.Now().Add(15 * time.Minute).Unix()
-	sig := h.signDownload(pkg.ID, exp)
-	downloadURL := fmt.Sprintf("%s/admin/opsSoftware/packages/%d/agent-download?exp=%d&sig=%s", baseURL, pkg.ID, exp, sig)
-	cmd := buildDeviceInstallCommand(pkg, dev, downloadURL, installArgs, customCmd)
+
+	exp := time.Now().Add(20 * time.Minute).Unix()
+	var downloadURL string
+	if selectedArt != nil {
+		sig := h.signArtifactDownload(selectedArt.ID, exp)
+		downloadURL = fmt.Sprintf("%s/admin/opsSoftware/artifacts/%d/agent-download?exp=%d&sig=%s", baseURL, selectedArt.ID, exp, sig)
+	} else {
+		sig := h.signDownload(pkg.ID, exp)
+		downloadURL = fmt.Sprintf("%s/admin/opsSoftware/packages/%d/agent-download?exp=%d&sig=%s", baseURL, pkg.ID, exp, sig)
+	}
+	cmd := buildDeviceInstallCommand(execPkg, dev, downloadURL, installArgs, customCmd)
 	payloadRaw, _ := json.Marshal(map[string]any{
 		"command":    cmd,
 		"timeoutSec": timeoutSec,
@@ -1368,10 +1442,11 @@ func (h *Handler) Deploy(c *gin.Context) {
 	}
 
 	items := make([]TaskItem, len(uniqueIDs))
-	workers := min(64, max(16, runtime.GOMAXPROCS(0)*4))
-	sem := make(chan struct{}, workers)
-	var wg sync.WaitGroup
-	ctx := c.Request.Context()
+	type runJob struct {
+		itemIdx int
+		dev     ops.OpsDevice
+	}
+	var onlineJobs []runJob
 
 	for idx, id := range uniqueIDs {
 		d, exists := byID[id]
@@ -1388,69 +1463,81 @@ func (h *Handler) Deploy(c *gin.Context) {
 			}
 			continue
 		}
-		wg.Add(1)
-		go func(pos int, dev ops.OpsDevice) {
-			defer wg.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
-
-			if h.tunnel == nil || !h.tunnel.HasAgentChannel(dev.ID) {
-				items[pos] = TaskItem{
-					TaskID:        task.ID,
-					PackageID:     pkg.ID,
-					DeviceID:      dev.ID,
-					DeviceName:    dev.Name,
-					Status:        "queued",
-					OK:            false,
-					Code:          "queued",
-					Message:       "设备当前离线，已入队待上线后自动安装",
-					ExitCode:      -1,
-					InstallArgs:   req.InstallArgs,
-					CustomCommand: req.CustomCommand,
-					ServerBaseURL: baseURL,
-				}
-				return
+		if h.tunnel == nil || !h.tunnel.HasAgentChannel(d.ID) {
+			items[idx] = TaskItem{
+				TaskID:        task.ID,
+				PackageID:     pkg.ID,
+				DeviceID:      d.ID,
+				DeviceName:    d.Name,
+				Status:        "queued",
+				OK:            false,
+				Code:          "queued",
+				Message:       "设备当前离线，已入队待上线后自动安装",
+				ExitCode:      -1,
+				InstallArgs:   req.InstallArgs,
+				CustomCommand: req.CustomCommand,
+				ServerBaseURL: baseURL,
 			}
-
-			out := h.executeForDevice(ctx, pkg, dev, baseURL, req.InstallArgs, req.CustomCommand, timeoutSec)
-			out.TaskID = task.ID
-			items[pos] = out
-		}(idx, d)
-	}
-	wg.Wait()
-
-	succeeded, queued, failed := 0, 0, 0
-	for _, it := range items {
-		switch it.Status {
-		case "succeeded":
-			succeeded++
-		case "queued":
-			queued++
-		default:
-			failed++
+			continue
 		}
+		items[idx] = TaskItem{
+			TaskID:        task.ID,
+			PackageID:     pkg.ID,
+			DeviceID:      d.ID,
+			DeviceName:    d.Name,
+			Status:        "running",
+			OK:            false,
+			Code:          "running",
+			Message:       "正在下发安装包并执行…",
+			ExitCode:      -1,
+			InstallArgs:   req.InstallArgs,
+			CustomCommand: req.CustomCommand,
+			ServerBaseURL: baseURL,
+		}
+		onlineJobs = append(onlineJobs, runJob{itemIdx: idx, dev: d})
 	}
-	now := time.Now()
-	task.Succeeded = succeeded
-	task.Failed = failed
-	task.Queued = queued
-	if queued > 0 {
-		task.Status = "queued"
-	} else {
-		task.Status = "completed"
-	}
-	task.FinishedAt = &now
 
-	if err := h.db.WithContext(ctx).Create(&items).Error; err != nil {
+	if err := h.db.WithContext(c.Request.Context()).Create(&items).Error; err != nil {
 		slog.Warn("failed to persist software deploy items", "taskId", task.ID, "error", err)
 	}
-	_ = h.db.WithContext(ctx).Model(&Task{}).Where("id = ?", task.ID).Updates(map[string]any{
-		"succeeded":   succeeded,
-		"failed":      failed,
-		"queued":      queued,
-		"status":      task.Status,
-		"finished_at": now,
-	}).Error
+
+	if len(onlineJobs) == 0 {
+		h.recomputeTaskCounts(c.Request.Context(), task.ID)
+		_ = h.db.WithContext(c.Request.Context()).First(&task, task.ID).Error
+		response.OK(c, gin.H{"task": task, "items": items})
+		return
+	}
+
+	// Execute online installs asynchronously with detached context so large installers never hit HTTP proxy timeouts.
+	go func(taskID uint64, p Package, jobs []runJob, persistedItems []TaskItem, bURL, args, custom string, tSec int) {
+		bgCtx := context.Background()
+		workers := min(64, max(16, runtime.GOMAXPROCS(0)*4))
+		sem := make(chan struct{}, workers)
+		var wg sync.WaitGroup
+		for _, job := range jobs {
+			wg.Add(1)
+			go func(j runJob) {
+				defer wg.Done()
+				sem <- struct{}{}
+				defer func() { <-sem }()
+				out := h.executeForDevice(bgCtx, p, j.dev, bURL, args, custom, tSec)
+				itemID := persistedItems[j.itemIdx].ID
+				_ = h.db.WithContext(bgCtx).Model(&TaskItem{}).Where("id = ?", itemID).Updates(map[string]any{
+					"status":      out.Status,
+					"ok":          out.OK,
+					"code":        out.Code,
+					"message":     out.Message,
+					"exit_code":   out.ExitCode,
+					"stdout":      out.Stdout,
+					"stderr":      out.Stderr,
+					"duration_ms": out.DurationMs,
+				}).Error
+				h.recomputeTaskCounts(bgCtx, taskID)
+			}(job)
+		}
+		wg.Wait()
+		h.recomputeTaskCounts(bgCtx, taskID)
+	}(task.ID, pkg, onlineJobs, items, baseURL, req.InstallArgs, req.CustomCommand, timeoutSec)
 
 	response.OK(c, gin.H{
 		"task":  task,

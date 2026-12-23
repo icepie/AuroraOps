@@ -16,6 +16,7 @@ import (
 
 	"auroraops/internal/config"
 	"auroraops/internal/module/appearance"
+	"auroraops/internal/module/auditlog"
 	"auroraops/internal/module/auth"
 	"auroraops/internal/module/branding"
 	"auroraops/internal/module/chat"
@@ -317,9 +318,31 @@ func main() {
 		slog.Error("init chat service failed", "error", err)
 		os.Exit(1)
 	}
+	auditLogger, err := auditlog.NewLogger(gdb)
+	if err != nil {
+		slog.Error("init audit logger failed", "error", err)
+		os.Exit(1)
+	}
+	auditLogger.Start(runCtx)
+	defer auditLogger.Wait()
+	auditLogger.LogSystem(auditlog.Entry{
+		Action: "system.startup",
+		Title:  "AuroraOps 服务端启动",
+		Detail: map[string]any{
+			"httpAddr": cfg.Server.Address,
+			"tcpAddr":  cfg.Server.TCPAddress,
+			"mode":     cfg.Server.Mode,
+		},
+	})
+	auditLogHandler := auditlog.NewHandler(gdb)
 	chatHandler := chat.NewHandler(chatSvc, opsHandler, enforcer.SuperRoleKey())
 	tunnelMgr.SetAgentChatHooks(
 		func(ctx context.Context, deviceID uint64) {
+			auditLogger.LogDevice(auditlog.Entry{
+				Action:   "device.online",
+				Title:    "受管设备建立在线控制通道",
+				DeviceID: deviceID,
+			})
 			chatSvc.FlushQueuedForDevice(ctx, deviceID)
 			go softwareHandler.OnDeviceOnline(context.Background(), deviceID)
 		},
@@ -345,6 +368,8 @@ func main() {
 		EntryH:         entryHandler,
 		ReleasesH:      releaseHandler,
 		MonitorH:       monitorHandler,
+		AuditLogH:      auditLogHandler,
+		AuditLogger:    auditLogger,
 		SysH:           system.NewHandler(sysSvc),
 		OpsH:           opsHandler,
 		SoftwareH:      softwareHandler,

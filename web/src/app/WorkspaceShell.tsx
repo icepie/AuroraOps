@@ -109,6 +109,7 @@ const pageIcons: Record<string, MenuIconName> = {
   '/permission/menu': 'menu',
   '/monitor/online': 'users',
   '/monitor/service': 'activity',
+  '/monitor/logs': 'file',
   '/settings/enrollment': 'shield',
   '/settings/branding': 'globe',
   '/settings/access': 'settings',

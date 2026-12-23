@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createApiClient } from '../../api/client';
 import { getDevices } from '../../api/operations';
@@ -204,6 +204,49 @@ export function SoftwareDeployPage() {
     onError: (err) => appToast.error(err instanceof Error ? err.message : '重新解析失败'),
   });
 
+  const mergeMutation = useMutation({
+    mutationFn: async (ids: number[]) => {
+      if (ids.length < 2) throw new Error('请至少勾选 2 个同名应用进行合并');
+      const [targetId, ...sourceIds] = ids;
+      return api<{ merged: number; package: SoftwarePackage }>('/opsSoftware/packages/merge', {
+        method: 'POST',
+        token,
+        body: { targetId, sourceIds },
+      });
+    },
+    onSuccess: async (res) => {
+      appToast.success(`已合并 ${res.merged} 个应用到「${res.package.name}」（共 ${res.package.artifacts?.length ?? 0} 个安装包）`);
+      setExportSelectedIds([]);
+      setSelectedPkgId(res.package.id);
+      await queryClient.invalidateQueries({ queryKey: ['software-packages'] });
+    },
+    onError: (err) => appToast.error(err instanceof Error ? err.message : '合并应用失败'),
+  });
+
+  // Auto-poll activeTask every 2s while any item is still running asynchronously.
+  useEffect(() => {
+    if (!activeTask || !token) return;
+    const hasRunning =
+      activeTask.task.status === 'running' ||
+      activeTask.items.some((it) => it.status === 'running');
+    if (!hasRunning) return;
+    const timer = window.setInterval(async () => {
+      try {
+        const detail = await api<{ task: SoftwareTask; items: SoftwareTaskItem[] }>(
+          `/opsSoftware/tasks/${activeTask.task.id}`,
+          { token },
+        );
+        setActiveTask(detail);
+        if (detail.task.status !== 'running') {
+          void queryClient.invalidateQueries({ queryKey: ['software-tasks'] });
+        }
+      } catch {
+        // ignore transient poll errors
+      }
+    }, 2000);
+    return () => window.clearInterval(timer);
+  }, [activeTask, token, api, queryClient]);
+
   const deletePkgMutation = useMutation({
     mutationFn: (id: number) => api(`/opsSoftware/packages/${id}/delete`, { method: 'POST', token }),
     onSuccess: async () => {
@@ -302,21 +345,37 @@ export function SoftwareDeployPage() {
     setExportSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   };
 
+  const pkgMatchesDevice = (pkg: SoftwarePackage, dPlat: string, dArch: string): boolean => {
+    const hasScript = Boolean(
+      pkg.installScripts?.some(
+        (s) => (s.platform === 'all' || s.platform === dPlat) && (s.arch === 'all' || s.arch === dArch),
+      ),
+    );
+    if (hasScript) return true;
+    if (pkg.artifacts && pkg.artifacts.length > 0) {
+      return pkg.artifacts.some(
+        (a) =>
+          (a.platform === 'all' || a.platform === dPlat) &&
+          (a.arch === 'all' || dArch === 'all' || a.arch === dArch),
+      );
+    }
+    const pkgPlat = pkg.platform || 'all';
+    const pkgArch = pkg.arch || 'all';
+    return (
+      (pkgPlat === 'all' || pkgPlat === dPlat) &&
+      (pkgArch === 'all' || dArch === 'all' || pkgArch === dArch)
+    );
+  };
+
   const matchCurrentPackageDevices = () => {
     if (!selectedPkg) return;
-    const targetOs = selectedPkg.platform || 'all';
-    const targetArch = selectedPkg.arch || 'all';
-    setOsFilter(targetOs);
-    setArchFilter(targetArch);
+    setOsFilter('all');
+    setArchFilter('all');
     const matchedIds = devices
-      .filter((d) => {
-        if (targetOs !== 'all' && normDevicePlatform(d.osName) !== targetOs) return false;
-        if (targetArch !== 'all' && normDeviceArch(d.architecture) !== targetArch) return false;
-        return true;
-      })
+      .filter((d) => pkgMatchesDevice(selectedPkg, normDevicePlatform(d.osName), normDeviceArch(d.architecture)))
       .map((d) => d.id);
     setSelectedDeviceIds(matchedIds);
-    appToast.message(`已按「${selectedPkg.name}」(${targetOs}/${targetArch}) 匹配选中 ${matchedIds.length} 台设备`);
+    appToast.message(`已按「${selectedPkg.name}」关联安装包匹配选中 ${matchedIds.length} 台兼容设备`);
   };
 
   return (
@@ -345,6 +404,16 @@ export function SoftwareDeployPage() {
               <Icon name="download" size={14} />
               <span>导入配置包</span>
             </Button>
+            {exportSelectedIds.length >= 2 && (
+              <Button
+                kind="secondary"
+                disabled={mergeMutation.isPending}
+                onClick={() => mergeMutation.mutate(exportSelectedIds)}
+              >
+                <Icon name="plus" size={14} />
+                <span>合并为同一应用 ({exportSelectedIds.length})</span>
+              </Button>
+            )}
             <Button
               kind="secondary"
               disabled={exportSelectedIds.length === 0 || exportMutation.isPending}
@@ -491,8 +560,21 @@ export function SoftwareDeployPage() {
 
                           <div className="mt-3 flex flex-wrap gap-1.5">
                             <Badge pill tone="neutral">{pkg.category || '其他'}</Badge>
-                            <Badge pill tone="info">{pkg.platform}/{pkg.arch}</Badge>
-                            <Badge pill tone="neutral">{formatBytes(pkg.size)}</Badge>
+                            {pkg.artifacts && pkg.artifacts.length > 0 ? (
+                              <>
+                                {Array.from(new Set(pkg.artifacts.map((a) => `${a.platform}/${a.arch}`))).map((pa) => (
+                                  <Badge key={pa} pill tone="info">{pa}</Badge>
+                                ))}
+                                {pkg.artifacts.length > 1 && (
+                                  <Badge pill tone="neutral">{pkg.artifacts.length} 个安装包</Badge>
+                                )}
+                              </>
+                            ) : (
+                              <>
+                                <Badge pill tone="info">{pkg.platform}/{pkg.arch}</Badge>
+                                <Badge pill tone="neutral">{formatBytes(pkg.size)}</Badge>
+                              </>
+                            )}
                             {(pkg.installScripts?.length ?? 0) > 0 && (
                               <Badge pill tone="positive">{pkg.installScripts?.length} 套脚本</Badge>
                             )}
@@ -641,20 +723,7 @@ export function SoftwareDeployPage() {
                   const checked = selectedDeviceIds.includes(d.id);
                   const dPlat = normDevicePlatform(d.osName);
                   const dArch = normDeviceArch(d.architecture);
-                  const pkgPlat = selectedPkg?.platform || 'all';
-                  const pkgArch = selectedPkg?.arch || 'all';
-                  const hasMatchingScript = Boolean(
-                    selectedPkg?.installScripts?.some(
-                      (s) =>
-                        (s.platform === 'all' || s.platform === dPlat) &&
-                        (s.arch === 'all' || s.arch === dArch),
-                    ),
-                  );
-                  const compatible =
-                    !selectedPkg ||
-                    hasMatchingScript ||
-                    ((pkgPlat === 'all' || pkgPlat === dPlat) &&
-                      (pkgArch === 'all' || dArch === 'all' || pkgArch === dArch));
+                  const compatible = !selectedPkg || pkgMatchesDevice(selectedPkg, dPlat, dArch);
                   return (
                     <button
                       key={d.id}

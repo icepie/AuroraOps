@@ -11,6 +11,7 @@ import (
 	"auroraops/internal/config"
 	"auroraops/internal/middleware"
 	"auroraops/internal/module/appearance"
+	"auroraops/internal/module/auditlog"
 	"auroraops/internal/module/auth"
 	"auroraops/internal/module/branding"
 	"auroraops/internal/module/chat"
@@ -44,6 +45,8 @@ type Dependencies struct {
 	EntryH         *entry.Handler
 	ReleasesH      *releases.Handler
 	MonitorH       *monitor.Handler
+	AuditLogH      *auditlog.Handler
+	AuditLogger    *auditlog.Logger
 	SysH           *system.Handler
 	OpsH           *ops.Handler
 	SoftwareH      *software.Handler
@@ -172,6 +175,7 @@ func New(deps Dependencies) *gin.Engine {
 		}
 		if deps.SoftwareH != nil {
 			admin.GET("/opsSoftware/packages/:id/agent-download", deps.SoftwareH.AgentDownload)
+			admin.GET("/opsSoftware/artifacts/:artifactId/agent-download", deps.SoftwareH.AgentDownloadArtifact)
 		}
 		if deps.OpsH != nil {
 			admin.GET("/opsDevice/wallpaper/:name", deps.OpsH.AgentWallpaperDownload)
@@ -251,6 +255,9 @@ func New(deps Dependencies) *gin.Engine {
 			middleware.CurrentPrincipal(deps.AuthH.ResolvePrincipal),
 			middleware.RBAC(deps.Enforcer, deps.Config.Server.AdminPrefix, "/member/info", "/role/dynamic"),
 		)
+		if deps.AuditLogger != nil {
+			protected.Use(deps.AuditLogger.UserAuditMiddleware())
+		}
 		{
 			superOnly := protected.Group("")
 			superRoleKey := ""
@@ -284,6 +291,10 @@ func New(deps Dependencies) *gin.Engine {
 			if deps.MonitorH != nil {
 				protected.GET("/monitor/service", deps.MonitorH.Service)
 				protected.GET("/monitor/online", deps.AuthH.OnlineSessions)
+				if deps.AuditLogH != nil {
+					protected.GET("/monitor/logs", deps.AuditLogH.List)
+					superOnly.POST("/monitor/logs/cleanup", deps.AuditLogH.Cleanup)
+				}
 				superOnly.POST("/monitor/online/revoke", deps.AuthH.RevokeSession)
 			}
 			protected.GET("/member/info", deps.AuthH.MemberInfo)
@@ -368,6 +379,10 @@ func New(deps Dependencies) *gin.Engine {
 					protected.POST("/opsSoftware/packages/from-server-file", deps.SoftwareH.CreatePackageFromServerFile)
 					protected.POST("/opsSoftware/packages/:id/edit", deps.SoftwareH.EditPackage)
 					protected.POST("/opsSoftware/packages/:id/reinspect", deps.SoftwareH.ReinspectPackage)
+					protected.POST("/opsSoftware/packages/:id/artifacts", deps.SoftwareH.AddArtifact)
+					protected.POST("/opsSoftware/packages/:id/artifacts/from-server-file", deps.SoftwareH.AddArtifactFromServerFile)
+					protected.POST("/opsSoftware/packages/:id/artifacts/:artifactId/delete", deps.SoftwareH.DeleteArtifact)
+					protected.POST("/opsSoftware/packages/merge", deps.SoftwareH.MergePackages)
 					protected.POST("/opsSoftware/packages/:id/delete", deps.SoftwareH.DeletePackage)
 					protected.POST("/opsSoftware/export", deps.SoftwareH.ExportPackages)
 					protected.POST("/opsSoftware/import", deps.SoftwareH.ImportPackages)

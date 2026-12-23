@@ -26,6 +26,7 @@ type RouteId =
   | 'locations'
   | 'online'
   | 'monitor'
+  | 'monitorLogs'
   | 'accessSettings'
   | 'releases'
   | 'loginAppearance'
@@ -56,6 +57,7 @@ const routes = {
   menus: { name: 'permission_menu', serverPath: '/permission/menu', path: '/permission/menu', title: '菜单权限', section: 'permission', api: '/menu/list' },
   online: { name: 'monitor_online', serverPath: '/monitor/online', path: '/monitor/online', title: '在线用户', section: 'monitor', api: '/monitor/online' },
   monitor: { name: 'monitor_serve_monitor', serverPath: '/monitor/serve_monitor', path: '/monitor/service', title: '服务监控', section: 'monitor', api: '/monitor/service' },
+  monitorLogs: { name: 'monitor_logs', serverPath: '/monitor/logs', path: '/monitor/logs', title: '日志中心', section: 'monitor', api: '/monitor/logs' },
   deviceEnrollment: { name: 'settings_enrollment', serverPath: '/settings/enrollment', path: '/settings/enrollment', title: '设备注册信息', section: 'settings', api: '/enrollment/tokens' },
   accessSettings: { name: null, serverPath: null, path: '/settings/access', title: '访问入口', section: 'settings', api: null },
   releases: { name: null, serverPath: null, path: '/settings/releases', title: '客户端发布', section: 'settings', api: null },
