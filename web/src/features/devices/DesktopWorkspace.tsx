@@ -51,12 +51,16 @@ import {
 } from './desktop-weylus';
 import { formatRate } from './monitor-primitives';
 import {
-  AirhandCanvas,
+  AirhandDesktopStage,
+  DesktopProtocolBar,
+  MjpegDesktopStage,
+  WeylusDesktopStage,
+  supportsWebCodecs,
   type AirhandDisplayInfo,
   type AirhandSessionApi,
   type AirhandStats,
-} from './airhand/AirhandCanvas';
-import { supportsWebCodecs } from './airhand/media';
+  type DesktopProtocolKind,
+} from './protocols';
 
 const request = () => createApiClient(window.location.href);
 
@@ -65,7 +69,7 @@ const DEVICE_SOURCES_STORAGE_KEY = 'auroraops.desktop.device-sources.v1';
 const WEYLUS_SOURCES_STORAGE_KEY = 'auroraops.desktop.weylus-sources.v1';
 
 type DesktopState = 'idle' | 'connecting' | 'connected' | 'closed' | 'error';
-type DesktopProtocol = 'airhand' | 'weylus' | 'mjpeg';
+type DesktopProtocol = DesktopProtocolKind;
 type ResolutionMode = 'auto' | 'manual';
 type ViewFitMode = 'fit' | 'actual';
 
@@ -2074,47 +2078,18 @@ export function DesktopWorkspace({
           <span className="font-medium text-foreground">
             {device.name} (#{device.id})
           </span>
-          {protocol === 'airhand' && state === 'connected' && (
-            <Badge pill tone="positive">
-              {airhandStats?.transport === 'quic'
-                ? 'Airhand · QUIC 4433'
-                : 'Airhand · WSS'}
-            </Badge>
-          )}
-          {protocol === 'weylus' && state === 'connected' && (
-            <Badge pill tone="info">
-              Weylus · H.264
-            </Badge>
-          )}
-          {protocol === 'mjpeg' && state === 'connected' && (
-            <Badge pill tone="neutral">
-              MJPEG
-            </Badge>
-          )}
-          {allowSessionSwitch && supportedProtocols.length > 1 && (
-            <div className="inline-flex items-center rounded-md border border-border-seam bg-surface-recessed p-0.5 text-[11px]">
-              {supportedProtocols.map((p) => (
-                <button
-                  key={p}
-                  type="button"
-                  onClick={() => {
-                    if (p === protocol) return;
-                    setForceMjpeg(p === 'mjpeg');
-                    setRequestedProtocol(p);
-                    setConnectSeq((n) => n + 1);
-                  }}
-                  className={cn(
-                    'cursor-pointer rounded px-1.5 py-0.5 font-medium transition-colors',
-                    protocol === p
-                      ? 'bg-primary text-primary-foreground'
-                      : 'text-muted-foreground hover:text-foreground',
-                  )}
-                >
-                  {p === 'airhand' ? 'Airhand' : p === 'weylus' ? 'Weylus' : 'MJPEG'}
-                </button>
-              ))}
-            </div>
-          )}
+          <DesktopProtocolBar
+            protocol={protocol}
+            connected={state === 'connected'}
+            airhandTransport={airhandStats?.transport}
+            allowSessionSwitch={allowSessionSwitch}
+            supportedProtocols={supportedProtocols}
+            onSelectProtocol={(p) => {
+              setForceMjpeg(p === 'mjpeg');
+              setRequestedProtocol(p);
+              setConnectSeq((n) => n + 1);
+            }}
+          />
           {protocol === 'weylus' && !settings.gpuEnableVideo && state === 'connected' && (
             <Badge pill tone="warning">
               视频已暂停
@@ -2714,180 +2689,76 @@ export function DesktopWorkspace({
         )}
       >
         {protocol === 'airhand' && airhandWsUrl && token && (
-          <div className="relative flex min-h-0 w-full flex-1 items-center justify-center overflow-hidden rounded-lg border border-border-seam bg-black">
-            <AirhandCanvas
-              wsUrl={airhandWsUrl}
-              token={token}
-              controlEnabled={settings.control}
-              fit={settings.fit}
-              quality={airhandQuality}
-              selectedDisplay={selectedSource || undefined}
-              onConnected={() => {
-                setState('connected');
-                setHasFrame(true);
-              }}
-              onDisconnected={() => {
-                setState('closed');
-              }}
-              onFallbackRequired={(reason) => {
-                appToast.warning(`${reason}，正在自动回退协议`);
-                const fallback: DesktopProtocol = supportedProtocols.includes('weylus')
-                  ? 'weylus'
-                  : 'mjpeg';
-                setRequestedProtocol(fallback);
-                if (fallback === 'mjpeg') setForceMjpeg(true);
-                setConnectSeq((n) => n + 1);
-              }}
-              onDisplays={(displays) => setAirhandDisplays(displays)}
-              onStats={(st) => {
-                setAirhandStats(st);
-                setFpsDisplay(st.fps);
-                setBpsDisplay((st.bitrateKbps * 1000) / 8);
-              }}
-              onClipboard={(text) => {
-                if (navigator.clipboard?.writeText) {
-                  void navigator.clipboard.writeText(text).catch(() => {});
-                }
-              }}
-              onReadyApi={(api) => {
-                airhandApiRef.current = api;
-              }}
-            />
-          </div>
+          <AirhandDesktopStage
+            wsUrl={airhandWsUrl}
+            token={token}
+            controlEnabled={settings.control}
+            fit={settings.fit}
+            quality={airhandQuality}
+            selectedDisplay={selectedSource || undefined}
+            onConnected={() => {
+              setState('connected');
+              setHasFrame(true);
+            }}
+            onDisconnected={() => {
+              setState('closed');
+            }}
+            onFallbackRequired={(reason) => {
+              appToast.warning(`${reason}，正在自动回退协议`);
+              const fallback: DesktopProtocol = supportedProtocols.includes('weylus')
+                ? 'weylus'
+                : 'mjpeg';
+              setRequestedProtocol(fallback);
+              if (fallback === 'mjpeg') setForceMjpeg(true);
+              setConnectSeq((n) => n + 1);
+            }}
+            onDisplays={(displays) => setAirhandDisplays(displays)}
+            onStats={(st) => {
+              setAirhandStats(st);
+              setFpsDisplay(st.fps);
+              setBpsDisplay((st.bitrateKbps * 1000) / 8);
+            }}
+            onClipboard={(text) => {
+              if (navigator.clipboard?.writeText) {
+                void navigator.clipboard.writeText(text).catch(() => {});
+              }
+            }}
+            onReadyApi={(api) => {
+              airhandApiRef.current = api;
+            }}
+          />
         )}
         {protocol === 'weylus' && (
-          <div
-            ref={viewerRef}
-            className="relative min-h-0 w-full flex-1 overflow-hidden rounded-lg border border-border-seam bg-black"
-          >
-            <video
-              ref={videoRef}
-              autoPlay
-              muted
-              playsInline
-              onLoadedMetadata={(e) => {
-                const v = e.currentTarget;
-                if (v.videoWidth && v.videoHeight) {
-                  setVideoDims({ w: v.videoWidth, h: v.videoHeight });
-                }
-              }}
-              onResize={(e) => {
-                const v = e.currentTarget;
-                if (v.videoWidth && v.videoHeight) {
-                  setVideoDims({ w: v.videoWidth, h: v.videoHeight });
-                }
-              }}
-              className={cn('block h-full w-full bg-black', !hasFrame && 'hidden')}
-              style={{ objectFit: gpuObjectFit }}
-            />
-            <div
-              ref={overlayRef}
-              tabIndex={0}
-              aria-label="远程桌面交互层"
-              className={cn(
-                'absolute inset-0 touch-none outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
-                controlling
-                  ? settings.showCursor
-                    ? 'cursor-none'
-                    : 'cursor-crosshair'
-                  : 'cursor-default',
-              )}
-            />
-            {!hasFrame && (
-              <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 text-xs text-muted-foreground">
-                <Icon name="device" size={28} className="opacity-60" />
-                <span>
-                  {state === 'connecting'
-                    ? '正在建立远程桌面通道并等待首帧画面…'
-                    : errorMsg ||
-                      (disconnected
-                        ? '已主动断开连接，点击右上角「连接」重新接入。'
-                        : '暂无画面输出，请确认设备在线并已登录桌面会话。')}
-                </span>
-              </div>
-            )}
-          </div>
+          <WeylusDesktopStage
+            viewerRef={viewerRef}
+            videoRef={videoRef}
+            overlayRef={overlayRef}
+            hasFrame={hasFrame}
+            controlling={controlling}
+            showCursor={settings.showCursor}
+            objectFit={gpuObjectFit}
+            state={state}
+            errorMsg={errorMsg}
+            disconnected={disconnected}
+            onVideoDims={setVideoDims}
+          />
         )}
-
-        <canvas
-          ref={canvasRef}
-          onContextMenu={(e) => e.preventDefault()}
-          onPointerMove={(e) => {
-            const now = performance.now();
-            if (now - lastMoveSentRef.current < 20) return;
-            const pt = mapPointerCoords(e.clientX, e.clientY);
-            if (!pt) return;
-            lastMoveSentRef.current = now;
-            sendInput({ type: 'mouse_move', x: pt.x, y: pt.y });
-          }}
-          onPointerDown={(e) => {
-            stageRef.current?.focus();
-            try {
-              e.currentTarget.setPointerCapture(e.pointerId);
-            } catch {
-              /* ignore */
-            }
-            const pt = mapPointerCoords(e.clientX, e.clientY);
-            if (!pt) return;
-            sendInput({ type: 'mouse_down', x: pt.x, y: pt.y, button: e.button });
-          }}
-          onPointerUp={(e) => {
-            try {
-              if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-                e.currentTarget.releasePointerCapture(e.pointerId);
-              }
-            } catch {
-              /* ignore */
-            }
-            const pt = mapPointerCoords(e.clientX, e.clientY);
-            if (!pt) return;
-            sendInput({ type: 'mouse_up', x: pt.x, y: pt.y, button: e.button });
-          }}
-          onWheel={(e) => {
-            if (!controlling) return;
-            e.preventDefault();
-            const pt = mapPointerCoords(e.clientX, e.clientY);
-            if (!pt) return;
-            sendInput({
-              type: 'wheel',
-              x: pt.x,
-              y: pt.y,
-              deltaX: Math.round(e.deltaX),
-              deltaY: Math.round(e.deltaY),
-            });
-          }}
-          style={
-            controlling && settings.showCursor && remoteCssCursor
-              ? { cursor: remoteCssCursor }
-              : undefined
-          }
-          className={cn(
-            'rounded-lg border border-border-seam bg-black',
-            (protocol !== 'mjpeg' || !hasFrame) && 'hidden',
-            settings.fit === 'fit' ? 'max-h-full max-w-full object-contain' : 'max-w-none',
-            controlling
-              ? !settings.showCursor
-                ? 'cursor-none'
-                : remoteCssCursor
-                  ? undefined
-                  : 'cursor-default'
-              : 'cursor-default',
-          )}
+        <MjpegDesktopStage
+          active={protocol === 'mjpeg'}
+          canvasRef={canvasRef}
+          stageRef={stageRef}
+          lastMoveSentRef={lastMoveSentRef}
+          hasFrame={hasFrame}
+          fit={settings.fit}
+          controlling={controlling}
+          showCursor={settings.showCursor}
+          remoteCssCursor={remoteCssCursor}
+          state={state}
+          errorMsg={errorMsg}
+          disconnected={disconnected}
+          mapPointerCoords={mapPointerCoords}
+          sendInput={sendInput}
         />
-
-        {protocol === 'mjpeg' && !hasFrame && (
-          <div className="flex flex-col items-center gap-2 text-xs text-muted-foreground">
-            <Icon name="device" size={28} className="opacity-60" />
-            <span>
-              {state === 'connecting'
-                ? '正在建立远程桌面通道并等待首帧画面…'
-                : errorMsg ||
-                  (disconnected
-                    ? '已主动断开连接，点击右上角「连接」重新接入。'
-                    : '暂无画面输出，请确认设备在线并已登录桌面会话。')}
-            </span>
-          </div>
-        )}
       </div>
     </Card>
   );

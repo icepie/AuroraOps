@@ -839,33 +839,21 @@ func (h *Handler) DesktopCreate(c *gin.Context) {
 	_ = h.db.WithContext(c.Request.Context()).Select("id, desktop_protocol").First(&dev, req.DeviceID).Error
 
 	globalCfg := h.LoadDesktopConfig(c.Request.Context())
-	hasAirhand := h.tunnel.HasAirhandDesktopTunnel(req.DeviceID)
-	hasWeylus := h.tunnel.HasGPUDesktopTunnel(req.DeviceID)
-
-	supportedProtocols := make([]string, 0, 3)
-	if hasAirhand {
-		supportedProtocols = append(supportedProtocols, DesktopProtocolAirhand)
-	}
-	if hasWeylus {
-		supportedProtocols = append(supportedProtocols, DesktopProtocolWeylus)
-	}
-	supportedProtocols = append(supportedProtocols, DesktopProtocolMjpeg)
-
-	desktopProtocol := resolveDesktopProtocol(req.Protocol, dev.DesktopProtocol, globalCfg, hasAirhand, hasWeylus)
-	sess := h.tunnel.CreateSessionForUser(tunnel.SessionDesktop, req.DeviceID, userID)
-
 	transportPref := req.Transport
 	if transportPref == "" {
 		transportPref = globalCfg.TransportMode
 	}
-	airhandTransport := ""
+	caps := h.tunnel.DesktopCapabilities(req.DeviceID, transportPref)
+
+	desktopProtocol := resolveDesktopProtocol(req.Protocol, dev.DesktopProtocol, globalCfg, caps.HasAirhand, caps.HasWeylus)
+	sess := h.tunnel.CreateSessionForUser(tunnel.SessionDesktop, req.DeviceID, userID)
+
 	airhandWsPath := ""
-	if hasAirhand {
-		airhandTransport = h.tunnel.AirhandTransportForDevice(req.DeviceID, transportPref)
+	if caps.HasAirhand {
 		airhandWsPath = fmt.Sprintf("/admin/opsDevice/desktop/airhand-ws?sessionId=%s&transport=%s", sess.ID, transportPref)
 	}
 	gpuWsPath := ""
-	if hasWeylus {
+	if caps.HasWeylus {
 		gpuWsPath = fmt.Sprintf("/admin/opsDevice/desktop/gpu-ws?sessionId=%s", sess.ID)
 	}
 	response.OK(c, gin.H{
@@ -874,9 +862,9 @@ func (h *Handler) DesktopCreate(c *gin.Context) {
 		"wsPath":             fmt.Sprintf("/admin/opsDevice/desktop/ws?sessionId=%s", sess.ID),
 		"gpuWsPath":          gpuWsPath,
 		"airhandWsPath":      airhandWsPath,
-		"airhandTransport":   airhandTransport,
+		"airhandTransport":   caps.AirhandTransport,
 		"desktopProtocol":    desktopProtocol,
-		"supportedProtocols": supportedProtocols,
+		"supportedProtocols": caps.SupportedProtocols,
 		"desktopConfig":      globalCfg,
 	})
 }

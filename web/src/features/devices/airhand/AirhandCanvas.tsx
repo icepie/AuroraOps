@@ -2,6 +2,8 @@ import { useEffect, useRef } from 'react';
 import {
   AIRHAND_KIND_CURSOR,
   AIRHAND_KIND_VIDEO,
+  annexBToAvcc,
+  buildAvcCFromAnnexB,
   encodeAirhandAck,
   extractH264CodecString,
   parseAirhandCursorHeader,
@@ -138,6 +140,7 @@ export function AirhandCanvas({
     let closed = false;
     let decoder: VideoDecoder | null = null;
     let configuredCodec = '';
+    let useAvcc = false;
     let waitKeyframe = true;
     let lastDims = { w: 0, h: 0 };
     const cursorSlots = new Map<number, string>();
@@ -177,8 +180,13 @@ export function AirhandCanvas({
     };
     callbacksRef.current.onReadyApi?.(api);
 
-    const ensureDecoder = (codecStr: string, w: number, h: number) => {
-      const key = `${codecStr}:${w}x${h}`;
+    const ensureDecoder = (
+      codecStr: string,
+      w: number,
+      h: number,
+      avcCDesc: Uint8Array | null,
+    ) => {
+      const key = `${codecStr}:${w}x${h}:${avcCDesc ? avcCDesc.byteLength : 0}`;
       if (decoder && decoder.state === 'configured' && configuredCodec === key) {
         return;
       }
@@ -211,15 +219,25 @@ export function AirhandCanvas({
           sendJSON({ type: 'keyframe' });
         },
       });
-      decoder.configure({
-        codec: codecStr,
-        codedWidth: w,
-        codedHeight: h,
-        optimizeForLatency: true,
-        hardwareAcceleration: 'prefer-hardware',
-        // OpenH264 / host emits Annex-B start-code bitstreams (00 00 00 01)
-        ...({ avc: { format: 'annexb' } } as Record<string, unknown>),
-      });
+      if (avcCDesc) {
+        useAvcc = true;
+        decoder.configure({
+          codec: codecStr,
+          description: avcCDesc,
+          codedWidth: w,
+          codedHeight: h,
+          optimizeForLatency: true,
+        });
+      } else {
+        useAvcc = false;
+        decoder.configure({
+          codec: codecStr,
+          codedWidth: w,
+          codedHeight: h,
+          optimizeForLatency: true,
+          ...({ avc: { format: 'annexb' } } as Record<string, unknown>),
+        });
+      }
       configuredCodec = key;
     };
 
@@ -294,8 +312,9 @@ export function AirhandCanvas({
             return;
           }
           if (vh.keyframe) {
-            const codecStr = extractH264CodecString(payload);
-            ensureDecoder(codecStr, vh.width, vh.height);
+            const parsed = buildAvcCFromAnnexB(payload);
+            const codecStr = parsed ? parsed.codec : extractH264CodecString(payload);
+            ensureDecoder(codecStr, vh.width, vh.height, parsed ? parsed.avcC : null);
             waitKeyframe = false;
           }
           if (!decoder || decoder.state !== 'configured') return;
@@ -304,10 +323,11 @@ export function AirhandCanvas({
             return;
           }
           try {
+            const chunkData = useAvcc ? annexBToAvcc(payload) : payload;
             const chunk = new EncodedVideoChunk({
               type: vh.keyframe ? 'key' : 'delta',
               timestamp: vh.captureUs,
-              data: payload,
+              data: chunkData,
             });
             decoder.decode(chunk);
           } catch {
