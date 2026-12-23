@@ -55,6 +55,9 @@ export function DeviceUpdateDialog({
     );
     const pool = matching.length > 0 ? matching : list;
     return [...pool].sort((a, b) => {
+      const aRs = a.version.toLowerCase().includes('-rs') || a.filename.toLowerCase().includes('-rs') ? 1 : 0;
+      const bRs = b.version.toLowerCase().includes('-rs') || b.filename.toLowerCase().includes('-rs') ? 1 : 0;
+      if (aRs !== bRs) return bRs - aRs;
       const aDirect = isDirectUpdateArtifact(a.filename) ? 1 : 0;
       const bDirect = isDirectUpdateArtifact(b.filename) ? 1 : 0;
       if (aDirect !== bDirect) return bDirect - aDirect;

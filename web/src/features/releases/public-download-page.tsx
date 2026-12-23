@@ -156,11 +156,18 @@ export function PublicDownloadPage({ adminPath = '/admin' }: { adminPath?: strin
   );
 
   const visibleList = useMemo(() => {
-    return list.filter((r) => {
-      if (tab !== 'all' && r.platform !== tab) return false;
-      if (formatFilter !== 'all' && packageFormatMeta(r.filename).id !== formatFilter) return false;
-      return true;
-    });
+    return list
+      .filter((r) => {
+        if (tab !== 'all' && r.platform !== tab) return false;
+        if (formatFilter !== 'all' && packageFormatMeta(r.filename).id !== formatFilter) return false;
+        return true;
+      })
+      .sort((a, b) => {
+        const aRs = editionMeta(a).label.includes('Rust') ? 1 : 0;
+        const bRs = editionMeta(b).label.includes('Rust') ? 1 : 0;
+        if (aRs !== bRs) return bRs - aRs;
+        return (b.publishedAt || '').localeCompare(a.publishedAt || '');
+      });
   }, [list, tab, formatFilter]);
 
   const copySha = async (item: ClientRelease) => {
