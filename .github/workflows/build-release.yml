@@ -115,8 +115,16 @@ jobs:
           GOARCH: ${{ matrix.goarch }}
         run: |
           mkdir -p ../dist-artifacts
+          VER="${GITHUB_REF_NAME#v}"
+          if [[ "$VER" == "main" || -z "$VER" ]]; then
+            VER="${{ github.event.inputs.tag }}"
+            VER="${VER#v}"
+          fi
+          if [[ "$VER" == "manual" || -z "$VER" ]]; then
+            VER="0.2.5"
+          fi
           OUT="../dist-artifacts/auroraops-client-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }}"
-          go build -trimpath -ldflags="${{ matrix.ldflags }}" -o "$OUT" ./cmd/auroraops-client
+          go build -trimpath -ldflags="${{ matrix.ldflags }} -X main.version=${VER}" -o "$OUT" ./cmd/auroraops-client
 
       - uses: actions/upload-artifact@v4
         with:

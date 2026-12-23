@@ -17,6 +17,7 @@ import {
   Card,
   CardContent,
   Empty,
+  Feedback,
   Icon,
   Input,
   MetricCard,
@@ -427,6 +428,18 @@ export function ScheduledTasksPage() {
           <Card>
             <CardContent className="py-6">
               <PendingRows label="正在加载定时任务" />
+            </CardContent>
+          </Card>
+        ) : listQ.isError ? (
+          <Card>
+            <CardContent className="py-8">
+              <Feedback
+                tone="destructive"
+                title="加载定时任务失败"
+                retry={() => void listQ.refetch()}
+              >
+                {listQ.error instanceof Error ? listQ.error.message : '请检查网络或权限后重试'}
+              </Feedback>
             </CardContent>
           </Card>
         ) : filteredTasks.length === 0 ? (

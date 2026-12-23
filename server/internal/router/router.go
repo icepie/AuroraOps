@@ -234,6 +234,9 @@ func New(deps Dependencies) *gin.Engine {
 		// Self settings require a fresh, active session but are not role-granted admin operations.
 		self := admin.Group("/member")
 		self.Use(middleware.Auth(deps.JWT), middleware.CurrentPrincipal(deps.AuthH.ResolvePrincipal))
+		if deps.AuditLogger != nil {
+			self.Use(deps.AuditLogger.UserAuditMiddleware())
+		}
 		self.POST("/profile", deps.AuthH.UpdateOwnProfile)
 		self.POST("/password", deps.AuthH.ChangeOwnPassword)
 		self.POST("/verifyPassword", deps.AuthH.VerifyOwnPassword)

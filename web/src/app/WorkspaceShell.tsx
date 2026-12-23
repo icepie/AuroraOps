@@ -54,10 +54,10 @@ function isServerDesktop() {
 const sections = [
   { id: 'overview', title: '工作台', icon: 'overview' },
   { id: 'devices', title: '设备管理', icon: 'device' },
-  { id: 'control', title: '设备控制', icon: 'terminal' },
+  { id: 'control', title: '远程运维', icon: 'terminal' },
+  { id: 'delivery', title: '分发与策略', icon: 'download' },
   { id: 'assets', title: '资产管理', icon: 'server' },
-  { id: 'organization', title: '组织管理', icon: 'users' },
-  { id: 'permission', title: '权限管理', icon: 'shield' },
+  { id: 'organization', title: '组织与权限', icon: 'users' },
   { id: 'monitor', title: '系统监控', icon: 'activity' },
   { id: 'settings', title: '系统设置', icon: 'settings' },
 ] as const;
@@ -424,16 +424,6 @@ export function WorkspaceShell() {
           </MenuItem>
         </MenuContent>
       </MenuRoot>
-      <Tooltip label="布局与主题设置">
-        <Button
-          aria-label="布局与主题设置"
-          kind="quiet"
-          size="icon"
-          onClick={() => setSettingsOpen(true)}
-        >
-          <Icon name="columns" size={15} />
-        </Button>
-      </Tooltip>
       <MenuRoot>
         <MenuTrigger asChild>
           <Button kind="quiet" className="account-button" aria-label={`账户菜单：${name}`}>

@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-VERSION="${VERSION:-0.2.3}"
+VERSION="${VERSION:-0.2.5}"
 OUT_DIR="${OUT_DIR:-$ROOT/dist/packages}"
 WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "$WORK_DIR"' EXIT

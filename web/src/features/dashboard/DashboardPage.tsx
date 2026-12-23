@@ -21,18 +21,25 @@ import { DataTable, PageContent, PageHeader, PageShell, type DataTableColumn } f
 import { useAccess } from '../../state/access';
 import { useSession } from '../../state/session';
 import { deviceId, timeLabel } from '../devices/device-model';
+import { overlayDeviceStatuses } from '../devices/status-stream';
+import { useDeviceStatus } from '../devices/use-device-status';
 import * as monitor from '../monitor/data';
 
 const routeIcons: Record<string, IconName> = {
   '/devices': 'device',
+  '/ops/desktop': 'monitor',
+  '/ops/terminal': 'terminal',
+  '/ops/files': 'folder',
+  '/ops/telemetry': 'activity',
   '/ops/hardware': 'cpu',
   '/ops/schedule': 'clock',
   '/ops/wallpaper': 'monitor',
   '/ops/chat': 'bell',
   '/ops/software': 'download',
   '/ops/server-files': 'folder',
+  '/ops/control-settings': 'settings',
   '/ops/scan': 'search',
-  '/ops/locations': 'globe',
+  '/ops/location': 'globe',
   '/assets/overview': 'overview',
   '/assets/ledger': 'server',
   '/assets/peripherals': 'cpu',
@@ -45,6 +52,7 @@ const routeIcons: Record<string, IconName> = {
   '/monitor/online': 'users',
   '/monitor/service': 'activity',
   '/monitor/logs': 'file',
+  '/settings/enrollment': 'shield',
   '/settings/branding': 'globe',
   '/settings/access': 'settings',
   '/settings/releases': 'download',
@@ -53,14 +61,19 @@ const routeIcons: Record<string, IconName> = {
 
 const routeDescriptions: Record<string, string> = {
   '/devices': '查看与管理已登记运维终端',
+  '/ops/desktop': '实时 H.264 / MJPEG 远程桌面控制与剪贴板协同',
+  '/ops/terminal': '多标签分屏 PTY 远程终端会话',
+  '/ops/files': '远程浏览、上传、下载与管理终端文件系统',
+  '/ops/telemetry': '实时观测受管终端 CPU、内存、磁盘与网络指标',
   '/ops/hardware': '查看设备硬件、外设清单、手工台账与变更审计',
   '/ops/schedule': '按日、按周或单次自动触发设备开机、关机、重启与命令调度',
-  '/ops/wallpaper': '实时预览并向受管 Windows 与信创终端统一下发桌面壁纸',
+  '/ops/wallpaper': '实时预览、动态水印并向受管终端统一下发桌面壁纸',
   '/ops/chat': '一对一远程协助申请、实时消息文件传输与全员公告推送',
   '/ops/software': '分类管理软件商店安装包、自定义脚本与批量静默下发',
-  '/ops/server-files': '集中管理服务端软件包、脚本与对象存储共享文件',
+  '/ops/server-files': '集中管理服务端软件包、壁纸与对象存储共享文件',
+  '/ops/control-settings': '配置远程桌面画质、输入与默认控制偏好',
   '/ops/scan': '扫描局域网在线主机并快速引导客户端接入',
-  '/ops/locations': '维护机房、楼宇、工位等物理位置层级',
+  '/ops/location': '维护机房、楼宇、工位等物理位置层级',
   '/assets/overview': '全局盘点建档率、架构分布、维保预警与待办治理',
   '/assets/ledger': '一机一档统一资产台账、终端一键建档与自定义模板导出',
   '/assets/peripherals': '盘点 U 盘、打印机、光驱、核心部件并一键入账对账',
@@ -73,6 +86,7 @@ const routeDescriptions: Record<string, string> = {
   '/monitor/online': '查看活跃会话与安全下线',
   '/monitor/service': '实时观测 CPU、内存、磁盘与流量',
   '/monitor/logs': '统一检索设备日志、用户操作日志与服务端系统日志',
+  '/settings/enrollment': '管理设备入网令牌、自定义登记字段与接入预览',
   '/settings/branding': '自定义软件名称、Logo 与图标',
   '/settings/access': '管理后台登录入口路径',
   '/settings/releases': '上传、核对并发布客户端安装包',
@@ -109,8 +123,15 @@ export function DashboardPage() {
     refetchInterval: 30_000,
   });
 
+  const rawDevices = devices.data?.list ?? [];
+  const rawIds = useMemo(() => rawDevices.map((d) => Number(d.id)).filter((id) => id > 0), [rawDevices]);
+  const liveStatuses = useDeviceStatus(token, 'dashboard', rawIds);
   const links = navigation.filter((item) => item.path !== '/dashboard');
-  const deviceList = devices.data?.list ?? [];
+  const deviceList = useMemo(
+    () => overlayDeviceStatuses(rawDevices, liveStatuses),
+    [rawDevices, liveStatuses],
+  );
+  const recentDevices = useMemo(() => deviceList.slice(0, 10), [deviceList]);
   const totalDevices = devices.data?.totalCount;
   const sampleOnlineCount = deviceList.filter((d) => d.online).length;
   const sampleOnlineRate =
@@ -257,7 +278,7 @@ export function DashboardPage() {
               footerLabel="已运行"
               footerValue={svc ? monitor.formatUptime(svc.uptimeSeconds) : '—'}
             >
-              <Progress value={svcMem ?? svcCpu} size="sm" label="服务资源占用" />
+              <Progress value={svcCpu ?? svcMem} size="sm" label="服务 CPU 占用" />
             </MetricCard>
           )}
 
@@ -325,7 +346,7 @@ export function DashboardPage() {
                 </CardAction>
               </CardHeader>
               <DataTable
-                data={deviceList}
+                data={recentDevices}
                 columns={recentColumns}
                 getRowId={(row) => String(row.id)}
                 ariaLabel="近期设备状态表"
@@ -359,7 +380,7 @@ export function DashboardPage() {
               {links.length === 0 ? (
                 <p className="py-4 text-xs text-muted-foreground">当前账号没有其他可访问的管理模块。</p>
               ) : (
-                <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-1">
+                <ul className="grid max-h-[460px] grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2">
                   {links.map((item) => (
                     <li key={item.path}>
                       <Link

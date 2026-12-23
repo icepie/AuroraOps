@@ -663,7 +663,7 @@ func (c *Channel) connectAndServe(ctx context.Context, st state.MachineState) er
 				res.RequestID = req.RequestID
 				_ = send(res)
 			}(frame)
-		case agentproto.FrameDesktopOpen, agentproto.FrameDesktopConfig, agentproto.FrameDesktopInput, agentproto.FrameDesktopClipboard, agentproto.FrameDesktopClose:
+		case agentproto.FrameDesktopOpen, agentproto.FrameDesktopConfig, agentproto.FrameDesktopInput, agentproto.FrameDesktopClipboard, agentproto.FrameDesktopAudioCtrl, agentproto.FrameDesktopClose:
 			if c.cfg.OnDeskFrame != nil {
 				c.cfg.OnDeskFrame(connCtx, send, frame)
 			}

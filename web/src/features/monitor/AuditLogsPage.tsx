@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { createApiClient } from '../../api/client';
-import { PageContent, PageHeader, PageShell, SearchField, SingleSelect } from '../../components/patterns';
+import { ConfirmDialog, PageContent, PageHeader, PageShell, SearchField, SingleSelect } from '../../components/patterns';
 import {
   Badge,
   Button,
@@ -10,6 +10,7 @@ import {
   CardHeader,
   CardTitle,
   Empty,
+  Feedback,
   Icon,
   PendingRows,
   appToast,
@@ -82,13 +83,14 @@ export function AuditLogsPage() {
   const [status, setStatus] = useState<string>('all');
   const [keyword, setKeyword] = useState('');
   const [page, setPage] = useState(1);
-  const [live, setLive] = useState(true);
+  const [live, setLive] = useState(false);
+  const [confirmCleanup, setConfirmCleanup] = useState(false);
   const [detailRow, setDetailRow] = useState<AuditLogRow | null>(null);
 
   const logsQ = useQuery({
     queryKey: ['audit-logs', session?.id, category, level, status, keyword, page],
     enabled: Boolean(token),
-    refetchInterval: live && page === 1 ? 2000 : false,
+    refetchInterval: live && page === 1 ? 5000 : false,
     queryFn: ({ signal }) => {
       const params = new URLSearchParams({
         category,
@@ -170,7 +172,7 @@ export function AuditLogsPage() {
                   live ? 'animate-pulse bg-emerald-400' : 'bg-muted-foreground'
                 }`}
               />
-              <span>{live ? '实时监控中 (2s)' : '开启实时监控'}</span>
+              <span>{live ? '实时监控中 (5s)' : '开启实时监控'}</span>
             </Button>
             <Button kind="secondary" onClick={exportCsv} disabled={list.length === 0}>
               <Icon name="export" size={14} />
@@ -179,7 +181,7 @@ export function AuditLogsPage() {
             <Button
               kind="secondary"
               disabled={cleanupMutation.isPending}
-              onClick={() => cleanupMutation.mutate()}
+              onClick={() => setConfirmCleanup(true)}
             >
               <Icon name="delete" size={14} />
               <span>清理 90 天前</span>
@@ -281,6 +283,16 @@ export function AuditLogsPage() {
               <div className="p-4">
                 <PendingRows label="正在加载日志记录…" />
               </div>
+            ) : logsQ.isError ? (
+              <div className="p-6">
+                <Feedback
+                  tone="destructive"
+                  title="加载日志记录失败"
+                  retry={() => void logsQ.refetch()}
+                >
+                  {logsQ.error instanceof Error ? logsQ.error.message : '请检查网络或权限后重试'}
+                </Feedback>
+              </div>
             ) : list.length === 0 ? (
               <div className="p-6">
                 <Empty title="暂无匹配日志" text="调整筛选条件或执行操作后可在此查看审计轨迹。" />
@@ -358,6 +370,20 @@ export function AuditLogsPage() {
           </CardContent>
         </Card>
       </PageContent>
+
+      <ConfirmDialog
+        open={confirmCleanup}
+        title="确认清理历史日志？"
+        description="将永久删除 90 天以前的所有设备、用户与系统审计日志记录，此操作不可撤销。"
+        confirmText="确认清理"
+        destructive
+        pending={cleanupMutation.isPending}
+        onCancel={() => setConfirmCleanup(false)}
+        onConfirm={() => {
+          setConfirmCleanup(false);
+          cleanupMutation.mutate();
+        }}
+      />
 
       {detailRow && (
         <AdminDialog

@@ -15,6 +15,7 @@ import {
   CardTitle,
   Checkbox,
   Empty,
+  Feedback,
   Icon,
   Input,
 } from '../../components/ui';
@@ -512,6 +513,14 @@ export function SoftwareDeployPage() {
             <CardContent className="pt-3">
               {packagesQ.isPending ? (
                 <p className="text-xs text-muted-foreground">正在加载软件商店…</p>
+              ) : packagesQ.isError ? (
+                <Feedback
+                  tone="destructive"
+                  title="加载软件商店失败"
+                  retry={() => void packagesQ.refetch()}
+                >
+                  {packagesQ.error instanceof Error ? packagesQ.error.message : '请检查网络或权限后重试'}
+                </Feedback>
               ) : !visiblePackages.length ? (
                 <Empty
                   title="暂无匹配软件"

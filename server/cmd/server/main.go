@@ -364,8 +364,8 @@ func main() {
 				DeviceID: deviceID,
 			})
 			chatSvc.FlushQueuedForDevice(ctx, deviceID)
-			go softwareHandler.OnDeviceOnline(context.Background(), deviceID)
-			go opsHandler.OnDeviceOnline(context.Background(), deviceID)
+			go softwareHandler.OnDeviceOnline(runCtx, deviceID)
+			go opsHandler.OnDeviceOnline(runCtx, deviceID)
 		},
 		func(ctx context.Context, deviceID uint64, frame agentproto.Frame) {
 			chatSvc.HandleAgentFrame(ctx, deviceID, frame)

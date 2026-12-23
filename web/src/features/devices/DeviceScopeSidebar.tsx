@@ -181,7 +181,7 @@ export function DeviceScopeSidebar({
     <Card
       aria-label="位置与部门筛选器"
       data-device-scope-sidebar=""
-      className="flex w-full shrink-0 flex-col overflow-hidden bg-sidebar lg:w-64"
+      className="flex w-full shrink-0 flex-col overflow-hidden bg-sidebar lg:w-52 xl:w-64"
     >
       <div className="space-y-2 border-b border-border-seam p-2.5">
         <div className="flex items-center justify-between gap-2">

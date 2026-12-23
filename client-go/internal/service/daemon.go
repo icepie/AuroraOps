@@ -71,7 +71,7 @@ func New(cfg Config) (*Daemon, error) {
 		cfg.GUIName = "mygo"
 	}
 	if cfg.Version == "" {
-		cfg.Version = "0.1.0-dev"
+		cfg.Version = "0.2.5"
 	}
 	if cfg.IPCAddr == "" {
 		cfg.IPCAddr = ipc.DefaultAddress()

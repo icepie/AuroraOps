@@ -208,6 +208,16 @@ func NewHandler(db *gorm.DB, tun *tunnel.Manager, dir, signSecret string) (*Hand
 	if db != nil {
 		_ = db.AutoMigrate(&Package{}, &Artifact{}, &Task{}, &TaskItem{})
 		migrateLegacyArtifacts(db)
+		// Recover stale running task items left behind by an unclean server restart.
+		_ = db.Model(&TaskItem{}).
+			Where("status = ?", "running").
+			Updates(map[string]any{
+				"status":   "failed",
+				"stage":    "failed",
+				"progress": 100,
+				"code":     "interrupted",
+				"message":  "服务端重启导致任务中断，请重新下发",
+			}).Error
 	}
 	return &Handler{
 		db:         db,
@@ -1188,14 +1198,22 @@ func (h *Handler) executeForDevice(ctx context.Context, pkg Package, dev ops.Ops
 		}
 	}
 
+	effectiveBaseURL := strings.TrimSpace(baseURL)
+	if h.tunnel != nil {
+		if agentBase := strings.TrimSpace(h.tunnel.AgentBaseURL(dev.ID)); agentBase != "" {
+			effectiveBaseURL = agentBase
+		}
+	}
+	effectiveBaseURL = strings.TrimRight(effectiveBaseURL, "/")
+
 	exp := time.Now().Add(20 * time.Minute).Unix()
 	var downloadURL string
 	if selectedArt != nil {
 		sig := h.signArtifactDownload(selectedArt.ID, exp)
-		downloadURL = fmt.Sprintf("%s/admin/opsSoftware/artifacts/%d/agent-download?exp=%d&sig=%s", baseURL, selectedArt.ID, exp, sig)
+		downloadURL = fmt.Sprintf("%s/admin/opsSoftware/artifacts/%d/agent-download?exp=%d&sig=%s", effectiveBaseURL, selectedArt.ID, exp, sig)
 	} else {
 		sig := h.signDownload(pkg.ID, exp)
-		downloadURL = fmt.Sprintf("%s/admin/opsSoftware/packages/%d/agent-download?exp=%d&sig=%s", baseURL, pkg.ID, exp, sig)
+		downloadURL = fmt.Sprintf("%s/admin/opsSoftware/packages/%d/agent-download?exp=%d&sig=%s", effectiveBaseURL, pkg.ID, exp, sig)
 	}
 	cmd := buildDeviceInstallCommand(execPkg, dev, downloadURL, installArgs, customCmd)
 	readableCmd := buildReadableInstallCommand(execPkg, dev, downloadURL, installArgs, customCmd)

@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -21,13 +22,14 @@ import (
 )
 
 type Handler struct {
-	db              *gorm.DB
-	tunnel          *tunnel.Manager
-	superRoleKey    string
-	locationMu      sync.Mutex
-	wallpaperDir    string
-	wallpaperSecret []byte
-	fileSource      FileSourceFunc
+	db                      *gorm.DB
+	tunnel                  *tunnel.Manager
+	superRoleKey            string
+	locationMu              sync.Mutex
+	wallpaperDir            string
+	wallpaperSecret         []byte
+	fileSource              FileSourceFunc
+	wallpaperEnforceRunning atomic.Bool
 }
 
 func NewHandler(db *gorm.DB, tm *tunnel.Manager) *Handler {

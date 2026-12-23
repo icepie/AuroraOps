@@ -191,8 +191,8 @@ func (l *Logger) UserAuditMiddleware() gin.HandlerFunc {
 			return
 		}
 		path := c.Request.URL.Path
-		// Skip high-frequency read/refresh or self-log endpoints.
-		if strings.Contains(path, "/monitor/logs") || strings.Contains(path, "/opsChat/read") {
+		// Skip high-frequency read/refresh or self-log endpoints (but still audit destructive log cleanup).
+		if (strings.Contains(path, "/monitor/logs") && !strings.Contains(path, "/monitor/logs/cleanup")) || strings.Contains(path, "/opsChat/read") {
 			c.Next()
 			return
 		}
@@ -262,8 +262,10 @@ func classifyAdminRoute(method, path string) (action, title, category string) {
 		return "device.software_deploy", "批量下发安装软件", CategoryDevice
 	case strings.Contains(p, "/opssoftware/"):
 		return "user.software_manage", "管理软件商店与应用包", CategoryUser
-	case strings.Contains(p, "/opsserverfiles/"):
+	case strings.Contains(p, "/serverfiles/") || strings.Contains(p, "/opsserverfiles/"):
 		return "user.server_files", "操作服务端文件库", CategoryUser
+	case strings.Contains(p, "/monitor/logs/cleanup"):
+		return "system.log_cleanup", "清理历史审计日志", CategorySystem
 	case strings.Contains(p, "/opsasset/"):
 		return "user.asset_manage", "维护资产台账", CategoryUser
 	case strings.Contains(p, "/opschat/"):

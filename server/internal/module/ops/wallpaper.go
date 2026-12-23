@@ -481,7 +481,10 @@ func (h *Handler) OnDeviceEnrolled(ctx context.Context, deviceID uint64) {
 	if err := h.db.WithContext(ctx).Where("id = ?", 1).First(&pol).Error; err != nil {
 		return
 	}
-	if !pol.AutoOnEnroll || strings.TrimSpace(pol.ServerFilePath) == "" || pol.PublicBaseURL == "" {
+	if !pol.AutoOnEnroll || strings.TrimSpace(pol.ServerFilePath) == "" {
+		return
+	}
+	if pol.PublicBaseURL == "" && (h.tunnel == nil || h.tunnel.AgentBaseURL(deviceID) == "") {
 		return
 	}
 	rec := OpsWallpaperApplied{
@@ -492,7 +495,7 @@ func (h *Handler) OnDeviceEnrolled(ctx context.Context, deviceID uint64) {
 	}
 	_ = h.db.WithContext(ctx).Where("device_id = ?", deviceID).Assign(rec).FirstOrCreate(&rec).Error
 	if h.tunnel != nil && h.tunnel.HasAgentChannel(deviceID) {
-		go h.applyPolicyForDevice(context.Background(), deviceID, pol)
+		go h.applyPolicyForDevice(ctx, deviceID, pol)
 	}
 }
 
@@ -506,7 +509,10 @@ func (h *Handler) OnDeviceOnline(ctx context.Context, deviceID uint64) {
 	if err := h.db.WithContext(ctx).Where("id = ?", 1).First(&pol).Error; err != nil {
 		return
 	}
-	if strings.TrimSpace(pol.ServerFilePath) == "" || pol.PublicBaseURL == "" {
+	if strings.TrimSpace(pol.ServerFilePath) == "" {
+		return
+	}
+	if pol.PublicBaseURL == "" && (h.tunnel == nil || h.tunnel.AgentBaseURL(deviceID) == "") {
 		return
 	}
 	var applied OpsWallpaperApplied
@@ -521,7 +527,11 @@ func (h *Handler) OnDeviceOnline(ctx context.Context, deviceID uint64) {
 		return
 	}
 	// Brief grace delay so the agent's desktop session and RPC channel finish initializing.
-	time.Sleep(3 * time.Second)
+	select {
+	case <-ctx.Done():
+		return
+	case <-time.After(3 * time.Second):
+	}
 	h.applyPolicyForDevice(ctx, deviceID, pol)
 }
 
@@ -597,18 +607,28 @@ func (h *Handler) SaveWallpaperPreset(c *gin.Context) {
 			return
 		}
 	}
-	// If this preset enables auto-apply, also sync it into the active global policy.
+	// If this preset enables auto-apply, also sync it into the active global policy while preserving enforce settings.
 	if preset.AutoOnEnroll || preset.AutoOnOnline {
+		var existingPol OpsWallpaperPolicy
+		_ = h.db.WithContext(c.Request.Context()).Where("id = ?", 1).First(&existingPol).Error
+		intervalMin := existingPol.EnforceIntervalMin
+		if intervalMin < 5 {
+			intervalMin = 30
+		}
 		pol := OpsWallpaperPolicy{
-			ID:             1,
-			ServerFilePath: preset.ServerFilePath,
-			Fit:            preset.Fit,
-			WatermarkJSON:  preset.WatermarkJSON,
-			AutoOnEnroll:   preset.AutoOnEnroll,
-			AutoOnOnline:   preset.AutoOnOnline,
-			PublicBaseURL:  resolveWallpaperBaseURL(c),
-			Version:        time.Now().UnixMilli(),
-			UpdatedBy:      updatedBy,
+			ID:                 1,
+			ServerFilePath:     preset.ServerFilePath,
+			Fit:                preset.Fit,
+			WatermarkJSON:      preset.WatermarkJSON,
+			AutoOnEnroll:       preset.AutoOnEnroll,
+			AutoOnOnline:       preset.AutoOnOnline,
+			EnforceEnabled:     existingPol.EnforceEnabled,
+			EnforceIntervalMin: intervalMin,
+			LastEnforceAt:      existingPol.LastEnforceAt,
+			LastEnforceSummary: existingPol.LastEnforceSummary,
+			PublicBaseURL:      resolveWallpaperBaseURL(c),
+			Version:            time.Now().UnixMilli(),
+			UpdatedBy:          updatedBy,
 		}
 		_ = h.db.WithContext(c.Request.Context()).Save(&pol).Error
 	}
@@ -703,14 +723,18 @@ func (h *Handler) applyPolicyForDevice(ctx context.Context, deviceID uint64, pol
 
 	res := h.applyWallpaperToDevice(ctx, dev, downloadURL, ext, pol.Fit)
 	status := "failed"
+	appliedHash := ""
 	if res.OK {
 		status = "succeeded"
+		sum := sha256.Sum256(finalBytes)
+		appliedHash = hex.EncodeToString(sum[:])
 	}
 	rec := OpsWallpaperApplied{
 		DeviceID:      deviceID,
 		PolicyVersion: pol.Version,
 		Status:        status,
 		Message:       res.Message,
+		AppliedSHA256: appliedHash,
 	}
 	_ = h.db.WithContext(ctx).Where("device_id = ?", deviceID).Assign(rec).FirstOrCreate(&rec).Error
 }
@@ -785,7 +809,15 @@ func (h *Handler) BatchWallpaper(c *gin.Context) {
 	}
 
 	var devices []OpsDevice
-	_ = h.db.WithContext(c.Request.Context()).Where("id IN ?", deviceIDs).Find(&devices).Error
+	dq := h.db.WithContext(c.Request.Context()).Where("id IN ?", deviceIDs)
+	if allowedDepts, limited := h.departmentFilter(c); limited {
+		if len(allowedDepts) == 0 {
+			response.Fail(c, response.CodeForbidden, "无权操作所选设备")
+			return
+		}
+		dq = dq.Where("department_id IN ?", allowedDepts)
+	}
+	_ = dq.Find(&devices).Error
 	byID := make(map[uint64]OpsDevice, len(devices))
 	for _, d := range devices {
 		byID[d.ID] = d
@@ -899,12 +931,38 @@ func (h *Handler) StartWallpaperEnforcer(ctx context.Context) {
 	}()
 }
 
+func (h *Handler) cleanupExpiredWallpapers(maxAge time.Duration) {
+	if h == nil || strings.TrimSpace(h.wallpaperDir) == "" {
+		return
+	}
+	entries, err := os.ReadDir(h.wallpaperDir)
+	if err != nil {
+		return
+	}
+	cutoff := time.Now().Add(-maxAge)
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			continue
+		}
+		if info.ModTime().Before(cutoff) {
+			_ = os.Remove(filepath.Join(h.wallpaperDir, entry.Name()))
+		}
+	}
+}
+
 func (h *Handler) tickWallpaperEnforcer(ctx context.Context, now time.Time) {
+	// Always sweep expired staged wallpapers (>30m old; signed URLs expire after 15m).
+	h.cleanupExpiredWallpapers(30 * time.Minute)
+
 	var pol OpsWallpaperPolicy
 	if err := h.db.WithContext(ctx).Where("id = ?", 1).First(&pol).Error; err != nil {
 		return
 	}
-	if !pol.EnforceEnabled || strings.TrimSpace(pol.ServerFilePath) == "" || pol.PublicBaseURL == "" {
+	if !pol.EnforceEnabled || strings.TrimSpace(pol.ServerFilePath) == "" {
 		return
 	}
 	interval := pol.EnforceIntervalMin
@@ -941,6 +999,11 @@ func (h *Handler) inspectDeviceWallpaper(ctx context.Context, dev OpsDevice) (ob
 }
 
 func (h *Handler) runWallpaperComplianceCheck(ctx context.Context, pol OpsWallpaperPolicy, deviceIDs []uint64, autoRestore bool) (checked, matched, restored, failed int) {
+	if !h.wallpaperEnforceRunning.CompareAndSwap(false, true) {
+		return 0, 0, 0, 0
+	}
+	defer h.wallpaperEnforceRunning.Store(false)
+
 	var devices []OpsDevice
 	q := h.db.WithContext(ctx)
 	if len(deviceIDs) > 0 {
@@ -988,7 +1051,8 @@ func (h *Handler) runWallpaperComplianceCheck(ctx context.Context, pol OpsWallpa
 				needsRestore = true
 			}
 
-			if needsRestore && autoRestore && strings.TrimSpace(pol.ServerFilePath) != "" && pol.PublicBaseURL != "" {
+			canResolveURL := pol.PublicBaseURL != "" || (h.tunnel != nil && h.tunnel.AgentBaseURL(d.ID) != "")
+			if needsRestore && autoRestore && strings.TrimSpace(pol.ServerFilePath) != "" && canResolveURL {
 				h.applyPolicyForDevice(ctx, d.ID, pol)
 				var after OpsWallpaperApplied
 				if h.db.WithContext(ctx).Where("device_id = ?", d.ID).First(&after).Error == nil && after.Status == "succeeded" {
@@ -1065,7 +1129,28 @@ func (h *Handler) WallpaperCheckNow(c *gin.Context) {
 	if pol.PublicBaseURL == "" {
 		pol.PublicBaseURL = resolveWallpaperBaseURL(c)
 	}
-	checked, matched, restored, failed := h.runWallpaperComplianceCheck(c.Request.Context(), pol, req.DeviceIDs, req.AutoRestore)
+	targetIDs := req.DeviceIDs
+	if allowedDepts, limited := h.departmentFilter(c); limited {
+		if len(allowedDepts) == 0 {
+			response.OK(c, gin.H{"checked": 0, "matched": 0, "restored": 0, "failed": 0})
+			return
+		}
+		var scoped []OpsDevice
+		sq := h.db.WithContext(c.Request.Context()).Select("id").Where("department_id IN ?", allowedDepts)
+		if len(targetIDs) > 0 {
+			sq = sq.Where("id IN ?", targetIDs)
+		}
+		_ = sq.Find(&scoped).Error
+		targetIDs = make([]uint64, 0, len(scoped))
+		for _, d := range scoped {
+			targetIDs = append(targetIDs, d.ID)
+		}
+		if len(targetIDs) == 0 {
+			response.OK(c, gin.H{"checked": 0, "matched": 0, "restored": 0, "failed": 0})
+			return
+		}
+	}
+	checked, matched, restored, failed := h.runWallpaperComplianceCheck(c.Request.Context(), pol, targetIDs, req.AutoRestore)
 	response.OK(c, gin.H{
 		"checked":  checked,
 		"matched":  matched,

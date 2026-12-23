@@ -360,6 +360,23 @@ func (b *S3Backend) Rename(ctx context.Context, oldRel, newRel string) error {
 	if err != nil || cleanNew == "" {
 		return errors.New("invalid target path")
 	}
+	// Check if source is a directory prefix with child objects.
+	dirPrefix := strings.TrimSuffix(oldKey, "/") + "/"
+	objs, listErr := b.store.ListObjects(ctx, dirPrefix)
+	if listErr == nil && len(objs) > 0 {
+		newPrefix := strings.TrimSuffix(newKey, "/") + "/"
+		for _, obj := range objs {
+			relSuffix := strings.TrimPrefix(obj.Key, dirPrefix)
+			dstKey := newPrefix + relSuffix
+			if err := b.store.CopyObject(ctx, obj.Key, dstKey); err != nil {
+				return err
+			}
+			if err := b.store.DeleteObject(ctx, obj.Key); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 	if err := b.store.CopyObject(ctx, oldKey, newKey); err != nil {
 		return err
 	}
@@ -370,6 +387,16 @@ func (b *S3Backend) Delete(ctx context.Context, relPath string) error {
 	key, clean, err := b.keyFor(relPath)
 	if err != nil || clean == "" {
 		return errors.New("invalid file path")
+	}
+	// Recursively delete child objects if target is a directory prefix.
+	dirPrefix := strings.TrimSuffix(key, "/") + "/"
+	if objs, listErr := b.store.ListObjects(ctx, dirPrefix); listErr == nil && len(objs) > 0 {
+		for _, obj := range objs {
+			if err := b.store.DeleteObject(ctx, obj.Key); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 	return b.store.DeleteObject(ctx, key)
 }
@@ -519,7 +546,11 @@ func (h *Handler) Download(c *gin.Context) {
 	defer rc.Close()
 
 	c.Header("X-Content-Type-Options", "nosniff")
-	c.Header("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, name))
+	if cd := mime.FormatMediaType("attachment", map[string]string{"filename": name}); cd != "" {
+		c.Header("Content-Disposition", cd)
+	} else {
+		c.Header("Content-Disposition", "attachment")
+	}
 	if size >= 0 {
 		c.Header("Content-Length", fmt.Sprintf("%d", size))
 	}

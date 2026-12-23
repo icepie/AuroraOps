@@ -795,12 +795,17 @@ export function ChatWorkspacePage() {
           role="dialog"
           aria-modal="true"
           aria-label={lightbox.name}
+          tabIndex={-1}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') setLightbox(null);
+          }}
           onClick={() => setLightbox(null)}
           className="fixed inset-0 z-100 flex items-center justify-center bg-black/80 p-6"
         >
           <div className="relative max-h-full max-w-4xl space-y-2 text-center" onClick={(e) => e.stopPropagation()}>
             <button
               type="button"
+              autoFocus
               aria-label="关闭预览"
               onClick={() => setLightbox(null)}
               className="absolute -top-3 -right-3 flex size-7 cursor-pointer items-center justify-center rounded-full bg-surface text-foreground shadow"

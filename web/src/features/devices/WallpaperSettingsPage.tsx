@@ -334,25 +334,19 @@ export function WallpaperSettingsPage() {
       (wm.mode === 'logo' && Boolean(wm.logoUrl)) ||
       (wm.mode === 'both' && (wm.text.trim().length > 0 || Boolean(wm.logoUrl))));
 
-  const handleSaveWatermarkedToLibrary = async () => {
+  const handleDownloadWatermarkedPreview = async () => {
     if (!previewUrl || !watermarkActive) return;
     setCompositing(true);
     try {
       const baseName = file?.name || serverFilePath.split('/').pop() || 'wallpaper.png';
       const composited = await renderWatermarkedWallpaper(previewUrl, baseName, wm);
-      const storedPath = await uploadToServerWallpaperDir(composited);
-      if (storedPath) {
-        setServerFilePath(storedPath);
-        setFile(null);
-        setWm((prev) => ({ ...prev, mode: 'off' }));
-        appToast.success(`已合成带水印壁纸并归档至「${storedPath}」`);
-      } else {
-        setFile(composited);
-        setServerFilePath('');
-        setPreviewUrl(URL.createObjectURL(composited));
-        setWm((prev) => ({ ...prev, mode: 'off' }));
-        appToast.success('已合成带水印壁纸');
-      }
+      const url = URL.createObjectURL(composited);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = composited.name;
+      a.click();
+      URL.revokeObjectURL(url);
+      appToast.success('已导出带水印预览图（不会写入服务端文件库）');
     } catch (err) {
       appToast.error(err instanceof Error ? err.message : '合成水印失败');
     } finally {
@@ -526,14 +520,10 @@ export function WallpaperSettingsPage() {
         } else if (previewUrl) {
           const baseName = file?.name || serverFilePath.split('/').pop() || 'wallpaper.png';
           const composited = await renderWatermarkedWallpaper(previewUrl, baseName, wm);
-          const archived = await uploadToServerWallpaperDir(composited);
-          if (archived) {
-            pushServerPath = archived;
-            pushFile = null;
-          } else {
-            pushFile = composited;
-            pushServerPath = '';
-          }
+          // Send composited wallpaper directly to /batchWallpaper so the server stages it
+          // in its dedicated internal storage/wallpapers/ directory rather than Server File Manager.
+          pushFile = composited;
+          pushServerPath = '';
         }
       }
 
@@ -1085,10 +1075,10 @@ export function WallpaperSettingsPage() {
                         kind="secondary"
                         className="h-7 px-2.5 text-xs"
                         disabled={compositing}
-                        onClick={() => void handleSaveWatermarkedToLibrary()}
+                        onClick={() => void handleDownloadWatermarkedPreview()}
                       >
                         <Icon name="download" size={12} />
-                        <span>{compositing ? '合成中…' : '合成并存库'}</span>
+                        <span>{compositing ? '合成中…' : '导出预览图'}</span>
                       </Button>
                     )}
                   </div>

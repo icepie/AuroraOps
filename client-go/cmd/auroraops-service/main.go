@@ -14,7 +14,7 @@ import (
 	"auroraops-client/internal/service"
 )
 
-var version = "0.1.0-dev"
+var version = "0.2.5"
 
 func main() {
 	args := os.Args[1:]

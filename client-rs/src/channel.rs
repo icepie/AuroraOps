@@ -547,7 +547,11 @@ impl AgentChannel {
                                             let msg_id = payload.get("messageId").and_then(|v| v.as_u64()).unwrap_or(0);
                                             let status = payload.get("status").and_then(|v| v.as_str()).unwrap_or("");
                                             let handler = payload.get("handlerName").and_then(|v| v.as_str()).unwrap_or("");
-                                            let reason = payload.get("reason").and_then(|v| v.as_str()).unwrap_or("");
+                                            let reason = payload
+                                                .get("rejectReason")
+                                                .or_else(|| payload.get("reason"))
+                                                .and_then(|v| v.as_str())
+                                                .unwrap_or("");
                                             if !status.is_empty() {
                                                 let _ = self.store.update_support_status(msg_id, status, handler, reason);
                                             }

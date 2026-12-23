@@ -876,10 +876,12 @@ export function EnrollmentSettingsPage() {
               {canWriteFields && (
                 <Card className="xl:col-span-7">
                   <CardHeader>
-                    <CardTitle>新增登记字段</CardTitle>
-                    <CardDescription>
-                      定义设备接入时需要填写的自定义资料字段与校验规则。
-                    </CardDescription>
+                    <div>
+                      <CardTitle>新增登记字段</CardTitle>
+                      <CardDescription>
+                        定义设备接入时需要填写的自定义资料字段与校验规则。
+                      </CardDescription>
+                    </div>
                   </CardHeader>
                   <CardContent className="space-y-4">
                     <div className="grid gap-3 md:grid-cols-3">

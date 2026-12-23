@@ -152,6 +152,19 @@ func (h *Handler) tickScheduledTasks(ctx context.Context, now time.Time) {
 	}
 	for _, task := range due {
 		task.hydrate()
+		// Advance next_run_at BEFORE launching async execution to prevent duplicate firing if execution > 30s.
+		next := computeNextRun(task, now.Add(time.Second))
+		claimUpdates := map[string]any{"next_run_at": next}
+		if task.ScheduleType == "once" {
+			claimUpdates["enabled"] = false
+			claimUpdates["next_run_at"] = nil
+		}
+		res := h.db.WithContext(ctx).Model(&OpsScheduledTask{}).
+			Where("id = ? AND enabled = ? AND next_run_at IS NOT NULL AND next_run_at <= ?", task.ID, true, now).
+			Updates(claimUpdates)
+		if res.Error != nil || res.RowsAffected == 0 {
+			continue
+		}
 		go h.executeScheduledTask(ctx, task, "schedule")
 	}
 }
@@ -246,21 +259,11 @@ func (h *Handler) runScheduledActionForDevice(ctx context.Context, task OpsSched
 		if h.tunnel == nil || !h.tunnel.HasAgentChannel(dev.ID) {
 			return scheduledItemResult{DeviceID: dev.ID, DeviceName: dev.Name, OK: false, Message: "设备离线"}
 		}
-		isWin := strings.Contains(strings.ToLower(dev.OsName), "win")
-		cmd := "if [ \"$(id -u)\" -eq 0 ]; then shutdown -h now; else sudo -n shutdown -h now; fi"
-		if task.Action == "reboot" {
-			cmd = "if [ \"$(id -u)\" -eq 0 ]; then reboot; else sudo -n reboot; fi"
-		}
-		if isWin {
-			if task.Action == "reboot" {
-				cmd = "shutdown /r /t 5 /f"
-			} else {
-				cmd = "shutdown /s /t 5 /f"
-			}
-		}
-		payloadRaw, _ := json.Marshal(map[string]any{"command": cmd, "timeoutSec": 15})
 		rpcCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-		resp, err := h.tunnel.SendRPC(rpcCtx, dev.ID, agentproto.Frame{Type: agentproto.FrameExecCommand, Payload: payloadRaw})
+		resp, err := h.tunnel.SendRPC(rpcCtx, dev.ID, agentproto.Frame{
+			Type:   agentproto.FramePowerCommand,
+			Action: task.Action,
+		})
 		cancel()
 		if err != nil {
 			return scheduledItemResult{DeviceID: dev.ID, DeviceName: dev.Name, OK: false, Message: err.Error()}
@@ -268,7 +271,7 @@ func (h *Handler) runScheduledActionForDevice(ctx context.Context, task OpsSched
 		if resp.Error != "" {
 			return scheduledItemResult{DeviceID: dev.ID, DeviceName: dev.Name, OK: false, Message: resp.Error}
 		}
-		return scheduledItemResult{DeviceID: dev.ID, DeviceName: dev.Name, OK: true, Message: "已下发电源指令"}
+		return scheduledItemResult{DeviceID: dev.ID, DeviceName: dev.Name, OK: true, Message: "已通过原生电源通道下发指令"}
 	case "exec":
 		if h.tunnel == nil || !h.tunnel.HasAgentChannel(dev.ID) {
 			return scheduledItemResult{DeviceID: dev.ID, DeviceName: dev.Name, OK: false, Message: "设备离线"}

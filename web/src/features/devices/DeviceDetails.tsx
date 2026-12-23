@@ -118,6 +118,30 @@ export function DeviceDetails() {
         actions={
           data && (
             <>
+              <Link to={`/ops/desktop?deviceId=${data.id}`}>
+                <Button kind="primary">
+                  <Icon name="monitor" size={14} />
+                  <span>桌面</span>
+                </Button>
+              </Link>
+              <Link to={`/ops/terminal?deviceId=${data.id}`}>
+                <Button kind="secondary">
+                  <Icon name="terminal" size={14} />
+                  <span>终端</span>
+                </Button>
+              </Link>
+              <Link to={`/ops/files?deviceId=${data.id}`}>
+                <Button kind="secondary">
+                  <Icon name="folder" size={14} />
+                  <span>文件</span>
+                </Button>
+              </Link>
+              <Link to={`/ops/telemetry?deviceId=${data.id}`}>
+                <Button kind="secondary">
+                  <Icon name="activity" size={14} />
+                  <span>监控</span>
+                </Button>
+              </Link>
               {canEditName && (
                 <Button
                   onClick={() => setEditingName(true)}

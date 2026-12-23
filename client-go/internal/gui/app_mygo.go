@@ -454,7 +454,7 @@ func Run(opts Options) error {
 		opts.IPCAddr = ipc.DefaultAddress()
 	}
 	if opts.Version == "" {
-		opts.Version = "0.1.0-dev"
+		opts.Version = "0.2.5"
 	}
 	initialPage := "home"
 	switch strings.ToLower(strings.TrimSpace(opts.InitialPage)) {
