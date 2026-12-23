@@ -19,6 +19,7 @@ import {
 import { useAccess } from '../../state/access';
 import { useSession } from '../../state/session';
 import { StatusDot } from '../devices/monitor-primitives';
+import { BroadcastNoticeDialog } from './BroadcastNoticeDialog';
 import {
   clearChatConversation,
   fetchAttachmentBlob,
@@ -168,6 +169,7 @@ export function ChatWorkspacePage() {
   const [sending, setSending] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [clearOpen, setClearOpen] = useState(false);
+  const [broadcastOpen, setBroadcastOpen] = useState(false);
   const [lightbox, setLightbox] = useState<{ url: string; name: string } | null>(null);
   const [notifPerm, setNotifPerm] = useState<string>(() =>
     typeof Notification !== 'undefined' ? Notification.permission : 'unsupported',
@@ -379,9 +381,19 @@ export function ChatWorkspacePage() {
         )}
       >
         <div className="border-b border-border-seam p-3">
-          <div className="mb-2 flex items-center justify-between">
-            <span className="text-sm font-semibold text-foreground">设备会话</span>
-            <Badge tone="neutral">{conversations.length} 台</Badge>
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <span className="text-sm font-semibold text-foreground">设备会话</span>
+              <Badge tone="neutral">{conversations.length} 台</Badge>
+            </div>
+            <Button
+              kind="secondary"
+              className="h-7 px-2 text-xs"
+              onClick={() => setBroadcastOpen(true)}
+            >
+              <Icon name="bell" size={12} />
+              <span>批量通知</span>
+            </Button>
           </div>
           <Input
             value={search}
@@ -746,6 +758,18 @@ export function ChatWorkspacePage() {
         onConfirm={() => void handleClear()}
         onCancel={() => setClearOpen(false)}
       />
+
+      {broadcastOpen && token && (
+        <BroadcastNoticeDialog
+          token={token}
+          conversations={conversations}
+          onClose={() => setBroadcastOpen(false)}
+          onSent={() => {
+            setBroadcastOpen(false);
+            void queryClient.invalidateQueries({ queryKey: ['chat'] });
+          }}
+        />
+      )}
 
       {lightbox && (
         <div

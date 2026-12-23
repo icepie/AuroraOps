@@ -353,9 +353,13 @@ func New(deps Dependencies) *gin.Engine {
 				protected.POST("/opsDevice/desktop/create", deps.OpsH.DesktopCreate)
 				if deps.SoftwareH != nil {
 					protected.GET("/opsSoftware/packages", deps.SoftwareH.ListPackages)
+					protected.POST("/opsSoftware/inspect", deps.SoftwareH.InspectUpload)
 					protected.POST("/opsSoftware/packages", deps.SoftwareH.CreatePackage)
 					protected.POST("/opsSoftware/packages/from-server-file", deps.SoftwareH.CreatePackageFromServerFile)
+					protected.POST("/opsSoftware/packages/:id/edit", deps.SoftwareH.EditPackage)
 					protected.POST("/opsSoftware/packages/:id/delete", deps.SoftwareH.DeletePackage)
+					protected.POST("/opsSoftware/export", deps.SoftwareH.ExportPackages)
+					protected.POST("/opsSoftware/import", deps.SoftwareH.ImportPackages)
 					protected.POST("/opsSoftware/deploy", deps.SoftwareH.Deploy)
 					protected.GET("/opsSoftware/tasks", deps.SoftwareH.ListTasks)
 					protected.GET("/opsSoftware/tasks/:id", deps.SoftwareH.GetTask)

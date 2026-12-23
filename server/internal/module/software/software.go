@@ -31,21 +31,61 @@ import (
 
 const maxPackageUploadBytes = 512 << 20 // 512 MiB
 
+// PlatformScript defines PKGBUILD-style lifecycle hooks per (platform, arch).
+type PlatformScript struct {
+	Platform    string `json:"platform"`              // windows | linux | macos | all
+	Arch        string `json:"arch"`                  // amd64 | arm64 | loong64 | 386 | all
+	Shell       string `json:"shell"`                 // powershell | bash | sh
+	Prepare     string `json:"prepare,omitempty"`     // prepare(): 依赖检查 / 环境准备
+	PreInstall  string `json:"preInstall,omitempty"`  // pre_install(): 停旧服务 / 备份配置
+	Script      string `json:"script,omitempty"`      // install(): 主安装脚本（留空则走安装包默认静默安装）
+	PostInstall string `json:"postInstall,omitempty"` // post_install(): 写配置 / 启动服务 / 注册自启
+	Verify      string `json:"verify,omitempty"`      // check(): 安装后健康校验
+	PreRemove   string `json:"preRemove,omitempty"`   // pre_remove(): 卸载前钩子（预留）
+	PostRemove  string `json:"postRemove,omitempty"`  // post_remove(): 卸载后钩子（预留）
+}
+
+func (s PlatformScript) hasAnyHook() bool {
+	return strings.TrimSpace(s.Prepare) != "" ||
+		strings.TrimSpace(s.PreInstall) != "" ||
+		strings.TrimSpace(s.Script) != "" ||
+		strings.TrimSpace(s.PostInstall) != "" ||
+		strings.TrimSpace(s.Verify) != ""
+}
+
 // Package stores an uploaded software installer or script for remote deployment.
 type Package struct {
-	ID            uint64    `gorm:"primaryKey;autoIncrement" json:"id"`
-	Name          string    `gorm:"size:120;not null" json:"name"`
-	Version       string    `gorm:"size:80" json:"version"`
-	Platform      string    `gorm:"size:24;not null" json:"platform"` // windows | linux | macos | all
-	Arch          string    `gorm:"size:24;not null" json:"arch"`     // amd64 | arm64 | loong64 | all
-	Filename      string    `gorm:"size:255;not null" json:"filename"`
-	Size          int64     `gorm:"not null" json:"size"`
-	SHA256        string    `gorm:"column:sha256;size:64;not null" json:"sha256"`
-	InstallPreset string    `gorm:"size:32;not null" json:"installPreset"`
-	InstallArgs   string    `gorm:"size:500" json:"installArgs"`
-	StorageName   string    `gorm:"size:64;not null" json:"-"`
-	CreatedBy     string    `gorm:"size:64" json:"createdBy"`
-	CreatedAt     time.Time `json:"createdAt"`
+	ID                  uint64           `gorm:"primaryKey;autoIncrement" json:"id"`
+	Name                string           `gorm:"size:120;not null" json:"name"`
+	Version             string           `gorm:"size:80" json:"version"`
+	Category            string           `gorm:"size:64;default:'系统工具'" json:"category"`
+	Description         string           `gorm:"size:500" json:"description"`
+	IconData            string           `gorm:"type:text" json:"iconData,omitempty"`
+	Platform            string           `gorm:"size:24;not null" json:"platform"` // windows | linux | macos | all
+	Arch                string           `gorm:"size:24;not null" json:"arch"`     // amd64 | arm64 | loong64 | 386 | all
+	Filename            string           `gorm:"size:255;not null" json:"filename"`
+	Size                int64            `gorm:"not null" json:"size"`
+	SHA256              string           `gorm:"column:sha256;size:64;not null" json:"sha256"`
+	InstallPreset       string           `gorm:"size:32;not null" json:"installPreset"`
+	InstallArgs         string           `gorm:"size:500" json:"installArgs"`
+	InstallScriptsJSON  string           `gorm:"type:text" json:"-"`
+	InstallScripts      []PlatformScript `gorm:"-" json:"installScripts,omitempty"`
+	AutoInstallOnEnroll bool             `gorm:"not null;default:false" json:"autoInstallOnEnroll"`
+	AutoInstallOnOnline bool             `gorm:"not null;default:false" json:"autoInstallOnOnline"`
+	StorageName         string           `gorm:"size:64;not null" json:"-"`
+	CreatedBy           string           `gorm:"size:64" json:"createdBy"`
+	CreatedAt           time.Time        `json:"createdAt"`
+}
+
+func (p *Package) hydrateScripts() {
+	if strings.TrimSpace(p.InstallScriptsJSON) == "" {
+		p.InstallScripts = nil
+		return
+	}
+	var list []PlatformScript
+	if err := json.Unmarshal([]byte(p.InstallScriptsJSON), &list); err == nil {
+		p.InstallScripts = list
+	}
 }
 
 func (Package) TableName() string { return "hg_ops_software_package" }
@@ -61,6 +101,7 @@ type Task struct {
 	Total       int        `gorm:"not null" json:"total"`
 	Succeeded   int        `gorm:"not null" json:"succeeded"`
 	Failed      int        `gorm:"not null" json:"failed"`
+	Queued      int        `gorm:"not null;default:0" json:"queued"`
 	Status      string     `gorm:"size:24;not null" json:"status"`
 	CreatedBy   string     `gorm:"size:64" json:"createdBy"`
 	CreatedAt   time.Time  `json:"createdAt"`
@@ -71,17 +112,22 @@ func (Task) TableName() string { return "hg_ops_software_task" }
 
 // TaskItem records per-device execution output for a deployment task.
 type TaskItem struct {
-	ID         uint64 `gorm:"primaryKey;autoIncrement" json:"id"`
-	TaskID     uint64 `gorm:"index;not null" json:"taskId"`
-	DeviceID   uint64 `gorm:"index;not null" json:"deviceId"`
-	DeviceName string `gorm:"size:160" json:"deviceName"`
-	OK         bool   `gorm:"not null" json:"ok"`
-	Code       string `gorm:"size:32" json:"code"`
-	Message    string `gorm:"size:500" json:"message"`
-	ExitCode   int    `gorm:"not null" json:"exitCode"`
-	Stdout     string `gorm:"type:text" json:"stdout,omitempty"`
-	Stderr     string `gorm:"type:text" json:"stderr,omitempty"`
-	DurationMs int64  `gorm:"not null" json:"durationMs"`
+	ID            uint64 `gorm:"primaryKey;autoIncrement" json:"id"`
+	TaskID        uint64 `gorm:"index;not null" json:"taskId"`
+	PackageID     uint64 `gorm:"index;not null;default:0" json:"packageId"`
+	DeviceID      uint64 `gorm:"index;not null" json:"deviceId"`
+	DeviceName    string `gorm:"size:160" json:"deviceName"`
+	Status        string `gorm:"size:24;index;default:'succeeded'" json:"status"` // queued | running | succeeded | failed
+	OK            bool   `gorm:"not null" json:"ok"`
+	Code          string `gorm:"size:32" json:"code"`
+	Message       string `gorm:"size:500" json:"message"`
+	ExitCode      int    `gorm:"not null" json:"exitCode"`
+	Stdout        string `gorm:"type:text" json:"stdout,omitempty"`
+	Stderr        string `gorm:"type:text" json:"stderr,omitempty"`
+	DurationMs    int64  `gorm:"not null" json:"durationMs"`
+	InstallArgs   string `gorm:"size:500" json:"-"`
+	CustomCommand string `gorm:"type:text" json:"-"`
+	ServerBaseURL string `gorm:"size:255" json:"-"`
 }
 
 func (TaskItem) TableName() string { return "hg_ops_software_task_item" }
@@ -94,16 +140,42 @@ func AutoMigrate(db *gorm.DB) error {
 type FileSourceFunc func(ctx context.Context, relPath string) (io.ReadCloser, int64, string, error)
 
 type Handler struct {
-	db         *gorm.DB
-	tunnel     *tunnel.Manager
-	dir        string
-	signSecret []byte
-	fileSource FileSourceFunc
+	db             *gorm.DB
+	tunnel         *tunnel.Manager
+	dir            string
+	signSecret     []byte
+	fileSource     FileSourceFunc
+	baseURLMu      sync.RWMutex
+	defaultBaseURL string
 }
 
 func (h *Handler) WithFileSource(fn FileSourceFunc) *Handler {
 	h.fileSource = fn
 	return h
+}
+
+func (h *Handler) WithDefaultBaseURL(u string) *Handler {
+	h.setLastBaseURL(u)
+	return h
+}
+
+func (h *Handler) setLastBaseURL(u string) {
+	u = strings.TrimRight(strings.TrimSpace(u), "/")
+	if u == "" {
+		return
+	}
+	h.baseURLMu.Lock()
+	h.defaultBaseURL = u
+	h.baseURLMu.Unlock()
+}
+
+func (h *Handler) getLastBaseURL() string {
+	h.baseURLMu.RLock()
+	defer h.baseURLMu.RUnlock()
+	if h.defaultBaseURL != "" {
+		return h.defaultBaseURL
+	}
+	return "http://127.0.0.1:8000"
 }
 
 // NewHandler creates a software repository and deployment handler.
@@ -213,105 +285,267 @@ func (h *Handler) ListPackages(c *gin.Context) {
 		response.Fail(c, response.CodeInternal, err.Error())
 		return
 	}
+	for i := range list {
+		list[i].hydrateScripts()
+	}
 	response.OK(c, gin.H{"list": list})
 }
 
-// CreatePackage uploads a software installer and saves its SHA-256 metadata.
+// InspectUpload inspects an uploaded installer file without persisting it and returns detected metadata & icon.
+func (h *Handler) InspectUpload(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxPackageUploadBytes+1024*1024)
+	fh, err := c.FormFile("file")
+	if err != nil || fh == nil {
+		response.Fail(c, response.CodeBadRequest, "请选择要解析的软件包文件")
+		return
+	}
+	tmp, err := os.CreateTemp("", "aurora-inspect-*")
+	if err != nil {
+		response.Fail(c, response.CodeInternal, err.Error())
+		return
+	}
+	tmpPath := tmp.Name()
+	defer os.Remove(tmpPath)
+	src, err := fh.Open()
+	if err != nil {
+		_ = tmp.Close()
+		response.Fail(c, response.CodeInternal, err.Error())
+		return
+	}
+	_, _ = io.Copy(tmp, src)
+	_ = src.Close()
+	_ = tmp.Close()
+
+	res := InspectPackageFile(fh.Filename, tmpPath)
+	response.OK(c, res)
+}
+
+// EditPackage updates a software package's metadata, category, icon, per-OS/arch scripts, and auto-install switches.
+func (h *Handler) EditPackage(c *gin.Context) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil || id == 0 {
+		response.Fail(c, response.CodeBadRequest, "无效的软件包 ID")
+		return
+	}
+	var pkg Package
+	if err := h.db.WithContext(c.Request.Context()).First(&pkg, "id = ?", id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			response.Fail(c, response.CodeNotFound, "未找到该软件包")
+		} else {
+			response.Fail(c, response.CodeInternal, err.Error())
+		}
+		return
+	}
+	var req struct {
+		Name                string           `json:"name"`
+		Version             string           `json:"version"`
+		Category            string           `json:"category"`
+		Description         string           `json:"description"`
+		IconData            *string          `json:"iconData"`
+		Platform            string           `json:"platform"`
+		Arch                string           `json:"arch"`
+		InstallPreset       string           `json:"installPreset"`
+		InstallArgs         string           `json:"installArgs"`
+		InstallScripts      []PlatformScript `json:"installScripts"`
+		AutoInstallOnEnroll *bool            `json:"autoInstallOnEnroll"`
+		AutoInstallOnOnline *bool            `json:"autoInstallOnOnline"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.Fail(c, response.CodeBadRequest, "请求参数无效")
+		return
+	}
+	if name := strings.TrimSpace(req.Name); name != "" {
+		pkg.Name = name
+	}
+	pkg.Version = strings.TrimSpace(req.Version)
+	if cat := strings.TrimSpace(req.Category); cat != "" {
+		pkg.Category = cat
+	}
+	pkg.Description = strings.TrimSpace(req.Description)
+	if req.IconData != nil {
+		pkg.IconData = strings.TrimSpace(*req.IconData)
+	}
+	if strings.TrimSpace(req.Platform) != "" {
+		pkg.Platform = normalizePlatform(req.Platform)
+	}
+	if strings.TrimSpace(req.Arch) != "" {
+		pkg.Arch = normalizeArch(req.Arch)
+	}
+	if strings.TrimSpace(req.InstallPreset) != "" {
+		pkg.InstallPreset = strings.TrimSpace(req.InstallPreset)
+	}
+	pkg.InstallArgs = strings.TrimSpace(req.InstallArgs)
+	if req.InstallScripts != nil {
+		raw, _ := json.Marshal(req.InstallScripts)
+		pkg.InstallScriptsJSON = string(raw)
+	}
+	if req.AutoInstallOnEnroll != nil {
+		pkg.AutoInstallOnEnroll = *req.AutoInstallOnEnroll
+	}
+	if req.AutoInstallOnOnline != nil {
+		pkg.AutoInstallOnOnline = *req.AutoInstallOnOnline
+	}
+	if err := h.db.WithContext(c.Request.Context()).Save(&pkg).Error; err != nil {
+		response.Fail(c, response.CodeInternal, err.Error())
+		return
+	}
+	pkg.hydrateScripts()
+	response.OK(c, pkg)
+}
+
+// CreatePackage uploads a software installer (or registers a script-only package) and saves its metadata.
 func (h *Handler) CreatePackage(c *gin.Context) {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxPackageUploadBytes+1024*1024)
 	if err := c.Request.ParseMultipartForm(32 << 20); err != nil {
 		response.Fail(c, response.CodeBadRequest, "上传内容过大或表单无效")
 		return
 	}
-	fh, err := c.FormFile("file")
-	if err != nil {
-		response.Fail(c, response.CodeBadRequest, "请选择要上传的软件包文件")
+	scriptsRaw := strings.TrimSpace(c.PostForm("installScripts"))
+	var scripts []PlatformScript
+	if scriptsRaw != "" {
+		_ = json.Unmarshal([]byte(scriptsRaw), &scripts)
+	}
+
+	fh, fileErr := c.FormFile("file")
+	if (fileErr != nil || fh == nil) && len(scripts) == 0 {
+		response.Fail(c, response.CodeBadRequest, "请选择安装包文件，或配置至少一条自定义安装脚本")
 		return
 	}
-	if fh.Size <= 0 || fh.Size > maxPackageUploadBytes {
-		response.Fail(c, response.CodeBadRequest, "软件包大小须在 1 B 到 512 MiB 之间")
-		return
+
+	var filename, storageName, shaHex string
+	var written int64
+	var inspected InspectResult
+
+	if fh != nil {
+		if fh.Size <= 0 || fh.Size > maxPackageUploadBytes {
+			response.Fail(c, response.CodeBadRequest, "软件包大小须在 1 B 到 512 MiB 之间")
+			return
+		}
+		filename = sanitizeFilename(fh.Filename)
+		var err error
+		storageName, err = randomHex(16)
+		if err != nil {
+			response.Fail(c, response.CodeInternal, err.Error())
+			return
+		}
+		root, err := h.root(true)
+		if err != nil {
+			response.Fail(c, response.CodeInternal, err.Error())
+			return
+		}
+		defer root.Close()
+
+		src, err := fh.Open()
+		if err != nil {
+			response.Fail(c, response.CodeInternal, err.Error())
+			return
+		}
+		defer src.Close()
+
+		dst, err := root.OpenFile(storageName, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
+		if err != nil {
+			response.Fail(c, response.CodeInternal, err.Error())
+			return
+		}
+		hasher := sha256.New()
+		var copyErr error
+		written, copyErr = io.Copy(io.MultiWriter(dst, hasher), src)
+		closeErr := dst.Close()
+		if copyErr != nil || closeErr != nil {
+			_ = root.Remove(storageName)
+			response.Fail(c, response.CodeInternal, "保存软件包失败")
+			return
+		}
+		shaHex = hex.EncodeToString(hasher.Sum(nil))
+		inspected = InspectPackageFile(fh.Filename, filepath.Join(h.dir, storageName))
+	} else {
+		filename = "script-only"
+		inspected = InspectResult{Platform: "all", Arch: "all", InstallPreset: "custom", Category: "运维脚本"}
 	}
-	filename := sanitizeFilename(fh.Filename)
+
 	name := strings.TrimSpace(c.PostForm("name"))
+	if name == "" {
+		name = inspected.Name
+	}
 	if name == "" {
 		name = filename
 	}
-	platform := strings.ToLower(strings.TrimSpace(c.PostForm("platform")))
-	if platform == "" {
-		lower := strings.ToLower(filename)
-		switch {
-		case strings.HasSuffix(lower, ".exe"), strings.HasSuffix(lower, ".msi"):
-			platform = "windows"
-		case strings.HasSuffix(lower, ".deb"), strings.HasSuffix(lower, ".rpm"), strings.HasSuffix(lower, ".sh"):
-			platform = "linux"
-		default:
-			platform = "all"
-		}
-	}
-	arch := strings.ToLower(strings.TrimSpace(c.PostForm("arch")))
-	if arch == "" {
-		arch = "all"
-	}
 	version := strings.TrimSpace(c.PostForm("version"))
+	if version == "" {
+		version = inspected.Version
+	}
+	category := strings.TrimSpace(c.PostForm("category"))
+	if category == "" {
+		category = inspected.Category
+	}
+	if category == "" {
+		category = "系统工具"
+	}
+	description := strings.TrimSpace(c.PostForm("description"))
+	if description == "" {
+		description = inspected.Description
+	}
+	iconData := strings.TrimSpace(c.PostForm("iconData"))
+	if iconData == "" {
+		iconData = inspected.IconData
+	}
+	platform := strings.TrimSpace(c.PostForm("platform"))
+	if platform == "" {
+		platform = inspected.Platform
+	}
+	platform = normalizePlatform(platform)
+	arch := strings.TrimSpace(c.PostForm("arch"))
+	if arch == "" {
+		arch = inspected.Arch
+	}
+	arch = normalizeArch(arch)
 	preset := inferPreset(filename, c.PostForm("installPreset"))
+	if preset == "custom" && inspected.InstallPreset != "" {
+		preset = inspected.InstallPreset
+	}
 	installArgs := strings.TrimSpace(c.PostForm("installArgs"))
-
-	storageName, err := randomHex(16)
-	if err != nil {
-		response.Fail(c, response.CodeInternal, err.Error())
-		return
-	}
-	root, err := h.root(true)
-	if err != nil {
-		response.Fail(c, response.CodeInternal, err.Error())
-		return
-	}
-	defer root.Close()
-
-	src, err := fh.Open()
-	if err != nil {
-		response.Fail(c, response.CodeInternal, err.Error())
-		return
-	}
-	defer src.Close()
-
-	dst, err := root.OpenFile(storageName, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
-	if err != nil {
-		response.Fail(c, response.CodeInternal, err.Error())
-		return
-	}
-	hasher := sha256.New()
-	written, copyErr := io.Copy(io.MultiWriter(dst, hasher), src)
-	closeErr := dst.Close()
-	if copyErr != nil || closeErr != nil {
-		_ = root.Remove(storageName)
-		response.Fail(c, response.CodeInternal, "保存软件包失败")
-		return
-	}
+	autoEnroll := strings.EqualFold(strings.TrimSpace(c.PostForm("autoInstallOnEnroll")), "true")
+	autoOnline := strings.EqualFold(strings.TrimSpace(c.PostForm("autoInstallOnOnline")), "true")
 
 	createdBy := ""
 	if claims, ok := middleware.CurrentClaims(c); ok && claims != nil {
 		createdBy = claims.Username
 	}
+	scriptsJSON := ""
+	if len(scripts) > 0 {
+		raw, _ := json.Marshal(scripts)
+		scriptsJSON = string(raw)
+	}
 	pkg := Package{
-		Name:          name,
-		Version:       version,
-		Platform:      platform,
-		Arch:          arch,
-		Filename:      filename,
-		Size:          written,
-		SHA256:        hex.EncodeToString(hasher.Sum(nil)),
-		InstallPreset: preset,
-		InstallArgs:   installArgs,
-		StorageName:   storageName,
-		CreatedBy:     createdBy,
+		Name:                name,
+		Version:             version,
+		Category:            category,
+		Description:         description,
+		IconData:            iconData,
+		Platform:            platform,
+		Arch:                arch,
+		Filename:            filename,
+		Size:                written,
+		SHA256:              shaHex,
+		InstallPreset:       preset,
+		InstallArgs:         installArgs,
+		InstallScriptsJSON:  scriptsJSON,
+		AutoInstallOnEnroll: autoEnroll,
+		AutoInstallOnOnline: autoOnline,
+		StorageName:         storageName,
+		CreatedBy:           createdBy,
 	}
 	if err := h.db.WithContext(c.Request.Context()).Create(&pkg).Error; err != nil {
-		_ = root.Remove(storageName)
+		if storageName != "" {
+			if root, rerr := h.root(false); rerr == nil {
+				_ = root.Remove(storageName)
+				_ = root.Close()
+			}
+		}
 		response.Fail(c, response.CodeInternal, err.Error())
 		return
 	}
+	pkg.hydrateScripts()
 	response.OK(c, pkg)
 }
 
@@ -576,7 +810,389 @@ func buildInstallCommand(pkg Package, downloadURL string, isWin bool, argsOverri
 	)
 }
 
-// Deploy concurrently pushes a software package and silent install command to online devices.
+func devicePlatform(dev ops.OpsDevice) string {
+	return normalizePlatform(dev.OsName)
+}
+
+func deviceArch(dev ops.OpsDevice) string {
+	return normalizeArch(dev.Architecture)
+}
+
+func packageMatchesDevice(pkg Package, dev ops.OpsDevice) bool {
+	pPlat := normalizePlatform(pkg.Platform)
+	dPlat := devicePlatform(dev)
+	if pPlat != "all" && dPlat != "all" && pPlat != dPlat {
+		return false
+	}
+	pArch := normalizeArch(pkg.Arch)
+	dArch := deviceArch(dev)
+	if pArch != "all" && dArch != "all" && pArch != dArch {
+		return false
+	}
+	return true
+}
+
+func matchPlatformScript(scripts []PlatformScript, plat, arch string) *PlatformScript {
+	for i := range scripts {
+		if !scripts[i].hasAnyHook() {
+			continue
+		}
+		if normalizePlatform(scripts[i].Platform) == plat && normalizeArch(scripts[i].Arch) == arch {
+			return &scripts[i]
+		}
+	}
+	for i := range scripts {
+		if !scripts[i].hasAnyHook() {
+			continue
+		}
+		if normalizePlatform(scripts[i].Platform) == plat && normalizeArch(scripts[i].Arch) == "all" {
+			return &scripts[i]
+		}
+	}
+	for i := range scripts {
+		if !scripts[i].hasAnyHook() {
+			continue
+		}
+		if normalizePlatform(scripts[i].Platform) == "all" && normalizeArch(scripts[i].Arch) == "all" {
+			return &scripts[i]
+		}
+	}
+	return nil
+}
+
+func buildDefaultInstallStep(pkg Package, isWin bool, argsOverride string) string {
+	args := strings.TrimSpace(argsOverride)
+	if args == "" {
+		args = strings.TrimSpace(pkg.InstallArgs)
+	}
+	if isWin {
+		switch pkg.InstallPreset {
+		case "msi":
+			if args == "" {
+				args = "/qn /norestart"
+			}
+			return fmt.Sprintf(`$p = Start-Process msiexec.exe -ArgumentList ('/i', ('"' + $tmp + '"'), '%s') -Wait -PassThru; if ($p.ExitCode -ne 0) { exit $p.ExitCode }`, strings.ReplaceAll(args, "'", "''"))
+		case "exe_inno":
+			if args == "" {
+				args = "/VERYSILENT /NORESTART"
+			}
+			return fmt.Sprintf(`$p = Start-Process -FilePath $tmp -ArgumentList '%s' -Wait -PassThru; if ($p.ExitCode -ne 0) { exit $p.ExitCode }`, strings.ReplaceAll(args, "'", "''"))
+		case "exe_nsis":
+			if args == "" {
+				args = "/S"
+			}
+			return fmt.Sprintf(`$p = Start-Process -FilePath $tmp -ArgumentList '%s' -Wait -PassThru; if ($p.ExitCode -ne 0) { exit $p.ExitCode }`, strings.ReplaceAll(args, "'", "''"))
+		default:
+			if args == "" {
+				return `$p = Start-Process -FilePath $tmp -Wait -PassThru; if ($p.ExitCode -ne 0) { exit $p.ExitCode }`
+			}
+			return fmt.Sprintf(`$p = Start-Process -FilePath $tmp -ArgumentList '%s' -Wait -PassThru; if ($p.ExitCode -ne 0) { exit $p.ExitCode }`, strings.ReplaceAll(args, "'", "''"))
+		}
+	}
+	switch pkg.InstallPreset {
+	case "deb":
+		if args == "" {
+			args = "--force-confdef --force-confold"
+		}
+		return fmt.Sprintf(`if [ "$(id -u)" -eq 0 ]; then dpkg -i %s "$tmp"; else sudo -n dpkg -i %s "$tmp"; fi`, args, args)
+	case "rpm":
+		if args == "" {
+			args = "-Uvh"
+		}
+		return fmt.Sprintf(`if [ "$(id -u)" -eq 0 ]; then rpm %s "$tmp"; else sudo -n rpm %s "$tmp"; fi`, args, args)
+	case "shell":
+		return fmt.Sprintf(`chmod +x "$tmp" && bash "$tmp" %s`, args)
+	default:
+		return fmt.Sprintf(`chmod +x "$tmp" && "$tmp" %s`, args)
+	}
+}
+
+func composeLifecycleBody(pkg Package, isWin bool, matched *PlatformScript, argsOverride, customCmd string) string {
+	fileVar := `"$tmp"`
+	sep := "\n"
+	if isWin {
+		fileVar = "$tmp"
+		sep = "; "
+	}
+	sub := func(raw string) string {
+		return strings.ReplaceAll(strings.TrimSpace(raw), "{file}", fileVar)
+	}
+
+	var stages []string
+	if matched != nil && strings.TrimSpace(matched.Prepare) != "" {
+		stages = append(stages, sub(matched.Prepare))
+	}
+	if matched != nil && strings.TrimSpace(matched.PreInstall) != "" {
+		stages = append(stages, sub(matched.PreInstall))
+	}
+
+	mainInstall := strings.TrimSpace(customCmd)
+	if mainInstall == "" && matched != nil && strings.TrimSpace(matched.Script) != "" {
+		mainInstall = matched.Script
+	}
+	if mainInstall != "" {
+		stages = append(stages, sub(mainInstall))
+	} else if pkg.StorageName != "" {
+		stages = append(stages, buildDefaultInstallStep(pkg, isWin, argsOverride))
+	}
+
+	if matched != nil && strings.TrimSpace(matched.PostInstall) != "" {
+		stages = append(stages, sub(matched.PostInstall))
+	}
+	if matched != nil && strings.TrimSpace(matched.Verify) != "" {
+		stages = append(stages, sub(matched.Verify))
+	}
+	return strings.Join(stages, sep)
+}
+
+func buildDeviceInstallCommand(pkg Package, dev ops.OpsDevice, downloadURL, argsOverride, customCmd string) string {
+	pkg.hydrateScripts()
+	isWin := isWindowsDevice(dev)
+	matched := matchPlatformScript(pkg.InstallScripts, devicePlatform(dev), deviceArch(dev))
+	body := composeLifecycleBody(pkg, isWin, matched, argsOverride, customCmd)
+
+	// Pure script-only package (no binary file to download).
+	if pkg.StorageName == "" {
+		if isWin {
+			return fmt.Sprintf(`powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; %s"`, strings.ReplaceAll(body, `"`, `\"`))
+		}
+		return "set -e\nif [ \"$(id -u)\" -eq 0 ]; then sudo() { \"$@\"; }; fi\n" + body
+	}
+	if isWin {
+		return fmt.Sprintf(
+			`powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; [System.Net.ServicePointManager]::ServerCertificateValidationCallback={$true}; $tmp=Join-Path $env:TEMP ('ao-%d-%s'); try { Invoke-WebRequest -UseBasicParsing -Uri '%s' -OutFile $tmp; $h=(Get-FileHash -Algorithm SHA256 $tmp).Hash.ToLower(); if ($h -ne '%s') { Write-Error ('SHA256 mismatch: ' + $h); exit 2 }; %s } finally { Remove-Item -Force -ErrorAction SilentlyContinue $tmp }"`,
+			pkg.ID, pkg.Filename, downloadURL, strings.ToLower(pkg.SHA256), body,
+		)
+	}
+	return fmt.Sprintf(
+		"set -e\nif [ \"$(id -u)\" -eq 0 ]; then sudo() { \"$@\"; }; fi\ntmp=\"/tmp/ao-%d-%s\"\ntrap 'rm -f \"$tmp\"' EXIT\n(curl -fsSLk '%s' -o \"$tmp\" || wget -qO \"$tmp\" --no-check-certificate '%s')\ngot=$(sha256sum \"$tmp\" 2>/dev/null | awk '{print $1}' || shasum -a 256 \"$tmp\" | awk '{print $1}')\n[ \"$got\" = \"%s\" ]\n%s",
+		pkg.ID, pkg.Filename, downloadURL, downloadURL, strings.ToLower(pkg.SHA256), body,
+	)
+}
+
+func (h *Handler) executeForDevice(ctx context.Context, pkg Package, dev ops.OpsDevice, baseURL, installArgs, customCmd string, timeoutSec int) TaskItem {
+	exp := time.Now().Add(15 * time.Minute).Unix()
+	sig := h.signDownload(pkg.ID, exp)
+	downloadURL := fmt.Sprintf("%s/admin/opsSoftware/packages/%d/agent-download?exp=%d&sig=%s", baseURL, pkg.ID, exp, sig)
+	cmd := buildDeviceInstallCommand(pkg, dev, downloadURL, installArgs, customCmd)
+	payloadRaw, _ := json.Marshal(map[string]any{
+		"command":    cmd,
+		"timeoutSec": timeoutSec,
+	})
+	rpcCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutSec+10)*time.Second)
+	resp, err := h.tunnel.SendRPC(rpcCtx, dev.ID, agentproto.Frame{
+		Type:    agentproto.FrameExecCommand,
+		Payload: payloadRaw,
+	})
+	cancel()
+	if err != nil {
+		return TaskItem{
+			PackageID:  pkg.ID,
+			DeviceID:   dev.ID,
+			DeviceName: dev.Name,
+			Status:     "failed",
+			OK:         false,
+			Code:       "rpc_failed",
+			Message:    err.Error(),
+			ExitCode:   -1,
+		}
+	}
+	var out struct {
+		ExitCode   int    `json:"exitCode"`
+		Stdout     string `json:"stdout"`
+		Stderr     string `json:"stderr"`
+		TimedOut   bool   `json:"timedOut"`
+		DurationMs int64  `json:"durationMs"`
+		Error      string `json:"error"`
+	}
+	if len(resp.Payload) > 0 {
+		_ = json.Unmarshal(resp.Payload, &out)
+	}
+	ok := resp.Error == "" && !out.TimedOut && out.Error == "" && out.ExitCode == 0
+	status := "succeeded"
+	code := "ok"
+	msg := fmt.Sprintf("安装成功（耗时 %d ms）", out.DurationMs)
+	if !ok {
+		status = "failed"
+		if out.TimedOut {
+			code = "timeout"
+			msg = fmt.Sprintf("安装超时（>%ds）", timeoutSec)
+		} else if resp.Error != "" || out.Error != "" {
+			code = "exec_error"
+			msg = strings.TrimSpace(out.Error)
+			if msg == "" {
+				msg = strings.TrimSpace(resp.Error)
+			}
+			if msg == "" {
+				msg = "执行失败"
+			}
+		} else if out.ExitCode != 0 {
+			code = "nonzero_exit"
+			msg = fmt.Sprintf("退出码 %d", out.ExitCode)
+		}
+	}
+	return TaskItem{
+		PackageID:  pkg.ID,
+		DeviceID:   dev.ID,
+		DeviceName: dev.Name,
+		Status:     status,
+		OK:         ok,
+		Code:       code,
+		Message:    msg,
+		ExitCode:   out.ExitCode,
+		Stdout:     out.Stdout,
+		Stderr:     out.Stderr,
+		DurationMs: out.DurationMs,
+	}
+}
+
+// OnDeviceEnrolled queues all matching AutoInstallOnEnroll packages for a newly registered device.
+func (h *Handler) OnDeviceEnrolled(ctx context.Context, deviceID uint64) {
+	if h == nil || h.db == nil || deviceID == 0 {
+		return
+	}
+	var dev ops.OpsDevice
+	if err := h.db.WithContext(ctx).First(&dev, deviceID).Error; err != nil {
+		return
+	}
+	var pkgs []Package
+	if err := h.db.WithContext(ctx).Where("auto_install_on_enroll = ?", true).Find(&pkgs).Error; err != nil {
+		return
+	}
+	baseURL := h.getLastBaseURL()
+	for _, pkg := range pkgs {
+		if !packageMatchesDevice(pkg, dev) {
+			continue
+		}
+		h.enqueueAutoInstall(ctx, pkg, dev, baseURL, "auto-enroll")
+	}
+}
+
+// OnDeviceOnline executes queued TaskItems and any matching AutoInstallOnOnline packages not yet succeeded on this device.
+func (h *Handler) OnDeviceOnline(ctx context.Context, deviceID uint64) {
+	if h == nil || h.db == nil || h.tunnel == nil || deviceID == 0 {
+		return
+	}
+	var dev ops.OpsDevice
+	if err := h.db.WithContext(ctx).First(&dev, deviceID).Error; err != nil {
+		return
+	}
+
+	// 1. Auto-enqueue AutoInstallOnOnline packages not yet succeeded or queued for this device.
+	var autoPkgs []Package
+	if err := h.db.WithContext(ctx).Where("auto_install_on_online = ?", true).Find(&autoPkgs).Error; err == nil {
+		baseURL := h.getLastBaseURL()
+		for _, pkg := range autoPkgs {
+			if !packageMatchesDevice(pkg, dev) {
+				continue
+			}
+			var existingCount int64
+			_ = h.db.WithContext(ctx).Model(&TaskItem{}).
+				Where("package_id = ? AND device_id = ? AND status IN ?", pkg.ID, dev.ID, []string{"succeeded", "queued", "running"}).
+				Count(&existingCount).Error
+			if existingCount == 0 {
+				h.enqueueAutoInstall(ctx, pkg, dev, baseURL, "auto-online")
+			}
+		}
+	}
+
+	// 2. Drain queued TaskItems for this device.
+	var queued []TaskItem
+	if err := h.db.WithContext(ctx).Where("device_id = ? AND status = ?", deviceID, "queued").Order("id ASC").Find(&queued).Error; err != nil || len(queued) == 0 {
+		return
+	}
+	for _, it := range queued {
+		if !h.tunnel.HasAgentChannel(deviceID) {
+			return
+		}
+		res := h.db.WithContext(ctx).Model(&TaskItem{}).Where("id = ? AND status = ?", it.ID, "queued").Update("status", "running")
+		if res.Error != nil || res.RowsAffected == 0 {
+			continue
+		}
+		var pkg Package
+		if err := h.db.WithContext(ctx).First(&pkg, it.PackageID).Error; err != nil {
+			continue
+		}
+		baseURL := it.ServerBaseURL
+		if baseURL == "" {
+			baseURL = h.getLastBaseURL()
+		}
+		out := h.executeForDevice(ctx, pkg, dev, baseURL, it.InstallArgs, it.CustomCommand, 180)
+		_ = h.db.WithContext(ctx).Model(&TaskItem{}).Where("id = ?", it.ID).Updates(map[string]any{
+			"status":      out.Status,
+			"ok":          out.OK,
+			"code":        out.Code,
+			"message":     out.Message,
+			"exit_code":   out.ExitCode,
+			"stdout":      out.Stdout,
+			"stderr":      out.Stderr,
+			"duration_ms": out.DurationMs,
+		}).Error
+		h.recomputeTaskCounts(ctx, it.TaskID)
+	}
+}
+
+func (h *Handler) enqueueAutoInstall(ctx context.Context, pkg Package, dev ops.OpsDevice, baseURL, trigger string) {
+	task := Task{
+		PackageID:   pkg.ID,
+		PackageName: pkg.Name,
+		Filename:    pkg.Filename,
+		Command:     fmt.Sprintf("[%s] %s", trigger, pkg.Name),
+		TimeoutSec:  180,
+		Total:       1,
+		Queued:      1,
+		Status:      "queued",
+		CreatedBy:   trigger,
+	}
+	if err := h.db.WithContext(ctx).Create(&task).Error; err != nil {
+		return
+	}
+	item := TaskItem{
+		TaskID:        task.ID,
+		PackageID:     pkg.ID,
+		DeviceID:      dev.ID,
+		DeviceName:    dev.Name,
+		Status:        "queued",
+		OK:            false,
+		Code:          "queued",
+		Message:       "自动安装已入队，等待设备上线执行",
+		ExitCode:      -1,
+		ServerBaseURL: baseURL,
+	}
+	_ = h.db.WithContext(ctx).Create(&item).Error
+}
+
+func (h *Handler) recomputeTaskCounts(ctx context.Context, taskID uint64) {
+	var items []TaskItem
+	if err := h.db.WithContext(ctx).Where("task_id = ?", taskID).Find(&items).Error; err != nil {
+		return
+	}
+	var succ, fail, queued int
+	for _, it := range items {
+		switch it.Status {
+		case "succeeded":
+			succ++
+		case "queued", "running":
+			queued++
+		default:
+			fail++
+		}
+	}
+	status := "completed"
+	if queued > 0 {
+		status = "queued"
+	}
+	now := time.Now()
+	_ = h.db.WithContext(ctx).Model(&Task{}).Where("id = ?", taskID).Updates(map[string]any{
+		"succeeded":   succ,
+		"failed":      fail,
+		"queued":      queued,
+		"status":      status,
+		"finished_at": &now,
+	}).Error
+}
+
+// Deploy concurrently pushes a software package to online devices and queues offline devices.
 func (h *Handler) Deploy(c *gin.Context) {
 	var req deployReq
 	if err := c.ShouldBindJSON(&req); err != nil || req.PackageID == 0 {
@@ -626,10 +1242,8 @@ func (h *Handler) Deploy(c *gin.Context) {
 		timeoutSec = 600
 	}
 
-	exp := time.Now().Add(15 * time.Minute).Unix()
-	sig := h.signDownload(pkg.ID, exp)
 	baseURL := resolveServerBaseURL(c, req.ServerBaseURL)
-	downloadURL := fmt.Sprintf("%s/admin/opsSoftware/packages/%d/agent-download?exp=%d&sig=%s", baseURL, pkg.ID, exp, sig)
+	h.setLastBaseURL(baseURL)
 
 	createdBy := ""
 	if claims, ok := middleware.CurrentClaims(c); ok && claims != nil {
@@ -661,12 +1275,14 @@ func (h *Handler) Deploy(c *gin.Context) {
 		d, exists := byID[id]
 		if !exists {
 			items[idx] = TaskItem{
-				TaskID:   task.ID,
-				DeviceID: id,
-				OK:       false,
-				Code:     "not_found",
-				Message:  "设备不存在",
-				ExitCode: -1,
+				TaskID:    task.ID,
+				PackageID: pkg.ID,
+				DeviceID:  id,
+				Status:    "failed",
+				OK:        false,
+				Code:      "not_found",
+				Message:   "设备不存在",
+				ExitCode:  -1,
 			}
 			continue
 		}
@@ -678,97 +1294,49 @@ func (h *Handler) Deploy(c *gin.Context) {
 
 			if h.tunnel == nil || !h.tunnel.HasAgentChannel(dev.ID) {
 				items[pos] = TaskItem{
-					TaskID:     task.ID,
-					DeviceID:   dev.ID,
-					DeviceName: dev.Name,
-					OK:         false,
-					Code:       "offline",
-					Message:    "设备当前不在线",
-					ExitCode:   -1,
+					TaskID:        task.ID,
+					PackageID:     pkg.ID,
+					DeviceID:      dev.ID,
+					DeviceName:    dev.Name,
+					Status:        "queued",
+					OK:            false,
+					Code:          "queued",
+					Message:       "设备当前离线，已入队待上线后自动安装",
+					ExitCode:      -1,
+					InstallArgs:   req.InstallArgs,
+					CustomCommand: req.CustomCommand,
+					ServerBaseURL: baseURL,
 				}
 				return
 			}
 
-			cmd := buildInstallCommand(pkg, downloadURL, isWindowsDevice(dev), req.InstallArgs, req.CustomCommand)
-			payloadRaw, _ := json.Marshal(map[string]any{
-				"command":    cmd,
-				"timeoutSec": timeoutSec,
-			})
-			rpcCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutSec+10)*time.Second)
-			resp, err := h.tunnel.SendRPC(rpcCtx, dev.ID, agentproto.Frame{
-				Type:    agentproto.FrameExecCommand,
-				Payload: payloadRaw,
-			})
-			cancel()
-			if err != nil {
-				items[pos] = TaskItem{
-					TaskID:     task.ID,
-					DeviceID:   dev.ID,
-					DeviceName: dev.Name,
-					OK:         false,
-					Code:       "rpc_failed",
-					Message:    err.Error(),
-					ExitCode:   -1,
-				}
-				return
-			}
-			var out struct {
-				ExitCode   int    `json:"exitCode"`
-				Stdout     string `json:"stdout"`
-				Stderr     string `json:"stderr"`
-				TimedOut   bool   `json:"timedOut"`
-				DurationMs int64  `json:"durationMs"`
-				Error      string `json:"error"`
-			}
-			if len(resp.Payload) > 0 {
-				_ = json.Unmarshal(resp.Payload, &out)
-			}
-			ok := resp.Error == "" && !out.TimedOut && out.Error == "" && out.ExitCode == 0
-			code := "ok"
-			msg := fmt.Sprintf("安装成功（耗时 %d ms）", out.DurationMs)
-			if out.TimedOut {
-				code = "timeout"
-				msg = fmt.Sprintf("安装超时（>%ds）", timeoutSec)
-			} else if resp.Error != "" || out.Error != "" {
-				code = "exec_error"
-				msg = strings.TrimSpace(out.Error)
-				if msg == "" {
-					msg = strings.TrimSpace(resp.Error)
-				}
-				if msg == "" {
-					msg = "执行失败"
-				}
-			} else if out.ExitCode != 0 {
-				code = "nonzero_exit"
-				msg = fmt.Sprintf("退出码 %d", out.ExitCode)
-			}
-			items[pos] = TaskItem{
-				TaskID:     task.ID,
-				DeviceID:   dev.ID,
-				DeviceName: dev.Name,
-				OK:         ok,
-				Code:       code,
-				Message:    msg,
-				ExitCode:   out.ExitCode,
-				Stdout:     out.Stdout,
-				Stderr:     out.Stderr,
-				DurationMs: out.DurationMs,
-			}
+			out := h.executeForDevice(ctx, pkg, dev, baseURL, req.InstallArgs, req.CustomCommand, timeoutSec)
+			out.TaskID = task.ID
+			items[pos] = out
 		}(idx, d)
 	}
 	wg.Wait()
 
-	succeeded := 0
+	succeeded, queued, failed := 0, 0, 0
 	for _, it := range items {
-		if it.OK {
+		switch it.Status {
+		case "succeeded":
 			succeeded++
+		case "queued":
+			queued++
+		default:
+			failed++
 		}
 	}
-	failed := len(items) - succeeded
 	now := time.Now()
 	task.Succeeded = succeeded
 	task.Failed = failed
-	task.Status = "completed"
+	task.Queued = queued
+	if queued > 0 {
+		task.Status = "queued"
+	} else {
+		task.Status = "completed"
+	}
 	task.FinishedAt = &now
 
 	if err := h.db.WithContext(ctx).Create(&items).Error; err != nil {
@@ -777,7 +1345,8 @@ func (h *Handler) Deploy(c *gin.Context) {
 	_ = h.db.WithContext(ctx).Model(&Task{}).Where("id = ?", task.ID).Updates(map[string]any{
 		"succeeded":   succeeded,
 		"failed":      failed,
-		"status":      "completed",
+		"queued":      queued,
+		"status":      task.Status,
 		"finished_at": now,
 	}).Error
 

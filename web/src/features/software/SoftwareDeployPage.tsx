@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createApiClient } from '../../api/client';
 import { getDevices } from '../../api/operations';
@@ -12,8 +12,8 @@ import {
   CardContent,
   CardHeader,
   CardTitle,
+  Checkbox,
   Empty,
-  FilePicker,
   Icon,
   Input,
 } from '../../components/ui';
@@ -21,21 +21,13 @@ import { useSession } from '../../state/session';
 import { ServerFilePickerDialog } from '../serverfiles/ServerFilePickerDialog';
 import { overlayDeviceStatuses } from '../devices/status-stream';
 import { useDeviceStatus } from '../devices/use-device-status';
+import {
+  SOFTWARE_CATEGORIES,
+  SoftwareEditorDialog,
+  type SoftwarePackage,
+} from './SoftwareEditorDialog';
 
-export interface SoftwarePackage {
-  id: number;
-  name: string;
-  version: string;
-  platform: string;
-  arch: string;
-  filename: string;
-  size: number;
-  sha256: string;
-  installPreset: string;
-  installArgs: string;
-  createdBy: string;
-  createdAt: string;
-}
+export type { SoftwarePackage };
 
 export interface SoftwareTask {
   id: number;
@@ -47,6 +39,7 @@ export interface SoftwareTask {
   total: number;
   succeeded: number;
   failed: number;
+  queued: number;
   status: string;
   createdBy: string;
   createdAt: string;
@@ -58,6 +51,7 @@ export interface SoftwareTaskItem {
   taskId: number;
   deviceId: number;
   deviceName: string;
+  status: 'queued' | 'running' | 'succeeded' | 'failed';
   ok: boolean;
   code: string;
   message: string;
@@ -67,147 +61,122 @@ export interface SoftwareTaskItem {
   durationMs: number;
 }
 
-const PRESET_OPTIONS = [
-  { value: 'msi', label: 'Windows MSI (/qn /norestart)' },
-  { value: 'exe_nsis', label: 'Windows NSIS EXE (/S)' },
-  { value: 'exe_inno', label: 'Windows Inno EXE (/VERYSILENT)' },
-  { value: 'deb', label: 'Linux DEB (dpkg -i)' },
-  { value: 'rpm', label: 'Linux RPM (rpm -Uvh)' },
-  { value: 'shell', label: 'Shell 脚本 (bash)' },
-  { value: 'custom', label: '自定义命令' },
-];
-
-const PLATFORM_OPTIONS = [
-  { value: 'windows', label: 'Windows' },
-  { value: 'linux', label: '信创 / Linux' },
-  { value: 'macos', label: 'macOS' },
-  { value: 'all', label: '全平台通用' },
-];
-
-const ARCH_OPTIONS = [
-  { value: 'all', label: '全架构' },
-  { value: 'amd64', label: 'x86-64 (AMD64)' },
-  { value: 'arm64', label: 'ARM64 (飞腾/鲲鹏)' },
-  { value: 'loong64', label: 'LoongArch64 (龙芯)' },
-];
-
-function formatBytes(bytes: number): string {
-  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
-  if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
-  return `${bytes} B`;
+function formatBytes(n: number): string {
+  if (!Number.isFinite(n) || n <= 0) return '纯脚本';
+  const units = ['B', 'KiB', 'MiB', 'GiB'];
+  let idx = 0;
+  let val = n;
+  while (val >= 1024 && idx < units.length - 1) {
+    val /= 1024;
+    idx++;
+  }
+  return `${val >= 100 || idx === 0 ? val.toFixed(0) : val.toFixed(1)} ${units[idx]}`;
 }
 
-function inferPresetFromName(filename: string): string {
-  const lower = filename.toLowerCase();
-  if (lower.endsWith('.msi')) return 'msi';
-  if (lower.endsWith('.exe')) return 'exe_nsis';
-  if (lower.endsWith('.deb')) return 'deb';
-  if (lower.endsWith('.rpm')) return 'rpm';
-  if (lower.endsWith('.sh')) return 'shell';
-  return 'custom';
+function normDevicePlatform(osName?: string): string {
+  const s = (osName ?? '').toLowerCase();
+  if (s.includes('win')) return 'windows';
+  if (s.includes('mac') || s.includes('darwin')) return 'macos';
+  return 'linux';
+}
+
+function normDeviceArch(arch?: string): string {
+  const s = (arch ?? '').toLowerCase().trim();
+  if (s === 'x86_64' || s === 'amd64') return 'amd64';
+  if (s === 'aarch64' || s === 'arm64') return 'arm64';
+  if (s === 'loongarch64' || s === 'loong64') return 'loong64';
+  return s || 'all';
 }
 
 export function SoftwareDeployPage() {
   const { session } = useSession();
   const token = session?.token ?? '';
   const queryClient = useQueryClient();
-  const api = useMemo(() => createApiClient(window.location.href), []);
+  const api = createApiClient(window.location.href);
 
+  // Store filter & modal state
+  const [catFilter, setCatFilter] = useState<string>('all');
+  const [pkgSearch, setPkgSearch] = useState('');
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [editingPkg, setEditingPkg] = useState<SoftwarePackage | null>(null);
+  const [serverPickerOpen, setServerPickerOpen] = useState(false);
+  const [exportSelectedIds, setExportSelectedIds] = useState<number[]>([]);
+  const importInputRef = useRef<HTMLInputElement>(null);
+
+  // Deployment target state
   const [selectedPkgId, setSelectedPkgId] = useState<number>(0);
   const [selectedDeviceIds, setSelectedDeviceIds] = useState<number[]>([]);
   const [deviceFilter, setDeviceFilter] = useState('');
-  const [installArgs, setInstallArgs] = useState('');
-  const [customCommand, setCustomCommand] = useState('');
-  const [timeoutSec, setTimeoutSec] = useState('180');
-
-  // Upload draft state
-  const [uploadOpen, setUploadOpen] = useState(false);
-  const [serverPickerOpen, setServerPickerOpen] = useState(false);
-  const [uploadFile, setUploadFile] = useState<File | null>(null);
-  const [uploadName, setUploadName] = useState('');
-  const [uploadVersion, setUploadVersion] = useState('1.0.0');
-  const [uploadPlatform, setUploadPlatform] = useState('windows');
-  const [uploadArch, setUploadArch] = useState('all');
-  const [uploadPreset, setUploadPreset] = useState('exe_nsis');
-  const [uploadArgs, setUploadArgs] = useState('');
-
-  // Active task result
+  const [osFilter, setOsFilter] = useState('all');
+  const [archFilter, setArchFilter] = useState('all');
+  const [onlineFilter, setOnlineFilter] = useState('all');
+  const [deployArgs, setDeployArgs] = useState('');
+  const [deployCustomCmd, setDeployCustomCmd] = useState('');
+  const [deployTimeout, setDeployTimeout] = useState(180);
   const [activeTask, setActiveTask] = useState<{ task: SoftwareTask; items: SoftwareTaskItem[] } | null>(null);
 
   const packagesQ = useQuery({
     queryKey: ['software-packages', session?.id],
-    queryFn: ({ signal }) => api('/opsSoftware/packages', { token, signal }) as Promise<{ list: SoftwarePackage[] }>,
+    queryFn: ({ signal }) => api<{ list: SoftwarePackage[] }>('/opsSoftware/packages', { token, signal }),
     enabled: Boolean(token),
   });
 
   const tasksQ = useQuery({
     queryKey: ['software-tasks', session?.id],
-    queryFn: ({ signal }) => api('/opsSoftware/tasks', { token, signal }) as Promise<{ list: SoftwareTask[] }>,
+    queryFn: ({ signal }) => api<{ list: SoftwareTask[] }>('/opsSoftware/tasks', { token, signal }),
     enabled: Boolean(token),
   });
 
   const devicesQ = useQuery({
     queryKey: ['software-devices', session?.id],
     queryFn: ({ signal }) =>
-      getDevices(token, { name: '', status: '', groupId: '', page: 1, pageSize: 500 }, signal),
+      getDevices(token, { name: '', status: '', groupId: '', page: 1, pageSize: 200 }, signal),
     enabled: Boolean(token),
   });
 
-  const baseDevices = devicesQ.data?.list ?? [];
-  const liveStatuses = useDeviceStatus(
-    devicesQ.isError ? undefined : token || undefined,
-    'software-deploy',
-    baseDevices.map((d) => d.id),
-  );
-  const devices = overlayDeviceStatuses(baseDevices, liveStatuses);
+  const rawDevices = devicesQ.data?.list ?? [];
+  const live = useDeviceStatus(token, window.location.href, rawDevices.map((d) => d.id));
+  const devices = useMemo(() => overlayDeviceStatuses(rawDevices, live), [rawDevices, live]);
 
   const packages = packagesQ.data?.list ?? [];
-  const selectedPkg = packages.find((p) => p.id === selectedPkgId) ?? packages[0] ?? null;
+  const selectedPkg = useMemo(
+    () => packages.find((p) => p.id === selectedPkgId) ?? packages[0] ?? null,
+    [packages, selectedPkgId],
+  );
+
+  const categoryCounts = useMemo(() => {
+    const counts: Record<string, number> = { all: packages.length };
+    for (const p of packages) {
+      const c = p.category || '其他';
+      counts[c] = (counts[c] || 0) + 1;
+    }
+    return counts;
+  }, [packages]);
+
+  const visiblePackages = useMemo(() => {
+    const q = pkgSearch.trim().toLowerCase();
+    return packages.filter((p) => {
+      if (catFilter !== 'all' && (p.category || '其他') !== catFilter) return false;
+      if (q && !`${p.name} ${p.version} ${p.filename} ${p.description}`.toLowerCase().includes(q)) {
+        return false;
+      }
+      return true;
+    });
+  }, [packages, catFilter, pkgSearch]);
 
   const filteredDevices = useMemo(() => {
     const q = deviceFilter.trim().toLowerCase();
-    const list = q
-      ? devices.filter((d) => `${d.name} ${d.ip} ${d.hostname}`.toLowerCase().includes(q))
-      : devices;
-    return [...list].sort((a, b) => Number(Boolean(b.online)) - Number(Boolean(a.online)));
-  }, [devices, deviceFilter]);
-
-  const uploadMutation = useMutation({
-    mutationFn: async () => {
-      if (!uploadFile) throw new Error('请选择安装包文件');
-      const form = new FormData();
-      form.append('file', uploadFile);
-      form.append('name', uploadName.trim() || uploadFile.name);
-      form.append('version', uploadVersion.trim());
-      form.append('platform', uploadPlatform);
-      form.append('arch', uploadArch);
-      form.append('installPreset', uploadPreset);
-      form.append('installArgs', uploadArgs.trim());
-      const res = await fetch('/admin/opsSoftware/packages', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
-        body: form,
-        credentials: 'same-origin',
-      });
-      const json = (await res.json()) as { code: number; message?: string; data?: SoftwarePackage };
-      if (!res.ok || json.code !== 0 || !json.data) {
-        throw new Error(json.message || '上传软件包失败');
+    return devices.filter((d) => {
+      if (osFilter !== 'all' && normDevicePlatform(d.osName) !== osFilter) return false;
+      if (archFilter !== 'all' && normDeviceArch(d.architecture) !== archFilter) return false;
+      if (onlineFilter === 'online' && !d.online) return false;
+      if (onlineFilter === 'offline' && d.online) return false;
+      if (q && !`${d.name} ${d.hostname} ${d.ip} ${d.osName} ${d.architecture}`.toLowerCase().includes(q)) {
+        return false;
       }
-      return json.data;
-    },
-    onSuccess: async (pkg) => {
-      appToast.success(`软件包 ${pkg.name} 已上传`);
-      setUploadOpen(false);
-      setUploadFile(null);
-      setUploadName('');
-      setUploadArgs('');
-      setSelectedPkgId(pkg.id);
-      await queryClient.invalidateQueries({ queryKey: ['software-packages'] });
-    },
-    onError: (err) => {
-      appToast.error(err instanceof Error ? err.message : '上传失败');
-    },
-  });
+      return true;
+    });
+  }, [devices, deviceFilter, osFilter, archFilter, onlineFilter]);
 
   const fromServerFileMutation = useMutation({
     mutationFn: async (serverFilePath: string) =>
@@ -222,9 +191,7 @@ export function SoftwareDeployPage() {
       setSelectedPkgId(pkg.id);
       await queryClient.invalidateQueries({ queryKey: ['software-packages'] });
     },
-    onError: (err) => {
-      appToast.error(err instanceof Error ? err.message : '导入失败');
-    },
+    onError: (err) => appToast.error(err instanceof Error ? err.message : '导入失败'),
   });
 
   const deletePkgMutation = useMutation({
@@ -236,27 +203,81 @@ export function SoftwareDeployPage() {
     onError: (err) => appToast.error(err instanceof Error ? err.message : '删除失败'),
   });
 
+  const exportMutation = useMutation({
+    mutationFn: async (ids: number[]) => {
+      const res = await fetch('/admin/opsSoftware/export', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ packageIds: ids }),
+        credentials: 'same-origin',
+      });
+      if (!res.ok) throw new Error('导出配置包失败');
+      const blob = await res.blob();
+      const cd = res.headers.get('Content-Disposition') || '';
+      const match = cd.match(/filename="([^"]+)"/);
+      const fname = match?.[1] || `auroraops-software-${ids.length}.aospkg`;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fname;
+      a.click();
+      URL.revokeObjectURL(url);
+    },
+    onSuccess: () => appToast.success('已导出 .aospkg 配置包，可导入至其他 AuroraOps 服务端'),
+    onError: (err) => appToast.error(err instanceof Error ? err.message : '导出失败'),
+  });
+
+  const importMutation = useMutation({
+    mutationFn: async (file: File) => {
+      const form = new FormData();
+      form.set('file', file);
+      form.set('conflict', 'skip');
+      const res = await fetch('/admin/opsSoftware/import', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+        body: form,
+        credentials: 'same-origin',
+      });
+      const json = (await res.json()) as {
+        code: number;
+        message?: string;
+        data?: { imported: number; skipped: number };
+      };
+      if (!res.ok || json.code !== 0 || !json.data) {
+        throw new Error(json.message || '导入配置包失败');
+      }
+      return json.data;
+    },
+    onSuccess: async (d) => {
+      appToast.success(`导入完成：成功 ${d.imported} 个，跳过 ${d.skipped} 个`);
+      await queryClient.invalidateQueries({ queryKey: ['software-packages'] });
+    },
+    onError: (err) => appToast.error(err instanceof Error ? err.message : '导入失败'),
+  });
+
   const deployMutation = useMutation({
     mutationFn: async () => {
       if (!selectedPkg) throw new Error('请先选择或上传软件包');
-      if (selectedDeviceIds.length === 0) throw new Error('请至少选择一台在线目标设备');
-      return (await api('/opsSoftware/deploy', {
+      if (selectedDeviceIds.length === 0) throw new Error('请至少选择一台目标设备');
+      return api<{ task: SoftwareTask; items: SoftwareTaskItem[] }>('/opsSoftware/deploy', {
         method: 'POST',
         token,
         body: {
           packageId: selectedPkg.id,
           deviceIds: selectedDeviceIds,
-          installArgs: installArgs.trim(),
-          customCommand: customCommand.trim(),
-          timeoutSec: Number(timeoutSec) || 180,
-          serverBaseUrl: window.location.origin,
+          installArgs: deployArgs.trim(),
+          customCommand: deployCustomCmd.trim(),
+          timeoutSec: deployTimeout,
         },
-      })) as { task: SoftwareTask; items: SoftwareTaskItem[] };
+      });
     },
     onSuccess: async (res) => {
       setActiveTask(res);
       appToast.success(
-        `下发完成：成功 ${res.task.succeeded} 台，失败 ${res.task.failed} 台`,
+        `下发完成：成功 ${res.task.succeeded} 台 · 离线排队 ${res.task.queued ?? 0} 台 · 失败 ${res.task.failed} 台`,
       );
       await queryClient.invalidateQueries({ queryKey: ['software-tasks'] });
     },
@@ -264,320 +285,431 @@ export function SoftwareDeployPage() {
   });
 
   const toggleDevice = (id: number) => {
-    setSelectedDeviceIds((prev) =>
-      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
-    );
+    setSelectedDeviceIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   };
 
-  const selectAllOnline = () => {
-    setSelectedDeviceIds(devices.filter((d) => d.online).map((d) => d.id));
+  const toggleExportPkg = (id: number) => {
+    setExportSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
+
+  const matchCurrentPackageDevices = () => {
+    if (!selectedPkg) return;
+    const targetOs = selectedPkg.platform || 'all';
+    const targetArch = selectedPkg.arch || 'all';
+    setOsFilter(targetOs);
+    setArchFilter(targetArch);
+    const matchedIds = devices
+      .filter((d) => {
+        if (targetOs !== 'all' && normDevicePlatform(d.osName) !== targetOs) return false;
+        if (targetArch !== 'all' && normDeviceArch(d.architecture) !== targetArch) return false;
+        return true;
+      })
+      .map((d) => d.id);
+    setSelectedDeviceIds(matchedIds);
+    appToast.message(`已按「${selectedPkg.name}」(${targetOs}/${targetArch}) 匹配选中 ${matchedIds.length} 台设备`);
   };
 
   return (
     <PageShell>
       <PageHeader
-        title="软件下发"
-        subtitle="集中上传安装包或脚本，配置静默安装参数并批量下发到在线受控终端，自动校验 SHA-256 并回收安装回执。"
+        title="软件商店与下发"
+        subtitle="分类管理安装包与多平台自定义脚本，支持自动解析、离线排队、注册/上线自动安装与 .aospkg 跨服务端导入导出。"
         actions={
           <div className="flex flex-wrap items-center gap-2">
+            <input
+              ref={importInputRef}
+              type="file"
+              accept=".aospkg,.zip"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) importMutation.mutate(f);
+                e.currentTarget.value = '';
+              }}
+            />
+            <Button
+              kind="secondary"
+              disabled={importMutation.isPending}
+              onClick={() => importInputRef.current?.click()}
+            >
+              <Icon name="download" size={14} />
+              <span>导入配置包</span>
+            </Button>
+            <Button
+              kind="secondary"
+              disabled={exportSelectedIds.length === 0 || exportMutation.isPending}
+              onClick={() => exportMutation.mutate(exportSelectedIds)}
+            >
+              <Icon name="export" size={14} />
+              <span>导出 ({exportSelectedIds.length})</span>
+            </Button>
             <Button kind="secondary" onClick={() => setServerPickerOpen(true)}>
               <Icon name="folder" size={14} />
               <span>从服务端文件选择</span>
             </Button>
-            <Button kind="primary" onClick={() => setUploadOpen((v) => !v)}>
+            <Button
+              kind="primary"
+              onClick={() => {
+                setEditingPkg(null);
+                setEditorOpen(true);
+              }}
+            >
               <Icon name="plus" size={14} />
-              <span>{uploadOpen ? '收起上传' : '上传软件包'}</span>
+              <span>新建 / 上传软件</span>
             </Button>
           </div>
         }
       />
 
       <PageContent size="wide" className="space-y-4">
-        {uploadOpen && (
-          <Card>
-            <CardHeader className="border-b border-border-seam py-3">
-              <CardTitle className="text-sm">上传新软件包</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-3 pt-4">
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                <label className="space-y-1 text-xs">
-                  <span className="font-medium text-foreground">软件名称</span>
-                  <Input
-                    value={uploadName}
-                    onChange={(e) => setUploadName(e.target.value)}
-                    placeholder="如：办公套件 / 安全客户端"
-                  />
-                </label>
-                <label className="space-y-1 text-xs">
-                  <span className="font-medium text-foreground">版本号</span>
-                  <Input
-                    value={uploadVersion}
-                    onChange={(e) => setUploadVersion(e.target.value)}
-                    placeholder="1.0.0"
-                  />
-                </label>
-                <SingleSelect
-                  label="适用平台"
-                  value={uploadPlatform}
-                  options={PLATFORM_OPTIONS}
-                  onValueChange={setUploadPlatform}
-                />
-                <SingleSelect
-                  label="处理器架构"
-                  value={uploadArch}
-                  options={ARCH_OPTIONS}
-                  onValueChange={setUploadArch}
-                />
-              </div>
-
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <SingleSelect
-                  label="静默安装预设"
-                  value={uploadPreset}
-                  options={PRESET_OPTIONS}
-                  onValueChange={setUploadPreset}
-                />
-                <label className="space-y-1 text-xs">
-                  <span className="font-medium text-foreground">默认安装参数（选填）</span>
-                  <Input
-                    value={uploadArgs}
-                    onChange={(e) => setUploadArgs(e.target.value)}
-                    placeholder="留空则使用预设静默参数（如 /S 或 /qn）"
-                  />
-                </label>
-              </div>
-
-              <FilePicker
-                id="software-file-picker"
-                name="file"
-                file={uploadFile}
-                placeholder="支持 .exe / .msi / .deb / .rpm / .sh / .zip（最大 512 MiB）"
-                chooseLabel="选择安装包"
-                replaceLabel="更换文件"
-                resetLabel="清除"
-                onChange={(f) => {
-                  setUploadFile(f ?? null);
-                  if (f) {
-                    if (!uploadName) setUploadName(f.name);
-                    setUploadPreset(inferPresetFromName(f.name));
-                    const lower = f.name.toLowerCase();
-                    if (lower.endsWith('.exe') || lower.endsWith('.msi')) setUploadPlatform('windows');
-                    else if (lower.endsWith('.deb') || lower.endsWith('.rpm') || lower.endsWith('.sh')) setUploadPlatform('linux');
-                  }
-                }}
-                onReset={() => setUploadFile(null)}
-              />
-
-              <div className="flex items-center gap-2">
-                <Button
-                  kind="primary"
-                  disabled={!uploadFile || uploadMutation.isPending}
-                  onClick={() => uploadMutation.mutate()}
+        {/* Category Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border-seam bg-card px-3 py-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(['all', ...SOFTWARE_CATEGORIES] as const).map((cat) => {
+              const count = categoryCounts[cat] ?? 0;
+              if (cat !== 'all' && count === 0) return null;
+              const active = catFilter === cat;
+              return (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setCatFilter(cat)}
+                  className={`cursor-pointer rounded-full px-3 py-1 text-xs transition-colors ${
+                    active
+                      ? 'bg-primary font-medium text-primary-foreground'
+                      : 'bg-surface-recessed text-muted-foreground hover:bg-state-hover hover:text-foreground'
+                  }`}
                 >
-                  {uploadMutation.isPending ? '正在上传…' : '上传并保存'}
-                </Button>
-                <Button kind="quiet" onClick={() => setUploadOpen(false)}>
-                  取消
+                  {cat === 'all' ? '全部软件' : cat} ({count})
+                </button>
+              );
+            })}
+          </div>
+          <SearchField
+            value={pkgSearch}
+            onChange={setPkgSearch}
+            onClear={() => setPkgSearch('')}
+            placeholder="搜索软件名称、版本或描述…"
+            ariaLabel="搜索软件商店"
+          />
+        </div>
+
+        <div className="grid gap-4 xl:grid-cols-12">
+          {/* Left: Software Store Cards */}
+          <Card className="xl:col-span-7">
+            <CardHeader className="flex flex-row items-center justify-between border-b border-border-seam">
+              <CardTitle className="text-sm">软件商店 ({visiblePackages.length})</CardTitle>
+              <div className="flex items-center gap-2">
+                {visiblePackages.length > 0 && (
+                  <Button
+                    kind="quiet"
+                    onClick={() =>
+                      setExportSelectedIds((prev) =>
+                        prev.length === visiblePackages.length ? [] : visiblePackages.map((p) => p.id),
+                      )
+                    }
+                  >
+                    {exportSelectedIds.length === visiblePackages.length ? '取消全选' : '全选导出'}
+                  </Button>
+                )}
+                <Button kind="quiet" onClick={() => void packagesQ.refetch()}>
+                  <Icon name="refresh" size={14} />
                 </Button>
               </div>
-            </CardContent>
-          </Card>
-        )}
-
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-          {/* Left: Software Library */}
-          <Card className="lg:col-span-5">
-            <CardHeader className="flex flex-row items-center justify-between border-b border-border-seam py-3">
-              <CardTitle className="text-sm">软件库（{packages.length}）</CardTitle>
-              <Button kind="quiet" onClick={() => void packagesQ.refetch()}>
-                <Icon name="refresh" size={14} />
-                <span>刷新</span>
-              </Button>
             </CardHeader>
-            <CardContent className="space-y-2.5 pt-3">
+            <CardContent className="pt-3">
               {packagesQ.isPending ? (
-                <p className="text-xs text-muted-foreground">正在加载软件库…</p>
-              ) : !packages.length ? (
-                <Empty title="暂无软件包" text="点击右上角「上传软件包」添加首个安装程序或脚本。" />
+                <p className="text-xs text-muted-foreground">正在加载软件商店…</p>
+              ) : !visiblePackages.length ? (
+                <Empty
+                  title="暂无匹配软件"
+                  text="点击右上角「新建 / 上传软件」或「导入配置包 (.aospkg)」添加软件。"
+                />
               ) : (
-                packages.map((pkg) => {
-                  const active = selectedPkg?.id === pkg.id;
-                  return (
-                    <div
-                      key={pkg.id}
-                      className={`rounded-lg border p-3 transition-colors ${
-                        active
-                          ? 'border-ring bg-state-hover'
-                          : 'border-border-seam bg-card hover:bg-state-hover/60'
-                      }`}
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setSelectedPkgId(pkg.id)}
-                          className="min-w-0 flex-1 text-left"
-                        >
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="truncate text-sm font-medium text-foreground">
-                              {pkg.name}
-                            </span>
-                            {pkg.version && <Badge pill tone="info">v{pkg.version}</Badge>}
-                            <Badge pill tone="neutral">{pkg.installPreset}</Badge>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {visiblePackages.map((pkg) => {
+                    const active = selectedPkg?.id === pkg.id;
+                    const checked = exportSelectedIds.includes(pkg.id);
+                    return (
+                      <div
+                        key={pkg.id}
+                        onClick={() => setSelectedPkgId(pkg.id)}
+                        className={`cursor-pointer rounded-lg border p-3 transition-colors ${
+                          active
+                            ? 'border-primary bg-primary/5'
+                            : 'border-border-seam hover:bg-state-hover'
+                        }`}
+                      >
+                        <div className="flex items-start gap-2.5">
+                          <div
+                            onClick={(e) => e.stopPropagation()}
+                            className="pt-0.5"
+                          >
+                            <Checkbox
+                              checked={checked}
+                              onCheckedChange={() => toggleExportPkg(pkg.id)}
+                            />
                           </div>
-                          <div className="mt-1 truncate font-mono text-xs text-muted-foreground">
-                            {pkg.filename} · {formatBytes(pkg.size)} · {pkg.platform}/{pkg.arch}
+                          <div className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-border-seam bg-surface-recessed">
+                            {pkg.iconData ? (
+                              <img src={pkg.iconData} alt={pkg.name} className="size-full object-contain p-1" />
+                            ) : (
+                              <Icon name="download" size={18} className="text-muted-foreground" />
+                            )}
                           </div>
-                        </button>
-                        <Button
-                          kind="quiet"
-                          disabled={deletePkgMutation.isPending}
-                          onClick={() => deletePkgMutation.mutate(pkg.id)}
-                        >
-                          删除
-                        </Button>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="truncate text-sm font-medium text-foreground">{pkg.name}</span>
+                              {pkg.version && <Badge pill tone="neutral">v{pkg.version}</Badge>}
+                            </div>
+                            <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
+                              {pkg.description || pkg.filename}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="mt-2.5 flex flex-wrap gap-1">
+                          <Badge pill tone="neutral">{pkg.category || '其他'}</Badge>
+                          <Badge pill tone="info">{pkg.platform}/{pkg.arch}</Badge>
+                          <Badge pill tone="neutral">{formatBytes(pkg.size)}</Badge>
+                          {(pkg.installScripts?.length ?? 0) > 0 && (
+                            <Badge pill tone="positive">{pkg.installScripts?.length} 套脚本</Badge>
+                          )}
+                          {pkg.autoInstallOnEnroll && <Badge pill tone="warning">注册自装</Badge>}
+                          {pkg.autoInstallOnOnline && <Badge pill tone="warning">上线自装</Badge>}
+                        </div>
+
+                        <div className="mt-2.5 flex items-center justify-end gap-1 border-t border-border-seam pt-2">
+                          <Button
+                            kind="quiet"
+                            className="h-7 px-2 text-xs"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setEditingPkg(pkg);
+                              setEditorOpen(true);
+                            }}
+                          >
+                            <Icon name="edit" size={12} />
+                            <span>编辑</span>
+                          </Button>
+                          <Button
+                            kind="quiet"
+                            className="h-7 px-2 text-xs"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              exportMutation.mutate([pkg.id]);
+                            }}
+                          >
+                            <span>导出</span>
+                          </Button>
+                          <Button
+                            kind="quiet"
+                            className="h-7 px-2 text-xs text-destructive"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              deletePkgMutation.mutate(pkg.id);
+                            }}
+                          >
+                            <Icon name="delete" size={12} />
+                          </Button>
+                        </div>
                       </div>
-                    </div>
-                  );
-                })
+                    );
+                  })}
+                </div>
               )}
             </CardContent>
           </Card>
 
-          {/* Right: Target Devices & Deploy */}
-          <Card className="lg:col-span-7">
-            <CardHeader className="flex flex-row items-center justify-between border-b border-border-seam py-3">
+          {/* Right: Target Device Picker (OS + Arch + Offline Queue) & Deploy */}
+          <Card className="xl:col-span-5">
+            <CardHeader className="flex flex-wrap items-center justify-between gap-2 border-b border-border-seam">
               <CardTitle className="text-sm">
-                下发安装配置 {selectedPkg ? `· ${selectedPkg.name}` : ''}
+                下发安装{selectedPkg ? ` · ${selectedPkg.name}` : ''}
               </CardTitle>
-              <div className="flex items-center gap-2">
-                <Button kind="quiet" onClick={selectAllOnline}>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {selectedPkg && (
+                  <Button kind="secondary" className="h-7 px-2 text-xs" onClick={matchCurrentPackageDevices}>
+                    按包匹配
+                  </Button>
+                )}
+                <Button
+                  kind="quiet"
+                  className="h-7 px-2 text-xs"
+                  onClick={() => setSelectedDeviceIds(filteredDevices.filter((d) => d.online).map((d) => d.id))}
+                >
                   全选在线
                 </Button>
-                <Button kind="quiet" onClick={() => setSelectedDeviceIds([])}>
+                <Button
+                  kind="quiet"
+                  className="h-7 px-2 text-xs"
+                  onClick={() => setSelectedDeviceIds(filteredDevices.map((d) => d.id))}
+                >
+                  全选含离线
+                </Button>
+                <Button kind="quiet" className="h-7 px-2 text-xs" onClick={() => setSelectedDeviceIds([])}>
                   清空 ({selectedDeviceIds.length})
                 </Button>
               </div>
             </CardHeader>
-            <CardContent className="space-y-4 pt-3">
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                <label className="space-y-1 text-xs sm:col-span-2">
-                  <span className="font-medium text-foreground">静默安装参数覆盖（选填）</span>
-                  <Input
-                    value={installArgs}
-                    onChange={(e) => setInstallArgs(e.target.value)}
-                    placeholder={
-                      selectedPkg?.installArgs || '留空则按预设静默参数执行'
-                    }
-                  />
-                </label>
-                <label className="space-y-1 text-xs">
-                  <span className="font-medium text-foreground">超时时间（秒）</span>
-                  <Input
-                    type="number"
-                    min={10}
-                    max={600}
-                    value={timeoutSec}
-                    onChange={(e) => setTimeoutSec(e.target.value)}
-                  />
-                </label>
+            <CardContent className="space-y-3 pt-3">
+              {/* OS / CPU Arch / Online Filters */}
+              <div className="grid gap-2 sm:grid-cols-3">
+                <SingleSelect
+                  id="deploy-os-filter"
+                  label="操作系统"
+                  value={osFilter}
+                  options={[
+                    { value: 'all', label: '全部系统' },
+                    { value: 'windows', label: 'Windows' },
+                    { value: 'linux', label: 'Linux / 信创' },
+                    { value: 'macos', label: 'macOS' },
+                  ]}
+                  onValueChange={(v) => setOsFilter(String(v))}
+                />
+                <SingleSelect
+                  id="deploy-arch-filter"
+                  label="CPU 架构"
+                  value={archFilter}
+                  options={[
+                    { value: 'all', label: '全部架构' },
+                    { value: 'amd64', label: 'amd64 (x86_64)' },
+                    { value: 'arm64', label: 'arm64 (aarch64)' },
+                    { value: 'loong64', label: 'loong64' },
+                  ]}
+                  onValueChange={(v) => setArchFilter(String(v))}
+                />
+                <SingleSelect
+                  id="deploy-online-filter"
+                  label="在线状态"
+                  value={onlineFilter}
+                  options={[
+                    { value: 'all', label: '全部状态' },
+                    { value: 'online', label: '仅在线' },
+                    { value: 'offline', label: '仅离线' },
+                  ]}
+                  onValueChange={(v) => setOnlineFilter(String(v))}
+                />
               </div>
 
-              <label className="block space-y-1 text-xs">
-                <span className="font-medium text-foreground">
-                  自定义安装命令（选填，使用 {'{file}'} 代表下载后的安装包路径）
-                </span>
-                <Input
-                  value={customCommand}
-                  onChange={(e) => setCustomCommand(e.target.value)}
-                  placeholder="留空则根据安装包类型自动生成静默安装命令"
-                />
-              </label>
+              <SearchField
+                value={deviceFilter}
+                onChange={setDeviceFilter}
+                onClear={() => setDeviceFilter('')}
+                placeholder="筛选目标设备名称、IP 或主机名…"
+                ariaLabel="筛选目标设备"
+              />
 
-              <div className="space-y-2">
-                <SearchField
-                  value={deviceFilter}
-                  onChange={setDeviceFilter}
-                  placeholder="筛选目标设备名称、IP 或主机名…"
+              <div className="max-h-60 space-y-1.5 overflow-y-auto pr-1">
+                {filteredDevices.map((d) => {
+                  const checked = selectedDeviceIds.includes(d.id);
+                  return (
+                    <button
+                      key={d.id}
+                      type="button"
+                      onClick={() => toggleDevice(d.id)}
+                      className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-md border px-2.5 py-2 text-left text-xs transition-colors ${
+                        checked
+                          ? 'border-primary bg-primary/5'
+                          : 'border-border-seam hover:bg-state-hover'
+                      }`}
+                    >
+                      <span className="flex min-w-0 items-center gap-2">
+                        <OsIcon osName={d.osName} className="size-4 shrink-0" />
+                        <span className="min-w-0">
+                          <span className="block truncate font-medium text-foreground">{d.name}</span>
+                          <span className="block truncate font-mono text-[11px] text-muted-foreground">
+                            {d.ip || d.hostname} · {normDeviceArch(d.architecture)}
+                          </span>
+                        </span>
+                      </span>
+                      <Badge pill tone={d.online ? 'positive' : 'warning'}>
+                        {d.online ? '在线' : '离线排队'}
+                      </Badge>
+                    </button>
+                  );
+                })}
+                {filteredDevices.length === 0 && (
+                  <p className="py-4 text-center text-xs text-muted-foreground">无匹配目标设备</p>
+                )}
+              </div>
+
+              <div className="grid gap-2 border-t border-border-seam pt-2 sm:grid-cols-3">
+                <div className="sm:col-span-2">
+                  <Input
+                    value={deployArgs}
+                    onChange={(e) => setDeployArgs(e.target.value)}
+                    placeholder="临时覆盖静默参数（选填）"
+                  />
+                </div>
+                <Input
+                  type="number"
+                  min={15}
+                  max={600}
+                  value={deployTimeout}
+                  onChange={(e) => setDeployTimeout(Number(e.target.value) || 180)}
+                  placeholder="超时(秒)"
                 />
-                <div className="grid max-h-56 grid-cols-1 gap-2 overflow-y-auto sm:grid-cols-2">
-                  {filteredDevices.map((d) => {
-                    const checked = selectedDeviceIds.includes(d.id);
-                    return (
-                      <button
-                        key={d.id}
-                        type="button"
-                        onClick={() => toggleDevice(d.id)}
-                        className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left text-xs transition-colors ${
-                          checked
-                            ? 'border-ring bg-state-hover'
-                            : 'border-border-seam bg-card hover:bg-state-hover/50'
-                        }`}
-                      >
-                        <div className="flex min-w-0 items-center gap-2">
-                          <OsIcon osName={d.osName} className="size-4 shrink-0" />
-                          <div className="min-w-0">
-                            <div className="truncate font-medium text-foreground">
-                              {d.name || `#${d.id}`}
-                            </div>
-                            <div className="truncate font-mono text-[11px] text-muted-foreground">
-                              {d.ip || d.hostname}
-                            </div>
-                          </div>
-                        </div>
-                        <Badge dot tone={d.online ? 'positive' : 'neutral'}>
-                          {d.online ? '在线' : '离线'}
-                        </Badge>
-                      </button>
-                    );
-                  })}
+                <div className="sm:col-span-3">
+                  <Input
+                    value={deployCustomCmd}
+                    onChange={(e) => setDeployCustomCmd(e.target.value)}
+                    placeholder="临时覆盖自定义命令（选填，留空则按分系统/架构脚本或默认预设执行）"
+                  />
                 </div>
               </div>
 
-              <div className="flex items-center justify-between gap-3 border-t border-border-seam pt-3">
+              <div className="flex items-center justify-between gap-2 pt-1">
                 <span className="text-xs text-muted-foreground">
-                  已选 {selectedDeviceIds.length} 台设备 · 传输前自动校验 SHA-256
+                  已选 {selectedDeviceIds.length} 台 · 离线设备将自动入队，上线即装
                 </span>
                 <Button
                   kind="primary"
                   disabled={!selectedPkg || selectedDeviceIds.length === 0 || deployMutation.isPending}
                   onClick={() => deployMutation.mutate()}
                 >
-                  {deployMutation.isPending ? '正在下发安装…' : '开始批量下发'}
+                  <Icon name="download" size={14} />
+                  <span>{deployMutation.isPending ? '下发中…' : '开始批量下发'}</span>
                 </Button>
               </div>
             </CardContent>
           </Card>
         </div>
 
+        {/* Active Task Result */}
         {activeTask && (
           <Card>
-            <CardHeader className="flex flex-row items-center justify-between border-b border-border-seam py-3">
+            <CardHeader className="flex flex-row items-center justify-between border-b border-border-seam">
               <CardTitle className="text-sm">
-                下发回执 · {activeTask.task.packageName}（成功 {activeTask.task.succeeded} / 总计 {activeTask.task.total}）
+                下发回执 #{activeTask.task.id} · {activeTask.task.packageName}
               </CardTitle>
-              <Badge pill tone={activeTask.task.failed === 0 ? 'positive' : 'warning'}>
-                {activeTask.task.failed === 0 ? '全部成功' : `失败 ${activeTask.task.failed} 台`}
-              </Badge>
+              <div className="flex items-center gap-2 text-xs">
+                <Badge pill tone="positive">成功 {activeTask.task.succeeded}</Badge>
+                {(activeTask.task.queued ?? 0) > 0 && (
+                  <Badge pill tone="warning">待上线 {activeTask.task.queued}</Badge>
+                )}
+                {activeTask.task.failed > 0 && (
+                  <Badge pill tone="destructive">失败 {activeTask.task.failed}</Badge>
+                )}
+              </div>
             </CardHeader>
             <CardContent className="space-y-2 pt-3">
               {activeTask.items.map((it) => (
-                <div
-                  key={it.deviceId}
-                  className="rounded-lg border border-border-seam bg-surface-recessed/40 p-3 text-xs"
-                >
+                <div key={`${it.taskId}-${it.deviceId}`} className="rounded-md border border-border-seam p-2.5 text-xs">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="font-medium text-foreground">
-                      {it.deviceName || `设备 #${it.deviceId}`}
+                      #{it.deviceId} {it.deviceName}
                     </span>
-                    <div className="flex items-center gap-2">
-                      <Badge pill tone={it.ok ? 'positive' : 'destructive'}>
-                        {it.ok ? '成功' : it.code}
-                      </Badge>
-                      <span className="text-muted-foreground">{it.message}</span>
-                    </div>
+                    <Badge
+                      pill
+                      tone={it.status === 'succeeded' ? 'positive' : it.status === 'queued' ? 'warning' : 'destructive'}
+                    >
+                      {it.status === 'succeeded' ? '成功' : it.status === 'queued' ? '待上线执行' : `失败 (${it.code})`}
+                    </Badge>
                   </div>
+                  <p className="mt-1 text-muted-foreground">{it.message}</p>
                   {(it.stdout || it.stderr) && (
-                    <pre className="mt-2 max-h-32 overflow-auto rounded bg-background p-2 font-mono text-[11px] text-muted-foreground">
+                    <pre className="mt-1.5 max-h-36 overflow-auto rounded bg-surface-recessed p-2 font-mono text-[11px]">
                       {[it.stdout, it.stderr].filter(Boolean).join('\n')}
                     </pre>
                   )}
@@ -587,25 +719,24 @@ export function SoftwareDeployPage() {
           </Card>
         )}
 
+        {/* Recent Tasks */}
         {(tasksQ.data?.list?.length ?? 0) > 0 && (
           <Card>
-            <CardHeader className="border-b border-border-seam py-3">
-              <CardTitle className="text-sm">最近下发记录</CardTitle>
+            <CardHeader className="border-b border-border-seam">
+              <CardTitle className="text-sm">历史下发任务</CardTitle>
             </CardHeader>
-            <CardContent className="space-y-2 pt-3">
-              {(tasksQ.data?.list ?? []).slice(0, 8).map((t) => (
-                <div
-                  key={t.id}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border-seam px-3 py-2 text-xs"
-                >
+            <CardContent className="divide-y divide-border-seam pt-2">
+              {tasksQ.data!.list.slice(0, 10).map((t) => (
+                <div key={t.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-xs">
                   <div>
-                    <span className="font-medium text-foreground">{t.packageName}</span>
+                    <span className="font-medium text-foreground">#{t.id} {t.packageName}</span>
                     <span className="ml-2 font-mono text-muted-foreground">{t.filename}</span>
                   </div>
                   <div className="flex items-center gap-2">
                     <Badge pill tone={t.failed === 0 ? 'positive' : 'warning'}>
                       成功 {t.succeeded} / {t.total}
                     </Badge>
+                    {(t.queued ?? 0) > 0 && <Badge pill tone="warning">待上线 {t.queued}</Badge>}
                     <Button
                       kind="quiet"
                       onClick={async () => {
@@ -625,6 +756,23 @@ export function SoftwareDeployPage() {
           </Card>
         )}
       </PageContent>
+
+      {editorOpen && token && (
+        <SoftwareEditorDialog
+          token={token}
+          editing={editingPkg}
+          onClose={() => {
+            setEditorOpen(false);
+            setEditingPkg(null);
+          }}
+          onSaved={async (pkg) => {
+            setEditorOpen(false);
+            setEditingPkg(null);
+            setSelectedPkgId(pkg.id);
+            await queryClient.invalidateQueries({ queryKey: ['software-packages'] });
+          }}
+        />
+      )}
 
       {serverPickerOpen && token && (
         <ServerFilePickerDialog

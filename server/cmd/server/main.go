@@ -266,6 +266,7 @@ func main() {
 	}
 	serverFilesHandler := serverfiles.NewHandler(sfBackend)
 	softwareHandler.WithFileSource(sfBackend.Open)
+	enrollSvc.SetOnDeviceEnrolled(softwareHandler.OnDeviceEnrolled)
 	chatStore, err := chat.NewLocalStorage("storage/chat-attachments")
 	if err != nil {
 		slog.Error("invalid chat attachment storage", "error", err)
@@ -280,6 +281,7 @@ func main() {
 	tunnelMgr.SetAgentChatHooks(
 		func(ctx context.Context, deviceID uint64) {
 			chatSvc.FlushQueuedForDevice(ctx, deviceID)
+			go softwareHandler.OnDeviceOnline(context.Background(), deviceID)
 		},
 		func(ctx context.Context, deviceID uint64, frame agentproto.Frame) {
 			chatSvc.HandleAgentFrame(ctx, deviceID, frame)

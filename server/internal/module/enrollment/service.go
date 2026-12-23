@@ -36,11 +36,16 @@ var (
 )
 
 type Service struct {
-	db         *gorm.DB
-	tunnel     *tunnel.Manager
-	storageDir string
-	serverName string
-	now        func() time.Time
+	db               *gorm.DB
+	tunnel           *tunnel.Manager
+	storageDir       string
+	serverName       string
+	now              func() time.Time
+	onDeviceEnrolled func(ctx context.Context, deviceID uint64)
+}
+
+func (s *Service) SetOnDeviceEnrolled(fn func(ctx context.Context, deviceID uint64)) {
+	s.onDeviceEnrolled = fn
 }
 
 var imageFileIDPattern = regexp.MustCompile(`^img_[A-Za-z0-9_-]{8,128}$`)
@@ -811,6 +816,9 @@ func (s *Service) RegisterDevice(ctx context.Context, in RegisterDeviceInput) (*
 	}
 	if conflictErr != nil {
 		return nil, conflictErr
+	}
+	if s.onDeviceEnrolled != nil && result != nil && result.DeviceID > 0 {
+		go s.onDeviceEnrolled(context.Background(), result.DeviceID)
 	}
 	return result, nil
 }
