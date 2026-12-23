@@ -10,7 +10,7 @@ export interface MjpegDesktopStageProps {
   fit: 'fit' | 'actual';
   controlling: boolean;
   showCursor: boolean;
-  remoteCssCursor?: string;
+  remoteCssCursor?: string | null;
   state: 'idle' | 'connecting' | 'connected' | 'closed' | 'error';
   errorMsg?: string;
   disconnected: boolean;
