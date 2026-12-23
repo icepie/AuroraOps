@@ -2094,31 +2094,89 @@ mod native {
                                 match self.page {
                                     Page::Home => {
                                         if let Some(st) = self.status.clone() {
+                                            let is_online = st.online || st.management_connected;
+                                            let status_badge_bg = if st.management_connected {
+                                                Color::hex(0xDCFCE7)
+                                            } else {
+                                                Color::hex(0xFEF3C7)
+                                            };
+                                            let status_badge_fg = if st.management_connected {
+                                                Color::hex(0x166534)
+                                            } else {
+                                                Color::hex(0x92400E)
+                                            };
+                                            let status_label = if st.management_connected {
+                                                "在线 · 通道已建立"
+                                            } else if is_online {
+                                                "在线 · 重连中"
+                                            } else {
+                                                "待连接"
+                                            };
+
+                                            // 1. 状态主卡
                                             ui.container(card).children(|ui| {
-                                                ui.heading(format!(
-                                                    "{} (设备 #{})",
-                                                    st.device_name, st.device_id
-                                                ))
-                                                .text_size(15);
-                                                ui.text(format!("服务端: {}", st.server_url))
-                                                    .text_sm();
-                                                ui.text(format!(
-                                                    "状态: {} · 连接: {}",
-                                                    if st.online || st.management_connected {
-                                                        "在线"
-                                                    } else {
-                                                        "待连接"
-                                                    },
-                                                    if st.management_connected {
-                                                        "已建立"
-                                                    } else {
-                                                        "重连中"
-                                                    },
-                                                ))
-                                                .text_sm()
-                                                .text_color(theme.muted_foreground);
+                                                ui.row().w_fill().justify_between().items_center().children(|ui| {
+                                                    ui.row().gap(8).items_center().children(|ui| {
+                                                        ui.heading(format!(
+                                                            "{} (设备 #{})",
+                                                            st.device_name, st.device_id
+                                                        ))
+                                                        .text_size(16);
+                                                        ui.container(
+                                                            Style::row()
+                                                                .bg(status_badge_bg)
+                                                                .rounded(999.0)
+                                                                .px(8.0)
+                                                                .py(2.0),
+                                                        )
+                                                        .children(|ui| {
+                                                            ui.text(status_label)
+                                                                .text_sm()
+                                                                .text_color(status_badge_fg);
+                                                        });
+                                                    });
+                                                    ui.text(format!("v{}", env!("CARGO_PKG_VERSION")))
+                                                        .text_sm()
+                                                        .text_color(theme.muted_foreground);
+                                                });
+
+                                                ui.text(format!("服务端：{}", st.server_url))
+                                                    .text_sm()
+                                                    .text_color(theme.muted_foreground);
+
+                                                if !st.management_connected && !st.last_error.trim().is_empty() {
+                                                    ui.container(
+                                                        Style::row()
+                                                            .bg(Color::hex(0xFEE2E2))
+                                                            .rounded(8.0)
+                                                            .px(10.0)
+                                                            .py(6.0),
+                                                    )
+                                                    .children(|ui| {
+                                                        ui.text(format!("最近异常：{}", st.last_error))
+                                                            .text_sm()
+                                                            .text_color(Color::hex(0xB91C1C));
+                                                    });
+                                                }
+
                                                 ui.row().gap(8).children(|ui| {
-                                                    if ui.button("设备资料").primary().clicked() {
+                                                    if ui.button("申请远程协助").primary().clicked() {
+                                                        self.page = Page::Chat;
+                                                        self.chat_unread = 0;
+                                                        self.show_support_bar = true;
+                                                        self.refresh_chat();
+                                                    }
+                                                    let chat_btn_label = if self.chat_unread > 0 {
+                                                        format!("协助与消息 ({})", self.chat_unread)
+                                                    } else {
+                                                        "协助与消息".to_string()
+                                                    };
+                                                    if ui.button(chat_btn_label).outline().clicked() {
+                                                        self.page = Page::Chat;
+                                                        self.chat_unread = 0;
+                                                        self.refresh_chat();
+                                                    }
+                                                    if ui.button("设备资料").outline().clicked() {
                                                         self.page = Page::Profile;
                                                         self.load_server_profile();
                                                     }
@@ -2126,7 +2184,7 @@ mod native {
                                                         .button(format!(
                                                             "诊断日志（待上报 {pending_count}）"
                                                         ))
-                                                        .outline()
+                                                        .ghost()
                                                         .clicked()
                                                     {
                                                         self.page = Page::Diagnostics;
@@ -2134,9 +2192,39 @@ mod native {
                                                 });
                                             });
 
+                                            // 2. 运行摘要卡
                                             ui.container(card).children(|ui| {
-                                                ui.heading("托盘图标").text_size(13);
-                                                ui.text("关闭窗口后后台服务继续运行")
+                                                ui.heading("运行与资产摘要").text_size(13);
+                                                let loc_text = if st.location.trim().is_empty() {
+                                                    "未分配位置"
+                                                } else {
+                                                    st.location.as_str()
+                                                };
+                                                let uuid_short = if st.device_uuid.len() > 12 {
+                                                    format!("{}…", &st.device_uuid[..12])
+                                                } else {
+                                                    st.device_uuid.clone()
+                                                };
+                                                ui.text(format!(
+                                                    "位置：{} · 资料版本：v{} · 设备标识：{}",
+                                                    loc_text, st.profile_version, uuid_short
+                                                ))
+                                                .text_sm()
+                                                .text_color(theme.muted_foreground);
+                                                ui.text(format!(
+                                                    "局域网发现：{} · 待上报日志：{} 条 · 会话消息：{} 条",
+                                                    if st.udp_available { "可用" } else { "未启用" },
+                                                    pending_count,
+                                                    self.chat_messages.len()
+                                                ))
+                                                .text_sm()
+                                                .text_color(theme.muted_foreground);
+                                            });
+
+                                            // 3. 托盘与后台服务卡
+                                            ui.container(card).children(|ui| {
+                                                ui.heading("托盘图标与后台常驻").text_size(13);
+                                                ui.text("关闭窗口后后台服务与远程协助通道继续运行")
                                                     .text_sm()
                                                     .text_color(theme.muted_foreground);
                                                 ui.row().gap(8).items_center().children(|ui| {

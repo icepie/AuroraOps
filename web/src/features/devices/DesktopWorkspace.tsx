@@ -96,7 +96,7 @@ export const DEFAULT_DESKTOP_SETTINGS: DesktopSettings = {
   gpuEnableMouse: true,
   gpuEnablePen: true,
   gpuEnableTouch: true,
-  gpuScale: 1.5,
+  gpuScale: 0,
   gpuFrameRate: 60,
   gpuMinPressure: 0,
 };
@@ -154,7 +154,7 @@ export function loadDesktopSettings(): DesktopSettings {
       gpuEnableMouse: parsed.gpuEnableMouse !== false,
       gpuEnablePen: parsed.gpuEnablePen !== false,
       gpuEnableTouch: parsed.gpuEnableTouch !== false,
-      gpuScale: clampFloat(parsed.gpuScale ?? 1.5, 0, 4, 1.5),
+      gpuScale: clampFloat(parsed.gpuScale ?? 0, 0, 4, 0),
       gpuFrameRate: clampInt(parsed.gpuFrameRate ?? 60, 0, 240, 60),
       gpuMinPressure: clampFloat(parsed.gpuMinPressure ?? 0, 0, 1, 0),
     };
@@ -298,9 +298,13 @@ function withAutoOption(options: WeylusSelectOption[] | undefined): WeylusSelect
 export function DesktopWorkspace({
   device,
   online,
+  immersive = false,
+  onToggleImmersive,
 }: {
   device: Device;
   online: boolean;
+  immersive?: boolean;
+  onToggleImmersive?: () => void;
 }) {
   const { session } = useSession();
   const token = session?.token ?? '';
@@ -326,6 +330,7 @@ export function DesktopWorkspace({
   const composingRef = useRef(false);
   const ignoreNextTextInputRef = useRef(false);
   const manualClipPullRef = useRef(false);
+  const lastWeylusConfigKeyRef = useRef<string>('');
 
   const [protocol, setProtocol] = useState<DesktopProtocol>('mjpeg');
   const protocolRef = useRef<DesktopProtocol>('mjpeg');
@@ -612,6 +617,7 @@ export function DesktopWorkspace({
     setWeylusSources([]);
     setWeylusSourceIdx('');
     weylusSourceIdxRef.current = '';
+    lastWeylusConfigKeyRef.current = '';
     setWeylusRuntime(null);
     setVideoDims({ w: 0, h: 0 });
   }, [device.id, closeWeylusVideo, clipboard]);
@@ -641,7 +647,9 @@ export function DesktopWorkspace({
       const w = el.clientWidth;
       const h = el.clientHeight;
       if (w > 0 && h > 0) {
-        setViewerSize({ w, h });
+        setViewerSize((prev) =>
+          Math.abs(prev.w - w) >= 64 || Math.abs(prev.h - h) >= 64 ? { w, h } : prev,
+        );
         const dpr = Math.min(window.devicePixelRatio || 1, 2);
         const bw = Math.round((w * dpr) / 160) * 160;
         const bh = Math.round((Math.max(h, 720) * dpr) / 90) * 90;
@@ -652,7 +660,7 @@ export function DesktopWorkspace({
     measure();
     const ro = new ResizeObserver(() => {
       window.clearTimeout(timer);
-      timer = window.setTimeout(measure, 300);
+      timer = window.setTimeout(measure, 600);
     });
     ro.observe(el);
     return () => {
@@ -689,41 +697,55 @@ export function DesktopWorkspace({
   };
 
   const sendWeylusConfig = useCallback(
-    (sourceIdxOverride?: string) => {
+    (sourceIdxOverride?: string, force = false) => {
       const ws = wsRef.current;
       if (!ws || ws.readyState !== WebSocket.OPEN || protocolRef.current !== 'weylus') return;
       const idxRaw = sourceIdxOverride ?? weylusSourceIdxRef.current;
       if (idxRaw === '') return;
       const s = settingsRef.current;
       const size = gpuMaxSize(s.gpuScale);
-      ws.send(
-        JSON.stringify({
-          Config: {
-            capturable_id: Number(idxRaw),
-            capture_cursor: s.showCursor,
-            max_width: size.width,
-            max_height: size.height,
-            client_name: 'auroraops-browser',
-            frame_rate: s.gpuEnableVideo ? s.gpuFrameRate : 0,
-            encoder: s.encoder || 'auto',
-            pointer_backend: s.pointerBackend || 'auto',
-            keyboard_backend: s.keyboardBackend || 'auto',
-          },
-        }),
-      );
+      const configPayload = {
+        capturable_id: Number(idxRaw),
+        capture_cursor: s.showCursor,
+        max_width: size.width,
+        max_height: size.height,
+        client_name: 'auroraops-browser',
+        frame_rate: s.gpuEnableVideo ? s.gpuFrameRate : 0,
+        encoder: s.encoder || 'auto',
+        pointer_backend: s.pointerBackend || 'auto',
+        keyboard_backend: s.keyboardBackend || 'auto',
+      };
+      const key = `${JSON.stringify(configPayload)}|${s.gpuEnableVideo ? 1 : 0}`;
+      if (!force && lastWeylusConfigKeyRef.current === key) return;
+      lastWeylusConfigKeyRef.current = key;
+      ws.send(JSON.stringify({ Config: configPayload }));
       ws.send(JSON.stringify(s.gpuEnableVideo ? 'ResumeVideo' : 'PauseVideo'));
     },
     [gpuMaxSize],
   );
 
-  /* Live reconfigure over open WebSocket without tearing down the session */
+  const sendWeylusConfigRef = useRef<(sourceIdxOverride?: string, force?: boolean) => void>(() => {});
+  sendWeylusConfigRef.current = sendWeylusConfig;
   useEffect(() => {
     const ws = wsRef.current;
-    if (!ws || ws.readyState !== WebSocket.OPEN) return;
-    if (protocol === 'weylus') {
-      sendWeylusConfig();
-      return;
-    }
+    if (!ws || ws.readyState !== WebSocket.OPEN || protocol !== 'weylus') return;
+    sendWeylusConfig();
+  }, [
+    protocol,
+    settings.showCursor,
+    settings.encoder,
+    settings.pointerBackend,
+    settings.keyboardBackend,
+    settings.gpuEnableVideo,
+    settings.gpuFrameRate,
+    settings.gpuScale,
+    weylusSourceIdx,
+    sendWeylusConfig,
+  ]);
+
+  useEffect(() => {
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN || protocol === 'weylus') return;
     ws.send(
       JSON.stringify({
         type: 'config',
@@ -740,16 +762,9 @@ export function DesktopWorkspace({
     settings.quality,
     settings.mode,
     settings.maxHeight,
-    settings.showCursor,
-    settings.encoder,
-    settings.pointerBackend,
-    settings.keyboardBackend,
-    settings.gpuEnableVideo,
     effectiveBounds.maxWidth,
     effectiveBounds.maxHeight,
     selectedSource,
-    weylusSourceIdx,
-    sendWeylusConfig,
   ]);
 
   /* Restart clipboard sync timer whenever clipboardMode changes */
@@ -1451,24 +1466,7 @@ export function DesktopWorkspace({
                   const idxStr = String(idx);
                   setWeylusSourceIdx(idxStr);
                   weylusSourceIdxRef.current = idxStr;
-                  const s = settingsRef.current;
-                  const size = gpuMaxSize(s.gpuScale);
-                  ws.send(
-                    JSON.stringify({
-                      Config: {
-                        capturable_id: idx,
-                        capture_cursor: s.showCursor,
-                        max_width: size.width,
-                        max_height: size.height,
-                        client_name: 'auroraops-browser',
-                        frame_rate: s.gpuEnableVideo ? s.gpuFrameRate : 0,
-                        encoder: s.encoder || 'auto',
-                        pointer_backend: s.pointerBackend || 'auto',
-                        keyboard_backend: s.keyboardBackend || 'auto',
-                      },
-                    }),
-                  );
-                  ws.send(JSON.stringify(s.gpuEnableVideo ? 'ResumeVideo' : 'PauseVideo'));
+                  sendWeylusConfigRef.current(idxStr, true);
                 } else if (msg.EncoderCapabilities) {
                   setWeylusEncoders(withAutoOption(msg.EncoderCapabilities.options));
                 } else if (msg.InputCapabilities) {
@@ -1715,7 +1713,6 @@ export function DesktopWorkspace({
     startWeylusMedia,
     flushWeylusBuffer,
     closeWeylusVideo,
-    gpuMaxSize,
     clipboard,
   ]);
 
@@ -1844,7 +1841,10 @@ export function DesktopWorkspace({
 
   return (
     <Card
-      className="flex h-[calc(100vh-14.5rem)] min-h-[500px] flex-col overflow-hidden"
+      className={cn(
+        'flex min-h-[500px] flex-col overflow-hidden',
+        immersive ? 'h-[calc(100vh-8.25rem)]' : 'h-[calc(100vh-14.5rem)]',
+      )}
       data-desktop-workspace=""
       data-desktop-protocol={protocol}
     >
@@ -1888,6 +1888,25 @@ export function DesktopWorkspace({
             <Icon name="settings" size={14} />
             <span>显示与控制</span>
           </Button>
+          <Tooltip label="切换自适应缩放或 1:1 原画显示">
+            <Button
+              kind="quiet"
+              onClick={() =>
+                updateSettings({ fit: settings.fit === 'fit' ? 'actual' : 'fit' })
+              }
+            >
+              <span>{settings.fit === 'fit' ? '自适应' : '1:1 原画'}</span>
+            </Button>
+          </Tooltip>
+          <Tooltip label="向远程桌面发送 Ctrl+Alt+Del 组合键">
+            <Button
+              kind="quiet"
+              disabled={!controlling}
+              onClick={() => sendSpecialKeyCombo(SPECIAL_KEYS[0])}
+            >
+              <span>Ctrl+Alt+Del</span>
+            </Button>
+          </Tooltip>
           <Tooltip label="将本地剪贴板文本发送到远程设备">
             <Button
               kind="quiet"
@@ -1910,6 +1929,13 @@ export function DesktopWorkspace({
               <span>截图</span>
             </Button>
           </Tooltip>
+          {onToggleImmersive && (
+            <Tooltip label={immersive ? '退出沉浸视图，恢复设备列表' : '收起外层导航与设备栏，扩大远程画面'}>
+              <Button kind={immersive ? 'secondary' : 'quiet'} onClick={onToggleImmersive}>
+                <span>{immersive ? '退出沉浸' : '沉浸'}</span>
+              </Button>
+            </Tooltip>
+          )}
           <Button kind="quiet" onClick={handleFullscreen}>
             全屏
           </Button>

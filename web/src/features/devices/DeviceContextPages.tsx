@@ -1,4 +1,4 @@
-import { Suspense, lazy } from 'react';
+import { Suspense, lazy, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { getDevice, getDevices, getLocationOptions } from '../../api/operations';
@@ -14,6 +14,7 @@ import {
   Icon,
   PendingRows,
 } from '../../components/ui';
+import { OsIcon } from '../../components/bb/os-icon';
 import { useAccess } from '../../state/access';
 import { useSession } from '../../state/session';
 import { useDeviceDepartments } from './DeviceDepartment';
@@ -113,6 +114,13 @@ export function DeviceContextWorkspacePage({ kind }: { kind: DeviceContextKind }
   const selectedDeviceRow = deviceList.find((d) => String(d.id) === validId);
   const selectedOnline = Boolean(selectedDeviceRow?.online);
   const meta = KIND_META[kind];
+  const [railCollapsed, setRailCollapsed] = useState(false);
+  const [immersive, setImmersive] = useState(false);
+  const effectiveImmersive = kind === 'desktop' && immersive && Boolean(validId);
+
+  const quickDevices = [...deviceList]
+    .sort((a, b) => Number(Boolean(b.online)) - Number(Boolean(a.online)))
+    .slice(0, 8);
 
   function selectDevice(next: string) {
     if (next) {
@@ -124,33 +132,46 @@ export function DeviceContextWorkspacePage({ kind }: { kind: DeviceContextKind }
 
   return (
     <PageShell>
-      <PageHeader title={meta.title} subtitle={meta.subtitle} />
+      {!effectiveImmersive && <PageHeader title={meta.title} subtitle={meta.subtitle} />}
       <PageContent size="wide" className="space-y-4">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
           {/* Desktop RDev-style collapsible/searchable DeviceRail */}
-          <div className="hidden lg:block lg:h-[calc(100vh-13rem)] lg:sticky lg:top-4">
-            <DeviceRail
-              devices={deviceList}
-              selectedId={validId}
-              onSelect={selectDevice}
-              loading={devicesQ.isPending}
-              error={devicesQ.error instanceof Error ? devicesQ.error.message : null}
-              onRefresh={() => {
-                void devicesQ.refetch();
-                if (canLocation) void locationsQ.refetch();
-                if (canDepartment) void departmentsQ.query.refetch();
-              }}
-              locations={locationsQ.data?.list ?? []}
-              departments={departmentsQ.query.data?.list ?? []}
-              canLocation={canLocation}
-              canDepartment={canDepartment}
-            />
-          </div>
+          {!effectiveImmersive && !railCollapsed && (
+            <div className="hidden lg:block lg:h-[calc(100vh-13rem)] lg:sticky lg:top-4">
+              <DeviceRail
+                devices={deviceList}
+                selectedId={validId}
+                onSelect={selectDevice}
+                loading={devicesQ.isPending}
+                error={devicesQ.error instanceof Error ? devicesQ.error.message : null}
+                onRefresh={() => {
+                  void devicesQ.refetch();
+                  if (canLocation) void locationsQ.refetch();
+                  if (canDepartment) void departmentsQ.query.refetch();
+                }}
+                locations={locationsQ.data?.list ?? []}
+                departments={departmentsQ.query.data?.list ?? []}
+                canLocation={canLocation}
+                canDepartment={canDepartment}
+              />
+            </div>
+          )}
 
           <div className="min-w-0 flex-1 space-y-4">
             <Card>
               <CardContent className="flex flex-wrap items-center justify-between gap-3 p-3.5">
                 <div className="flex flex-wrap items-center gap-3">
+                  {!effectiveImmersive && (
+                    <Button
+                      kind="quiet"
+                      className="hidden lg:inline-flex"
+                      onClick={() => setRailCollapsed((v) => !v)}
+                      title={railCollapsed ? '展开左侧设备列表' : '收起左侧设备列表'}
+                    >
+                      <Icon name="menu" size={14} />
+                      <span>{railCollapsed ? '展开设备栏' : '收起设备栏'}</span>
+                    </Button>
+                  )}
                   <SingleSelect
                     id={`selector-${kind}`}
                     layout="inline"
@@ -195,9 +216,52 @@ export function DeviceContextWorkspacePage({ kind }: { kind: DeviceContextKind }
             </Card>
 
             {!validId ? (
-              <Feedback tone="info" title="请先选择一台设备">
-                可从左侧设备栏或上方下拉框选择目标设备，也可从设备管理卡片/表格直接点击进入。
-              </Feedback>
+              <div className="space-y-4">
+                <Feedback tone="info" title="请先选择一台设备">
+                  可从左侧设备栏、上方下拉框或下方在线设备卡片一键进入{meta.title}。
+                </Feedback>
+                {quickDevices.length > 0 && (
+                  <Card>
+                    <CardContent className="space-y-3 p-4">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-medium text-muted-foreground">
+                          快速接入设备（在线优先）
+                        </span>
+                        <span className="text-xs text-subtle-foreground">
+                          共 {deviceList.length} 台
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
+                        {quickDevices.map((d) => (
+                          <button
+                            key={d.id}
+                            type="button"
+                            onClick={() => selectDevice(String(d.id))}
+                            className="flex items-center justify-between gap-3 rounded-lg border border-border-seam bg-surface-raised-solid/60 px-3.5 py-2.5 text-left transition-colors hover:border-ring hover:bg-state-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          >
+                            <div className="flex min-w-0 items-center gap-2.5">
+                              <span className="flex size-8 shrink-0 items-center justify-center rounded-md border border-border-seam bg-card text-muted-foreground">
+                                <OsIcon osName={d.osName} className="size-4" />
+                              </span>
+                              <div className="min-w-0">
+                                <div className="truncate text-sm font-medium text-foreground">
+                                  {d.name || `#${d.id}`}
+                                </div>
+                                <div className="truncate font-mono text-xs text-muted-foreground">
+                                  {d.ip || d.hostname || `#${d.id}`}
+                                </div>
+                              </div>
+                            </div>
+                            <Badge dot tone={d.online ? 'positive' : 'neutral'}>
+                              {d.online ? '在线' : '离线'}
+                            </Badge>
+                          </button>
+                        ))}
+                      </div>
+                    </CardContent>
+                  </Card>
+                )}
+              </div>
             ) : detailQ.isPending ? (
               <Feedback tone="info" title="正在加载设备信息…" />
             ) : detailQ.error ? (
@@ -222,7 +286,12 @@ export function DeviceContextWorkspacePage({ kind }: { kind: DeviceContextKind }
                 ) : kind === 'files' ? (
                   <FilesWorkspace device={detailQ.data} online={selectedOnline} />
                 ) : kind === 'desktop' ? (
-                  <DesktopWorkspace device={detailQ.data} online={selectedOnline} />
+                  <DesktopWorkspace
+                    device={detailQ.data}
+                    online={selectedOnline}
+                    immersive={effectiveImmersive}
+                    onToggleImmersive={() => setImmersive((v) => !v)}
+                  />
                 ) : (
                   <div className="space-y-4">
                     <Card className="overflow-hidden">
