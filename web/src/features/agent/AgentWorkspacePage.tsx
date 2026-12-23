@@ -38,6 +38,20 @@ import {
   appToast,
 } from '../../components/ui';
 import { PageHeader, PageShell } from '../../components/patterns';
+import {
+  ContextWindowIndicator,
+  MessageActionBar,
+  TodoCard,
+  TurnView,
+  agentT,
+  copyText,
+  dispatchSlashCommand,
+  type ExecutableSlashCommand,
+  type TodoItem,
+  type ToolItem,
+  type TurnItem,
+} from './rdev';
+import './rdev/styles/agent-rdev.css';
 
 const DesktopWorkspace = lazy(() =>
   import('../devices/DesktopWorkspace').then((m) => ({ default: m.DesktopWorkspace })),
@@ -54,18 +68,8 @@ const DeviceTelemetryMonitor = lazy(() =>
 
 type RightPanelTab = 'desktop' | 'terminal' | 'files' | 'telemetry' | null;
 
-interface LiveToolStep {
-  id: string;
-  name: string;
-  args: string;
-  summary?: string;
-  result?: string;
-  isError?: boolean;
-  running: boolean;
-}
-
 const QUICK_PROMPTS = [
-  { title: '全量设备巡检', text: '巡检所有在线设备的系统版本、IP 与运行状态，汇总输出表格' },
+  { title: '全量设备巡检', text: '巡检所有在线设备的系统版本、IP 与运行状态，汇总输出 Markdown 表格' },
   { title: '性能与负载诊断', text: '检查已选设备的 CPU、内存与磁盘占用情况，指出异常项' },
   { title: '探索 CUA 桌面能力', text: '列出目标设备当前可用的 CUA 原生桌面自动化工具目录' },
   { title: '网络与运行时间', text: '查看目标设备主机名、网卡 IP 与系统运行时间' },
@@ -87,56 +91,77 @@ function formatTokens(n: number): string {
   return String(n);
 }
 
-/** Lightweight rdev-style Markdown renderer for fenced code blocks + inline code + paragraphs. */
-function MessageMarkdown({ text }: { text: string }) {
-  const parts = useMemo(() => {
-    const out: Array<{ kind: 'text' | 'code'; lang?: string; content: string }> = [];
-    const regex = /```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g;
-    let last = 0;
-    let m: RegExpExecArray | null;
-    while ((m = regex.exec(text)) !== null) {
-      if (m.index > last) {
-        out.push({ kind: 'text', content: text.slice(last, m.index) });
-      }
-      out.push({ kind: 'code', lang: m[1] || 'text', content: m[2] });
-      last = regex.lastIndex;
-    }
-    if (last < text.length) {
-      out.push({ kind: 'text', content: text.slice(last) });
-    }
-    return out;
-  }, [text]);
+/** Converts persisted flat DB messages into rdev-style User Bubbles + grouped Assistant TurnItems. */
+type DisplayEntry =
+  | { kind: 'user'; id: number; text: string; createdAt?: string }
+  | { kind: 'turn'; turn: TurnItem };
 
-  return (
-    <div className="space-y-2.5 text-sm leading-relaxed text-foreground">
-      {parts.map((part, idx) =>
-        part.kind === 'code' ? (
-          <div key={idx} className="overflow-hidden rounded-lg border border-border bg-surface-recessed">
-            <div className="flex items-center justify-between border-b border-border px-3 py-1 text-[11px] text-muted-foreground">
-              <span className="font-mono">{part.lang}</span>
-              <button
-                type="button"
-                onClick={() => {
-                  void navigator.clipboard?.writeText(part.content);
-                  appToast.success('已复制代码');
-                }}
-                className="rounded px-1.5 py-0.5 text-muted-foreground transition-colors hover:bg-surface-raised-solid hover:text-foreground"
-              >
-                复制
-              </button>
-            </div>
-            <pre className="max-h-96 overflow-auto p-3 font-mono text-xs leading-5 text-foreground">
-              {part.content}
-            </pre>
-          </div>
-        ) : (
-          <div key={idx} className="whitespace-pre-wrap break-words">
-            {part.content}
-          </div>
-        ),
-      )}
-    </div>
-  );
+function buildTranscript(messages: AgentMessage[]): DisplayEntry[] {
+  const toolResultByCallId = new Map<string, AgentMessage>();
+  for (const m of messages) {
+    if (m.role === 'tool' && m.toolCallId) {
+      toolResultByCallId.set(m.toolCallId, m);
+    }
+  }
+
+  const out: DisplayEntry[] = [];
+  let currentTurn: TurnItem | null = null;
+  let keySeq = 1;
+
+  const flushTurn = () => {
+    if (currentTurn) {
+      out.push({ kind: 'turn', turn: currentTurn });
+      currentTurn = null;
+    }
+  };
+
+  for (const m of messages) {
+    if (m.role === 'tool') continue;
+    if (m.role === 'user') {
+      flushTurn();
+      out.push({ kind: 'user', id: m.id, text: m.content, createdAt: m.createdAt });
+      continue;
+    }
+    if (m.role === 'assistant') {
+      if (!currentTurn) {
+        currentTurn = {
+          kind: 'turn',
+          key: keySeq++,
+          messageId: String(m.id),
+          text: '',
+          reasoning: '',
+          streaming: false,
+          streamingReasoning: false,
+          tools: [],
+          time: m.createdAt ? new Date(m.createdAt).getTime() : undefined,
+        };
+      }
+      if (m.reasoning) {
+        currentTurn.reasoning = currentTurn.reasoning
+          ? `${currentTurn.reasoning}\n${m.reasoning}`
+          : m.reasoning;
+      }
+      const calls = parseToolCalls(m.toolCallsJson);
+      for (const tc of calls) {
+        const res = toolResultByCallId.get(tc.id);
+        currentTurn.tools.push({
+          id: tc.id,
+          name: tc.name,
+          args: tc.arguments || '{}',
+          summary: '',
+          result: res?.content ?? '',
+          diff: '',
+          done: true,
+          isError: Boolean(res?.isError),
+        });
+      }
+      if (m.content) {
+        currentTurn.text = currentTurn.text ? `${currentTurn.text}\n\n${m.content}` : m.content;
+      }
+    }
+  }
+  flushTurn();
+  return out;
 }
 
 export function AgentWorkspacePage() {
@@ -181,6 +206,7 @@ export function AgentWorkspacePage() {
   const [activeThreadId, setActiveThreadId] = useState<number | null>(null);
   const [renamingId, setRenamingId] = useState<number | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
+  const [copiedUserId, setCopiedUserId] = useState<number | null>(null);
 
   // Multi-device scope state ([] = 全部设备)
   const [selectedDeviceIds, setSelectedDeviceIds] = useState<number[]>([]);
@@ -192,14 +218,13 @@ export function AgentWorkspacePage() {
   const [rightTab, setRightTab] = useState<RightPanelTab>(null);
   const [panelDeviceId, setPanelDeviceId] = useState<number>(0);
 
-  // Composer & live streaming state
+  // Composer & live rdev TurnItem state
   const [input, setInput] = useState('');
   const [reasoningOverride, setReasoningOverride] = useState<string>('default');
   const [streaming, setStreaming] = useState(false);
   const [liveUserMsg, setLiveUserMsg] = useState<string | null>(null);
-  const [liveReasoning, setLiveReasoning] = useState('');
-  const [liveText, setLiveText] = useState('');
-  const [liveTools, setLiveTools] = useState<LiveToolStep[]>([]);
+  const [liveTurn, setLiveTurn] = useState<TurnItem | null>(null);
+  const [todos] = useState<TodoItem[]>([]);
   const abortRef = useRef<AbortController | null>(null);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
 
@@ -210,7 +235,6 @@ export function AgentWorkspacePage() {
     return threads.filter((t) => (t.title || '').toLowerCase().includes(kw));
   }, [threads, threadSearch]);
 
-  // Close device picker on outside click
   useEffect(() => {
     if (!devicePickerOpen) return;
     const onDown = (e: MouseEvent) => {
@@ -222,7 +246,6 @@ export function AgentWorkspacePage() {
     return () => document.removeEventListener('mousedown', onDown);
   }, [devicePickerOpen]);
 
-  // Select first thread automatically
   useEffect(() => {
     if (activeThreadId === null && threads.length > 0) {
       setActiveThreadId(threads[0].id);
@@ -248,7 +271,6 @@ export function AgentWorkspacePage() {
     setSelectedDeviceIds(ids);
   }, [threadDetailQuery.data?.thread]);
 
-  // Keep right-panel device synced with selected devices (or first online device)
   const effectivePanelDeviceId = useMemo(() => {
     if (panelDeviceId && devices.some((d) => d.id === panelDeviceId)) return panelDeviceId;
     if (selectedDeviceIds.length > 0) return selectedDeviceIds[0];
@@ -269,7 +291,7 @@ export function AgentWorkspacePage() {
 
   useEffect(() => {
     scrollEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [threadDetailQuery.data?.messages?.length, liveText, liveReasoning, liveTools.length]);
+  }, [threadDetailQuery.data?.messages?.length, liveTurn?.text, liveTurn?.reasoning, liveTurn?.tools.length]);
 
   const createMut = useMutation({
     mutationFn: () => createAgentThread(token, { title: '新对话', deviceIds: selectedDeviceIds }),
@@ -332,9 +354,56 @@ export function AgentWorkspacePage() {
     setStreaming(false);
   };
 
+  const slashCommands = useMemo<ExecutableSlashCommand[]>(
+    () => [
+      {
+        name: 'new',
+        aliases: ['reset'],
+        run: () => {
+          createMut.mutate();
+          return true;
+        },
+      },
+      {
+        name: 'all',
+        run: () => {
+          void persistSelectedDevices([]);
+          appToast.success('已切换为「全部设备」模式');
+          return true;
+        },
+      },
+      {
+        name: 'online',
+        run: () => {
+          const onlineIds = devices.filter((d) => d.online).map((d) => d.id);
+          void persistSelectedDevices(onlineIds);
+          appToast.success(`已选中全部 ${onlineIds.length} 台在线设备`);
+          return true;
+        },
+      },
+    ],
+    [createMut, devices, activeThreadId],
+  );
+
+  const handleAddToChat = (quoted: string) => {
+    const snippet = quoted
+      .split('\n')
+      .slice(0, 6)
+      .map((line) => `> ${line}`)
+      .join('\n');
+    setInput((prev) => (prev ? `${prev}\n${snippet}\n` : `${snippet}\n`));
+  };
+
   const handleSend = async (overrideText?: string) => {
     const text = (overrideText ?? input).trim();
     if (!text || streaming || !token) return;
+
+    if (
+      !overrideText &&
+      dispatchSlashCommand(text, slashCommands, streaming, () => setInput(''))
+    ) {
+      return;
+    }
 
     let tid = activeThreadId;
     if (!tid) {
@@ -349,12 +418,20 @@ export function AgentWorkspacePage() {
       }
     }
 
+    const startTime = Date.now();
     setInput('');
     setStreaming(true);
     setLiveUserMsg(text);
-    setLiveReasoning('');
-    setLiveText('');
-    setLiveTools([]);
+    setLiveTurn({
+      kind: 'turn',
+      key: startTime,
+      text: '',
+      reasoning: '',
+      streaming: true,
+      streamingReasoning: false,
+      tools: [],
+      time: startTime,
+    });
 
     const controller = new AbortController();
     abortRef.current = controller;
@@ -369,39 +446,73 @@ export function AgentWorkspacePage() {
           reasoningEffort: reasoningOverride === 'default' ? undefined : reasoningOverride,
         },
         (ev: AgentStreamEvent) => {
-          switch (ev.type) {
-            case 'reasoning':
-              setLiveReasoning((prev) => prev + (ev.delta || ''));
-              break;
-            case 'text_delta':
-              setLiveText((prev) => prev + (ev.delta || ''));
-              break;
-            case 'tool_start':
-              setLiveTools((prev) => [
-                ...prev,
-                {
+          const now = Date.now();
+          setLiveTurn((prev) => {
+            if (!prev) return prev;
+            switch (ev.type) {
+              case 'reasoning':
+                return {
+                  ...prev,
+                  reasoning: prev.reasoning + (ev.delta || ''),
+                  streamingReasoning: true,
+                  reasoningStartedAt: prev.reasoningStartedAt ?? now,
+                };
+              case 'text_delta':
+                return {
+                  ...prev,
+                  text: prev.text + (ev.delta || ''),
+                  streamingReasoning: false,
+                  reasoningEndedAt:
+                    prev.reasoningStartedAt && !prev.reasoningEndedAt ? now : prev.reasoningEndedAt,
+                };
+              case 'tool_start': {
+                const nextTool: ToolItem = {
                   id: ev.id,
                   name: ev.name,
                   args: ev.args || '{}',
-                  summary: ev.summary,
-                  running: true,
-                },
-              ]);
-              break;
-            case 'tool_end':
-              setLiveTools((prev) =>
-                prev.map((item) =>
-                  item.id === ev.id
-                    ? { ...item, result: ev.result, isError: ev.isError, running: false }
-                    : item,
-                ),
-              );
-              break;
-            case 'error':
-              appToast.error(ev.message || '智能体执行出错');
-              break;
-            case 'done':
-              break;
+                  summary: ev.summary || '',
+                  result: '',
+                  diff: '',
+                  done: false,
+                  isError: false,
+                  startedAt: now,
+                };
+                return {
+                  ...prev,
+                  streamingReasoning: false,
+                  reasoningEndedAt:
+                    prev.reasoningStartedAt && !prev.reasoningEndedAt ? now : prev.reasoningEndedAt,
+                  tools: [...prev.tools, nextTool],
+                };
+              }
+              case 'tool_end':
+                return {
+                  ...prev,
+                  tools: prev.tools.map((item) =>
+                    item.id === ev.id
+                      ? {
+                          ...item,
+                          result: ev.result,
+                          isError: Boolean(ev.isError),
+                          done: true,
+                          doneAt: now,
+                        }
+                      : item,
+                  ),
+                };
+              case 'done':
+                return {
+                  ...prev,
+                  streaming: false,
+                  streamingReasoning: false,
+                  endedAt: now,
+                };
+              default:
+                return prev;
+            }
+          });
+          if (ev.type === 'error') {
+            appToast.error(ev.message || '智能体执行出错');
           }
         },
         controller.signal,
@@ -414,24 +525,14 @@ export function AgentWorkspacePage() {
       abortRef.current = null;
       setStreaming(false);
       setLiveUserMsg(null);
-      setLiveReasoning('');
-      setLiveText('');
-      setLiveTools([]);
+      setLiveTurn(null);
       void qc.invalidateQueries({ queryKey: ['ops-agent-thread', tid] });
       void qc.invalidateQueries({ queryKey: ['ops-agent-threads'] });
     }
   };
 
   const persistedMessages = threadDetailQuery.data?.messages ?? [];
-  const toolResultByCallId = useMemo(() => {
-    const map = new Map<string, AgentMessage>();
-    for (const m of persistedMessages) {
-      if (m.role === 'tool' && m.toolCallId) {
-        map.set(m.toolCallId, m);
-      }
-    }
-    return map;
-  }, [persistedMessages]);
+  const transcript = useMemo(() => buildTranscript(persistedMessages), [persistedMessages]);
 
   const filteredDevices = useMemo(() => {
     const kw = deviceSearch.trim().toLowerCase();
@@ -521,7 +622,7 @@ export function AgentWorkspacePage() {
 
   return (
     <div className="flex h-[calc(100vh-3.5rem)] min-h-[540px] w-full overflow-hidden bg-background text-foreground">
-      {/* 1. Left Thread Sidebar (rdev-style) */}
+      {/* 1. Left Thread Sidebar */}
       {sidebarOpen && (
         <aside className="flex w-64 shrink-0 flex-col border-r border-border bg-card">
           <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-2.5">
@@ -634,7 +735,7 @@ export function AgentWorkspacePage() {
         </aside>
       )}
 
-      {/* 2. Center Chat Pane */}
+      {/* 2. Center Chat Pane (powered by copied rdev conversation components) */}
       <section className="flex min-w-0 flex-1 flex-col bg-background">
         {/* Top Header */}
         <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-3 py-2">
@@ -739,7 +840,7 @@ export function AgentWorkspacePage() {
             </div>
           </div>
 
-          {/* Right Dockable Panel Toggle Buttons (rdev-style) */}
+          {/* Right Dockable Panel Toggle Buttons */}
           <div className="flex items-center gap-1">
             {(
               [
@@ -769,7 +870,7 @@ export function AgentWorkspacePage() {
           </div>
         </header>
 
-        {/* Selected Device Chips Bar (when multi-selected) */}
+        {/* Selected Device Chips Bar */}
         {selectedDeviceIds.length > 0 && (
           <div className="flex flex-wrap items-center gap-1.5 border-b border-border bg-surface-recessed/50 px-4 py-1.5">
             <span className="text-[11px] text-muted-foreground">当前作用设备：</span>
@@ -810,14 +911,14 @@ export function AgentWorkspacePage() {
         {/* Messages Transcript */}
         <div className="flex-1 overflow-y-auto px-4 py-5">
           <div className="mx-auto max-w-3xl space-y-5">
-            {persistedMessages.length === 0 && !liveUserMsg && (
+            {transcript.length === 0 && !liveUserMsg && (
               <div className="py-10 text-center">
                 <div className="mx-auto mb-3 flex size-11 items-center justify-center rounded-xl border border-border bg-card text-foreground">
                   <Icon name="cpu" size={20} />
                 </div>
                 <div className="text-base font-semibold text-foreground">AuroraOps 运维智能体已就绪</div>
                 <p className="mx-auto mt-1.5 max-w-lg text-xs leading-5 text-muted-foreground">
-                  支持单台、多台或全量终端协同诊断、远程命令执行、文件读写与 CUA 原生桌面自动化操作；点击右上角可随时展开右侧桌面 / 终端 / 文件实时联动观察。
+                  支持单台、多台或全量终端协同诊断、远程命令执行、文件读写与 CUA 原生桌面自动化操作；支持输入 `/new`、`/all`、`/online` 快捷命令。
                 </p>
                 <div className="mt-6 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                   {QUICK_PROMPTS.map((q) => (
@@ -835,222 +936,125 @@ export function AgentWorkspacePage() {
               </div>
             )}
 
-            {persistedMessages
-              .filter((m) => m.role !== 'tool')
-              .map((m) => {
-                const calls = parseToolCalls(m.toolCallsJson);
-                if (m.role === 'user') {
-                  return (
-                    <div key={m.id} className="flex justify-end">
-                      <div className="max-w-[85%] whitespace-pre-wrap rounded-2xl border border-border bg-surface-raised-solid px-4 py-2.5 text-sm leading-relaxed text-foreground">
-                        {m.content}
-                      </div>
-                    </div>
-                  );
-                }
-                return (
-                  <div key={m.id} className="space-y-2.5">
-                    {m.reasoning && (
-                      <details className="rounded-lg border border-border bg-surface-recessed/70 px-3 py-2 text-xs">
-                        <summary className="cursor-pointer select-none font-medium text-muted-foreground hover:text-foreground">
-                          思考过程
-                        </summary>
-                        <pre className="mt-2 whitespace-pre-wrap border-l-2 border-border pl-3 font-sans text-xs leading-5 text-muted-foreground">
-                          {m.reasoning}
-                        </pre>
-                      </details>
-                    )}
-                    {calls.length > 0 && (
-                      <div className="space-y-1.5">
-                        {calls.map((tc) => {
-                          const res = toolResultByCallId.get(tc.id);
-                          return (
-                            <details
-                              key={tc.id}
-                              className="rounded-lg border border-border bg-card px-3 py-2 text-xs"
-                            >
-                              <summary className="flex cursor-pointer select-none items-center justify-between gap-2">
-                                <span className="font-mono text-foreground">
-                                  工具调用 · <strong>{tc.name}</strong>
-                                </span>
-                                <Badge pill tone={res?.isError ? 'destructive' : 'positive'}>
-                                  {res?.isError ? '失败' : '已完成'}
-                                </Badge>
-                              </summary>
-                              <div className="mt-2 space-y-2 border-t border-border pt-2">
-                                <div>
-                                  <div className="text-[11px] text-muted-foreground">调用参数：</div>
-                                  <pre className="mt-1 max-h-40 overflow-auto rounded-md bg-surface-recessed p-2 font-mono text-[11px] text-foreground">
-                                    {tc.arguments}
-                                  </pre>
-                                </div>
-                                {res && (
-                                  <div>
-                                    <div className="text-[11px] text-muted-foreground">执行输出：</div>
-                                    <pre className="mt-1 max-h-60 overflow-auto whitespace-pre-wrap rounded-md bg-surface-recessed p-2 font-mono text-[11px] text-foreground">
-                                      {res.content}
-                                    </pre>
-                                  </div>
-                                )}
-                              </div>
-                            </details>
-                          );
-                        })}
-                      </div>
-                    )}
-                    {m.content && (
-                      <div className="group rounded-2xl border border-border bg-card px-4 py-3">
-                        <MessageMarkdown text={m.content} />
-                        <div className="mt-2 flex items-center justify-end gap-2 border-t border-border/60 pt-1.5 opacity-0 transition-opacity group-hover:opacity-100">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              void navigator.clipboard?.writeText(m.content);
-                              appToast.success('已复制回复内容');
-                            }}
-                            className="rounded px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-surface-recessed hover:text-foreground"
-                          >
-                            复制回复
-                          </button>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-
-            {/* Live Streaming Turn */}
-            {liveUserMsg && (
-              <>
-                <div className="flex justify-end">
+            {transcript.map((entry) =>
+              entry.kind === 'user' ? (
+                <div key={`u-${entry.id}`} className="group/message flex flex-col items-end">
                   <div className="max-w-[85%] whitespace-pre-wrap rounded-2xl border border-border bg-surface-raised-solid px-4 py-2.5 text-sm leading-relaxed text-foreground">
-                    {liveUserMsg}
+                    {entry.text}
                   </div>
+                  <MessageActionBar
+                    align="end"
+                    text={entry.text}
+                    timestamp={entry.createdAt ? new Date(entry.createdAt).getTime() : undefined}
+                    copied={copiedUserId === entry.id}
+                    onCopy={(txt) => {
+                      void copyText(txt).then(() => {
+                        setCopiedUserId(entry.id);
+                        window.setTimeout(() => setCopiedUserId(null), 1500);
+                      });
+                    }}
+                    onAddToChat={handleAddToChat}
+                    t={agentT}
+                  />
                 </div>
-                <div className="space-y-2.5">
-                  {liveReasoning && (
-                    <details
-                      open
-                      className="rounded-lg border border-border bg-surface-recessed/70 px-3 py-2 text-xs"
-                    >
-                      <summary className="cursor-pointer select-none font-medium text-muted-foreground">
-                        正在思考...
-                      </summary>
-                      <pre className="mt-2 whitespace-pre-wrap border-l-2 border-border pl-3 font-sans text-xs leading-5 text-muted-foreground">
-                        {liveReasoning}
-                      </pre>
-                    </details>
-                  )}
-                  {liveTools.map((tc) => (
-                    <details
-                      key={tc.id}
-                      open={tc.running}
-                      className="rounded-lg border border-border bg-card px-3 py-2 text-xs"
-                    >
-                      <summary className="flex cursor-pointer select-none items-center justify-between gap-2">
-                        <span className="font-mono text-foreground">
-                          {tc.summary || tc.name}{' '}
-                          <span className="text-muted-foreground">({tc.name})</span>
-                        </span>
-                        <Badge pill tone={tc.running ? 'warning' : tc.isError ? 'destructive' : 'positive'}>
-                          {tc.running ? '执行中...' : tc.isError ? '失败' : '已完成'}
-                        </Badge>
-                      </summary>
-                      <div className="mt-2 space-y-2 border-t border-border pt-2">
-                        <pre className="max-h-36 overflow-auto rounded-md bg-surface-recessed p-2 font-mono text-[11px] text-foreground">
-                          {tc.args}
-                        </pre>
-                        {tc.result !== undefined && (
-                          <pre className="max-h-60 overflow-auto whitespace-pre-wrap rounded-md bg-surface-recessed p-2 font-mono text-[11px] text-foreground">
-                            {tc.result}
-                          </pre>
-                        )}
-                      </div>
-                    </details>
-                  ))}
-                  <div className="rounded-2xl border border-border bg-card px-4 py-3">
-                    {liveText ? (
-                      <MessageMarkdown text={liveText} />
-                    ) : (
-                      <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                        <span className="inline-block size-2 animate-pulse rounded-full bg-emerald-500" />
-                        <span>正在思考与调度终端工具...</span>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </>
+              ) : (
+                <TurnView
+                  key={`t-${entry.turn.key}`}
+                  turn={entry.turn}
+                  t={agentT}
+                  onAddToChat={handleAddToChat}
+                />
+              ),
             )}
+
+            {liveUserMsg && (
+              <div className="flex justify-end">
+                <div className="max-w-[85%] whitespace-pre-wrap rounded-2xl border border-border bg-surface-raised-solid px-4 py-2.5 text-sm leading-relaxed text-foreground">
+                  {liveUserMsg}
+                </div>
+              </div>
+            )}
+
+            {liveTurn && <TurnView turn={liveTurn} t={agentT} onAddToChat={handleAddToChat} />}
             <div ref={scrollEndRef} />
           </div>
         </div>
 
-        {/* rdev-style Bottom Composer */}
+        {/* rdev-style Todo Banner + Composer */}
         <footer className="border-t border-border bg-background px-4 py-3">
-          <div className="mx-auto max-w-3xl rounded-xl border border-border bg-card p-2.5 focus-within:border-foreground/30">
-            <Textarea
-              rows={2}
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                  e.preventDefault();
-                  void handleSend();
-                }
-              }}
-              placeholder={`向智能体发送运维指令（目标：${selectedDeviceLabel}；Enter 发送，Shift + Enter 换行）...`}
-              disabled={streaming}
-              className="min-h-[44px] w-full resize-none border-0 bg-transparent p-1 text-sm text-foreground shadow-none focus-visible:ring-0"
-            />
-            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="w-28">
-                  <Select value={reasoningOverride} onValueChange={setReasoningOverride}>
-                    <SelectTrigger className="h-7 text-[11px]">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="default">推理: 默认</SelectItem>
-                      <SelectItem value="off">推理: 关闭</SelectItem>
-                      <SelectItem value="low">推理: 低</SelectItem>
-                      <SelectItem value="medium">推理: 中</SelectItem>
-                      <SelectItem value="high">推理: 高</SelectItem>
-                    </SelectContent>
-                  </Select>
+          <div className="mx-auto max-w-3xl space-y-2">
+            {todos.length > 0 && <TodoCard todos={todos} t={agentT} />}
+            <div className="rounded-xl border border-border bg-card p-2.5 focus-within:border-foreground/30">
+              <Textarea
+                rows={2}
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    void handleSend();
+                  }
+                }}
+                placeholder={`向智能体发送运维指令（目标：${selectedDeviceLabel}；支持 /new /all /online；Enter 发送）...`}
+                disabled={streaming}
+                className="min-h-[44px] w-full resize-none border-0 bg-transparent p-1 text-sm text-foreground shadow-none focus-visible:ring-0"
+              />
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="w-28">
+                    <Select value={reasoningOverride} onValueChange={setReasoningOverride}>
+                      <SelectTrigger className="h-7 text-[11px]">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="default">推理: 默认</SelectItem>
+                        <SelectItem value="off">推理: 关闭</SelectItem>
+                        <SelectItem value="low">推理: 低</SelectItem>
+                        <SelectItem value="medium">推理: 中</SelectItem>
+                        <SelectItem value="high">推理: 高</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  {st.allowCua && (
+                    <Badge pill tone="neutral">
+                      CUA 桌面
+                    </Badge>
+                  )}
+                  {st.allowExec && (
+                    <Badge pill tone="neutral">
+                      Shell
+                    </Badge>
+                  )}
+                  {st.allowFiles && (
+                    <Badge pill tone="neutral">
+                      文件
+                    </Badge>
+                  )}
                 </div>
-                {st.allowCua && (
-                  <Badge pill tone="neutral">
-                    CUA 桌面
-                  </Badge>
-                )}
-                {st.allowExec && (
-                  <Badge pill tone="neutral">
-                    Shell
-                  </Badge>
-                )}
-                {st.allowFiles && (
-                  <Badge pill tone="neutral">
-                    文件
-                  </Badge>
-                )}
-              </div>
-              <div className="flex items-center gap-2">
-                {streaming ? (
-                  <Button kind="destructive" onClick={handleStop}>
-                    停止生成
-                  </Button>
-                ) : (
-                  <Button kind="primary" onClick={() => void handleSend()} disabled={!input.trim()}>
-                    发送
-                  </Button>
-                )}
+                <div className="flex items-center gap-2">
+                  {activeThread && (activeThread.inputTokens > 0 || activeThread.outputTokens > 0) && (
+                    <ContextWindowIndicator
+                      used={activeThread.inputTokens + activeThread.outputTokens}
+                      t={agentT}
+                    />
+                  )}
+                  {streaming ? (
+                    <Button kind="destructive" onClick={handleStop}>
+                      停止生成
+                    </Button>
+                  ) : (
+                    <Button kind="primary" onClick={() => void handleSend()} disabled={!input.trim()}>
+                      发送
+                    </Button>
+                  )}
+                </div>
               </div>
             </div>
           </div>
         </footer>
       </section>
 
-      {/* 3. Right Dockable Device Workspace Panel (rdev-style side-by-side) */}
+      {/* 3. Right Dockable Device Workspace Panel */}
       {rightTab && (
         <aside className="flex w-[46%] min-w-[420px] max-w-[760px] shrink-0 flex-col border-l border-border bg-card">
           <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-2">

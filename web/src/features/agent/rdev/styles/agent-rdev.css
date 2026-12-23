@@ -1,0 +1,87 @@
+/* Ported from rdev/web/ui/styles/{bb-code-highlight,bb-working-motion}.css + disclosure-body */
+.code-highlight {
+  --sh-space: inherit;
+  --sh-identifier: var(--foreground);
+  --sh-sign: var(--muted-foreground);
+  --sh-comment: var(--muted-foreground);
+  --sh-keyword: oklch(0.5 0.16 18);
+  --sh-string: oklch(0.46 0.1 150);
+  --sh-class: oklch(0.5 0.12 250);
+  --sh-property: oklch(0.46 0.1 264);
+  --sh-entity: oklch(0.47 0.13 292);
+  --sh-jsxliterals: oklch(0.47 0.13 292);
+}
+
+[data-theme="dark"] .code-highlight,
+.dark .code-highlight {
+  --sh-keyword: oklch(0.74 0.14 18);
+  --sh-string: oklch(0.78 0.12 150);
+  --sh-class: oklch(0.76 0.11 250);
+  --sh-property: oklch(0.78 0.1 264);
+  --sh-entity: oklch(0.78 0.12 292);
+  --sh-jsxliterals: oklch(0.78 0.12 292);
+}
+
+.code-highlight .sh__line {
+  display: inline-block;
+  min-width: 100%;
+}
+
+.code-highlight .sh__line--diff-add {
+  background-color: color-mix(in oklab, #22c55e 14%, transparent);
+}
+
+.code-highlight .sh__line--diff-remove {
+  background-color: color-mix(in oklab, #ef4444 14%, transparent);
+}
+
+.code-highlight .sh__line--diff-hunk {
+  background-color: color-mix(in oklab, var(--muted-foreground) 8%, transparent);
+}
+
+.disclosure-body {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 180ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.disclosure-body[data-open="true"] {
+  grid-template-rows: 1fr;
+}
+
+.animate-shine,
+.animate-shine-icon {
+  -webkit-mask-image: url("./shine-sweep.png");
+  mask-image: url("./shine-sweep.png");
+  -webkit-mask-size: 100% 100%;
+  mask-size: 100% 100%;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  will-change: transform;
+}
+
+.animate-shine {
+  display: inline-block;
+  -webkit-text-fill-color: var(--foreground);
+}
+
+[inert] .animate-shine,
+[inert] .animate-shine-icon,
+[aria-hidden="true"] .animate-shine,
+[aria-hidden="true"] .animate-shine-icon {
+  -webkit-mask-image: none;
+  mask-image: none;
+  will-change: auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-shine,
+  .animate-shine-icon {
+    -webkit-mask-image: none;
+    mask-image: none;
+    will-change: auto;
+  }
+  .animate-shine {
+    -webkit-text-fill-color: currentColor;
+  }
+}
