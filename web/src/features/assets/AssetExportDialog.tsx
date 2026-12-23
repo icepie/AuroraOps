@@ -158,6 +158,9 @@ export function AssetExportDialog<T>({
     }
   };
 
+  const activeCols = items.filter((i) => i.enabled && byKey.has(i.key));
+  const sampleRows = rows.slice(0, 5);
+
   return (
     <AdminDialog
       title="自定义导出资产台账"
@@ -166,8 +169,9 @@ export function AssetExportDialog<T>({
       onClose={onClose}
       pending={exporting}
     >
-      <div className="admin-editor space-y-4 px-5 py-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="min-w-0 max-w-full space-y-3.5 overflow-x-hidden px-5 py-4">
+        {/* Top Toolbar: Format + Template Save */}
+        <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-border-seam bg-surface-recessed px-3 py-2.5">
           <SegmentedControl<'xlsx' | 'csv'>
             ariaLabel="导出格式"
             value={format}
@@ -177,47 +181,25 @@ export function AssetExportDialog<T>({
               { value: 'csv', label: 'CSV (.csv)' },
             ]}
           />
-          <div className="flex items-center gap-1.5">
-            <Button
-              kind="quiet"
-              className="h-7 px-2 text-xs"
-              onClick={() => setItems((prev) => prev.map((x) => ({ ...x, enabled: true })))}
-            >
-              全选
-            </Button>
-            <Button
-              kind="quiet"
-              className="h-7 px-2 text-xs"
-              onClick={() =>
-                setItems(
-                  columns.map((c) => ({
-                    key: c.key,
-                    label: c.defaultLabel,
-                    enabled: c.defaultSelected !== false,
-                  })),
-                )
-              }
-            >
-              恢复默认
-            </Button>
-          </div>
-        </div>
-
-        {/* Saved Templates */}
-        <div className="space-y-2 rounded-lg border border-border-seam bg-surface-recessed p-3">
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex min-w-0 flex-1 items-center justify-end gap-2">
             <Input
               value={tplName}
               onChange={(e) => setTplName(e.target.value)}
-              placeholder="输入模板名保存当前列配置（如：财务盘点表）"
-              className="max-w-xs"
+              placeholder="输入模板名保存（如：财务盘点表）"
+              className="h-8 max-w-[240px] text-xs"
             />
-            <Button kind="secondary" disabled={!tplName.trim()} onClick={handleSaveTemplate}>
-              保存为模板
+            <Button
+              kind="secondary"
+              className="h-8 shrink-0 px-3 text-xs"
+              disabled={!tplName.trim()}
+              onClick={handleSaveTemplate}
+            >
+              保存模板
             </Button>
           </div>
           {templates.length > 0 && (
-            <div className="flex flex-wrap gap-1.5 pt-1">
+            <div className="flex w-full flex-wrap items-center gap-1.5 border-t border-border-seam pt-2">
+              <span className="text-[11px] text-muted-foreground">已存模板：</span>
               {templates.map((tpl) => (
                 <span
                   key={tpl.name}
@@ -244,116 +226,158 @@ export function AssetExportDialog<T>({
           )}
         </div>
 
-        {/* Column Config */}
-        <div className="max-h-56 space-y-1.5 overflow-y-auto pr-1">
-          {items.map((it, idx) => (
-            <div
-              key={it.key}
-              className="flex items-center gap-2 rounded-md border border-border-seam bg-card px-2.5 py-1.5 text-xs"
-            >
-              <Checkbox
-                checked={it.enabled}
-                onCheckedChange={(v) =>
-                  setItems((prev) =>
-                    prev.map((x, i) => (i === idx ? { ...x, enabled: Boolean(v) } : x)),
-                  )
-                }
-              />
-              <Input
-                value={it.label}
-                onChange={(e) =>
-                  setItems((prev) =>
-                    prev.map((x, i) => (i === idx ? { ...x, label: e.target.value } : x)),
-                  )
-                }
-                className="h-7 flex-1 text-xs"
-              />
-              <div className="flex shrink-0 items-center gap-0.5">
-                <Button
-                  kind="quiet"
-                  className="h-6 px-1.5 text-xs"
-                  disabled={idx === 0}
-                  onClick={() => move(idx, -1)}
+        {/* 2-Column Split: Left Field Picker + Right Live Table Preview */}
+        <div className="grid min-w-0 grid-cols-1 gap-3.5 md:grid-cols-[260px_minmax(0,1fr)]">
+          {/* Left: Column Selector & Order */}
+          <div className="flex min-w-0 flex-col rounded-lg border border-border-seam bg-surface-recessed/50">
+            <div className="flex items-center justify-between border-b border-border-seam px-3 py-2 text-xs">
+              <span className="font-medium text-foreground">
+                导出字段 ({activeCols.length}/{items.length})
+              </span>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setItems((prev) => prev.map((x) => ({ ...x, enabled: true })))}
+                  className="cursor-pointer rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-state-hover hover:text-foreground"
                 >
-                  ↑
-                </Button>
-                <Button
-                  kind="quiet"
-                  className="h-6 px-1.5 text-xs"
-                  disabled={idx === items.length - 1}
-                  onClick={() => move(idx, 1)}
+                  全选
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setItems(
+                      columns.map((c) => ({
+                        key: c.key,
+                        label: c.defaultLabel,
+                        enabled: c.defaultSelected !== false,
+                      })),
+                    )
+                  }
+                  className="cursor-pointer rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-state-hover hover:text-foreground"
                 >
-                  ↓
-                </Button>
+                  默认
+                </button>
               </div>
             </div>
-          ))}
+            <div className="h-64 space-y-1 overflow-y-auto p-2">
+              {items.map((it, idx) => (
+                <div
+                  key={it.key}
+                  className="flex min-w-0 items-center gap-1.5 rounded-md border border-border-seam bg-card px-2 py-1 text-xs"
+                >
+                  <Checkbox
+                    checked={it.enabled}
+                    onCheckedChange={(v) =>
+                      setItems((prev) =>
+                        prev.map((x, i) => (i === idx ? { ...x, enabled: Boolean(v) } : x)),
+                      )
+                    }
+                  />
+                  <Input
+                    value={it.label}
+                    onChange={(e) =>
+                      setItems((prev) =>
+                        prev.map((x, i) => (i === idx ? { ...x, label: e.target.value } : x)),
+                      )
+                    }
+                    className="h-6 min-w-0 flex-1 border-transparent bg-transparent px-1.5 text-xs hover:border-border-seam focus:border-ring focus:bg-surface"
+                  />
+                  <div className="flex shrink-0 items-center">
+                    <button
+                      type="button"
+                      disabled={idx === 0}
+                      onClick={() => move(idx, -1)}
+                      aria-label="上移"
+                      className="inline-flex size-5 cursor-pointer items-center justify-center rounded text-[11px] text-muted-foreground hover:bg-state-hover hover:text-foreground disabled:cursor-not-allowed disabled:opacity-30"
+                    >
+                      ↑
+                    </button>
+                    <button
+                      type="button"
+                      disabled={idx === items.length - 1}
+                      onClick={() => move(idx, 1)}
+                      aria-label="下移"
+                      className="inline-flex size-5 cursor-pointer items-center justify-center rounded text-[11px] text-muted-foreground hover:bg-state-hover hover:text-foreground disabled:cursor-not-allowed disabled:opacity-30"
+                    >
+                      ↓
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Right: Live Table Preview */}
+          <div className="flex min-w-0 flex-col rounded-lg border border-border-seam bg-card">
+            <div className="flex items-center justify-between border-b border-border-seam bg-surface-recessed/50 px-3 py-2 text-xs">
+              <span className="font-medium text-foreground">
+                实时预览（前 {sampleRows.length} / {rows.length} 行 · {activeCols.length} 列）
+              </span>
+              <span className="text-[11px] text-muted-foreground">支持左右滚动查看全部列</span>
+            </div>
+            {activeCols.length === 0 ? (
+              <div className="flex h-64 items-center justify-center text-xs text-muted-foreground">
+                请至少在左侧勾选一个导出字段以预览表格
+              </div>
+            ) : (
+              <div className="h-64 min-w-0 overflow-auto">
+                <table className="w-max min-w-full border-collapse text-left text-[11px]">
+                  <thead className="sticky top-0 z-10 bg-surface-recessed text-foreground">
+                    <tr>
+                      {activeCols.map((c) => (
+                        <th
+                          key={c.key}
+                          className="whitespace-nowrap border-b border-r border-border-seam px-2.5 py-1.5 font-medium last:border-r-0"
+                        >
+                          {c.label || c.key}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {sampleRows.map((row, rIdx) => (
+                      <tr
+                        key={rIdx}
+                        className="border-b border-border-seam last:border-b-0 hover:bg-state-hover/50"
+                      >
+                        {activeCols.map((c) => {
+                          const val = byKey.get(c.key)?.getValue(row) ?? '';
+                          return (
+                            <td
+                              key={c.key}
+                              className="max-w-[180px] truncate whitespace-nowrap border-r border-border-seam px-2.5 py-1.5 text-muted-foreground last:border-r-0"
+                              title={val}
+                            >
+                              {val || '—'}
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
         </div>
 
-        {/* Live Table Preview */}
-        {(() => {
-          const activeCols = items.filter((i) => i.enabled && byKey.has(i.key));
-          const sampleRows = rows.slice(0, 5);
-          return (
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-medium text-foreground">
-                  导出表格实时预览（前 {sampleRows.length} / {rows.length} 行 · {activeCols.length} 列）
-                </span>
-                <span className="text-[11px] text-muted-foreground">随列勾选、排序与表头改名实时更新</span>
-              </div>
-              {activeCols.length === 0 ? (
-                <div className="rounded-md border border-border-seam bg-surface-recessed py-4 text-center text-xs text-muted-foreground">
-                  请至少勾选一个导出字段以预览表格
-                </div>
-              ) : (
-                <div className="max-h-44 overflow-auto rounded-md border border-border-seam bg-card">
-                  <table className="w-full border-collapse text-left text-[11px]">
-                    <thead className="sticky top-0 bg-surface-recessed text-foreground">
-                      <tr>
-                        {activeCols.map((c) => (
-                          <th
-                            key={c.key}
-                            className="whitespace-nowrap border-b border-r border-border-seam px-2.5 py-1.5 font-medium last:border-r-0"
-                          >
-                            {c.label || c.key}
-                          </th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {sampleRows.map((row, rIdx) => (
-                        <tr key={rIdx} className="border-b border-border-seam last:border-b-0">
-                          {activeCols.map((c) => {
-                            const val = byKey.get(c.key)?.getValue(row) ?? '';
-                            return (
-                              <td
-                                key={c.key}
-                                className="max-w-[200px] truncate whitespace-nowrap border-r border-border-seam px-2.5 py-1.5 text-muted-foreground last:border-r-0"
-                                title={val}
-                              >
-                                {val || '—'}
-                              </td>
-                            );
-                          })}
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
-          );
-        })()}
-
-        <div className="flex justify-end gap-2 border-t border-border-seam pt-3">
-          <Button kind="secondary" onClick={onClose}>
-            取消
-          </Button>
-          <Button kind="primary" disabled={exporting} onClick={() => void handleExport()}>
-            <Icon name="export" size={14} />
-            <span>{exporting ? '正在导出…' : `导出 ${format.toUpperCase()}`}</span>
-          </Button>
+        <div className="flex items-center justify-between gap-2 border-t border-border-seam pt-3">
+          <span className="text-xs text-muted-foreground">
+            将导出 {rows.length} 条记录 · {activeCols.length} 个字段
+          </span>
+          <div className="flex items-center gap-2">
+            <Button kind="secondary" onClick={onClose}>
+              取消
+            </Button>
+            <Button
+              kind="primary"
+              disabled={exporting || activeCols.length === 0}
+              onClick={() => void handleExport()}
+            >
+              <Icon name="export" size={14} />
+              <span>{exporting ? '正在导出…' : `导出 ${format.toUpperCase()}`}</span>
+            </Button>
+          </div>
         </div>
       </div>
     </AdminDialog>
