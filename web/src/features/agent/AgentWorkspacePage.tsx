@@ -18,6 +18,7 @@ import {
   type AgentMessage,
   type AgentPermMode,
   type AgentStreamEvent,
+  type AgentThread,
   type AgentToolCall,
 } from '../../api/agent';
 import { getDevice, getDevices } from '../../api/operations';
@@ -32,8 +33,20 @@ import {
   Card,
   CardContent,
   Checkbox,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
   Feedback,
   Icon,
+  type IconName,
   Input,
   PendingRows,
   Select,
@@ -50,11 +63,15 @@ import {
   AskCard,
   ContextWindowIndicator,
   MessageActionBar,
+  ScrollToBottomButton,
+  ThreadRenameInput,
   TodoCard,
   TurnView,
   agentT,
   copyText,
   dispatchSlashCommand,
+  matchSlashCommand,
+  useComposerAutosize,
   type ApprovalItem,
   type AskItem,
   type ExecutableSlashCommand,
@@ -86,6 +103,24 @@ const QUICK_PROMPTS = [
   { title: '网络与运行时间', text: '查看目标设备主机名、网卡 IP 与系统运行时间' },
 ];
 
+const SIDEBAR_MIN_WIDTH = 200;
+const SIDEBAR_MAX_WIDTH = 380;
+const SIDEBAR_DEFAULT_WIDTH = 260;
+
+type SlashCommand = ExecutableSlashCommand & {
+  label: string;
+  desc: string;
+  icon: IconName;
+};
+
+interface ThreadGroup {
+  key: string;
+  label: string;
+  online: boolean;
+  osName?: string;
+  threads: AgentThread[];
+}
+
 function parseToolCalls(raw?: string): AgentToolCall[] {
   if (!raw) return [];
   try {
@@ -94,12 +129,6 @@ function parseToolCalls(raw?: string): AgentToolCall[] {
   } catch {
     return [];
   }
-}
-
-function formatTokens(n: number): string {
-  if (!n) return '0';
-  if (n >= 1000) return `${(n / 1000).toFixed(1)}k`;
-  return String(n);
 }
 
 /** Converts persisted flat DB messages into rdev-style User Bubbles + grouped Assistant TurnItems. */
@@ -213,10 +242,24 @@ export function AgentWorkspacePage() {
 
   // Sidebar & thread state
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarWidth, setSidebarWidth] = useState(() => {
+    try {
+      const saved = Number(window.localStorage.getItem('auroraops.agent.sidebarWidth'));
+      if (saved >= SIDEBAR_MIN_WIDTH && saved <= SIDEBAR_MAX_WIDTH) return saved;
+    } catch {
+      /* ignore */
+    }
+    return SIDEBAR_DEFAULT_WIDTH;
+  });
+  const [sidebarSearchOpen, setSidebarSearchOpen] = useState(false);
   const [threadSearch, setThreadSearch] = useState('');
+  const [collapsedGroups, setCollapsedGroups] = useState<string[]>([]);
   const [activeThreadId, setActiveThreadId] = useState<number | null>(null);
   const [renamingId, setRenamingId] = useState<number | null>(null);
-  const [renameDraft, setRenameDraft] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState<{ id: number; title: string } | null>(null);
+  const [renameTarget, setRenameTarget] = useState<{ id: number; title: string } | null>(null);
+  const [renameInput, setRenameInput] = useState('');
+  const [managementError, setManagementError] = useState('');
   const [copiedUserId, setCopiedUserId] = useState<number | null>(null);
 
   // Multi-device scope state ([] = 全部设备)
@@ -239,6 +282,31 @@ export function AgentWorkspacePage() {
     return 46;
   });
   const containerRef = useRef<HTMLDivElement | null>(null);
+
+  const startSidebarResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startWidth = sidebarWidth;
+    let nextWidth = sidebarWidth;
+    const onMove = (ev: PointerEvent) => {
+      nextWidth = Math.max(
+        SIDEBAR_MIN_WIDTH,
+        Math.min(SIDEBAR_MAX_WIDTH, startWidth + ev.clientX - startX),
+      );
+      setSidebarWidth(nextWidth);
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      try {
+        window.localStorage.setItem('auroraops.agent.sidebarWidth', String(nextWidth));
+      } catch {
+        /* ignore */
+      }
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
 
   const startPanelResize = (e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
@@ -278,13 +346,60 @@ export function AgentWorkspacePage() {
   const [asks, setAsks] = useState<AskItem[]>([]);
   const abortRef = useRef<AbortController | null>(null);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
+  const transcriptRef = useRef<HTMLDivElement | null>(null);
+  const composerRef = useRef<HTMLTextAreaElement | null>(null);
+  const [scrollAtBottom, setScrollAtBottom] = useState(true);
+  const [composerError, setComposerError] = useState('');
+  const [slashIndex, setSlashIndex] = useState(0);
+  const [slashDismissed, setSlashDismissed] = useState(false);
 
   const threads = threadsQuery.data?.list ?? [];
   const filteredThreads = useMemo(() => {
     const kw = threadSearch.trim().toLowerCase();
     if (!kw) return threads;
-    return threads.filter((t) => (t.title || '').toLowerCase().includes(kw));
-  }, [threads, threadSearch]);
+    return threads.filter((t) => {
+      const ids = t.deviceIds?.length ? t.deviceIds : t.deviceId ? [t.deviceId] : [];
+      const deviceText = ids
+        .map((id) => {
+          const d = devices.find((item) => item.id === id);
+          return d ? `${d.name} ${d.ip}` : String(id);
+        })
+        .join(' ');
+      return (
+        (t.title || '').toLowerCase().includes(kw) ||
+        String(t.id).includes(kw) ||
+        deviceText.toLowerCase().includes(kw)
+      );
+    });
+  }, [threads, threadSearch, devices]);
+
+  const threadGroups = useMemo<ThreadGroup[]>(() => {
+    const groups = new Map<string, ThreadGroup>();
+    for (const thread of filteredThreads) {
+      const ids = thread.deviceIds?.length ? thread.deviceIds : thread.deviceId ? [thread.deviceId] : [];
+      const key = ids.length === 0 ? 'all' : String(ids[0]);
+      const device = key === 'all' ? undefined : devices.find((d) => d.id === ids[0]);
+      let group = groups.get(key);
+      if (!group) {
+        group = {
+          key,
+          label: key === 'all' ? '全部设备' : device ? `#${device.id} ${device.name}` : `#${ids[0]}`,
+          online: key === 'all' ? devices.some((d) => d.online) : Boolean(device?.online),
+          osName: device?.osName,
+          threads: [],
+        };
+        groups.set(key, group);
+      }
+      group.threads.push(thread);
+    }
+    return [...groups.values()].sort((a, b) => {
+      if (a.key === 'all') return -1;
+      if (b.key === 'all') return 1;
+      return Number(b.online) - Number(a.online) || a.label.localeCompare(b.label);
+    });
+  }, [filteredThreads, devices]);
+
+  useComposerAutosize(composerRef, input);
 
   useEffect(() => {
     if (!devicePickerOpen) return;
@@ -341,8 +456,21 @@ export function AgentWorkspacePage() {
   });
 
   useEffect(() => {
-    scrollEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [threadDetailQuery.data?.messages?.length, liveTurn?.text, liveTurn?.reasoning, liveTurn?.tools.length]);
+    setScrollAtBottom(true);
+  }, [activeThreadId]);
+
+  useEffect(() => {
+    const el = transcriptRef.current;
+    if (!el || !scrollAtBottom) return;
+    el.scrollTop = el.scrollHeight;
+  }, [
+    threadDetailQuery.data?.messages?.length,
+    liveTurn?.text,
+    liveTurn?.reasoning,
+    liveTurn?.tools.length,
+    liveUserMsg,
+    scrollAtBottom,
+  ]);
 
   const createMut = useMutation({
     mutationFn: () => createAgentThread(token, { title: '新对话', deviceIds: selectedDeviceIds }),
@@ -360,9 +488,12 @@ export function AgentWorkspacePage() {
       if (activeThreadId === id) {
         setActiveThreadId(null);
       }
+      setDeleteTarget(null);
       appToast.success('已删除对话');
     },
-    onError: (err) => appToast.error(err instanceof Error ? err.message : '删除对话失败'),
+    onError: (err) => {
+      setManagementError(err instanceof Error ? err.message : '删除对话失败');
+    },
   });
 
   const persistSelectedDevices = async (nextIds: number[]) => {
@@ -386,16 +517,27 @@ export function AgentWorkspacePage() {
     void persistSelectedDevices(next);
   };
 
-  const handleRenameSubmit = async (id: number) => {
-    const title = renameDraft.trim();
+  const renameThread = (id: number, rawTitle: string): boolean => {
+    const title = rawTitle.trim();
+    if (!token || !title) return false;
     setRenamingId(null);
-    if (!title) return;
-    try {
-      await updateAgentThread(token, id, { title });
-      void qc.invalidateQueries({ queryKey: ['ops-agent-threads'] });
-      void qc.invalidateQueries({ queryKey: ['ops-agent-thread', id] });
-    } catch (err) {
-      appToast.error(err instanceof Error ? err.message : '重命名失败');
+    setManagementError('');
+    void updateAgentThread(token, id, { title })
+      .then(() => {
+        void qc.invalidateQueries({ queryKey: ['ops-agent-threads'] });
+        void qc.invalidateQueries({ queryKey: ['ops-agent-thread', id] });
+      })
+      .catch((err) => {
+        setManagementError(err instanceof Error ? err.message : '重命名失败');
+        appToast.error(err instanceof Error ? err.message : '重命名失败');
+      });
+    return true;
+  };
+
+  const submitRenameDialog = () => {
+    if (!renameTarget) return;
+    if (renameThread(renameTarget.id, renameInput)) {
+      setRenameTarget(null);
     }
   };
 
@@ -447,11 +589,14 @@ export function AgentWorkspacePage() {
     setImages((prev) => [...prev, ...next].slice(0, 4));
   };
 
-  const slashCommands = useMemo<ExecutableSlashCommand[]>(
+  const slashCommands = useMemo<SlashCommand[]>(
     () => [
       {
         name: 'new',
         aliases: ['reset'],
+        label: '新建对话',
+        desc: '开始一个新的会话',
+        icon: 'plus',
         run: () => {
           createMut.mutate();
           return true;
@@ -460,6 +605,9 @@ export function AgentWorkspacePage() {
       {
         name: 'compact',
         allowArgs: true,
+        label: '压缩上下文',
+        desc: '压缩当前会话的历史上下文，可附带保留指令',
+        icon: 'sort',
         run: (arg) => {
           void handleCompact(arg);
           return true;
@@ -468,6 +616,9 @@ export function AgentWorkspacePage() {
       {
         name: 'stop',
         runningOnly: true,
+        label: '停止执行',
+        desc: '中止当前正在运行的轮次',
+        icon: 'close',
         run: () => {
           handleStop();
           return true;
@@ -475,6 +626,9 @@ export function AgentWorkspacePage() {
       },
       {
         name: 'all',
+        label: '全部设备',
+        desc: '将作用范围切换为全部设备',
+        icon: 'device',
         run: () => {
           void persistSelectedDevices([]);
           appToast.success('已切换为「全部设备」模式');
@@ -483,6 +637,9 @@ export function AgentWorkspacePage() {
       },
       {
         name: 'online',
+        label: '在线设备',
+        desc: '仅选择当前在线的设备',
+        icon: 'signal',
         run: () => {
           const onlineIds = devices.filter((d) => d.online).map((d) => d.id);
           void persistSelectedDevices(onlineIds);
@@ -491,8 +648,46 @@ export function AgentWorkspacePage() {
         },
       },
     ],
-    [createMut, devices, activeThreadId, compacting, streaming],
+    [createMut, devices, activeThreadId, compacting, streaming, handleCompact, handleStop, persistSelectedDevices],
   );
+
+  const slashQuery = (() => {
+    const match = /^\/([a-z]*)$/i.exec(input);
+    return match ? match[1].toLowerCase() : null;
+  })();
+  const slashFiltered = useMemo(
+    () =>
+      slashQuery === null
+        ? []
+        : slashCommands.filter(
+            (command) =>
+              (command.name.startsWith(slashQuery) ||
+                command.aliases?.some((alias) => alias.startsWith(slashQuery))) &&
+              (!command.runningOnly || streaming),
+          ),
+    [slashCommands, slashQuery, streaming],
+  );
+  const slashOpen =
+    slashQuery !== null && !slashDismissed && slashFiltered.length > 0 && images.length === 0;
+
+  useEffect(() => {
+    setSlashIndex(0);
+    setSlashDismissed(false);
+  }, [slashQuery]);
+
+  const acceptSlash = (command: SlashCommand) => {
+    if (command.allowArgs) {
+      setInput(`/${command.name} `);
+      setSlashDismissed(true);
+      composerRef.current?.focus();
+      return;
+    }
+    if (command.run('')) {
+      setInput('');
+      setComposerError('');
+      setSlashDismissed(true);
+    }
+  };
 
   const handleAddToChat = (quoted: string) => {
     const snippet = quoted
@@ -506,11 +701,32 @@ export function AgentWorkspacePage() {
   const handleSend = async (overrideText?: string) => {
     const text = (overrideText ?? input).trim();
     if ((!text && images.length === 0) || !token) return;
+    setComposerError('');
 
     if (
       !overrideText &&
-      dispatchSlashCommand(text, slashCommands, streaming, () => setInput(''))
+      dispatchSlashCommand(
+        text,
+        slashCommands,
+        streaming,
+        () => {
+          setInput('');
+          setComposerError('');
+        },
+        (name, reason) =>
+          setComposerError(
+            reason === 'arguments'
+              ? `/${name} 不接受参数`
+              : `/${name} 仅在智能体执行中可用`,
+          ),
+      )
     ) {
+      return;
+    }
+
+    const matched = matchSlashCommand(text, slashCommands);
+    if (!overrideText && matched && images.length > 0) {
+      setComposerError(`/${matched.command.name} 命令不支持同时附带图片`);
       return;
     }
 
@@ -543,6 +759,8 @@ export function AgentWorkspacePage() {
     const startTime = Date.now();
     setInput('');
     setImages([]);
+    setComposerError('');
+    setScrollAtBottom(true);
     setStreaming(true);
     setLiveUserMsg(text || `[图片 × ${attachedImages.length}]`);
     setApprovals([]);
@@ -772,6 +990,13 @@ export function AgentWorkspacePage() {
   }
 
   const activeThread = threads.find((t) => t.id === activeThreadId) ?? null;
+  const lastTurnKey = useMemo(() => {
+    for (let i = transcript.length - 1; i >= 0; i--) {
+      const entry = transcript[i];
+      if (entry.kind === 'turn') return entry.turn.key;
+    }
+    return null;
+  }, [transcript]);
   const onlineCount = devices.filter((d) => d.online).length;
   const selectedDeviceLabel =
     selectedDeviceIds.length === 0
@@ -788,154 +1013,333 @@ export function AgentWorkspacePage() {
       ref={containerRef}
       className="flex h-full min-h-0 w-full flex-1 overflow-hidden bg-background text-foreground"
     >
-      {/* 1. Left Thread Sidebar */}
+      {/* 1. Left Thread Sidebar (rdev ThreadSidebar layout) */}
       {sidebarOpen && !panelFull && (
-        <aside className="flex w-64 shrink-0 flex-col border-r border-border bg-card">
-          <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-2.5">
-            <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
-              <Icon name="cpu" size={15} />
-              <span>智能体</span>
-            </div>
-            <Button kind="primary" onClick={() => createMut.mutate()} disabled={createMut.isPending}>
-              + 新对话
-            </Button>
-          </div>
-          <div className="border-b border-border p-2">
-            <Input
-              value={threadSearch}
-              onChange={(e) => setThreadSearch(e.target.value)}
-              placeholder="搜索历史对话..."
-              className="h-8 text-xs"
-            />
-          </div>
-          <div className="flex-1 space-y-1 overflow-y-auto p-2">
-            {filteredThreads.length === 0 ? (
-              <div className="px-3 py-10 text-center text-xs text-muted-foreground">
-                {threadSearch ? '未找到匹配对话' : '暂无历史对话，点击上方新建'}
-              </div>
-            ) : (
-              filteredThreads.map((t) => {
-                const isActive = t.id === activeThreadId;
-                const tIds = t.deviceIds?.length ? t.deviceIds : t.deviceId ? [t.deviceId] : [];
-                const scopeText =
-                  tIds.length === 0
-                    ? '全部设备'
-                    : tIds.length === 1
-                      ? `设备 #${tIds[0]}`
-                      : `${tIds.length} 台设备`;
-                return (
-                  <div
-                    key={t.id}
-                    onClick={() => setActiveThreadId(t.id)}
-                    className={`group flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-xs transition-colors ${
-                      isActive
-                        ? 'bg-surface-raised-solid font-medium text-foreground ring-1 ring-border'
-                        : 'text-muted-foreground hover:bg-surface-recessed hover:text-foreground'
-                    }`}
-                  >
-                    <div className="min-w-0 flex-1">
-                      {renamingId === t.id ? (
-                        <input
-                          autoFocus
-                          value={renameDraft}
-                          onChange={(e) => setRenameDraft(e.target.value)}
-                          onBlur={() => void handleRenameSubmit(t.id)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') void handleRenameSubmit(t.id);
-                            if (e.key === 'Escape') setRenamingId(null);
-                          }}
-                          onClick={(e) => e.stopPropagation()}
-                          className="w-full rounded border border-border bg-background px-1.5 py-0.5 text-xs text-foreground outline-none"
-                        />
-                      ) : (
-                        <div className="truncate">{t.title || '新对话'}</div>
-                      )}
-                      <div className="mt-0.5 flex items-center gap-2 text-[11px] text-muted-foreground">
-                        <span>{scopeText}</span>
-                        {(t.inputTokens > 0 || t.outputTokens > 0) && (
-                          <span>· {formatTokens(t.inputTokens + t.outputTokens)} tok</span>
-                        )}
-                      </div>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
-                      <button
-                        type="button"
-                        title="重命名"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setRenamingId(t.id);
-                          setRenameDraft(t.title || '');
-                        }}
-                        className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-surface-recessed hover:text-foreground"
-                      >
-                        改名
-                      </button>
-                      <button
-                        type="button"
-                        title="删除对话"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          deleteMut.mutate(t.id);
-                        }}
-                        className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-destructive/15 hover:text-destructive-text"
-                      >
-                        删除
-                      </button>
-                    </div>
-                  </div>
-                );
-              })
-            )}
-          </div>
-          {isSuper && (
-            <div className="border-t border-border p-2">
-              <Link
-                to="/settings/agent"
-                className="flex items-center justify-center gap-1.5 rounded-md border border-border bg-surface-recessed px-2.5 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-surface-raised-solid hover:text-foreground"
+        <>
+          <aside
+            aria-label="会话列表"
+            style={{ width: sidebarWidth }}
+            className="flex shrink-0 flex-col overflow-hidden border-r border-border-seam bg-sidebar text-sidebar-foreground select-none"
+          >
+            <div className="flex min-h-12 shrink-0 flex-wrap items-center gap-1 border-b border-border-seam px-2 py-2">
+              <button
+                type="button"
+                disabled={createMut.isPending}
+                onClick={() => createMut.mutate()}
+                className="flex h-7 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md pr-0 pl-2 text-sm transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring disabled:cursor-default disabled:opacity-70"
               >
-                <Icon name="settings" size={13} />
-                <span>模型与工具配置</span>
-              </Link>
+                <Icon name="plus" className="size-3.5 shrink-0 text-muted-foreground" />
+                <span className="min-w-0 flex-1 truncate text-left">新对话</span>
+              </button>
+              <button
+                type="button"
+                aria-label="搜索会话"
+                aria-expanded={sidebarSearchOpen}
+                onClick={() => {
+                  setSidebarSearchOpen((open) => {
+                    if (open) setThreadSearch('');
+                    return !open;
+                  });
+                }}
+                className={`flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-sm transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring ${
+                  sidebarSearchOpen ? 'bg-state-active' : ''
+                }`}
+              >
+                <Icon name="search" className="size-3.5 shrink-0 text-muted-foreground" />
+              </button>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    kind="quiet"
+                    size="icon"
+                    aria-label="会话列表操作"
+                    className="text-subtle-foreground hover:text-muted-foreground data-[state=open]:text-muted-foreground"
+                  >
+                    <Icon name="more" size={15} />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent side="right" align="start" sideOffset={8}>
+                  <DropdownMenuItem
+                    onSelect={() => {
+                      void qc.invalidateQueries({ queryKey: ['ops-agent-threads'] });
+                      void qc.invalidateQueries({ queryKey: ['ops-agent-thread', activeThreadId] });
+                    }}
+                  >
+                    <Icon name="refresh" className="size-4" />
+                    刷新会话
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onSelect={() => {
+                      setCollapsedGroups([]);
+                      setThreadSearch('');
+                      setSidebarSearchOpen(false);
+                    }}
+                  >
+                    <Icon name="rows" className="size-4" />
+                    展开全部
+                  </DropdownMenuItem>
+                  {isSuper && (
+                    <>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem asChild>
+                        <Link to="/settings/agent" className="flex items-center gap-2">
+                          <Icon name="settings" className="size-4" />
+                          模型与工具配置
+                        </Link>
+                      </DropdownMenuItem>
+                    </>
+                  )}
+                </DropdownMenuContent>
+              </DropdownMenu>
             </div>
-          )}
-        </aside>
+            {sidebarSearchOpen && (
+              <div className="w-full px-2 pb-2">
+                <Input
+                  autoFocus
+                  value={threadSearch}
+                  onChange={(e) => setThreadSearch(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape' && !e.nativeEvent.isComposing) {
+                      e.stopPropagation();
+                      setThreadSearch('');
+                      setSidebarSearchOpen(false);
+                    }
+                  }}
+                  aria-label="搜索会话"
+                  placeholder="搜索会话 / 设备..."
+                  className="bg-background"
+                />
+              </div>
+            )}
+            {managementError && (
+              <p role="alert" className="px-3 py-2 text-xs text-destructive-text">
+                {managementError}
+              </p>
+            )}
+            <div className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2 py-2">
+              {threadGroups.length === 0 ? (
+                <div className="flex items-center gap-2 px-2 py-2">
+                  <Icon
+                    name={threadSearch.trim() ? 'search' : 'cpu'}
+                    className="size-3.5 shrink-0 text-subtle-foreground/50"
+                  />
+                  <span className="text-xs leading-4 text-muted-foreground">
+                    {threadSearch.trim() ? '未找到匹配的会话' : '暂无历史对话'}
+                  </span>
+                </div>
+              ) : (
+                threadGroups.map((group) => {
+                  const collapsed = !threadSearch.trim() && collapsedGroups.includes(group.key);
+                  return (
+                    <div key={group.key} className="mb-2 flex flex-col gap-0.5">
+                      <div className="group/devhead sticky top-0 z-10 flex min-h-9 items-center gap-1 bg-sidebar px-1 text-xs text-muted-foreground select-none">
+                        <button
+                          type="button"
+                          aria-expanded={!collapsed}
+                          title={group.label}
+                          onClick={() =>
+                            setCollapsedGroups((prev) =>
+                              collapsed
+                                ? prev.filter((id) => id !== group.key)
+                                : [...prev, group.key],
+                            )
+                          }
+                          className="flex min-h-9 min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md px-1 text-left hover:bg-state-hover hover:text-foreground"
+                        >
+                          <Icon
+                            name="right"
+                            className={`size-3 shrink-0 transition-transform ${
+                              !collapsed ? 'rotate-90' : ''
+                            }`}
+                          />
+                          <OsIcon osName={group.osName} className="size-3.5" />
+                          <span className="min-w-0 flex-1 truncate font-medium">{group.label}</span>
+                          <span className="shrink-0 text-2xs tabular-nums text-subtle-foreground">
+                            {group.threads.length}
+                          </span>
+                          <span
+                            className={`size-1.5 shrink-0 rounded-full ${
+                              group.online ? 'bg-success' : 'bg-muted-foreground/40'
+                            }`}
+                          />
+                        </button>
+                      </div>
+                      {!collapsed && (
+                        <div className="ml-3 flex flex-col gap-0.5 border-l border-border-seam pl-1">
+                          {group.threads.map((thread) => {
+                            const ids = thread.deviceIds?.length
+                              ? thread.deviceIds
+                              : thread.deviceId
+                                ? [thread.deviceId]
+                                : [];
+                            const active = thread.id === activeThreadId;
+                            const scope =
+                              ids.length === 0
+                                ? '全部设备'
+                                : ids.length === 1
+                                  ? `#${ids[0]}`
+                                  : `${ids.length} 台设备`;
+                            const running = active && streaming;
+                            return (
+                              <div
+                                key={thread.id}
+                                title={`${scope} · ${thread.title || '新对话'}`}
+                                className={`group/thread relative flex min-h-[30px] cursor-pointer items-center gap-1.5 rounded-md px-2 text-sm transition-colors ${
+                                  active
+                                    ? 'bg-state-active font-medium text-foreground'
+                                    : 'text-muted-foreground hover:bg-state-hover hover:text-foreground'
+                                }`}
+                                onClick={() => {
+                                  setActiveThreadId(thread.id);
+                                  setManagementError('');
+                                }}
+                              >
+                                {renamingId === thread.id ? (
+                                  <ThreadRenameInput
+                                    title={thread.title || '新对话'}
+                                    label="重命名会话"
+                                    onCommit={(title) => renameThread(thread.id, title)}
+                                    onFinish={() => setRenamingId(null)}
+                                  />
+                                ) : (
+                                  <button
+                                    type="button"
+                                    aria-pressed={active}
+                                    className="h-full min-w-0 flex-1 truncate text-left font-inherit focus-visible:outline focus-visible:outline-ring"
+                                  >
+                                    {thread.title || '新对话'}
+                                  </button>
+                                )}
+                                {running && (
+                                  <span
+                                    className="size-3.5 shrink-0 animate-spin rounded-full border-2 border-timeline-accent border-r-transparent"
+                                    aria-label="执行中"
+                                  />
+                                )}
+                                {renamingId !== thread.id && (
+                                  <DropdownMenu>
+                                    <DropdownMenuTrigger asChild>
+                                      <button
+                                        type="button"
+                                        aria-label="会话操作"
+                                        className="flex size-7 shrink-0 items-center justify-center rounded-md text-subtle-foreground opacity-0 transition-opacity group-hover/thread:opacity-100 group-focus-within/thread:opacity-100 data-[state=open]:bg-state-active data-[state=open]:opacity-100 hover:bg-state-hover hover:text-muted-foreground"
+                                        onClick={(e) => e.stopPropagation()}
+                                        onPointerDown={(e) => e.stopPropagation()}
+                                      >
+                                        <Icon name="more" className="size-4" />
+                                      </button>
+                                    </DropdownMenuTrigger>
+                                    <DropdownMenuContent side="right" align="start" sideOffset={8}>
+                                      <DropdownMenuItem
+                                        onSelect={() => {
+                                          setRenamingId(thread.id);
+                                          setManagementError('');
+                                        }}
+                                      >
+                                        <Icon name="edit" className="size-4" />
+                                        重命名
+                                      </DropdownMenuItem>
+                                      <DropdownMenuItem
+                                        variant="destructive"
+                                        onSelect={() => {
+                                          setManagementError('');
+                                          setDeleteTarget({ id: thread.id, title: thread.title || '新对话' });
+                                        }}
+                                      >
+                                        <Icon name="delete" className="size-4" />
+                                        删除会话
+                                      </DropdownMenuItem>
+                                    </DropdownMenuContent>
+                                  </DropdownMenu>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5 border-t border-border-seam p-2 text-xs text-muted-foreground select-none">
+              <span
+                className={`size-1.5 shrink-0 rounded-full ${
+                  st.enabled ? 'bg-success' : 'bg-muted-foreground/40'
+                }`}
+              />
+              <span className="min-w-0 flex-1 truncate" title={selectedDeviceLabel}>
+                {selectedDeviceLabel}
+              </span>
+              {isSuper && (
+                <Link
+                  to="/settings/agent"
+                  title="模型与工具配置"
+                  className="flex size-7 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-state-hover hover:text-foreground"
+                >
+                  <Icon name="settings" className="size-3.5" />
+                </Link>
+              )}
+            </div>
+          </aside>
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            title="拖拽调整侧栏宽度"
+            onPointerDown={startSidebarResize}
+            className="group relative z-10 w-0 shrink-0 cursor-col-resize"
+          >
+            <span className="pointer-events-none absolute inset-y-0 left-0 z-10 w-px -translate-x-1/2 bg-transparent transition-colors group-hover:bg-sidebar-border" />
+          </div>
+        </>
       )}
 
       {/* 2. Center Chat Pane (powered by copied rdev conversation components) */}
       {!panelFull && (
-      <section className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
-        {/* Top Header */}
-        <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-3 py-2">
-          <div className="flex min-w-0 items-center gap-2">
+        <section className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
+          {/* Slim header: sidebar toggle + status + thread title | scope + actions */}
+          <header className="flex h-12 shrink-0 items-center gap-x-2 border-b border-border-seam px-3 text-xs text-muted-foreground select-none">
             <Button
               kind="quiet"
               size="icon"
+              aria-label={sidebarOpen ? '收起对话列表' : '展开对话列表'}
+              aria-expanded={sidebarOpen}
               onClick={() => setSidebarOpen((v) => !v)}
-              title={sidebarOpen ? '收起对话列表' : '展开对话列表'}
+              className="shrink-0"
             >
               <Icon name="menu" size={15} />
             </Button>
-            <span className="max-w-[200px] truncate text-sm font-semibold text-foreground">
-              {activeThread?.title || '智能体工作台'}
+            <span
+              title={st.enabled ? '智能体服务可用' : '智能体服务不可用'}
+              className={`size-2 shrink-0 rounded-full ${
+                st.enabled ? 'bg-success' : 'bg-destructive'
+              }`}
+            />
+            {streaming && <span className="shrink-0">执行中</span>}
+            <span
+              title={activeThread?.title || '新对话'}
+              className="min-w-0 flex-1 truncate text-sm text-foreground"
+            >
+              {activeThread?.title || '新对话'}
             </span>
-            <Badge pill tone="info">
+            <Badge pill tone="info" className="hidden shrink-0 sm:inline-flex">
               {st.model}
             </Badge>
 
-            {/* Multi-Device / All-Devices Picker */}
-            <div className="relative" ref={pickerRef}>
+            {/* Multi-device scope picker */}
+            <div className="relative shrink-0" ref={pickerRef}>
               <button
                 type="button"
                 onClick={() => setDevicePickerOpen((v) => !v)}
-                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-surface-recessed px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-surface-raised-solid"
+                className="inline-flex h-8 max-w-[220px] items-center gap-1.5 rounded-md border border-border bg-card px-2 text-xs font-medium text-foreground transition-colors hover:bg-state-hover"
               >
                 <Icon name="device" size={13} />
-                <span className="max-w-[180px] truncate">{selectedDeviceLabel}</span>
-                <span className="text-[10px] text-muted-foreground">▾</span>
+                <span className="truncate">{selectedDeviceLabel}</span>
+                <Icon name="down" size={12} className="text-subtle-foreground" />
               </button>
 
               {devicePickerOpen && (
-                <div className="absolute left-0 top-10 z-50 w-80 rounded-xl border border-border bg-card p-2.5 shadow-xl">
+                <div className="absolute right-0 top-10 z-50 w-80 rounded-xl border border-border bg-popover p-2.5 shadow-[var(--bb-shadow-overlay)]">
                   <div className="flex items-center justify-between gap-1.5 pb-2">
                     <span className="text-xs font-semibold text-foreground">选择目标设备范围</span>
                     <div className="flex items-center gap-1">
@@ -953,7 +1357,9 @@ export function AgentWorkspacePage() {
                       <button
                         type="button"
                         onClick={() =>
-                          void persistSelectedDevices(devices.filter((d) => d.online).map((d) => d.id))
+                          void persistSelectedDevices(
+                            devices.filter((d) => d.online).map((d) => d.id),
+                          )
                         }
                         className="rounded bg-surface-recessed px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:text-foreground"
                       >
@@ -965,11 +1371,13 @@ export function AgentWorkspacePage() {
                     value={deviceSearch}
                     onChange={(e) => setDeviceSearch(e.target.value)}
                     placeholder="筛选设备名称 / IP / ID..."
-                    className="mb-2 h-8 text-xs"
+                    className="mb-2"
                   />
                   <div className="max-h-64 space-y-1 overflow-y-auto pr-0.5">
                     {filteredDevices.length === 0 ? (
-                      <div className="py-6 text-center text-xs text-muted-foreground">暂无匹配设备</div>
+                      <div className="py-6 text-center text-xs text-muted-foreground">
+                        暂无匹配设备
+                      </div>
                     ) : (
                       filteredDevices.map((d) => {
                         const checked = selectedDeviceIds.includes(d.id);
@@ -977,16 +1385,19 @@ export function AgentWorkspacePage() {
                           <label
                             key={d.id}
                             className={`flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs transition-colors ${
-                              checked ? 'bg-surface-raised-solid' : 'hover:bg-surface-recessed'
+                              checked ? 'bg-state-active' : 'hover:bg-state-hover'
                             }`}
                           >
-                            <Checkbox checked={checked} onCheckedChange={() => toggleDeviceId(d.id)} />
+                            <Checkbox
+                              checked={checked}
+                              onCheckedChange={() => toggleDeviceId(d.id)}
+                            />
                             <OsIcon osName={d.osName} className="size-4 shrink-0" />
                             <div className="min-w-0 flex-1">
                               <div className="flex items-center gap-1.5 truncate font-medium text-foreground">
                                 <span
                                   className={`inline-block size-1.5 shrink-0 rounded-full ${
-                                    d.online ? 'bg-emerald-500' : 'bg-muted-foreground/40'
+                                    d.online ? 'bg-success' : 'bg-muted-foreground/40'
                                   }`}
                                 />
                                 <span className="truncate">
@@ -1005,235 +1416,413 @@ export function AgentWorkspacePage() {
                 </div>
               )}
             </div>
-          </div>
 
-          {/* Right Dockable Panel Toggle Buttons */}
-          <div className="flex items-center gap-1">
-            {(
-              [
-                { id: 'desktop', label: '桌面', icon: 'monitor' },
-                { id: 'terminal', label: '终端', icon: 'terminal' },
-                { id: 'files', label: '文件', icon: 'folder' },
-                { id: 'telemetry', label: '监控', icon: 'activity' },
-              ] as const
-            ).map((tab) => {
-              const active = rightTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setRightTab((cur) => (cur === tab.id ? null : tab.id))}
-                  className={`inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors ${
-                    active
-                      ? 'border-foreground/30 bg-surface-raised-solid text-foreground'
-                      : 'border-border bg-transparent text-muted-foreground hover:bg-surface-recessed hover:text-foreground'
-                  }`}
-                >
-                  <Icon name={tab.icon} size={13} />
-                  <span>{tab.label}</span>
-                </button>
-              );
-            })}
-          </div>
-        </header>
-
-        {/* Selected Device Chips Bar */}
-        {selectedDeviceIds.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5 border-b border-border bg-surface-recessed/50 px-4 py-1.5">
-            <span className="text-[11px] text-muted-foreground">当前作用设备：</span>
-            {selectedDeviceIds.map((id) => {
-              const d = devices.find((x) => x.id === id);
-              return (
-                <span
-                  key={id}
-                  className="inline-flex items-center gap-1 rounded-full border border-border bg-card px-2 py-0.5 text-[11px] text-foreground"
-                >
-                  <span
-                    className={`inline-block size-1.5 rounded-full ${
-                      d?.online ? 'bg-emerald-500' : 'bg-muted-foreground/40'
-                    }`}
-                  />
-                  <span>{d ? `#${d.id} ${d.name}` : `#${id}`}</span>
-                  <button
-                    type="button"
-                    onClick={() => toggleDeviceId(id)}
-                    className="ml-0.5 text-muted-foreground hover:text-foreground"
-                    title="移出范围"
+            <div className="ml-auto flex shrink-0 items-center gap-1">
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    kind="quiet"
+                    size="icon"
+                    aria-label="会话操作"
+                    className="shrink-0"
                   >
-                    ×
-                  </button>
-                </span>
-              );
-            })}
-            <button
-              type="button"
-              onClick={() => void persistSelectedDevices([])}
-              className="ml-1 text-[11px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
-            >
-              切换为全部设备
-            </button>
-          </div>
-        )}
-
-        {/* Messages Transcript */}
-        <div className="flex-1 overflow-y-auto px-4 py-5">
-          <div className="mx-auto max-w-3xl space-y-5">
-            {transcript.length === 0 && !liveUserMsg && (
-              <div className="py-10 text-center">
-                <div className="mx-auto mb-3 flex size-11 items-center justify-center rounded-xl border border-border bg-card text-foreground">
-                  <Icon name="cpu" size={20} />
-                </div>
-                <div className="text-base font-semibold text-foreground">AuroraOps 运维智能体已就绪</div>
-                <p className="mx-auto mt-1.5 max-w-lg text-xs leading-5 text-muted-foreground">
-                  支持单台、多台或全量终端协同诊断、远程命令执行、文件读写与 CUA 原生桌面自动化操作；支持输入 `/new`、`/all`、`/online` 快捷命令。
-                </p>
-                <div className="mt-6 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                  {QUICK_PROMPTS.map((q) => (
-                    <button
-                      key={q.title}
-                      type="button"
-                      onClick={() => void handleSend(q.text)}
-                      className="rounded-xl border border-border bg-card p-3.5 text-left transition-colors hover:border-foreground/30 hover:bg-surface-raised-solid"
-                    >
-                      <div className="text-xs font-semibold text-foreground">{q.title}</div>
-                      <div className="mt-1 text-xs leading-5 text-muted-foreground">{q.text}</div>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {transcript.map((entry) =>
-              entry.kind === 'user' ? (
-                <div key={`u-${entry.id}`} className="group/message flex flex-col items-end">
-                  <div className="max-w-[85%] whitespace-pre-wrap rounded-2xl border border-border bg-surface-raised-solid px-4 py-2.5 text-sm leading-relaxed text-foreground">
-                    {entry.text}
-                  </div>
-                  <MessageActionBar
-                    align="end"
-                    text={entry.text}
-                    timestamp={entry.createdAt ? new Date(entry.createdAt).getTime() : undefined}
-                    copied={copiedUserId === entry.id}
-                    onCopy={(txt) => {
-                      void copyText(txt).then(() => {
-                        setCopiedUserId(entry.id);
-                        window.setTimeout(() => setCopiedUserId(null), 1500);
-                      });
+                    <Icon name="more" size={15} />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem
+                    disabled={!activeThread}
+                    onSelect={() => {
+                      void qc.invalidateQueries({ queryKey: ['ops-agent-thread', activeThreadId] });
                     }}
-                    onAddToChat={handleAddToChat}
-                    t={agentT}
-                  />
-                </div>
-              ) : (
-                <TurnView
-                  key={`t-${entry.turn.key}`}
-                  turn={entry.turn}
-                  t={agentT}
-                  onAddToChat={handleAddToChat}
-                />
-              ),
-            )}
+                  >
+                    <Icon name="refresh" className="size-4" />
+                    刷新会话
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    disabled={!activeThread || streaming || compacting}
+                    onSelect={() => void handleCompact()}
+                  >
+                    <Icon name="sort" className="size-4" />
+                    {compacting ? '正在压缩...' : '压缩上下文'}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    disabled={!activeThread}
+                    onSelect={() => {
+                      if (!activeThread) return;
+                      setRenameInput(activeThread.title || '新对话');
+                      setRenameTarget({ id: activeThread.id, title: activeThread.title || '新对话' });
+                    }}
+                  >
+                    <Icon name="edit" className="size-4" />
+                    重命名
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    variant="destructive"
+                    disabled={!activeThread}
+                    onSelect={() => {
+                      if (!activeThread) return;
+                      setManagementError('');
+                      setDeleteTarget({ id: activeThread.id, title: activeThread.title || '新对话' });
+                    }}
+                  >
+                    <Icon name="delete" className="size-4" />
+                    删除会话
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+              <Button
+                kind="quiet"
+                size="icon"
+                aria-label="切换右侧面板"
+                aria-pressed={rightTab !== null}
+                title={rightTab ? '隐藏右侧面板' : '显示右侧面板'}
+                onClick={() => setRightTab((prev) => (prev ? null : 'files'))}
+                className="shrink-0"
+              >
+                <Icon name="splitRight" size={15} />
+              </Button>
+            </div>
+          </header>
 
-            {liveUserMsg && (
-              <div className="flex justify-end">
-                <div className="max-w-[85%] whitespace-pre-wrap rounded-2xl border border-border bg-surface-raised-solid px-4 py-2.5 text-sm leading-relaxed text-foreground">
-                  {liveUserMsg}
-                </div>
-              </div>
-            )}
-
-            {liveTurn && <TurnView turn={liveTurn} t={agentT} onAddToChat={handleAddToChat} />}
-            {approvals.map((item) => (
-              <ApprovalCard
-                key={item.id}
-                item={item}
-                t={agentT}
-                onDecide={(decision) => {
-                  if (!activeThreadId || !token) return;
-                  setApprovals((prev) =>
-                    prev.map((a) => (a.id === item.id ? { ...a, state: decision } : a)),
-                  );
-                  if (decision === 'always') setPermMode('auto');
-                  void approveAgentTool(token, activeThreadId, item.id, decision).catch((err) => {
-                    appToast.error(err instanceof Error ? err.message : '审批提交失败');
-                  });
-                }}
-              />
-            ))}
-            {asks.map((item) => (
-              <AskCard
-                key={item.id}
-                item={item}
-                t={agentT}
-                onAnswer={(answer) => {
-                  if (!activeThreadId || !token) return;
-                  setAsks((prev) =>
-                    prev.map((a) => (a.id === item.id ? { ...a, answer } : a)),
-                  );
-                  void answerAgentAsk(token, activeThreadId, item.id, answer).catch((err) => {
-                    appToast.error(err instanceof Error ? err.message : '提交回答失败');
-                  });
-                }}
-              />
-            ))}
-            <div ref={scrollEndRef} />
-          </div>
-        </div>
-
-        {/* rdev-style Todo Banner + Composer */}
-        <footer className="border-t border-border bg-background px-4 py-3">
-          <div className="mx-auto max-w-3xl space-y-2">
-            {todos.length > 0 && <TodoCard todos={todos} t={agentT} />}
-            <div className="rounded-xl border border-border bg-card p-2.5 focus-within:border-foreground/30">
-              {images.length > 0 && (
-                <div className="mb-2 flex flex-wrap gap-2">
-                  {images.map((img, i) => (
-                    <div
-                      key={`${img.name}-${i}`}
-                      className="relative overflow-hidden rounded-md border border-border bg-surface-recessed"
+          {/* Selected device chips */}
+          {selectedDeviceIds.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 border-b border-border-seam bg-surface-raised px-4 py-1.5">
+              <span className="text-[11px] text-muted-foreground">当前作用设备：</span>
+              {selectedDeviceIds.map((id) => {
+                const d = devices.find((x) => x.id === id);
+                return (
+                  <span
+                    key={id}
+                    className="inline-flex items-center gap-1 rounded-full border border-border-seam bg-background px-2 py-0.5 text-[11px] text-foreground"
+                  >
+                    <span
+                      className={`inline-block size-1.5 rounded-full ${
+                        d?.online ? 'bg-success' : 'bg-muted-foreground/40'
+                      }`}
+                    />
+                    <span>{d ? `#${d.id} ${d.name}` : `#${id}`}</span>
+                    <button
+                      type="button"
+                      onClick={() => toggleDeviceId(id)}
+                      className="ml-0.5 text-muted-foreground hover:text-foreground"
+                      title="移出范围"
                     >
-                      {img.previewUrl && (
-                        <img
-                          src={img.previewUrl}
-                          alt={img.name}
-                          className="h-14 w-14 object-cover"
-                        />
-                      )}
+                      ×
+                    </button>
+                  </span>
+                );
+              })}
+              <button
+                type="button"
+                onClick={() => void persistSelectedDevices([])}
+                className="ml-1 text-[11px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+              >
+                切换为全部设备
+              </button>
+            </div>
+          )}
+
+          {/* Transcript */}
+          <div
+            ref={transcriptRef}
+            onScroll={(e) => {
+              const el = e.currentTarget;
+              setScrollAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < 96);
+            }}
+            className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto"
+          >
+            <div className="mx-auto flex w-full max-w-[760px] min-w-0 flex-col gap-1 px-4 pt-3 pb-3">
+              {transcript.length === 0 && !liveUserMsg && !liveTurn && (
+                <div className="px-4 py-10 text-center">
+                  <div className="mx-auto mb-3 flex size-11 items-center justify-center rounded-xl border border-border-seam bg-background text-foreground">
+                    <Icon name="cpu" size={20} />
+                  </div>
+                  <div className="text-base font-semibold text-foreground">
+                    AuroraOps 运维智能体已就绪
+                  </div>
+                  <p className="mx-auto mt-1.5 max-w-lg text-xs leading-5 text-muted-foreground">
+                    支持单台、多台或全量终端协同诊断、远程命令执行、文件读写与 CUA 原生桌面自动化操作；支持输入
+                    `/new`、`/all`、`/online` 等快捷命令。
+                  </p>
+                  <div className="mt-6 grid grid-cols-1 gap-2.5 text-left sm:grid-cols-2">
+                    {QUICK_PROMPTS.map((q) => (
                       <button
+                        key={q.title}
                         type="button"
-                        onClick={() => setImages((prev) => prev.filter((_, idx) => idx !== i))}
-                        className="absolute right-0.5 top-0.5 rounded bg-black/70 px-1 text-[10px] text-white"
+                        onClick={() => void handleSend(q.text)}
+                        className="rounded-xl border border-border-seam bg-background p-3.5 text-left transition-colors hover:border-border hover:bg-surface-raised-solid"
                       >
-                        ×
+                        <div className="text-xs font-semibold text-foreground">{q.title}</div>
+                        <div className="mt-1 text-xs leading-5 text-muted-foreground">
+                          {q.text}
+                        </div>
                       </button>
-                    </div>
-                  ))}
+                    ))}
+                  </div>
                 </div>
               )}
-              <Textarea
-                rows={2}
-                value={input}
-                onChange={(e) => setInput(e.target.value)}
-                onPaste={(e) => {
-                  if (e.clipboardData?.files?.length) {
-                    void attachImageFiles(e.clipboardData.files);
+
+              {transcript.map((entry) =>
+                entry.kind === 'user' ? (
+                  <div
+                    key={`u-${entry.id}`}
+                    className="group/message ml-auto flex w-fit max-w-[70%] flex-col items-end"
+                  >
+                    <div className="max-w-full rounded-xl border border-border-seam bg-surface-recessed px-4 py-2.5 text-sm leading-relaxed break-words whitespace-pre-wrap text-foreground">
+                      {entry.text}
+                    </div>
+                    <MessageActionBar
+                      align="end"
+                      text={entry.text}
+                      timestamp={entry.createdAt ? new Date(entry.createdAt).getTime() : undefined}
+                      copied={copiedUserId === entry.id}
+                      onCopy={(txt) => {
+                        void copyText(txt).then(() => {
+                          setCopiedUserId(entry.id);
+                          window.setTimeout(() => setCopiedUserId(null), 1500);
+                        });
+                      }}
+                      onAddToChat={handleAddToChat}
+                      t={agentT}
+                    />
+                  </div>
+                ) : (
+                  <div key={`t-${entry.turn.key}`} className="group/message">
+                    <TurnView
+                      turn={entry.turn}
+                      t={agentT}
+                      dimmed={entry.turn.key !== lastTurnKey && !streaming}
+                      onAddToChat={handleAddToChat}
+                    />
+                  </div>
+                ),
+              )}
+
+              {liveUserMsg && (
+                <div className="group/message ml-auto flex w-fit max-w-[70%] flex-col items-end">
+                  <div className="max-w-full rounded-xl border border-border-seam bg-surface-recessed px-4 py-2.5 text-sm leading-relaxed break-words whitespace-pre-wrap text-foreground">
+                    {liveUserMsg}
+                  </div>
+                </div>
+              )}
+
+              {liveTurn && (
+                <div className="group/message">
+                  <TurnView
+                    turn={liveTurn}
+                    t={agentT}
+                    active
+                    onAddToChat={handleAddToChat}
+                  />
+                </div>
+              )}
+
+              {approvals.map((item) => (
+                <ApprovalCard
+                  key={item.id}
+                  item={item}
+                  t={agentT}
+                  onDecide={(decision) => {
+                    if (!activeThreadId || !token) return;
+                    setApprovals((prev) =>
+                      prev.map((a) => (a.id === item.id ? { ...a, state: decision } : a)),
+                    );
+                    if (decision === 'always') setPermMode('auto');
+                    void approveAgentTool(token, activeThreadId, item.id, decision).catch(
+                      (err) => {
+                        appToast.error(err instanceof Error ? err.message : '审批提交失败');
+                      },
+                    );
+                  }}
+                />
+              ))}
+              {asks.map((item) => (
+                <AskCard
+                  key={item.id}
+                  item={item}
+                  t={agentT}
+                  onAnswer={(answer) => {
+                    if (!activeThreadId || !token) return;
+                    setAsks((prev) =>
+                      prev.map((a) => (a.id === item.id ? { ...a, answer } : a)),
+                    );
+                    void answerAgentAsk(token, activeThreadId, item.id, answer).catch(
+                      (err) => {
+                        appToast.error(err instanceof Error ? err.message : '提交回答失败');
+                      },
+                    );
+                  }}
+                />
+              ))}
+
+              <div ref={scrollEndRef} />
+            </div>
+          </div>
+
+          <ScrollToBottomButton
+            visible={!scrollAtBottom}
+            active={streaming}
+            label="滚动到底部"
+            onClick={() => {
+              setScrollAtBottom(true);
+              const el = transcriptRef.current;
+              if (el) el.scrollTop = el.scrollHeight;
+            }}
+          />
+
+          {/* Composer */}
+          <footer className="shrink-0 px-4 pb-2">
+            <div className="mx-auto w-full max-w-[760px]">
+              {todos.length > 0 && <TodoCard todos={todos} t={agentT} />}
+              <div className="relative w-full rounded-xl border border-border bg-background shadow-[var(--bb-shadow-overlay)]">
+                {slashOpen && (
+                  <div
+                    id="agent-slash-list"
+                    role="listbox"
+                    aria-label="斜杠命令"
+                    className="absolute inset-x-2 bottom-full z-20 mb-1 max-h-[min(20rem,45dvh)] overflow-y-auto rounded-lg border border-border bg-popover shadow-[var(--bb-shadow-overlay)]"
+                  >
+                    <div className="px-2.5 pt-1.5 pb-1 text-2xs tracking-wide text-muted-foreground uppercase">
+                      斜杠命令
+                    </div>
+                    {slashFiltered.map((command, i) => {
+                      const selectedIndex = Math.min(slashIndex, slashFiltered.length - 1);
+                      return (
+                        <button
+                          key={command.name}
+                          type="button"
+                          id={`agent-slash-list-${command.name}`}
+                          role="option"
+                          aria-selected={i === selectedIndex}
+                          tabIndex={-1}
+                          onMouseDown={(e) => e.preventDefault()}
+                          onMouseEnter={() => setSlashIndex(i)}
+                          onClick={() => acceptSlash(command)}
+                          className={`flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-sm transition-colors ${
+                            i === selectedIndex
+                              ? 'bg-state-active text-foreground'
+                              : 'text-muted-foreground hover:bg-state-hover'
+                          }`}
+                        >
+                          <Icon name={command.icon} className="size-3.5 shrink-0" />
+                          <span className="shrink-0 font-medium text-foreground">
+                            /{command.name}
+                          </span>
+                          <span className="min-w-0 flex-1 truncate text-xs">
+                            {command.label} · {command.desc}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {composerError && (
+                  <p role="alert" className="px-4 pt-2 text-xs text-destructive-text">
+                    {composerError}
+                  </p>
+                )}
+
+                {images.length > 0 && (
+                  <div className="flex flex-wrap gap-2 px-3 pt-2.5">
+                    {images.map((img, i) => (
+                      <span key={`${img.name}-${i}`} className="relative shrink-0">
+                        {img.previewUrl && (
+                          <img
+                            src={img.previewUrl}
+                            alt={img.name}
+                            className="h-16 w-24 rounded-md border border-border-seam object-cover"
+                          />
+                        )}
+                        <button
+                          type="button"
+                          aria-label={`移除图片 ${img.name}`}
+                          title={`移除图片 ${img.name}`}
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => {
+                            setImages((prev) => prev.filter((_, idx) => idx !== i));
+                            composerRef.current?.focus({ preventScroll: true });
+                          }}
+                          className="absolute -right-1 -top-1 z-10 inline-flex size-4 items-center justify-center rounded-full bg-black/55 text-white transition-colors hover:bg-black/70"
+                        >
+                          <Icon name="close" className="size-2.5" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                {streaming && (
+                  <div role="status" className="px-4 pt-2 text-xs text-muted-foreground">
+                    智能体执行中，可直接输入内容并回车发送实时引导
+                  </div>
+                )}
+
+                <Textarea
+                  ref={composerRef}
+                  rows={1}
+                  value={input}
+                  role="combobox"
+                  aria-label="给智能体发消息"
+                  aria-autocomplete="list"
+                  aria-expanded={slashOpen}
+                  aria-controls={slashOpen ? 'agent-slash-list' : undefined}
+                  aria-activedescendant={
+                    slashOpen
+                      ? `agent-slash-list-${
+                          slashFiltered[Math.min(slashIndex, slashFiltered.length - 1)]?.name
+                        }`
+                      : undefined
                   }
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                    e.preventDefault();
-                    void handleSend();
+                  placeholder={
+                    streaming
+                      ? '输入实时引导内容，或输入 /stop 停止...'
+                      : `给智能体发消息（目标：${selectedDeviceLabel}；Enter 发送，Shift+Enter 换行）`
                   }
-                }}
-                placeholder={
-                  streaming
-                    ? '智能体执行中：可直接输入内容并回车向当前轮次发送实时引导，或输入 /stop 停止...'
-                    : `向智能体发送运维指令（目标：${selectedDeviceLabel}；支持粘贴截图与 /compact /new /all /online）...`
-                }
-                className="min-h-[44px] w-full resize-none border-0 bg-transparent p-1 text-sm text-foreground shadow-none focus-visible:ring-0"
-              />
-              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2">
-                <div className="flex flex-wrap items-center gap-2">
+                  className="max-h-[max(68px,calc(50dvh-3rem))] min-h-[68px] w-full resize-none border-0 bg-transparent px-4 pt-3 pb-1 text-sm leading-relaxed shadow-none placeholder:font-light placeholder:text-subtle-foreground/70 focus-visible:ring-0"
+                  onChange={(e) => setInput(e.target.value)}
+                  onPaste={(e) => {
+                    if (e.clipboardData?.files?.length) {
+                      e.preventDefault();
+                      void attachImageFiles(e.clipboardData.files);
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    const composing = e.nativeEvent.isComposing || e.keyCode === 229;
+                    if (slashOpen && !composing) {
+                      if (e.key === 'ArrowDown') {
+                        e.preventDefault();
+                        setSlashIndex((i) => (i + 1) % slashFiltered.length);
+                        return;
+                      }
+                      if (e.key === 'ArrowUp') {
+                        e.preventDefault();
+                        setSlashIndex(
+                          (i) => (i - 1 + slashFiltered.length) % slashFiltered.length,
+                        );
+                        return;
+                      }
+                      if ((e.key === 'Enter' || e.key === 'Tab') && !e.shiftKey) {
+                        e.preventDefault();
+                        acceptSlash(slashFiltered[Math.min(slashIndex, slashFiltered.length - 1)]);
+                        return;
+                      }
+                      if (e.key === 'Escape') {
+                        e.preventDefault();
+                        setSlashDismissed(true);
+                        return;
+                      }
+                    }
+                    if (e.key === 'Enter' && !e.shiftKey && !composing) {
+                      e.preventDefault();
+                      void handleSend();
+                    }
+                  }}
+                />
+
+                <div className="flex flex-wrap items-center gap-2 px-3 pb-2.5">
                   <input
                     ref={fileInputRef}
                     type="file"
@@ -1247,13 +1836,19 @@ export function AgentWorkspacePage() {
                   />
                   <button
                     type="button"
+                    title="添加图片"
+                    aria-label="添加图片"
                     onClick={() => fileInputRef.current?.click()}
-                    className="inline-flex h-7 items-center rounded-md border border-border bg-surface-recessed px-2 text-[11px] text-muted-foreground transition-colors hover:bg-surface-raised-solid hover:text-foreground"
+                    className="inline-flex h-7 items-center gap-1 rounded-md px-1.5 text-xs text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground"
                   >
-                    + 图片
+                    <Icon name="plus" className="size-3.5" />
+                    <span className="hidden sm:inline">图片</span>
                   </button>
                   <div className="w-28">
-                    <Select value={permMode} onValueChange={(v) => setPermMode(v as AgentPermMode)}>
+                    <Select
+                      value={permMode}
+                      onValueChange={(v) => setPermMode(v as AgentPermMode)}
+                    >
                       <SelectTrigger className="h-7 text-[11px]">
                         <SelectValue />
                       </SelectTrigger>
@@ -1279,52 +1874,55 @@ export function AgentWorkspacePage() {
                     </Select>
                   </div>
                   {st.allowCua && (
-                    <Badge pill tone="neutral">
+                    <Badge pill tone="neutral" className="hidden sm:inline-flex">
                       CUA 桌面
                     </Badge>
                   )}
-                </div>
-                <div className="flex items-center gap-2">
-                  {activeThread && (activeThread.inputTokens > 0 || activeThread.outputTokens > 0) && (
-                    <button
-                      type="button"
-                      disabled={compacting || streaming}
-                      onClick={() => void handleCompact()}
-                      title="点击压缩当前会话上下文"
-                      className="cursor-pointer disabled:opacity-50"
-                    >
-                      <ContextWindowIndicator
-                        used={activeThread.inputTokens + activeThread.outputTokens}
-                        t={agentT}
-                      />
-                    </button>
-                  )}
-                  {streaming ? (
-                    <>
-                      {input.trim() && (
-                        <Button kind="secondary" onClick={() => void handleSend()}>
-                          发送引导
-                        </Button>
+
+                  <div className="ml-auto flex items-center gap-2">
+                    {activeThread &&
+                      (activeThread.inputTokens > 0 || activeThread.outputTokens > 0) && (
+                        <button
+                          type="button"
+                          disabled={compacting || streaming}
+                          onClick={() => void handleCompact()}
+                          title="点击压缩当前会话上下文"
+                          className="cursor-pointer disabled:opacity-50"
+                        >
+                          <ContextWindowIndicator
+                            used={activeThread.inputTokens + activeThread.outputTokens}
+                            t={agentT}
+                          />
+                        </button>
                       )}
-                      <Button kind="destructive" onClick={handleStop}>
-                        停止
+                    {streaming ? (
+                      <>
+                        {input.trim() && (
+                          <Button kind="primary" onClick={() => void handleSend()}>
+                            发送引导
+                          </Button>
+                        )}
+                        <Button kind="destructive" onClick={handleStop}>
+                          停止
+                        </Button>
+                      </>
+                    ) : (
+                      <Button
+                        kind="primary"
+                        aria-label="发送"
+                        onClick={() => void handleSend()}
+                        disabled={!input.trim() && images.length === 0}
+                      >
+                        <Icon name="arrowUp" size={14} />
+                        发送
                       </Button>
-                    </>
-                  ) : (
-                    <Button
-                      kind="primary"
-                      onClick={() => void handleSend()}
-                      disabled={!input.trim() && images.length === 0}
-                    >
-                      发送
-                    </Button>
-                  )}
+                    )}
+                  </div>
                 </div>
               </div>
             </div>
-          </div>
-        </footer>
-      </section>
+          </footer>
+        </section>
       )}
 
       {/* Draggable Split Resize Handle */}
@@ -1334,11 +1932,17 @@ export function AgentWorkspacePage() {
           aria-orientation="vertical"
           title="拖拽调整右侧面板宽度"
           onPointerDown={startPanelResize}
-          className="group relative w-1 shrink-0 cursor-col-resize bg-border/60 transition-colors hover:bg-primary/60"
-        />
+          className="group relative z-10 w-0 shrink-0 cursor-col-resize"
+        >
+          <span className="absolute inset-y-0 -left-2 w-4 cursor-col-resize touch-none" />
+          <span
+            aria-hidden
+            className="pointer-events-none absolute inset-y-0 left-0 z-10 w-px bg-border-seam transition-colors group-hover:bg-border"
+          />
+        </div>
       )}
 
-      {/* 3. Right Dockable Device Workspace Panel (rdev AgentRightPanel 1:1 alignment) */}
+      {/* 3. Right Dockable Device Workspace Panel (rdev AgentRightPanel layout) */}
       {rightTab && (
         <aside
           style={panelFull ? undefined : { width: `${panelWidthPct}%` }}
@@ -1348,33 +1952,37 @@ export function AgentWorkspacePage() {
               : 'flex min-h-0 min-w-[360px] max-w-[75%] shrink-0 flex-col bg-card'
           }
         >
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-3 py-2">
-            <div className="flex min-w-0 items-center gap-1.5">
-              {/* Tab switcher inside right panel */}
-              <div className="inline-flex items-center rounded-md border border-border bg-surface-recessed p-0.5">
-                {(
-                  [
-                    { id: 'desktop', label: '桌面' },
-                    { id: 'terminal', label: '终端' },
-                    { id: 'files', label: '文件' },
-                    { id: 'telemetry', label: '监控' },
-                  ] as const
-                ).map((item) => (
+          <div className="flex h-11 shrink-0 items-center gap-1.5 border-b border-border-seam bg-card px-2">
+            <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto no-scrollbar">
+              {(
+                [
+                  { id: 'files', label: '文件', icon: 'folder' },
+                  { id: 'terminal', label: '终端', icon: 'terminal' },
+                  { id: 'desktop', label: '桌面', icon: 'monitor' },
+                  { id: 'telemetry', label: '监控', icon: 'activity' },
+                ] as const
+              ).map((item) => {
+                const active = rightTab === item.id;
+                return (
                   <button
                     key={item.id}
                     type="button"
+                    aria-pressed={active}
                     onClick={() => setRightTab(item.id)}
-                    className={`rounded px-2 py-1 text-[11px] font-medium transition-colors ${
-                      rightTab === item.id
-                        ? 'bg-card text-foreground shadow-xs'
-                        : 'text-muted-foreground hover:text-foreground'
+                    className={`inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs transition-colors ${
+                      active
+                        ? 'bg-state-active font-medium text-foreground'
+                        : 'text-muted-foreground hover:bg-state-hover hover:text-foreground'
                     }`}
                   >
+                    <Icon name={item.icon} className="size-3.5 shrink-0" />
                     {item.label}
                   </button>
-                ))}
-              </div>
-              <div className="w-44">
+                );
+              })}
+            </div>
+            <div className="flex shrink-0 items-center gap-1">
+              <div className="w-36">
                 <Select
                   value={String(effectivePanelDeviceId)}
                   onValueChange={(v) => setPanelDeviceId(Number(v) || 0)}
@@ -1396,15 +2004,15 @@ export function AgentWorkspacePage() {
                   {panelDeviceRow.online ? '在线' : '离线'}
                 </Badge>
               )}
-            </div>
-            <div className="flex items-center gap-1">
               <Button
                 kind="quiet"
                 size="icon"
                 onClick={() => setPanelFull((v) => !v)}
-                title={panelFull ? '恢复左右分屏' : '最大化右侧面板'}
+                title={panelFull ? '退出全屏' : '最大化右侧面板'}
+                aria-label={panelFull ? '退出全屏' : '最大化右侧面板'}
+                aria-pressed={panelFull}
               >
-                {panelFull ? '⤢' : '⤢'}
+                <span className="text-sm leading-none">{panelFull ? '⤡' : '⤢'}</span>
               </Button>
               <Button
                 kind="quiet"
@@ -1414,8 +2022,9 @@ export function AgentWorkspacePage() {
                   setRightTab(null);
                 }}
                 title="关闭右侧面板"
+                aria-label="关闭右侧面板"
               >
-                ×
+                <Icon name="close" size={14} />
               </Button>
             </div>
           </div>
@@ -1460,6 +2069,91 @@ export function AgentWorkspacePage() {
           </div>
         </aside>
       )}
+
+      {/* Rename thread dialog (no native prompt) */}
+      <Dialog
+        open={renameTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) setRenameTarget(null);
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>重命名会话</DialogTitle>
+            <DialogDescription>修改当前会话在侧栏和标题栏显示的名称。</DialogDescription>
+          </DialogHeader>
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              submitRenameDialog();
+            }}
+          >
+            <Input
+              autoFocus
+              value={renameInput}
+              maxLength={80}
+              onChange={(event) => setRenameInput(event.target.value)}
+              placeholder="会话名称"
+            />
+            <DialogFooter className="mt-4">
+              <Button kind="secondary" onClick={() => setRenameTarget(null)}>
+                取消
+              </Button>
+              <Button kind="primary" type="submit" disabled={!renameInput.trim()}>
+                保存
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Delete confirmation dialog (no native confirm) */}
+      <Dialog
+        open={deleteTarget !== null}
+        onOpenChange={(open) => {
+          if (!open && !deleteMut.isPending) {
+            setDeleteTarget(null);
+            setManagementError('');
+          }
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>删除会话</DialogTitle>
+            <DialogDescription>
+              确定删除「{deleteTarget?.title || ''}」吗？删除后将无法恢复该会话的历史记录。
+            </DialogDescription>
+          </DialogHeader>
+          {managementError && (
+            <p role="alert" className="text-xs text-destructive-text">
+              {managementError}
+            </p>
+          )}
+          <DialogFooter className="mt-4">
+            <Button
+              kind="secondary"
+              disabled={deleteMut.isPending}
+              onClick={() => {
+                setDeleteTarget(null);
+                setManagementError('');
+              }}
+            >
+              取消
+            </Button>
+            <Button
+              kind="destructive"
+              disabled={deleteMut.isPending}
+              onClick={() => {
+                if (!deleteTarget) return;
+                setManagementError('');
+                deleteMut.mutate(deleteTarget.id);
+              }}
+            >
+              {deleteMut.isPending ? '正在删除...' : '删除'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

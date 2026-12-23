@@ -3,35 +3,50 @@ import { Markdown } from './markdown';
 import { ThinkingBlock } from './thinking-block';
 import { BundleRow, ToolRow } from './tool-row';
 import { MessageActionBar } from './message-action-bar';
-import { copyText } from './compat';
+import { cn, copyText } from './compat';
 import { formatDuration, groupTools } from './transcript-rows';
 import type { Translator, TurnItem } from './types';
 
+/* Assistant turn: copied from rdev/web/ui/components/agent/turn-view.tsx and
+ * adapted to AuroraOps' ToolRow/BundleRow surface. */
 export function TurnView({
   turn,
+  active = false,
+  dimmed = false,
   t,
+  copied,
+  onCopy,
   onAddToChat,
 }: {
   turn: TurnItem;
+  active?: boolean;
+  dimmed?: boolean;
   t: Translator;
+  copied?: boolean;
+  onCopy?: (text: string) => void;
   onAddToChat?: (text: string) => void;
 }) {
-  const [copied, setCopied] = useState(false);
-  const groups = groupTools(turn.tools, turn.streaming);
+  const [localCopied, setLocalCopied] = useState(false);
+  const groups = groupTools(turn.tools, active);
   const workedMs =
     turn.time !== undefined && turn.endedAt !== undefined
       ? Math.max(0, turn.endedAt - turn.time)
       : null;
+  const isCopied = copied ?? localCopied;
 
   const handleCopy = (text: string) => {
+    if (onCopy) {
+      onCopy(text);
+      return;
+    }
     void copyText(text).then(() => {
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1500);
+      setLocalCopied(true);
+      window.setTimeout(() => setLocalCopied(false), 1500);
     });
   };
 
   return (
-    <div className="group/message space-y-2">
+    <div className="group/message flex max-w-full min-w-0 flex-col gap-1.5 self-start">
       {turn.reasoning && (
         <ThinkingBlock
           text={turn.reasoning}
@@ -42,48 +57,54 @@ export function TurnView({
         />
       )}
 
-      {groups.length > 0 && (
-        <div className="space-y-1">
-          {groups.map((g, idx) =>
-            g.type === 'bundle' ? (
-              <BundleRow key={`b-${idx}`} bundle={g.bundle} t={t} />
-            ) : (
-              <ToolRow key={g.tool.id} tool={g.tool} t={t} />
-            ),
-          )}
+      {workedMs !== null && workedMs > 1000 && (
+        <div className="px-2 py-2 text-xs tabular-nums text-subtle-foreground">
+          {t('agent.workedFor', { duration: formatDuration(workedMs) })}
         </div>
       )}
 
       {turn.text ? (
-        <div className="px-1">
-          <Markdown text={turn.text} />
-          {!turn.streaming && (
-            <div className="mt-1 flex items-center justify-between gap-2">
-              {workedMs !== null && workedMs > 1000 ? (
-                <span className="text-[11px] tabular-nums text-muted-foreground">
-                  {t('agent.workedFor', { duration: formatDuration(workedMs) })}
-                </span>
-              ) : (
-                <span />
-              )}
-              <MessageActionBar
-                align="start"
-                text={turn.text}
-                timestamp={turn.time}
-                copied={copied}
-                onCopy={handleCopy}
-                onAddToChat={onAddToChat}
-                t={t}
-              />
-            </div>
+        <div
+          className={cn(
+            'w-full px-2 text-sm font-normal leading-relaxed',
+            turn.streaming &&
+              "after:ml-0.5 after:animate-pulse after:text-timeline-accent after:content-['▍']",
           )}
+        >
+          <Markdown text={turn.text} />
         </div>
       ) : turn.streaming ? (
-        <div className="flex items-center gap-2 px-1 py-1 text-xs text-muted-foreground">
+        <div className="flex items-center gap-2 px-2 py-1 text-xs text-muted-foreground">
           <span className="inline-block size-2 animate-pulse rounded-full bg-emerald-500" />
           <span className="animate-shine">正在思考与调用工具...</span>
         </div>
       ) : null}
+
+      {groups.length > 0 && (
+        <div className="relative my-1 pl-3 pr-2 before:pointer-events-none before:absolute before:bottom-1 before:left-1.5 before:top-0 before:w-px before:bg-border-seam before:content-['']">
+          <div className={cn('space-y-1', dimmed && 'opacity-40')}>
+            {groups.map((g, idx) =>
+              g.type === 'bundle' ? (
+                <BundleRow key={`b-${idx}`} bundle={g.bundle} t={t} />
+              ) : (
+                <ToolRow key={g.tool.id || g.tool.name} tool={g.tool} t={t} />
+              ),
+            )}
+          </div>
+        </div>
+      )}
+
+      {turn.text && !active && (
+        <MessageActionBar
+          align="start"
+          text={turn.text}
+          timestamp={turn.time}
+          copied={isCopied}
+          onCopy={handleCopy}
+          onAddToChat={onAddToChat}
+          t={t}
+        />
+      )}
     </div>
   );
 }
