@@ -214,7 +214,9 @@ export function WallpaperSettingsPage() {
   };
 
   const applyLocalFile = async (f: File) => {
-    if (!f.type.startsWith('image/')) {
+    const isImage =
+      f.type.startsWith('image/') || /\.(png|jpe?g|webp|bmp|gif)$/i.test(f.name);
+    if (!isImage) {
       appToast.error('请选择图片文件（PNG / JPG / WebP / BMP）');
       return;
     }
@@ -511,7 +513,7 @@ export function WallpaperSettingsPage() {
                   <input
                     ref={fileInputRef}
                     type="file"
-                    accept="image/jpeg,image/png,image/webp,image/bmp"
+                    accept=".jpg,.jpeg,.png,.bmp,.webp,image/*"
                     className="hidden"
                     onChange={(e) => {
                       const f = e.target.files?.[0];
@@ -868,7 +870,7 @@ export function WallpaperSettingsPage() {
                           <input
                             ref={logoInputRef}
                             type="file"
-                            accept="image/png,image/svg+xml,image/webp,image/jpeg"
+                            accept=".png,.svg,.webp,.jpg,.jpeg,image/*"
                             className="hidden"
                             onChange={(e) => {
                               const f = e.target.files?.[0];
@@ -1233,18 +1235,28 @@ export function WallpaperSettingsPage() {
                 )}
               </div>
             </CardHeader>
-            <CardContent className="grid gap-2 p-4 sm:grid-cols-2 lg:grid-cols-3">
+            <CardContent className="grid gap-2.5 p-4 sm:grid-cols-2 lg:grid-cols-3">
               {results.map((r) => (
                 <div
                   key={r.deviceId}
-                  className="flex items-center justify-between gap-2 rounded-lg border border-border-seam bg-surface-recessed px-3 py-2 text-xs"
+                  className="space-y-1 rounded-lg border border-border-seam bg-surface-recessed p-3 text-xs"
                 >
-                  <span className="truncate font-medium text-foreground">
-                    #{r.deviceId} {r.deviceName || '未知设备'}
-                  </span>
-                  <Badge pill tone={r.ok ? 'positive' : 'destructive'}>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate font-medium text-foreground">
+                      #{r.deviceId} {r.deviceName || '未知设备'}
+                    </span>
+                    <Badge pill tone={r.ok ? 'positive' : 'destructive'}>
+                      {r.ok ? '成功' : '失败'}
+                    </Badge>
+                  </div>
+                  <p
+                    className={cn(
+                      'break-all text-[11px] leading-relaxed',
+                      r.ok ? 'text-muted-foreground' : 'text-destructive',
+                    )}
+                  >
                     {r.message}
-                  </Badge>
+                  </p>
                 </div>
               ))}
             </CardContent>

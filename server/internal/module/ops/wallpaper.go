@@ -85,7 +85,7 @@ func encodePSUTF16LE(script string) string {
 	for i, r := range runes {
 		binary.LittleEndian.PutUint16(out[i*2:i*2+2], r)
 	}
-	return "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " + base64.StdEncoding.EncodeToString(out)
+	return "powershell -NoProfile -NonInteractive -OutputFormat Text -ExecutionPolicy Bypass -EncodedCommand " + base64.StdEncoding.EncodeToString(out)
 }
 
 // buildWallpaperCommand generates a cross-platform wallpaper script with broad
@@ -108,12 +108,35 @@ func buildWallpaperCommand(isWin bool, downloadURL, ext, fit string) string {
 			tile = "1"
 		}
 		ps := fmt.Sprintf(`$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue';
-try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 -bor 3072 } catch { try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch {} };
-[System.Net.ServicePointManager]::ServerCertificateValidationCallback={$true};
-$dir='C:\ProgramData\AuroraOps\wallpapers'; New-Item -ItemType Directory -Force -Path $dir | Out-Null;
+foreach ($proto in @(3072, 768, 192)) { try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor $proto } catch {} };
+try { [System.Net.ServicePointManager]::ServerCertificateValidationCallback = {$true} } catch {};
+$dir='C:\ProgramData\AuroraOps\wallpapers';
+if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null };
 Get-ChildItem -Path $dir -Filter 'wallpaper-*' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue;
-$dst=Join-Path $dir ('wallpaper-%d%s');
-Invoke-WebRequest -UseBasicParsing -Uri '%s' -OutFile $dst;
+$rawDst=Join-Path $dir ('wallpaper-%d%s');
+$downloaded=$false;
+try {
+  $wc = New-Object System.Net.WebClient;
+  $wc.DownloadFile('%s', $rawDst);
+  $downloaded=$true;
+} catch {};
+if (-not $downloaded) {
+  try { Invoke-WebRequest -UseBasicParsing -Uri '%s' -OutFile $rawDst; $downloaded=$true } catch {};
+};
+if (-not $downloaded) {
+  & certutil.exe -urlcache -split -f '%s' "$rawDst" 2>$null | Out-Null;
+  if (Test-Path $rawDst) { $downloaded=$true };
+};
+if (-not $downloaded -or -not (Test-Path $rawDst)) { throw 'Download wallpaper failed' };
+$dst=$rawDst;
+try {
+  Add-Type -AssemblyName System.Drawing -ErrorAction Stop;
+  $bmpDst=Join-Path $dir ('wallpaper-%d.bmp');
+  $img=[System.Drawing.Image]::FromFile($rawDst);
+  $img.Save($bmpDst, [System.Drawing.Imaging.ImageFormat]::Bmp);
+  $img.Dispose();
+  if (Test-Path $bmpDst) { $dst=$bmpDst };
+} catch {};
 $refreshScript = Join-Path $dir 'apply-wallpaper.ps1';
 $scriptBody = @"
 Set-ItemProperty -Path 'HKCU:\Control Panel\Desktop' -Name Wallpaper -Value '$dst' -ErrorAction SilentlyContinue
@@ -123,7 +146,7 @@ Remove-ItemProperty -Path 'HKCU:\Control Panel\Desktop' -Name TranscodedImageCac
 Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class AoWp { [DllImport("user32.dll", CharSet=CharSet.Auto)] public static extern int SystemParametersInfo(int uAction, int uParam, string lpvParam, int fuWinIni); }'
 [AoWp]::SystemParametersInfo(20, 0, '$dst', 3) | Out-Null
 "@;
-Set-Content -Path $refreshScript -Value $scriptBody -Encoding UTF8;
+Set-Content -Path $refreshScript -Value $scriptBody -Encoding ASCII;
 Set-ItemProperty -Path 'HKCU:\Control Panel\Desktop' -Name Wallpaper -Value $dst -ErrorAction SilentlyContinue;
 Set-ItemProperty -Path 'HKCU:\Control Panel\Desktop' -Name WallpaperStyle -Value '%s' -ErrorAction SilentlyContinue;
 Set-ItemProperty -Path 'HKCU:\Control Panel\Desktop' -Name TileWallpaper -Value '%s' -ErrorAction SilentlyContinue;
@@ -142,27 +165,31 @@ try {
 } catch {};
 $activeUser = $null;
 try {
-  $exp = Get-CimInstance Win32_Process -Filter "Name='explorer.exe'" -ErrorAction SilentlyContinue | Select-Object -First 1;
+  $exp = Get-WmiObject Win32_Process -Filter "Name='explorer.exe'" -ErrorAction SilentlyContinue | Select-Object -First 1;
   if ($exp) {
-    $owner = Invoke-CimMethod -InputObject $exp -MethodName GetOwner -ErrorAction SilentlyContinue;
-    if ($owner.User) {
-      $activeUser = if ($owner.Domain) { "$($owner.Domain)\$($owner.User)" } else { $owner.User };
+    $owner = $exp.GetOwner();
+    if ($owner -and $owner.User) {
+      if ($owner.Domain) { $activeUser = "$($owner.Domain)\$($owner.User)" } else { $activeUser = $owner.User };
     }
   }
 } catch {};
 if (-not $activeUser) {
-  try { $activeUser = (Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue).UserName } catch {};
+  try { $activeUser = (Get-WmiObject Win32_ComputerSystem -ErrorAction SilentlyContinue).UserName } catch {};
 };
 if ($activeUser -and ($env:USERNAME -eq 'SYSTEM' -or [System.Security.Principal.WindowsIdentity]::GetCurrent().IsSystem)) {
   $tn = 'AuroraOpsWallpaperRefresh';
   $tr = 'powershell.exe -WindowStyle Hidden -NoProfile -ExecutionPolicy Bypass -File "' + $refreshScript + '"';
   & schtasks.exe /Create /TN $tn /TR $tr /SC ONCE /ST 00:00 /RU "$activeUser" /IT /RL LIMITED /F 2>$null | Out-Null;
   & schtasks.exe /Run /TN $tn 2>$null | Out-Null;
-  Start-Sleep -Milliseconds 1200;
+  Start-Sleep -Seconds 2;
   & schtasks.exe /Delete /TN $tn /F 2>$null | Out-Null;
 };
 Write-Output ("WALLPAPER_APPLIED:" + $dst)`,
-			ts, ext, strings.ReplaceAll(downloadURL, "'", "''"),
+			ts, ext,
+			strings.ReplaceAll(downloadURL, "'", "''"),
+			strings.ReplaceAll(downloadURL, "'", "''"),
+			strings.ReplaceAll(downloadURL, "'", "''"),
+			ts,
 			style, tile, style, tile, style, tile)
 		return encodePSUTF16LE(ps)
 	}
@@ -300,11 +327,21 @@ func (h *Handler) applyWallpaperToDevice(ctx context.Context, dev OpsDevice, dow
 	_ = json.Unmarshal(resp.Payload, &execOut)
 	if resp.Error != "" || execOut.Error != "" || execOut.ExitCode != 0 {
 		msg := strings.TrimSpace(execOut.Stderr)
+		if strings.HasPrefix(msg, "#< CLIXML") {
+			// Strip PowerShell CLIXML envelope if any remains
+			msg = strings.TrimSpace(execOut.Error)
+			if msg == "" {
+				msg = fmt.Sprintf("壁纸脚本执行失败（退出码 %d）", execOut.ExitCode)
+			}
+		}
 		if msg == "" {
 			msg = strings.TrimSpace(execOut.Error)
 		}
 		if msg == "" {
 			msg = fmt.Sprintf("退出码 %d", execOut.ExitCode)
+		}
+		if len(msg) > 220 {
+			msg = msg[:220] + "…"
 		}
 		return scheduledItemResult{DeviceID: dev.ID, DeviceName: dev.Name, OK: false, Message: msg}
 	}
