@@ -703,6 +703,7 @@ async fn handle_client_update(
 ) {
     let release_id = payload.get("releaseId").and_then(|v| v.as_str()).unwrap_or("").to_string();
     let version = payload.get("version").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let filename = payload.get("filename").and_then(|v| v.as_str()).unwrap_or("").to_string();
     let expected_sha = payload.get("sha256").and_then(|v| v.as_str()).unwrap_or("").to_ascii_lowercase();
     let download_path = payload.get("downloadPath").and_then(|v| v.as_str()).unwrap_or("").to_string();
 
@@ -730,6 +731,20 @@ async fn handle_client_update(
 
     if download_path.is_empty() {
         send_status("failed", "missing downloadPath").await;
+        return;
+    }
+    let vl = version.to_ascii_lowercase();
+    let fl = filename.to_ascii_lowercase();
+    if vl.contains("-go")
+        || fl.contains("-go")
+        || fl == "auroraops-client.exe"
+        || fl == "auroraops-client"
+    {
+        send_status("failed", "flavor mismatch: cannot apply Go client package to Rust client").await;
+        return;
+    }
+    if fl.ends_with(".deb") || fl.ends_with(".rpm") || fl.ends_with(".tar.gz") || fl.ends_with(".tgz") {
+        send_status("failed", "unsupported direct binary update format (use raw executable)").await;
         return;
     }
     let st = store.snapshot();

@@ -182,9 +182,47 @@ func main() {
 			"sha256":       rel.SHA256,
 			"downloadPath": rel.DownloadURL,
 		})
+		relFlavor := ""
+		if strings.Contains(strings.ToLower(rel.Version), "-rs") || strings.Contains(strings.ToLower(rel.Filename), "-rs") {
+			relFlavor = "rs"
+		} else if strings.Contains(strings.ToLower(rel.Version), "-go") || strings.Contains(strings.ToLower(rel.Filename), "-go") || strings.EqualFold(rel.Filename, "auroraops-client.exe") {
+			relFlavor = "go"
+		}
 		for _, d := range devs {
 			if len(deviceIDs) == 0 && (normOS(d.OsName) != strings.ToLower(rel.Platform) || normArch(d.Architecture) != normArch(rel.Arch)) {
 				continue
+			}
+			// Guard against cross-flavor overwrite (e.g. pushing Go client to Rust client).
+			if relFlavor != "" {
+				devVer := strings.ToLower(strings.TrimSpace(d.ClientVersion))
+				if relFlavor == "go" && (strings.Contains(devVer, "-rs") || strings.Contains(devVer, "rust")) {
+					if len(deviceIDs) == 0 {
+						continue
+					}
+					res.Total++
+					res.Skipped++
+					res.Results = append(res.Results, releases.PushItem{
+						DeviceID:   d.ID,
+						DeviceName: d.Name,
+						OK:         false,
+						Message:    "客户端类型不匹配：目标为 Rust 客户端，不能推送 Go 安装包",
+					})
+					continue
+				}
+				if relFlavor == "rs" && (strings.Contains(devVer, "-go") || strings.Contains(devVer, "dev")) {
+					if len(deviceIDs) == 0 {
+						continue
+					}
+					res.Total++
+					res.Skipped++
+					res.Results = append(res.Results, releases.PushItem{
+						DeviceID:   d.ID,
+						DeviceName: d.Name,
+						OK:         false,
+						Message:    "客户端类型不匹配：目标为 Go 客户端，不能推送 Rust 安装包",
+					})
+					continue
+				}
 			}
 			res.Total++
 			if !tunnelMgr.HasAgentChannel(d.ID) {

@@ -772,6 +772,18 @@ func (c *Channel) handleClientUpdate(send func(agentproto.Frame) error, payload 
 	if err := json.Unmarshal(payload, &p); err != nil || strings.TrimSpace(p.DownloadPath) == "" {
 		return
 	}
+	vl := strings.ToLower(strings.TrimSpace(p.Version))
+	fl := strings.ToLower(strings.TrimSpace(p.Filename))
+	if strings.Contains(vl, "-rs") || strings.Contains(fl, "-rs") {
+		raw, _ := json.Marshal(map[string]any{
+			"releaseId": p.ReleaseID,
+			"version":   p.Version,
+			"status":    "failed",
+			"message":   "flavor mismatch: cannot apply Rust client package to Go client",
+		})
+		_ = send(agentproto.Frame{Type: agentproto.FrameClientUpdateRes, Payload: raw})
+		return
+	}
 	report := func(status, msg string) {
 		raw, _ := json.Marshal(map[string]any{
 			"releaseId": p.ReleaseID,
