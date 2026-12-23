@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { createApiClient } from '../../api/client';
 import { SingleSelect } from '../../components/patterns';
-import { Badge, SegmentedControl, appToast, cn } from '../../components/ui';
+import { SegmentedControl, appToast, cn } from '../../components/ui';
 import { useSession } from '../../state/session';
 
 export type DesktopProtocolKind = 'airhand' | 'weylus' | 'mjpeg';
@@ -276,44 +276,35 @@ export function DesktopProtocolBar({
   supportedProtocols: DesktopProtocolKind[];
   onSelectProtocol: (next: DesktopProtocolKind) => void;
 }) {
+  const labels = { airhand: 'Airhand', weylus: 'RDev · Weylus', mjpeg: 'MJPEG' };
+  const canSwitch = allowSessionSwitch && supportedProtocols.length > 1;
   return (
-    <>
-      {protocol === 'airhand' && connected && (
-        <Badge pill tone="positive">
-          {airhandTransport === 'quic' ? 'Airhand · QUIC 4433' : 'Airhand · WSS'}
-        </Badge>
-      )}
-      {protocol === 'weylus' && connected && (
-        <Badge pill tone="info">
-          Weylus · H.264
-        </Badge>
-      )}
-      {protocol === 'mjpeg' && connected && (
-        <Badge pill tone="neutral">
-          MJPEG
-        </Badge>
-      )}
-      {allowSessionSwitch && supportedProtocols.length > 1 && (
-        <div className="inline-flex items-center rounded-md border border-border-seam bg-surface-recessed p-0.5 text-[11px]">
+    <div role="group" aria-label="桌面协议" className="inline-flex items-center gap-2">
+      {canSwitch ? (
+        <div className="inline-flex items-center gap-0.5 rounded-lg bg-surface-recessed p-0.5">
           {supportedProtocols.map((p) => (
             <button
               key={p}
               type="button"
-              onClick={() => {
-                if (p !== protocol) onSelectProtocol(p);
-              }}
+              aria-pressed={p === protocol}
+              onClick={() => { if (p !== protocol) onSelectProtocol(p); }}
               className={cn(
-                'cursor-pointer rounded px-1.5 py-0.5 font-medium transition-colors',
-                protocol === p
-                  ? 'bg-primary text-primary-foreground'
+                'rounded-md px-2 py-1 text-xs font-medium transition-colors',
+                p === protocol
+                  ? 'bg-card text-foreground shadow-sm ring-1 ring-border-seam'
                   : 'text-muted-foreground hover:text-foreground',
               )}
             >
-              {p === 'airhand' ? 'Airhand' : p === 'weylus' ? 'Weylus' : 'MJPEG'}
+              {labels[p]}
             </button>
           ))}
         </div>
+      ) : <span className="font-medium">{labels[protocol]}</span>}
+      {connected && protocol === 'airhand' && airhandTransport && (
+        <span className="font-mono text-2xs text-muted-foreground">
+          {airhandTransport === 'quic' ? 'QUIC' : 'WSS'}
+        </span>
       )}
-    </>
+    </div>
   );
 }

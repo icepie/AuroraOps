@@ -27,21 +27,19 @@ export function ApprovalCard({
   return (
     <div
       className={cn(
-        'w-full rounded-lg border px-3.5 py-2.5 text-xs',
+        'w-full min-w-0 rounded-xl border px-4 py-3 text-xs',
         pending
-          ? 'border-border bg-surface-recessed'
+          ? 'border-warning/50 bg-card'
           : item.state === 'denied'
             ? 'border-destructive'
             : 'border-success',
       )}
     >
-      <div className="flex items-center gap-2 text-xs leading-5 text-muted-foreground">
-        {pending && (
-          <span className="size-2 shrink-0 rounded-full bg-attention ring-[3px] ring-surface-attention" />
-        )}
+      <div className="flex flex-wrap items-center gap-2 text-xs leading-5 text-muted-foreground">
+        {pending && <span className="shrink-0 font-medium text-warning-text">待审批</span>}
         <ToolIcon name={item.name} className="size-3.5 shrink-0 text-muted-foreground" />
         <span className="shrink-0 font-medium text-foreground">{item.name}</span>
-        <span className="flex-1 truncate font-medium text-foreground">
+        <span className="min-w-0 flex-1 basis-40 break-words font-medium text-foreground">
           {item.summary || (item.args || '').replace(/\s+/g, ' ').trim()}
         </span>
         {!pending && (
@@ -63,7 +61,7 @@ export function ApprovalCard({
         type="button"
         onClick={() => setShowArgs((o) => !o)}
         aria-expanded={showArgs}
-        className="mt-1 flex cursor-pointer items-center gap-1 text-2xs tracking-wide text-muted-foreground uppercase transition-colors hover:text-foreground"
+        className="mt-1 flex cursor-pointer items-center gap-1 text-2xs text-muted-foreground transition-colors hover:text-foreground"
       >
         <Icon
           name="chevronRight"

@@ -95,7 +95,7 @@ type RightPanelTab = 'desktop' | 'terminal' | 'files' | 'telemetry' | null;
 
 const SIDEBAR_MIN_WIDTH = 240;
 const SIDEBAR_MAX_WIDTH = 460;
-const SIDEBAR_DEFAULT_WIDTH = 312;
+const SIDEBAR_DEFAULT_WIDTH = 280;
 
 const PERM_MODES: Array<{
   mode: AgentPermMode;
@@ -103,7 +103,7 @@ const PERM_MODES: Array<{
   hint: string;
   icon: IconName;
 }> = [
-  { mode: 'auto', label: '完全访问', hint: '所有工具调用不再询问', icon: 'unlock' },
+  { mode: 'auto', label: '完全访问', hint: '后续执行时所有工具调用自动批准', icon: 'unlock' },
   { mode: 'ask', label: '写操作需批准', hint: '危险工具执行前询问', icon: 'folderEdit' },
   { mode: 'ask_all', label: '始终询问', hint: '每次工具调用都询问', icon: 'securityCheck' },
 ];
@@ -266,7 +266,21 @@ export function AgentWorkspacePage() {
   );
 
   // Sidebar & thread state
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [narrow, setNarrow] = useState(() => window.matchMedia('(max-width: 767px)').matches);
+  const [sidebarOpen, setSidebarOpen] = useState(() => !window.matchMedia('(max-width: 767px)').matches);
+  useEffect(() => {
+    const query = window.matchMedia('(max-width: 767px)');
+    const onChange = () => {
+      setNarrow(query.matches);
+      setSidebarOpen(!query.matches);
+    };
+    if (typeof query.addEventListener === 'function') {
+      query.addEventListener('change', onChange);
+      return () => query.removeEventListener('change', onChange);
+    }
+    query.addListener(onChange);
+    return () => query.removeListener(onChange);
+  }, []);
   const [sidebarWidth, setSidebarWidth] = useState(() => {
     try {
       const saved = Number(window.localStorage.getItem('auroraops.agent.sidebarWidth'));
@@ -297,6 +311,7 @@ export function AgentWorkspacePage() {
   const [rightTab, setRightTab] = useState<RightPanelTab>(null);
   const [panelDeviceId, setPanelDeviceId] = useState<number>(0);
   const [panelFull, setPanelFull] = useState(false);
+  const panelExpanded = panelFull || (narrow && rightTab !== null);
   const [panelWidthPct, setPanelWidthPct] = useState<number>(() => {
     try {
       const saved = Number(window.localStorage.getItem('auroraops.agent.panelWidthPct'));
@@ -483,6 +498,11 @@ export function AgentWorkspacePage() {
     streamThreadRef.current = activeThreadId;
   }, [activeThreadId]);
 
+  // A permission choice must not carry over to another conversation.
+  useEffect(() => {
+    setPermMode('ask');
+  }, [activeThreadId]);
+
   // Once a thread is observed idle, allow a future run to be attached again.
   useEffect(() => {
     if (!streaming && threadDetailQuery.data?.running === false) {
@@ -591,6 +611,7 @@ export function AgentWorkspacePage() {
     onSuccess: (thread) => {
       void qc.invalidateQueries({ queryKey: ['ops-agent-threads'] });
       setActiveThreadId(thread.id);
+      if (narrow) setSidebarOpen(false);
     },
     onError: (err) => appToast.error(err instanceof Error ? err.message : '创建对话失败'),
   });
@@ -1135,7 +1156,7 @@ export function AgentWorkspacePage() {
       className="agent-workspace relative flex h-full min-h-0 w-full flex-1 overflow-hidden bg-background text-foreground"
     >
       {/* 1. Left Thread Sidebar (rdev ThreadSidebar layout) */}
-      {sidebarOpen && !panelFull && (
+      {sidebarOpen && !panelExpanded && (
         <>
           <button
             type="button"
@@ -1145,8 +1166,8 @@ export function AgentWorkspacePage() {
           />
           <aside
             aria-label="会话列表"
-            style={{ width: sidebarWidth }}
-            className="flex shrink-0 flex-col overflow-hidden border-r border-border-seam bg-sidebar text-sidebar-foreground select-none max-md:absolute max-md:inset-y-0 max-md:left-0 max-md:z-20 max-md:w-[min(calc(100vw_-_48px),360px)]"
+            style={{ width: narrow ? "min(calc(100% - 48px), 360px)" : sidebarWidth }}
+            className="flex shrink-0 flex-col overflow-hidden border-r border-border-seam bg-sidebar text-sidebar-foreground select-none max-md:absolute max-md:inset-y-0 max-md:left-0 max-md:z-20 "
           >
             <div className="flex min-h-12 shrink-0 flex-wrap items-center gap-1 border-b border-border-seam px-2 py-2">
               <button
@@ -1317,6 +1338,7 @@ export function AgentWorkspacePage() {
                                 onClick={() => {
                                   setActiveThreadId(thread.id);
                                   setManagementError('');
+                                  if (narrow) setSidebarOpen(false);
                                 }}
                               >
                                 {renamingId === thread.id ? (
@@ -1347,7 +1369,7 @@ export function AgentWorkspacePage() {
                                       <button
                                         type="button"
                                         aria-label="会话操作"
-                                        className="flex size-7 shrink-0 items-center justify-center rounded-md text-subtle-foreground opacity-0 transition-opacity group-hover/thread:opacity-100 group-focus-within/thread:opacity-100 data-[state=open]:bg-state-active data-[state=open]:opacity-100 hover:bg-state-hover hover:text-muted-foreground"
+                                        className="flex size-7 shrink-0 items-center justify-center rounded-md text-subtle-foreground max-md:opacity-100 md:opacity-0 transition-opacity group-hover/thread:opacity-100 group-focus-within/thread:opacity-100 data-[state=open]:bg-state-active data-[state=open]:opacity-100 hover:bg-state-hover hover:text-muted-foreground"
                                         onClick={(e) => e.stopPropagation()}
                                         onPointerDown={(e) => e.stopPropagation()}
                                       >
@@ -1405,7 +1427,7 @@ export function AgentWorkspacePage() {
                   <Icon name="chevronDown" className="size-3 shrink-0" />
                 </button>
                 {devicePickerOpen && (
-                  <div className="absolute bottom-full left-0 z-50 mb-2 w-72 rounded-xl border border-border bg-popover p-2.5 shadow-[var(--bb-shadow-overlay)]">
+                  <div className="absolute bottom-full left-0 z-50 mb-2 w-72 max-w-[calc(100vw-72px)] rounded-xl border border-border bg-popover p-2.5 shadow-[var(--bb-shadow-overlay)]">
                     <div className="flex items-center justify-between gap-1.5 pb-2">
                       <span className="text-xs font-semibold text-foreground">选择目标设备范围</span>
                       <div className="flex items-center gap-1">
@@ -1497,7 +1519,7 @@ export function AgentWorkspacePage() {
       )}
 
       {/* 2. Center Chat Pane (powered by copied rdev conversation components) */}
-      {!panelFull && (
+      {!panelExpanded && (
         <section className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
           {/* Slim header: sidebar toggle + status + thread title | scope + actions */}
           <header className="flex h-12 shrink-0 items-center gap-x-2 border-b border-border-seam px-3 text-xs text-muted-foreground select-none">
@@ -1507,7 +1529,7 @@ export function AgentWorkspacePage() {
               aria-label={sidebarOpen ? '收起对话列表' : '展开对话列表'}
               aria-expanded={sidebarOpen}
               onClick={() => setSidebarOpen((v) => !v)}
-              className="shrink-0 md:hidden"
+              className="shrink-0"
             >
               <Icon name="panelLeft" size={15} />
             </Button>
@@ -1604,8 +1626,21 @@ export function AgentWorkspacePage() {
           >
             <div className="mx-auto flex w-full max-w-[760px] min-w-0 flex-col gap-1 px-4 pt-3 pb-3">
               {transcript.length === 0 && !liveUserMsg && !liveTurn && (
-                <div className="px-4 py-12 text-center text-sm whitespace-pre-wrap text-muted-foreground">
-                  向 Agent 描述要执行的任务，例如设备诊断、巡检、命令执行或文件操作。
+                <div className="mx-auto w-full max-w-lg px-2 py-12 text-center">
+                  <h2 className="text-xl font-semibold tracking-tight text-foreground">今天需要处理什么？</h2>
+                  <p className="mt-2 text-sm text-muted-foreground">选择目标设备后，描述希望智能体协助完成的任务。</p>
+                  <div className="mt-6 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    {['检查设备运行状态', '分析近期异常日志', '查看硬件与系统信息', '检查磁盘空间使用情况'].map((prompt) => (
+                      <button key={prompt} type="button"
+                        className="rounded-lg border border-border-seam bg-card px-3 py-3 text-left text-sm hover:bg-state-hover"
+                        onClick={() => {
+                          setInput(prompt);
+                          composerRef.current?.focus();
+                        }}>
+                        {prompt}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               )}
 
@@ -1672,7 +1707,6 @@ export function AgentWorkspacePage() {
                   onDecide={(decision) => {
                     if (!activeThreadId || !token) return;
                     setApprovals((prev) => prev.filter((a) => a.id !== item.id));
-                    if (decision === 'always') setPermMode('auto');
                     void approveAgentTool(token, activeThreadId, item.id, decision).catch(
                       (err) => {
                         setApprovals((prev) =>
@@ -1720,10 +1754,10 @@ export function AgentWorkspacePage() {
           />
 
           {/* Composer */}
-          <footer className="shrink-0 px-4 pb-2">
+          <footer className="shrink-0 px-3 pb-2 sm:px-4">
             <div className="mx-auto w-full max-w-[760px]">
               {todos.length > 0 && <TodoCard todos={todos} t={agentT} />}
-              <div className="relative w-full rounded-xl border border-border bg-background shadow-[var(--shadow-lift)]">
+              <div className="relative w-full rounded-2xl border border-border bg-card shadow-[var(--shadow-lift)]">
                 {slashOpen && (
                   <div
                     id="agent-slash-list"
@@ -1953,7 +1987,9 @@ export function AgentWorkspacePage() {
 
               {/* rdev footer strip: device + connection | permissions + context */}
               <div className="mt-1 flex min-h-6 max-h-6 select-none items-center justify-between gap-2 overflow-hidden pl-[15px] pr-3.5 max-md:mt-0 max-md:min-h-11 max-md:max-h-11">
-                <span className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden text-xs text-muted-foreground">
+                <button type="button" aria-label="选择目标设备" title={selectedDeviceLabel}
+                  onClick={() => { setSidebarOpen(true); setDevicePickerOpen(true); }}
+                  className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden rounded text-xs text-muted-foreground hover:text-foreground">
                   {effectivePanelDeviceId ? (
                     <OsIcon
                       osName={devices.find((d) => d.id === effectivePanelDeviceId)?.osName}
@@ -1968,13 +2004,14 @@ export function AgentWorkspacePage() {
                       st.enabled ? 'bg-success' : 'bg-destructive'
                     }`}
                   />
-                </span>
+                </button>
                 <span className="flex shrink-0 items-center gap-2">
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
                       <button
                         type="button"
-                        aria-label="权限模式"
+                        aria-label="下次执行权限模式"
+                        title="下次执行的工具审批策略"
                         className={`flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1 text-xs transition-colors ${
                           permMode === 'auto'
                             ? 'text-warning-text hover:text-warning-text data-[state=open]:text-warning-text'
@@ -2036,7 +2073,7 @@ export function AgentWorkspacePage() {
       )}
 
       {/* Draggable Split Resize Handle */}
-      {rightTab && !panelFull && (
+      {rightTab && !panelExpanded && (
         <div
           role="separator"
           aria-orientation="vertical"
@@ -2055,9 +2092,9 @@ export function AgentWorkspacePage() {
       {/* 3. Right Dockable Device Workspace Panel (rdev AgentRightPanel layout) */}
       {rightTab && (
         <aside
-          style={panelFull ? undefined : { width: `${panelWidthPct}%` }}
+          style={panelExpanded ? undefined : { width: `${panelWidthPct}%` }}
           className={
-            panelFull
+            panelExpanded
               ? 'flex min-h-0 min-w-0 flex-1 flex-col bg-sidebar'
               : 'flex min-h-0 min-w-[360px] max-w-[75%] shrink-0 flex-col bg-sidebar'
           }
@@ -2113,6 +2150,7 @@ export function AgentWorkspacePage() {
                 kind="quiet"
                 size="icon"
                 onClick={() => setPanelFull((v) => !v)}
+                className="max-md:hidden"
                 title={panelFull ? '退出全屏' : '最大化右侧面板'}
                 aria-label={panelFull ? '退出全屏' : '最大化右侧面板'}
                 aria-pressed={panelFull}

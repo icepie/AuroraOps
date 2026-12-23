@@ -1489,10 +1489,7 @@ mod native {
                                 )
                                 .children(|ui| {
                                     if !self.service_online {
-                                        ui.text(format!(
-                                            "后台服务未连接: {}",
-                                            self.service_error
-                                        ))
+                                        ui.text("后台服务未连接，请确认客户端服务正在运行。")
                                         .text_sm()
                                         .text_color(Color::hex(0xEF4444));
                                         if ui.button("重新检测服务").outline().small().clicked() {
@@ -1501,7 +1498,11 @@ mod native {
                                     }
 
                                     if self.show_onboarding_diag {
-                                        ui.heading("诊断与本机运行信息").text_size(15);
+                                        ui.heading("诊断信息").text_size(15);
+                                        if !self.service_online {
+                                            ui.text(&self.service_error).text_sm()
+                                                .text_color(theme.muted_foreground);
+                                        }
                                         let uuid = self
                                             .status
                                             .as_ref()
@@ -2087,7 +2088,7 @@ mod native {
                             .bg(theme.surface)
                             .border(1, theme.border)
                             .children(|ui| {
-                                ui.sidebar_item(&mut self.page, Page::Home, "首页")
+                                ui.sidebar_item(&mut self.page, Page::Home, "设备概览")
                                     .icon(IconName::Home);
                                 let chat_label = if self.chat_unread > 0 {
                                     format!("协助与消息 ({})", self.chat_unread)
@@ -2101,7 +2102,7 @@ mod native {
                                 ui.sidebar_item(&mut self.page, Page::Diagnostics, "诊断日志")
                                     .icon(IconName::Terminal);
                                 ui.separator();
-                                ui.sidebar_item(&mut self.page, Page::About, "关于")
+                                ui.sidebar_item(&mut self.page, Page::About, "外观与关于")
                                     .icon(IconName::Info);
                             });
 
@@ -2185,103 +2186,29 @@ mod native {
                                                         self.show_support_bar = true;
                                                         self.refresh_chat();
                                                     }
-                                                    let chat_btn_label = if self.chat_unread > 0 {
-                                                        format!("协助与消息 ({})", self.chat_unread)
-                                                    } else {
-                                                        "协助与消息".to_string()
-                                                    };
-                                                    if ui.button(chat_btn_label).outline().clicked() {
-                                                        self.page = Page::Chat;
-                                                        self.chat_unread = 0;
-                                                        self.refresh_chat();
-                                                    }
-                                                    if ui.button("设备资料").outline().clicked() {
-                                                        self.page = Page::Profile;
-                                                        self.load_server_profile();
-                                                    }
-                                                    if ui
-                                                        .button(format!(
-                                                            "诊断日志（待上报 {pending_count}）"
-                                                        ))
-                                                        .ghost()
-                                                        .clicked()
-                                                    {
-                                                        self.page = Page::Diagnostics;
-                                                    }
                                                 });
                                             });
 
                                             // 2. 运行摘要卡
                                             ui.container(card).children(|ui| {
-                                                ui.heading("运行与资产摘要").text_size(13);
+                                                ui.heading("设备信息").text_size(15);
                                                 let loc_text = if st.location.trim().is_empty() {
                                                     "未分配位置"
                                                 } else {
                                                     st.location.as_str()
                                                 };
-                                                let uuid_short = if st.device_uuid.len() > 12 {
-                                                    format!("{}…", &st.device_uuid[..12])
-                                                } else {
-                                                    st.device_uuid.clone()
-                                                };
-                                                ui.text(format!(
-                                                    "位置：{} · 资料版本：v{} · 设备标识：{}",
-                                                    loc_text, st.profile_version, uuid_short
-                                                ))
-                                                .text_sm()
-                                                .text_color(theme.muted_foreground);
-                                                ui.text(format!(
-                                                    "局域网发现：{} · 待上报日志：{} 条 · 会话消息：{} 条",
-                                                    if st.udp_available { "可用" } else { "未启用" },
-                                                    pending_count,
-                                                    self.chat_messages.len()
-                                                ))
-                                                .text_sm()
-                                                .text_color(theme.muted_foreground);
-                                            });
-
-                                            // 3. 托盘与后台服务卡
-                                            ui.container(card).children(|ui| {
-                                                ui.heading("托盘图标与后台常驻").text_size(13);
-                                                ui.text("关闭窗口后后台服务与远程协助通道继续运行")
+                                                ui.text(format!("位置：{loc_text}"))
+                                                    .text_sm();
+                                                ui.text(format!("设备编号：#{}", st.device_id))
                                                     .text_sm()
                                                     .text_color(theme.muted_foreground);
-                                                ui.row().gap(8).items_center().children(|ui| {
-                                                    let (tray_png, _) = tray::resolve_tray_icon(
-                                                        self.tray_style,
-                                                        32,
-                                                        self.is_dark(),
-                                                    );
-                                                    if let Ok(preview) = Bitmap::from_png(tray_png)
-                                                    {
-                                                        ui.image(&preview).w(24.0).h(24.0);
-                                                    }
-                                                    for style in [
-                                                        TrayIconStyle::Color,
-                                                        TrayIconStyle::Mono,
-                                                        TrayIconStyle::System,
-                                                    ] {
-                                                        let clicked = if self.tray_style == style {
-                                                            ui.button(style.label())
-                                                                .primary()
-                                                                .small()
-                                                                .clicked()
-                                                        } else {
-                                                            ui.button(style.label())
-                                                                .outline()
-                                                                .small()
-                                                                .clicked()
-                                                        };
-                                                        if clicked {
-                                                            self.tray_style = style;
-                                                            self.toast(format!(
-                                                                "已切换为{}",
-                                                                style.label()
-                                                            ));
-                                                        }
-                                                    }
-                                                });
+                                                if pending_count > 0 {
+                                                    ui.text(format!("{} 条日志等待上报", pending_count))
+                                                        .text_sm()
+                                                        .text_color(theme.muted_foreground);
+                                                }
                                             });
+
                                         }
                                     }
                                     Page::Chat => {}
@@ -2329,7 +2256,7 @@ mod native {
                                     }
                                     Page::Diagnostics => {
                                         ui.container(card).children(|ui| {
-                                            ui.heading("诊断与本机运行信息").text_size(15);
+                                            ui.heading("诊断信息").text_size(15);
                                             if let Some(st) = &self.status {
                                                 ui.text(format!(
                                                     "安装实例 UUIDv4（非凭据）: {}",
@@ -2376,6 +2303,47 @@ mod native {
                                         });
                                     }
                                     Page::About => {
+                                            ui.container(card).children(|ui| {
+                                                ui.heading("托盘图标").text_size(15);
+                                                ui.text("关闭窗口后后台服务与远程协助通道继续运行")
+                                                    .text_sm()
+                                                    .text_color(theme.muted_foreground);
+                                                ui.row().gap(8).items_center().children(|ui| {
+                                                    let (tray_png, _) = tray::resolve_tray_icon(
+                                                        self.tray_style,
+                                                        32,
+                                                        self.is_dark(),
+                                                    );
+                                                    if let Ok(preview) = Bitmap::from_png(tray_png)
+                                                    {
+                                                        ui.image(&preview).w(24.0).h(24.0);
+                                                    }
+                                                    for style in [
+                                                        TrayIconStyle::Color,
+                                                        TrayIconStyle::Mono,
+                                                        TrayIconStyle::System,
+                                                    ] {
+                                                        let clicked = if self.tray_style == style {
+                                                            ui.button(style.label())
+                                                                .primary()
+                                                                .small()
+                                                                .clicked()
+                                                        } else {
+                                                            ui.button(style.label())
+                                                                .outline()
+                                                                .small()
+                                                                .clicked()
+                                                        };
+                                                        if clicked {
+                                                            self.tray_style = style;
+                                                            self.toast(format!(
+                                                                "已切换为{}",
+                                                                style.label()
+                                                            ));
+                                                        }
+                                                    }
+                                                });
+                                            });
                                         ui.container(card).children(|ui| {
                                             ui.heading("关于 AuroraOps").text_size(16);
                                             ui.text(format!(
@@ -2383,7 +2351,7 @@ mod native {
                                                 self.version
                                             ))
                                             .text_sm();
-                                            ui.text("客户端采用后台服务与桌面界面进程隔离设计，关闭界面不会影响已纳管设备的后台运行。")
+                                            ui.text("关闭窗口后，设备仍保持后台管理与远程协助能力。")
                                                 .text_sm()
                                                 .text_color(theme.muted_foreground);
                                         });

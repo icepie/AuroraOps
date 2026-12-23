@@ -31,7 +31,7 @@ export function PageHeader({
   return (
     <header
       className={cn(
-        'flex flex-wrap items-center justify-between gap-3 border-b border-border-seam bg-background px-4 py-3 sm:px-6',
+        'console-header flex flex-wrap items-center justify-between gap-3 border-b border-border-seam bg-background px-4 py-3 sm:px-6',
         className,
       )}
       {...props}

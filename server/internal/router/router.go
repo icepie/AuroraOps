@@ -6,6 +6,7 @@ import (
 	"os"
 	pathpkg "path"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"auroraops/internal/config"
@@ -126,14 +127,14 @@ func New(deps Dependencies) *gin.Engine {
 	// Serve the built admin SPA when staticAdminDir exists (e.g. Docker image)
 	if dir := deps.Config.Server.StaticAdminDir; dir != "" {
 		if info, err := os.Stat(dir); err == nil && info.IsDir() {
-			r.Static("/assets", filepath.Join(dir, "assets"))
+			serveAdminAssets(r, "/assets", filepath.Join(dir, "assets"))
 			r.StaticFile("/third-party/get-bb-LICENSE.txt", filepath.Join(dir, "third-party", "get-bb-LICENSE.txt"))
 			r.StaticFile("/favicon.ico", filepath.Join(dir, "favicon.ico"))
 			r.StaticFile("/app.config.js", filepath.Join(dir, "app.config.js"))
 			// The packaged web build uses the admin prefix for its static assets.
 			// Keep legacy root aliases and reserve only the exact static paths.
 			if assets := pathpkg.Join(deps.Config.Server.AdminPrefix, "assets"); assets != "/assets" {
-				r.Static(assets, filepath.Join(dir, "assets"))
+				serveAdminAssets(r, assets, filepath.Join(dir, "assets"))
 				r.StaticFile(pathpkg.Join(deps.Config.Server.AdminPrefix, "favicon.ico"), filepath.Join(dir, "favicon.ico"))
 				r.StaticFile(pathpkg.Join(deps.Config.Server.AdminPrefix, "app.config.js"), filepath.Join(dir, "app.config.js"))
 			}
@@ -542,4 +543,20 @@ func New(deps Dependencies) *gin.Engine {
 	}
 
 	return r
+}
+
+// Vite fingerprints production assets. Only existing fingerprinted files receive
+// a long cache lifetime, so stale entry pages and missing chunks can recover.
+var fingerprintedAsset = regexp.MustCompile(`^.+-[A-Za-z0-9_-]{8}\.(?:js|css|woff2?|png|svg|webp|jpg|jpeg|gif|ico)$`)
+
+func serveAdminAssets(r *gin.Engine, prefix, dir string) {
+	group := r.Group("", func(c *gin.Context) {
+		name := strings.TrimPrefix(c.Param("filepath"), "/")
+		if name == pathpkg.Base(name) && fingerprintedAsset.MatchString(name) {
+			if info, err := os.Stat(filepath.Join(dir, name)); err == nil && info.Mode().IsRegular() {
+				c.Header("Cache-Control", "public, max-age=31536000, immutable")
+			}
+		}
+	})
+	group.Static(prefix, dir)
 }

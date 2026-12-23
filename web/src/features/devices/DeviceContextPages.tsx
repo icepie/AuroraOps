@@ -116,6 +116,7 @@ export function DeviceContextWorkspacePage({ kind }: { kind: DeviceContextKind }
   const meta = KIND_META[kind];
   const [railCollapsed, setRailCollapsed] = useState(false);
   const [immersive, setImmersive] = useState(false);
+  const desktopSession = kind === 'desktop' && Boolean(validId);
   const effectiveImmersive = kind === 'desktop' && immersive && Boolean(validId);
 
   const quickDevices = [...deviceList]
@@ -132,12 +133,14 @@ export function DeviceContextWorkspacePage({ kind }: { kind: DeviceContextKind }
 
   return (
     <PageShell>
-      {!effectiveImmersive && <PageHeader title={meta.title} subtitle={meta.subtitle} />}
-      <PageContent size="wide" className="space-y-4">
+      {desktopSession ? <h1 className="sr-only">{meta.title}</h1> : (
+        <PageHeader title={meta.title} subtitle={meta.subtitle} />
+      )}
+      <PageContent size="wide" className={desktopSession ? "space-y-3 sm:p-4" : "space-y-4"}>
         <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
           {/* Desktop RDev-style collapsible/searchable DeviceRail */}
           {!effectiveImmersive && !railCollapsed && (
-            <div className="hidden lg:block lg:h-[calc(100vh-13rem)] lg:sticky lg:top-4">
+            <div className={desktopSession ? "hidden lg:block lg:h-[calc(100dvh-8rem)]" : "hidden lg:block lg:h-[calc(100vh-13rem)] lg:sticky lg:top-4"}>
               <DeviceRail
                 devices={deviceList}
                 selectedId={validId}
@@ -157,9 +160,10 @@ export function DeviceContextWorkspacePage({ kind }: { kind: DeviceContextKind }
             </div>
           )}
 
-          <div className="min-w-0 flex-1 space-y-4">
-            <Card>
-              <CardContent className="flex flex-wrap items-center justify-between gap-3 p-3.5">
+          <div className="min-w-0 flex-1 space-y-3">
+            {!effectiveImmersive && (
+            <div className={desktopSession ? '' : 'rounded-xl border border-border-seam bg-card p-3'}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-3">
                   {!effectiveImmersive && (
                     <Button
@@ -172,10 +176,15 @@ export function DeviceContextWorkspacePage({ kind }: { kind: DeviceContextKind }
                       <span>{railCollapsed ? '展开设备栏' : '收起设备栏'}</span>
                     </Button>
                   )}
+                  {validId && (
+                    <button type="button" className="rounded-md border border-border-seam bg-card px-3 py-2 text-xs lg:hidden" onClick={() => selectDevice('')}>
+                      切换设备
+                    </button>
+                  )}
                   {validId && selectedDeviceRow && (
                     <div className="flex items-center gap-2 text-sm font-medium text-foreground">
                       <OsIcon osName={selectedDeviceRow.osName} className="size-4 shrink-0" />
-                      <span>#{selectedDeviceRow.id} · {selectedDeviceRow.name}</span>
+                      <span className="max-w-48 truncate" title={selectedDeviceRow.name}>{selectedDeviceRow.name}</span>
                       <Badge dot tone={selectedOnline ? 'positive' : 'neutral'}>
                         {selectedOnline ? '在线' : '离线'}
                       </Badge>
@@ -200,8 +209,9 @@ export function DeviceContextWorkspacePage({ kind }: { kind: DeviceContextKind }
                     </Button>
                   </div>
                 )}
-              </CardContent>
-            </Card>
+              </div>
+            </div>
+            )}
 
             {!validId ? (
               <div className="space-y-4">

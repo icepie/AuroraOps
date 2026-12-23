@@ -280,6 +280,9 @@ export function AirhandCanvas({
           drawCursor: Boolean(quality.drawCursor),
         },
       });
+      if (selectedDisplay && selectedDisplay !== 'auto') {
+        sendJSON({ type: 'display', source: selectedDisplay });
+      }
     });
 
     ws.addEventListener('message', (ev) => {
@@ -517,7 +520,7 @@ export function AirhandCanvas({
       className={
         fit === 'fit'
           ? 'max-h-full max-w-full object-contain outline-none select-none'
-          : 'block outline-none select-none'
+          : 'm-auto block max-w-none shrink-0 outline-none select-none'
       }
     />
   );

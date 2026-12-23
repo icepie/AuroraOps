@@ -91,6 +91,7 @@ func TestConfiguredAdminStaticAliases(t *testing.T) {
 	files := map[string]string{
 		"index.html": "<html>preview</html>", "app.config.js": "window.test=true;",
 		"favicon.ico": "favicon", "assets/main.js": "console.log('ok')",
+		"assets/main-Ab1_Cd2E.js": "console.log('versioned')",
 	}
 	for name, contents := range files {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(contents), 0600); err != nil {
@@ -112,4 +113,22 @@ func TestConfiguredAdminStaticAliases(t *testing.T) {
 			t.Errorf("static request %s: %d, %q", path, rec.Code, rec.Body.String())
 		}
 	}
+	for _, prefix := range []string{"/assets/", "/console/assets/"} {
+		for _, item := range []struct {
+			name   string
+			status int
+			cache  string
+		}{
+			{"main-Ab1_Cd2E.js", http.StatusOK, "public, max-age=31536000, immutable"},
+			{"main.js", http.StatusOK, ""},
+			{"missing-Ab1_Cd2E.js", http.StatusNotFound, ""},
+		} {
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, prefix+item.name, nil))
+			if rec.Code != item.status || rec.Header().Get("Cache-Control") != item.cache {
+				t.Errorf("asset %s%s: status=%d cache=%q", prefix, item.name, rec.Code, rec.Header().Get("Cache-Control"))
+			}
+		}
+	}
+
 }

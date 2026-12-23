@@ -137,7 +137,7 @@ const ZH_DICT: Record<string, string> = {
   'agent.bundleSearch': '探索了 {count} 处目录/搜索',
   'agent.bundleGeneric': '调用了 {count} 次工具',
   'agent.approve': '允许执行',
-  'agent.approveAlways': '本会话总是允许',
+  'agent.approveAlways': '本次执行全部允许',
   'agent.deny': '拒绝',
   'agent.approved': '已允许',
   'agent.alwaysApproved': '总是允许',

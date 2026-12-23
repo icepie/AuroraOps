@@ -143,13 +143,13 @@ jobs:
             os: linux
             arch: amd64
             target: x86_64-unknown-linux-gnu
-            features: embedded-rdev-desktop-hw
+            features: embedded-rdev-desktop-hw,cua-driver
             ext: ''
           - runner: ubuntu-24.04-arm
             os: linux
             arch: arm64
             target: aarch64-unknown-linux-gnu
-            features: embedded-rdev-desktop-hw
+            features: embedded-rdev-desktop-hw,cua-driver
             ext: ''
           - runner: windows-latest
             os: windows

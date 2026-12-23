@@ -737,13 +737,14 @@ fn schedule_power_action(action: &str) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(all(feature = "cua-driver", not(target_os = "linux")))]
 pub const CUA_LOCAL_BRIDGE_ADDR: &str = "127.0.0.1:18799";
 
 /// Starts a localhost-only CUA JSON-line bridge inside the interactive GUI process
 /// (Windows Session 1 / desktop user session) so the background service (Session 0)
 /// can proxy CUA Driver calls seamlessly into the signed-in desktop session.
 pub fn spawn_cua_local_bridge() {
-    #[cfg(feature = "cua-driver")]
+    #[cfg(all(feature = "cua-driver", not(target_os = "linux")))]
     {
         std::thread::spawn(|| {
             let Ok(rt) = tokio::runtime::Builder::new_current_thread()
@@ -797,7 +798,7 @@ pub fn spawn_cua_local_bridge() {
     }
 }
 
-#[cfg(feature = "cua-driver")]
+#[cfg(all(feature = "cua-driver", not(target_os = "linux")))]
 async fn try_proxy_cua_local_bridge(val: &serde_json::Value) -> Option<Result<serde_json::Value, String>> {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
@@ -853,6 +854,8 @@ async fn handle_cua_req(
             };
         };
         // Prefer interactive desktop session bridge (solves Windows Service Session 0 isolation).
+        // Linux uses the same in-process session as capture, without a local TCP bridge.
+        #[cfg(not(target_os = "linux"))]
         if let Some(proxied) = try_proxy_cua_local_bridge(&val).await {
             return match proxied {
                 Ok(out) => AgentFrame {

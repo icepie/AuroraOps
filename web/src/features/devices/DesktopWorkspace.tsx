@@ -1,9 +1,5 @@
-/* RDev-aligned interactive Remote Desktop workspace supporting BOTH:
- * 1. Weylus GPU H.264/fMP4 streaming over /admin/opsDevice/desktop/gpu-ws
- *    (MSE <video> + full RDev control/advanced/input/clipboard options) for Rust clients;
- * 2. Binary MJPEG <canvas> streaming over /admin/opsDevice/desktop/ws?binary=1
- *    for Go clients & fallback.
- */
+/* Remote desktop session and common controls for Airhand, RDev/Weylus and MJPEG. */
+import { AirhandControls } from './protocols/AirhandControls';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Device } from '../../api/contracts';
 import { createApiClient } from '../../api/client';
@@ -240,6 +236,7 @@ export function DesktopWorkspace({
   const [airhandWsUrl, setAirhandWsUrl] = useState('');
   const [airhandStats, setAirhandStats] = useState<AirhandStats | null>(null);
   const [airhandDisplays, setAirhandDisplays] = useState<AirhandDisplayInfo[]>([]);
+  const [airhandMaxFps, setAirhandMaxFps] = useState(60);
   const [airhandQuality, setAirhandQuality] = useState({
     fps: 60,
     bitrateKbps: 8000,
@@ -268,7 +265,7 @@ export function DesktopWorkspace({
     String(loadDesktopSettings().maxHeight),
   );
 
-  const deviceSourceKey = String(device.id);
+  const deviceSourceKey = protocol === 'airhand' ? 'airhand:' + device.id : String(device.id);
   const selectedSource = deviceSources[deviceSourceKey] ?? '';
 
   // Weylus runtime states
@@ -325,7 +322,7 @@ export function DesktopWorkspace({
 
   const updateDeviceSource = useCallback(
     (source: string) => {
-      const key = String(device.id);
+      const key = deviceSourceKey;
       setDeviceSources((prev) => {
         const next = { ...prev, ...loadStringMap(DEVICE_SOURCES_STORAGE_KEY) };
         if (source) next[key] = source;
@@ -334,7 +331,7 @@ export function DesktopWorkspace({
         return next;
       });
     },
-    [device.id],
+    [deviceSourceKey],
   );
 
   const updateWeylusSource = useCallback(
@@ -362,11 +359,11 @@ export function DesktopWorkspace({
   }, []);
 
   const controlling =
-    state === 'connected' && settings.control && (protocol === 'weylus' || !meta?.viewOnly);
+    state === 'connected' && settings.control && (protocol !== 'mjpeg' || !meta?.viewOnly);
 
   const isInputAllowed = useCallback(() => {
     if (stateRef.current !== 'connected' || !settingsRef.current.control) return false;
-    if (protocolRef.current !== 'weylus' && metaRef.current?.viewOnly) return false;
+    if (protocolRef.current === 'mjpeg' && metaRef.current?.viewOnly) return false;
     return wsRef.current?.readyState === WebSocket.OPEN;
   }, []);
 
@@ -610,6 +607,7 @@ export function DesktopWorkspace({
       setBpsDisplay((prev) => (prev === 0 ? prev : 0));
       return;
     }
+    if (protocol === 'airhand') return;
     const timer = window.setInterval(() => {
       setFpsDisplay(frameCountRef.current);
       setBpsDisplay(frameBytesRef.current);
@@ -617,7 +615,7 @@ export function DesktopWorkspace({
       frameBytesRef.current = 0;
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [state]);
+  }, [state, protocol]);
 
   useEffect(() => {
     const el = stageRef.current;
@@ -1388,8 +1386,10 @@ export function DesktopWorkspace({
           setAllowSessionSwitch(created.desktopConfig.allowSessionSwitch);
         }
         if (created.desktopConfig) {
+          const maxFps = created.desktopConfig.maxFps || 60;
+          setAirhandMaxFps(maxFps);
           setAirhandQuality({
-            fps: created.desktopConfig.maxFps || 60,
+            fps: maxFps,
             bitrateKbps: created.desktopConfig.bitrateKbps || 8000,
             adaptive: created.desktopConfig.adaptiveBitrate ?? true,
             drawCursor: !(created.desktopConfig.localCursor ?? true),
@@ -1410,6 +1410,7 @@ export function DesktopWorkspace({
           setProtocol('airhand');
           protocolRef.current = 'airhand';
           setAirhandStats(null);
+          setAirhandDisplays([]);
           const wsUrl = buildAdminWSUrl('/opsDevice/desktop/airhand-ws', {
             transport: created.airhandTransport ?? '',
             sessionId: created.sessionId,
@@ -1872,6 +1873,12 @@ export function DesktopWorkspace({
     if (protocol === 'weylus') {
       return weylusSources.map((name, idx) => ({ value: String(idx), label: name }));
     }
+    if (protocol === 'airhand') {
+      return [{ value: '', label: '自动（主显示器）' }, ...airhandDisplays.filter((d) => d.id && d.id !== 'auto').map((d) => ({
+        value: d.id,
+        label: [d.label || d.id, d.width && d.height ? d.width + '×' + d.height : '', d.primary ? '主屏' : ''].filter(Boolean).join(' · '),
+      }))];
+    }
     const base = [{ value: '', label: '自动（主显示器）' }];
     let hasSelected = selectedSource === '';
     for (const s of sources) {
@@ -1890,7 +1897,7 @@ export function DesktopWorkspace({
       });
     }
     return base;
-  }, [protocol, weylusSources, sources, selectedSource]);
+  }, [protocol, weylusSources, sources, selectedSource, airhandDisplays]);
 
   const statusTone =
     state === 'connected'
@@ -1940,9 +1947,13 @@ export function DesktopWorkspace({
       `${meta.format.toUpperCase()} · BIN`,
       meta.viewOnly ? '仅查看' : meta.inputBackend ? `输入：${meta.inputBackend}` : '键鼠可用',
     ].join(' · ');
-  }, [protocol, videoDims, weylusRuntime, meta, pointerLocked]);
+  }, [protocol, videoDims, weylusRuntime, meta, pointerLocked, airhandStats, airhandDisplays.length]);
 
-  const frameLine = state === 'connected' ? `${fpsDisplay} fps · ${formatRate(bpsDisplay)}` : '';
+  const frameLine = state !== 'connected' ? '' : protocol === 'airhand'
+    ? [airhandStats?.width ? `${airhandStats.width}×${airhandStats.height}` : '',
+       airhandStats?.fps ? `${airhandStats.fps} fps` : '',
+       airhandStats?.rttMs ? `${airhandStats.rttMs} ms` : ''].filter(Boolean).join(' · ')
+    : `${fpsDisplay} fps · ${formatRate(bpsDisplay)}`;
 
   const gpuObjectFit =
     settings.fit === 'actual' ? 'none' : settings.gpuStretch ? 'fill' : 'contain';
@@ -1951,20 +1962,18 @@ export function DesktopWorkspace({
     <Card
       className={cn(
         'flex min-h-[500px] flex-col overflow-hidden',
-        immersive ? 'h-[calc(100vh-8.25rem)]' : 'h-[calc(100vh-14.5rem)]',
+        immersive ? 'h-[calc(100dvh-8rem)]' : 'h-[calc(100dvh-12rem)]',
       )}
       data-desktop-workspace=""
       data-desktop-protocol={protocol}
     >
       {/* Row 1: RDev Primary Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-seam bg-sidebar px-3.5 py-2">
+      <div className="flex flex-col gap-1 border-b border-border-seam bg-card px-3 py-2">
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <Badge dot tone={statusTone}>
             {statusLabel}
           </Badge>
-          <span className="font-medium text-foreground">
-            {device.name} (#{device.id})
-          </span>
+          {immersive && <span className="max-w-48 truncate font-semibold">{device.name}</span>}
           <DesktopProtocolBar
             protocol={protocol}
             connected={state === 'connected'}
@@ -1983,7 +1992,7 @@ export function DesktopWorkspace({
               视频已暂停
             </Badge>
           )}
-          {protocol !== 'weylus' && meta?.viewOnly && (
+          {protocol === 'mjpeg' && meta?.viewOnly && (
             <Badge pill tone="warning">
               仅查看（设备未开放输入权限）
             </Badge>
@@ -2001,10 +2010,10 @@ export function DesktopWorkspace({
               </button>
             </span>
           )}
-          {(streamInfo || frameLine) && (
+          {frameLine && (
             <Tooltip label={[streamInfo, frameLine].filter(Boolean).join(' · ')}>
-              <span className="hidden cursor-help rounded border border-border-seam bg-surface-recessed px-1.5 py-0.5 font-mono text-2xs text-muted-foreground xl:inline-flex">
-                {frameLine || `${meta?.width || ''}×${meta?.height || ''}` || '流信息'}
+              <span className="ml-auto hidden cursor-help font-mono text-2xs text-muted-foreground xl:inline-flex">
+                {frameLine}
               </span>
             </Tooltip>
           )}
@@ -2015,7 +2024,7 @@ export function DesktopWorkspace({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="session-actions" role="group" aria-label="远程桌面操作">
           <Button
             kind={settingsOpen ? 'secondary' : 'quiet'}
             aria-expanded={settingsOpen}
@@ -2034,15 +2043,7 @@ export function DesktopWorkspace({
               <span>{settings.fit === 'fit' ? '自适应' : '1:1 原画'}</span>
             </Button>
           </Tooltip>
-          <Tooltip label="向远程桌面发送 Ctrl+Alt+Del 组合键">
-            <Button
-              kind="quiet"
-              disabled={!controlling}
-              onClick={() => sendSpecialKeyCombo(SPECIAL_KEYS[0])}
-            >
-              <span>Ctrl+Alt+Del</span>
-            </Button>
-          </Tooltip>
+          <span className="session-separator" aria-hidden="true" />
           <Tooltip label="将本地剪贴板文本发送到远程设备">
             <Button
               kind="quiet"
@@ -2065,6 +2066,7 @@ export function DesktopWorkspace({
               <span>截图</span>
             </Button>
           </Tooltip>
+          <span className="hidden flex-1 md:block" />
           {onToggleImmersive && (
             <Tooltip label={immersive ? '退出沉浸视图，恢复设备列表' : '收起外层导航与设备栏，扩大远程画面'}>
               <Button kind={immersive ? 'secondary' : 'quiet'} onClick={onToggleImmersive}>
@@ -2161,8 +2163,11 @@ export function DesktopWorkspace({
             </>
           )}
 
-          {/* Legacy MJPEG stream parameters */}
-          {protocol !== 'weylus' && (
+          {protocol === 'airhand' && (
+            <AirhandControls quality={airhandQuality} maxFps={airhandMaxFps}
+              update={(patch) => setAirhandQuality((current) => ({ ...current, ...patch }))} />
+          )}
+          {protocol === 'mjpeg' && (
             <>
               <SingleSelect
                 label="模式"
@@ -2255,67 +2260,71 @@ export function DesktopWorkspace({
           {/* Core RDev control switches */}
           <InlineSwitch
             label="控制"
-            checked={settings.control && (protocol === 'weylus' || !meta?.viewOnly)}
-            disabled={protocol !== 'weylus' && Boolean(meta?.viewOnly)}
+            checked={settings.control && (protocol !== 'mjpeg' || !meta?.viewOnly)}
+            disabled={protocol === 'mjpeg' && Boolean(meta?.viewOnly)}
             onChange={(control) => {
               updateSettings({ control });
               if (control) {
-                const target = protocol === 'weylus' ? overlayRef.current : canvasRef.current;
+                const target = protocol === 'weylus' ? overlayRef.current : protocol === 'airhand' ? airhandApiRef.current?.canvas : canvasRef.current;
                 target?.focus({ preventScroll: true });
               }
             }}
           />
 
-          <InlineSwitch
-            label="显示光标"
-            checked={settings.showCursor}
-            onChange={(showCursor) => updateSettings({ showCursor })}
-          />
+          {protocol !== 'airhand' && (
+            <>
+              <InlineSwitch
+                label="显示光标"
+                checked={settings.showCursor}
+                onChange={(showCursor) => updateSettings({ showCursor })}
+              />
 
-          <InlineSwitch
-            label="锁定指针"
-            title="点击画布锁定指针，按 Esc 释放；远端光标跟随相对移动。"
-            checked={settings.pointerLock}
-            onChange={(pointerLock) =>
-              updateSettings({
-                pointerLock,
-                ...(pointerLock ? { globalMouse: false } : {}),
-              })
-            }
-          />
+              <InlineSwitch
+                label="锁定指针"
+                title="点击画布锁定指针，按 Esc 释放；远端光标跟随相对移动。"
+                checked={settings.pointerLock}
+                onChange={(pointerLock) =>
+                  updateSettings({
+                    pointerLock,
+                    ...(pointerLock ? { globalMouse: false } : {}),
+                  })
+                }
+              />
 
-          <InlineSwitch
-            label="整页鼠标"
-            title="鼠标在页面任意位置移动都会驱动远端光标，不再限制在画布内。"
-            checked={settings.globalMouse}
-            onChange={(globalMouse) =>
-              updateSettings({
-                globalMouse,
-                ...(globalMouse ? { pointerLock: false } : {}),
-              })
-            }
-          />
+              <InlineSwitch
+                label="整页鼠标"
+                title="鼠标在页面任意位置移动都会驱动远端光标，不再限制在画布内。"
+                checked={settings.globalMouse}
+                onChange={(globalMouse) =>
+                  updateSettings({
+                    globalMouse,
+                    ...(globalMouse ? { pointerLock: false } : {}),
+                  })
+                }
+              />
 
-          <InlineSwitch
-            label="远程音频"
-            title="开启远程设备系统音频单向回传（默认静音）"
-            checked={sessionOpts.audioEnabled}
-            onChange={(audioEnabled) => updateSessionOpts({ audioEnabled })}
-          />
+              <InlineSwitch
+                label="远程音频"
+                title="开启远程设备系统音频单向回传（默认静音）"
+                checked={sessionOpts.audioEnabled}
+                onChange={(audioEnabled) => updateSessionOpts({ audioEnabled })}
+              />
 
-          <InlineSwitch
-            label="防休眠"
-            title="远程协助期间阻止受管设备息屏或进入休眠"
-            checked={sessionOpts.preventSleep}
-            onChange={(preventSleep) => updateSessionOpts({ preventSleep })}
-          />
+              <InlineSwitch
+                label="防休眠"
+                title="远程协助期间阻止受管设备息屏或进入休眠"
+                checked={sessionOpts.preventSleep}
+                onChange={(preventSleep) => updateSessionOpts({ preventSleep })}
+              />
 
-          <InlineSwitch
-            label="断开锁屏"
-            title="远程会话断开后自动锁定受管设备桌面"
-            checked={sessionOpts.lockOnDisconnect}
-            onChange={(lockOnDisconnect) => updateSessionOpts({ lockOnDisconnect })}
-          />
+              <InlineSwitch
+                label="断开锁屏"
+                title="远程会话断开后自动锁定受管设备桌面"
+                checked={sessionOpts.lockOnDisconnect}
+                onChange={(lockOnDisconnect) => updateSessionOpts({ lockOnDisconnect })}
+              />
+            </>
+          )}
 
           <SingleSelect
             label="视图"
@@ -2329,25 +2338,29 @@ export function DesktopWorkspace({
             onValueChange={(fit) => updateSettings({ fit })}
           />
 
-          <SingleSelect
-            label="剪贴板同步"
-            layout="inline"
-            size="compact"
-            disabled={!clipCaps}
-            value={settings.clipboardMode}
-            options={[
-              { value: 'off', label: '关闭' },
-              { value: 'remote-to-local', label: '远程 → 本地' },
-              { value: 'local-to-remote', label: '本地 → 远程' },
-              { value: 'bidirectional', label: '双向' },
-            ]}
-            onValueChange={(clipboardMode) => updateSettings({ clipboardMode })}
-          />
+          {protocol !== 'airhand' && (
+            <>
+              <SingleSelect
+                label="剪贴板同步"
+                layout="inline"
+                size="compact"
+                disabled={!clipCaps}
+                value={settings.clipboardMode}
+                options={[
+                  { value: 'off', label: '关闭' },
+                  { value: 'remote-to-local', label: '远程 → 本地' },
+                  { value: 'local-to-remote', label: '本地 → 远程' },
+                  { value: 'bidirectional', label: '双向' },
+                ]}
+                onValueChange={(clipboardMode) => updateSettings({ clipboardMode })}
+              />
 
-          {clipStatus && (
-            <span className="max-w-56 truncate text-2xs text-muted-foreground" title={clipStatus}>
-              {clipStatus}
-            </span>
+              {clipStatus && (
+                <span className="max-w-56 truncate text-2xs text-muted-foreground" title={clipStatus}>
+                  {clipStatus}
+                </span>
+              )}
+            </>
           )}
 
           {/* Special Key Combos */}
@@ -2578,7 +2591,7 @@ export function DesktopWorkspace({
       >
         {protocol === 'airhand' && !hasFrame && (
           <div role="status" className="absolute inset-0 z-10 flex items-center justify-center bg-surface-recessed p-4 text-center text-sm text-muted-foreground">
-            {state === 'connecting' ? '正在等待 Airhand 首帧，超时将尝试兼容协议…' :
+            {state === 'connecting' ? '正在等待 Airhand 首帧…' :
               errorMsg || '远程桌面已断开，点击上方连接按钮重新接入。'}
           </div>
         )}
@@ -2589,7 +2602,7 @@ export function DesktopWorkspace({
             controlEnabled={settings.control && hasFrame}
             fit={settings.fit}
             quality={airhandQuality}
-            selectedDisplay={selectedSource || undefined}
+            selectedDisplay={selectedSource || 'auto'}
             onConnected={() => {
               setState('connected');
               setHasFrame(true);
@@ -2618,8 +2631,6 @@ export function DesktopWorkspace({
             onDisplays={(displays) => setAirhandDisplays(displays)}
             onStats={(st) => {
               setAirhandStats(st);
-              setFpsDisplay(st.fps);
-              setBpsDisplay((st.bitrateKbps * 1000) / 8);
             }}
             onClipboard={(text) => {
               if (!manualClipPullRef.current) return;

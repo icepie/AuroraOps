@@ -1,6 +1,7 @@
 @import "tailwindcss";
 @import "./styles/theme.css";
 @import "./styles/code-highlight.css";
+@import "./styles/workspace.css";
 
 @layer base {
   body {
@@ -255,7 +256,7 @@
 .user-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--foreground); font-size: 12px; }
 .workspace-main { flex: 1; min-width: 0; width: 100%; outline: none; display: flex; flex-direction: column; }
 .admin-page-transition { flex: 1; min-width: 0; width: 100%; display: flex; flex-direction: column; }
-.workspace--viewport-lock { height: 100dvh; max-height: 100dvh; overflow: hidden; }
+.workspace--viewport-lock { height: 100vh; height: 100dvh; max-height: 100vh; max-height: 100dvh; overflow: hidden; }
 .workspace--viewport-lock .workspace-body,
 .workspace--viewport-lock .workspace-mix-body,
 .workspace--viewport-lock .workspace-main,
@@ -306,6 +307,8 @@
 
 @media (max-width: 850px) {
   .workspace { display: block; }
+  .workspace--viewport-lock .workspace-body { height: 100%; }
+  .workspace--viewport-lock .topbar { flex-shrink: 0; }
   .admin-sidebar {
     display: flex;
     position: fixed;

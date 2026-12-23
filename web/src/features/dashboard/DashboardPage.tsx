@@ -126,7 +126,11 @@ export function DashboardPage() {
   const rawDevices = devices.data?.list ?? [];
   const rawIds = useMemo(() => rawDevices.map((d) => Number(d.id)).filter((id) => id > 0), [rawDevices]);
   const liveStatuses = useDeviceStatus(token, 'dashboard', rawIds);
-  const links = navigation.filter((item) => item.path !== '/dashboard');
+  const priority = ['/devices', '/ops/desktop', '/ops/terminal', '/ops/files', '/ops/telemetry', '/assets/ledger'];
+  const links = navigation.filter((item) => item.path !== '/dashboard').sort((a, b) => {
+    const rank = (path: string) => priority.includes(path) ? priority.indexOf(path) : priority.length;
+    return rank(a.path) - rank(b.path);
+  });
   const deviceList = useMemo(
     () => overlayDeviceStatuses(rawDevices, liveStatuses),
     [rawDevices, liveStatuses],
@@ -202,7 +206,7 @@ export function DashboardPage() {
     <PageShell>
       <PageHeader
         title="运维总览"
-        subtitle="集中查看设备状态、服务运行健康与常用管理入口。"
+        subtitle="设备在线情况与服务运行状态"
         actions={
           <div className="flex items-center gap-2">
             {canSeeService && (
@@ -385,7 +389,7 @@ export function DashboardPage() {
                     <li key={item.path}>
                       <Link
                         to={item.path}
-                        className="group flex items-center justify-between gap-3 rounded-lg border border-border-seam bg-card px-3 py-2.5 text-decoration-none transition-colors duration-100 hover:border-border hover:bg-state-hover"
+                        className="group flex items-center justify-between gap-3 rounded-lg bg-card px-2 py-2 text-decoration-none transition-colors duration-100 hover:bg-state-hover"
                       >
                         <div className="flex min-w-0 items-center gap-2.5">
                           <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-surface-recessed text-muted-foreground group-hover:text-foreground">

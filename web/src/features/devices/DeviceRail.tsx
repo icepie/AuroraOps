@@ -328,7 +328,7 @@ export function DeviceRail({
     <aside
       aria-label="设备选择器"
       data-device-rail=""
-      className="flex h-full min-h-0 w-full flex-col rounded-lg border border-border-seam bg-sidebar lg:w-52 xl:w-64 lg:shrink-0"
+      className="flex h-full min-h-0 w-full flex-col rounded-lg border border-border-seam bg-card lg:w-48 xl:w-56 lg:shrink-0"
     >
       <div className="flex min-h-11 shrink-0 flex-wrap items-center gap-1 border-b border-border-seam px-2.5 py-2">
         <span className="min-w-0 flex-1 px-1 text-xs font-semibold text-foreground">{title}</span>
