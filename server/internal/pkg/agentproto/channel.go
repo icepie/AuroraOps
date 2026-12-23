@@ -76,4 +76,7 @@ const (
 	FrameClientUninstall    = "client_uninstall"
 	FrameClientUninstallRes = "client_uninstall_res"
 	FrameTamperAlert        = "tamper_alert"
+
+	FrameCuaReq = "cua_req"
+	FrameCuaRes = "cua_res"
 )

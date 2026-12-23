@@ -634,6 +634,15 @@ impl AgentChannel {
                                             let _ = crate::tamper::launch_detached_self_uninstall(&dir, purge_data);
                                         });
                                     }
+                                    "cua_req" => {
+                                        let tx_cua = tx.clone();
+                                        let req_id = frame.request_id.clone();
+                                        let payload = frame.payload.clone();
+                                        tokio::spawn(async move {
+                                            let res = handle_cua_req(req_id, payload).await;
+                                            let _ = tx_cua.send(res).await;
+                                        });
+                                    }
                                     _ => {}
                                 }
                             }
@@ -726,6 +735,64 @@ fn schedule_power_action(action: &str) -> Result<(), String> {
         let _ = std::process::Command::new(prog).args(args).status();
     });
     Ok(())
+}
+
+async fn handle_cua_req(
+    request_id: Option<String>,
+    payload: Option<serde_json::Value>,
+) -> AgentFrame {
+    #[cfg(feature = "cua-driver")]
+    {
+        use tokio::sync::Mutex;
+        static CUA_SESSION: std::sync::OnceLock<Mutex<rdev_cua_bridge::Session>> =
+            std::sync::OnceLock::new();
+
+        let Some(val) = payload else {
+            return AgentFrame {
+                frame_type: "cua_res".into(),
+                request_id,
+                error: Some("missing cua request payload".into()),
+                ..Default::default()
+            };
+        };
+        let req: rdev_cua_bridge::Request = match serde_json::from_value(val) {
+            Ok(r) => r,
+            Err(e) => {
+                return AgentFrame {
+                    frame_type: "cua_res".into(),
+                    request_id,
+                    error: Some(format!("invalid cua request: {e}")),
+                    ..Default::default()
+                };
+            }
+        };
+        let sess_mutex = CUA_SESSION.get_or_init(|| Mutex::new(rdev_cua_bridge::Session::new()));
+        let mut sess = sess_mutex.lock().await;
+        match sess.request(req).await {
+            Ok(out) => AgentFrame {
+                frame_type: "cua_res".into(),
+                request_id,
+                payload: Some(out),
+                ..Default::default()
+            },
+            Err(e) => AgentFrame {
+                frame_type: "cua_res".into(),
+                request_id,
+                error: Some(format!("{e:#}")),
+                ..Default::default()
+            },
+        }
+    }
+    #[cfg(not(feature = "cua-driver"))]
+    {
+        let _ = payload;
+        AgentFrame {
+            frame_type: "cua_res".into(),
+            request_id,
+            error: Some("native CUA driver is not enabled in this client build".into()),
+            ..Default::default()
+        }
+    }
 }
 
 async fn handle_exec_command(req: AgentFrame) -> AgentFrame {

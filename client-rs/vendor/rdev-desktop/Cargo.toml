@@ -30,6 +30,7 @@ tokio = { version = "^1", features = ["fs", "macros", "rt-multi-thread", "sync",
 tracing = "^0.1"
 tungstenite = "0.24"
 url = "^2.5"
+rdev-cua-bridge = { path = "../../cua-driver-bridge", optional = true }
 
 [target.'cfg(windows)'.dependencies]
 winapi = { version = "0.3.9", features = ["d3d11", "d3dcommon", "dxgi", "dxgi1_2", "dxgitype", "errhandlingapi", "handleapi", "minwindef", "processthreadsapi", "securitybaseapi", "shellapi", "stringapiset", "synchapi", "userenv", "winbase", "wingdi", "winnls", "winnt", "winuser", "winsvc", "wtsapi32"] }
@@ -71,3 +72,4 @@ va-static = ["vaapi"]
 nvfbc = ["nvfbc-crate", "nvfbc-sys"]
 nvenc = []
 vulkan-video = []
+cua-native = ["dep:rdev-cua-bridge", "rdev-cua-bridge/cua-native"]

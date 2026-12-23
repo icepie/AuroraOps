@@ -359,6 +359,7 @@ func New(deps Dependencies) *gin.Engine {
 				protected.POST("/ops/devices/:id/tamper/unlock", deps.OpsH.UnlockDeviceTamper)
 				protected.POST("/ops/devices/:id/tamper/uninstall-prepare", deps.OpsH.UninstallPrepare)
 				protected.POST("/ops/devices/:id/tamper/uninstall-confirm", deps.OpsH.UninstallConfirm)
+				protected.POST("/opsDevice/:id/cua", deps.OpsH.DeviceCuaExecute)
 				protected.GET("/opsSchedule/list", deps.OpsH.ScheduleList)
 				protected.POST("/opsSchedule/save", deps.OpsH.ScheduleSave)
 				protected.POST("/opsSchedule/:id/toggle", deps.OpsH.ScheduleToggle)
