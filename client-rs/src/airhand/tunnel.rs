@@ -332,6 +332,26 @@ async fn connect_quic_once(
     Ok(())
 }
 
+// Both transports own the local capture socket for exactly one remote session.
+// Dropping only a split sink leaves the reader (and the capture thread) alive.
+async fn next_local_message<S>(
+    socket: &mut tokio_tungstenite::WebSocketStream<S>,
+    commands: &mut mpsc::Receiver<Message>,
+) -> Option<Message>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    loop {
+        tokio::select! {
+            command = commands.recv() => {
+                let message = command?;
+                socket.send(message).await.ok()?;
+            }
+            message = socket.next() => return message?.ok(),
+        }
+    }
+}
+
 async fn bridge_quic_session(
     sid: u64,
     conn: quinn::Connection,
@@ -339,8 +359,8 @@ async fn bridge_quic_session(
     mut from_server_rx: mpsc::Receiver<Message>,
 ) -> Result<()> {
     let url = format!("ws://{local_airhand_addr}");
-    let (local_ws, _) = tokio_tungstenite::connect_async(&url).await?;
-    let (mut local_tx, mut local_rx) = local_ws.split();
+    let (mut local_ws, _) = tokio_tungstenite::connect_async(&url).await?;
+
 
     // Open persistent host->server control uni stream (lane=0)
     let mut ctrl_uni = conn.open_uni().await?;
@@ -348,17 +368,7 @@ async fn bridge_quic_session(
         .write_all(&encode_quic_session_header(sid, LANE_CONTROL))
         .await?;
 
-    // Forward server->local
-    let forward_in = tokio::spawn(async move {
-        while let Some(msg) = from_server_rx.recv().await {
-            if local_tx.send(msg).await.is_err() {
-                break;
-            }
-        }
-    });
-
-    // Forward local->server (Text on control lane, Binary video/cursor on per-frame QUIC uni stream!)
-    while let Some(Ok(msg)) = local_rx.next().await {
+    while let Some(msg) = next_local_message(&mut local_ws, &mut from_server_rx).await {
         match msg {
             Message::Text(txt) => {
                 if write_len_prefixed(&mut ctrl_uni, txt.as_bytes()).await.is_err() {
@@ -389,7 +399,6 @@ async fn bridge_quic_session(
     }
 
     let _ = ctrl_uni.finish();
-    forward_in.abort();
     Ok(())
 }
 
@@ -446,7 +455,7 @@ async fn connect_ws_fallback_once(
                         let out_s = out_tx.clone();
                         tokio::spawn(async move {
                             let url = format!("ws://{local_airhand_addr}");
-                            let Ok((local_ws, _)) = tokio_tungstenite::connect_async(&url).await
+                            let Ok((mut local_ws, _)) = tokio_tungstenite::connect_async(&url).await
                             else {
                                 let _ = out_s
                                     .send(Message::Binary(
@@ -455,15 +464,9 @@ async fn connect_ws_fallback_once(
                                     .await;
                                 return;
                             };
-                            let (mut ltx, mut lrx) = local_ws.split();
-                            let in_task = tokio::spawn(async move {
-                                while let Some(m) = to_local_rx.recv().await {
-                                    if ltx.send(m).await.is_err() {
-                                        break;
-                                    }
-                                }
-                            });
-                            while let Some(Ok(m)) = lrx.next().await {
+                            while let Some(m) =
+                                next_local_message(&mut local_ws, &mut to_local_rx).await
+                            {
                                 match m {
                                     Message::Text(t) => {
                                         if out_s
@@ -496,7 +499,6 @@ async fn connect_ws_fallback_once(
                                     _ => {}
                                 }
                             }
-                            in_task.abort();
                             let _ = out_s
                                 .send(Message::Binary(
                                     encode_ws_mux_frame(WS_FRAME_CLOSE, sid, &[]).into(),
@@ -534,4 +536,30 @@ async fn connect_ws_fallback_once(
     drop(out_tx);
     let _ = writer.await;
     Ok(())
+}
+
+#[cfg(test)]
+mod session_tests {
+    use super::*;
+    use tokio_tungstenite::{tungstenite::protocol::Role, WebSocketStream};
+
+    #[tokio::test]
+    async fn closing_session_releases_idle_capture_socket() {
+        let (a, b) = tokio::io::duplex(1024);
+        let mut bridge = WebSocketStream::from_raw_socket(a, Role::Client, None).await;
+        let mut capture = WebSocketStream::from_raw_socket(b, Role::Server, None).await;
+        let (tx, mut rx) = mpsc::channel(1);
+        let task = tokio::spawn(async move {
+            while next_local_message(&mut bridge, &mut rx).await.is_some() {}
+        });
+        tokio::time::timeout(Duration::from_secs(2), async {
+            tx.send(Message::Text("hello".into())).await.unwrap();
+            assert_eq!(capture.next().await.unwrap().unwrap().to_text().unwrap(), "hello");
+            drop(tx);
+            task.await.unwrap();
+            assert!(!matches!(capture.next().await, Some(Ok(_))));
+        })
+        .await
+        .expect("an idle local capture socket must not outlive the session");
+    }
 }

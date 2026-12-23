@@ -2,10 +2,10 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   DEFAULT_DESKTOP_SETTINGS,
-  DESKTOP_SETTINGS_STORAGE_KEY,
+  saveDesktopSettings,
   loadDesktopSettings,
   type DesktopSettings,
-} from './DesktopWorkspace';
+} from './desktop-settings';
 import {
   ServerDesktopProtocolPanel,
   useServerDesktopConfig,
@@ -32,14 +32,6 @@ import {
 } from '../../components/ui';
 import { PageContent, PageHeader, PageShell, SingleSelect } from '../../components/patterns';
 import { useAccess } from '../../state/access';
-
-function persistDesktopSettings(next: DesktopSettings) {
-  try {
-    window.localStorage.setItem(DESKTOP_SETTINGS_STORAGE_KEY, JSON.stringify(next));
-  } catch {
-    /* ignore */
-  }
-}
 
 function SettingSwitch({
   label,
@@ -109,7 +101,7 @@ export function DeviceControlSettingsPage() {
   function updateDesktop<K extends keyof DesktopSettings>(key: K, value: DesktopSettings[K]) {
     setDesktop((prev) => {
       const next = { ...prev, [key]: value };
-      persistDesktopSettings(next);
+      saveDesktopSettings(next);
       return next;
     });
     appToast.success('远程桌面默认配置已更新');
@@ -129,7 +121,7 @@ export function DeviceControlSettingsPage() {
 
   function resetAll() {
     setDesktop(DEFAULT_DESKTOP_SETTINGS);
-    persistDesktopSettings(DEFAULT_DESKTOP_SETTINGS);
+    saveDesktopSettings(DEFAULT_DESKTOP_SETTINGS);
     setControl(DEFAULT_CONTROL_PREFERENCES);
     saveControlPreferences(DEFAULT_CONTROL_PREFERENCES);
     appToast.success('已恢复设备控制默认配置');

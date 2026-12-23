@@ -11,7 +11,7 @@ import { buildAdminWSUrl } from '../../api/telemetry';
 import { SingleSelect } from '../../components/patterns';
 import { Badge, Button, Card, Icon, Input, Tooltip, appToast, cn } from '../../components/ui';
 import { useSession } from '../../state/session';
-import { useDesktopClipboard, type ClipboardSyncMode } from './desktop-clipboard';
+import { useDesktopClipboard } from './desktop-clipboard';
 import {
   ClipboardFileOfferManager,
   ClipboardReceiptGuard,
@@ -62,141 +62,15 @@ import {
   type DesktopProtocolKind,
 } from './protocols';
 
+import { clampFloat, clampInt, loadDesktopSettings, saveDesktopSettings, type DesktopSettings } from './desktop-settings';
+
 const request = () => createApiClient(window.location.href);
 
-export const DESKTOP_SETTINGS_STORAGE_KEY = 'auroraops.desktop.settings.v1';
 const DEVICE_SOURCES_STORAGE_KEY = 'auroraops.desktop.device-sources.v1';
 const WEYLUS_SOURCES_STORAGE_KEY = 'auroraops.desktop.weylus-sources.v1';
 
 type DesktopState = 'idle' | 'connecting' | 'connected' | 'closed' | 'error';
 type DesktopProtocol = DesktopProtocolKind;
-type ResolutionMode = 'auto' | 'manual';
-type ViewFitMode = 'fit' | 'actual';
-
-export interface DesktopSettings {
-  mode: ResolutionMode;
-  fps: number;
-  quality: number;
-  maxWidth: number;
-  maxHeight: number;
-  control: boolean;
-  showCursor: boolean;
-  pointerLock: boolean;
-  globalMouse: boolean;
-  clipboardMode: ClipboardSyncMode;
-  fit: ViewFitMode;
-  lowLatency: boolean;
-  encoder: string;
-  pointerBackend: string;
-  keyboardBackend: string;
-  gpuAdvancedOpen: boolean;
-  gpuEnableVideo: boolean;
-  gpuStretch: boolean;
-  gpuEnableMouse: boolean;
-  gpuEnablePen: boolean;
-  gpuEnableTouch: boolean;
-  gpuScale: number;
-  gpuFrameRate: number;
-  gpuMinPressure: number;
-}
-
-export const DEFAULT_DESKTOP_SETTINGS: DesktopSettings = {
-  mode: 'auto',
-  fps: 30,
-  quality: 82,
-  maxWidth: 0,
-  maxHeight: 0,
-  control: true,
-  showCursor: true,
-  pointerLock: false,
-  globalMouse: false,
-  clipboardMode: 'off',
-  fit: 'fit',
-  lowLatency: true,
-  encoder: 'auto',
-  pointerBackend: 'auto',
-  keyboardBackend: 'auto',
-  gpuAdvancedOpen: false,
-  gpuEnableVideo: true,
-  gpuStretch: false,
-  gpuEnableMouse: true,
-  gpuEnablePen: true,
-  gpuEnableTouch: true,
-  gpuScale: 0,
-  gpuFrameRate: 60,
-  gpuMinPressure: 0,
-};
-
-function clampInt(raw: string | number, min: number, max: number, fallback: number): number {
-  const n = typeof raw === 'number' ? raw : parseInt(raw, 10);
-  if (!Number.isFinite(n)) return fallback;
-  return Math.min(max, Math.max(min, Math.round(n)));
-}
-
-function clampFloat(raw: string | number, min: number, max: number, fallback: number): number {
-  const n = typeof raw === 'number' ? raw : parseFloat(raw);
-  if (!Number.isFinite(n)) return fallback;
-  return Math.min(max, Math.max(min, n));
-}
-
-export function loadDesktopSettings(): DesktopSettings {
-  try {
-    const raw = window.localStorage.getItem(DESKTOP_SETTINGS_STORAGE_KEY);
-    if (!raw) return DEFAULT_DESKTOP_SETTINGS;
-    const parsed = JSON.parse(raw) as Partial<DesktopSettings>;
-    const clipMode =
-      parsed.clipboardMode === 'remote-to-local' ||
-      parsed.clipboardMode === 'local-to-remote' ||
-      parsed.clipboardMode === 'bidirectional'
-        ? parsed.clipboardMode
-        : 'off';
-    const pointerLock = parsed.pointerLock === true;
-    const globalMouse = !pointerLock && parsed.globalMouse === true;
-    return {
-      mode: parsed.mode === 'manual' ? 'manual' : 'auto',
-      fps: clampInt(parsed.fps ?? 30, 1, 240, 30),
-      quality: clampInt(parsed.quality ?? 82, 20, 95, 82),
-      maxWidth: clampInt(parsed.maxWidth ?? 0, 0, 15360, 0),
-      maxHeight: clampInt(parsed.maxHeight ?? 0, 0, 8640, 0),
-      control: parsed.control !== false,
-      showCursor: parsed.showCursor !== false,
-      pointerLock,
-      globalMouse,
-      clipboardMode: clipMode,
-      fit: parsed.fit === 'actual' ? 'actual' : 'fit',
-      lowLatency: parsed.lowLatency !== false,
-      encoder: typeof parsed.encoder === 'string' && parsed.encoder ? parsed.encoder : 'auto',
-      pointerBackend:
-        typeof parsed.pointerBackend === 'string' && parsed.pointerBackend
-          ? parsed.pointerBackend
-          : 'auto',
-      keyboardBackend:
-        typeof parsed.keyboardBackend === 'string' && parsed.keyboardBackend
-          ? parsed.keyboardBackend
-          : 'auto',
-      gpuAdvancedOpen: parsed.gpuAdvancedOpen === true,
-      gpuEnableVideo: parsed.gpuEnableVideo !== false,
-      gpuStretch: parsed.gpuStretch === true,
-      gpuEnableMouse: parsed.gpuEnableMouse !== false,
-      gpuEnablePen: parsed.gpuEnablePen !== false,
-      gpuEnableTouch: parsed.gpuEnableTouch !== false,
-      gpuScale: clampFloat(parsed.gpuScale ?? 0, 0, 4, 0),
-      gpuFrameRate: clampInt(parsed.gpuFrameRate ?? 60, 0, 240, 60),
-      gpuMinPressure: clampFloat(parsed.gpuMinPressure ?? 0, 0, 1, 0),
-    };
-  } catch {
-    return DEFAULT_DESKTOP_SETTINGS;
-  }
-}
-
-function saveDesktopSettings(next: DesktopSettings) {
-  try {
-    window.localStorage.setItem(DESKTOP_SETTINGS_STORAGE_KEY, JSON.stringify(next));
-  } catch {
-    /* ignore */
-  }
-}
-
 function loadStringMap(key: string): Record<string, string> {
   try {
     const raw = window.localStorage.getItem(key);
@@ -918,6 +792,11 @@ export function DesktopWorkspace({
 
   const sendSpecialKeyCombo = (combo: (typeof SPECIAL_KEYS)[number]) => {
     if (!controlling) return;
+    if (protocol === 'airhand') {
+      airhandApiRef.current?.sendKeyCombo(combo.keys.map((key) => key.code));
+      airhandApiRef.current?.canvas.focus({ preventScroll: true });
+      return;
+    }
     if (protocol === 'weylus') {
       for (const k of combo.keys) {
         sendInput(gpuKeyMessage(k, 'down'));
@@ -952,7 +831,9 @@ export function DesktopWorkspace({
         appToast.message('本地剪贴板为空');
         return;
       }
-      if (protocol === 'weylus') {
+      if (protocol === 'airhand') {
+        airhandApiRef.current?.sendClipboard(text);
+      } else if (protocol === 'weylus') {
         sendRaw({ SetClipboard: { items: [], text } });
         appToast.success('已发送本地剪贴板到远程设备');
       } else {
@@ -965,7 +846,9 @@ export function DesktopWorkspace({
 
   const handleClipboardPull = () => {
     manualClipPullRef.current = true;
-    if (protocol === 'weylus') {
+    if (protocol === 'airhand') {
+      airhandApiRef.current?.pullClipboard();
+    } else if (protocol === 'weylus') {
       sendRaw('GetClipboard');
     } else {
       sendRaw({ type: 'clipboard', action: 'read' });
@@ -1464,6 +1347,9 @@ export function DesktopWorkspace({
   }, []);
 
   useEffect(() => {
+    setAirhandWsUrl('');
+    setHasFrame(false);
+    manualClipPullRef.current = false;
     if (!token || !device.id || disconnected) return;
     let cancelled = false;
     setState('connecting');
@@ -1950,7 +1836,7 @@ export function DesktopWorkspace({
       appToast.success('已保存远程桌面截图');
       return;
     }
-    const canvas = canvasRef.current;
+    const canvas = protocol === 'airhand' ? airhandApiRef.current?.canvas : canvasRef.current;
     if (!canvas || !hasFrame || canvas.width === 0) {
       appToast.warning('当前尚无画面可截图');
       return;
@@ -2086,6 +1972,7 @@ export function DesktopWorkspace({
             allowSessionSwitch={allowSessionSwitch}
             supportedProtocols={supportedProtocols}
             onSelectProtocol={(p) => {
+              setDisconnected(false);
               setForceMjpeg(p === 'mjpeg');
               setRequestedProtocol(p);
               setConnectSeq((n) => n + 1);
@@ -2689,11 +2576,17 @@ export function DesktopWorkspace({
               ),
         )}
       >
-        {protocol === 'airhand' && airhandWsUrl && token && (
+        {protocol === 'airhand' && !hasFrame && (
+          <div role="status" className="absolute inset-0 z-10 flex items-center justify-center bg-surface-recessed p-4 text-center text-sm text-muted-foreground">
+            {state === 'connecting' ? '正在等待 Airhand 首帧，超时将尝试兼容协议…' :
+              errorMsg || '远程桌面已断开，点击上方连接按钮重新接入。'}
+          </div>
+        )}
+        {protocol === 'airhand' && !disconnected && airhandWsUrl && token && (
           <AirhandDesktopStage
             wsUrl={airhandWsUrl}
             token={token}
-            controlEnabled={settings.control}
+            controlEnabled={settings.control && hasFrame}
             fit={settings.fit}
             quality={airhandQuality}
             selectedDisplay={selectedSource || undefined}
@@ -2702,9 +2595,18 @@ export function DesktopWorkspace({
               setHasFrame(true);
             }}
             onDisconnected={() => {
+              setHasFrame(false);
+              setAirhandWsUrl('');
               setState('closed');
             }}
             onFallbackRequired={(reason) => {
+              setAirhandWsUrl('');
+              if (!allowSessionSwitch) {
+                setErrorMsg(reason);
+                setState('error');
+                setHasFrame(false);
+                return;
+              }
               appToast.warning(`${reason}，正在自动回退协议`);
               const fallback: DesktopProtocol = supportedProtocols.includes('weylus')
                 ? 'weylus'
@@ -2720,6 +2622,8 @@ export function DesktopWorkspace({
               setBpsDisplay((st.bitrateKbps * 1000) / 8);
             }}
             onClipboard={(text) => {
+              if (!manualClipPullRef.current) return;
+              manualClipPullRef.current = false;
               if (navigator.clipboard?.writeText) {
                 void navigator.clipboard.writeText(text).catch(() => {});
               }

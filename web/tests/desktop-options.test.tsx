@@ -5,9 +5,9 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   DESKTOP_SETTINGS_STORAGE_KEY,
-  DesktopWorkspace,
   loadDesktopSettings,
-} from '../src/features/devices/DesktopWorkspace';
+} from '../src/features/devices/desktop-settings';
+import { DesktopWorkspace } from '../src/features/devices/DesktopWorkspace';
 import { SessionProvider } from '../src/state/session';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

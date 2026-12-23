@@ -27,7 +27,6 @@ export default defineConfig({
             { name: 'react-vendor', test: /node_modules[\\/](react|react-dom|react-router-dom|scheduler)[\\/]/, priority: 30 },
             { name: 'tanstack', test: /node_modules[\\/]@tanstack[\\/]/, priority: 25 },
             { name: 'radix', test: /node_modules[\\/]@radix-ui[\\/]/, priority: 20 },
-            { name: 'recharts', test: /node_modules[\\/](recharts|d3-|victory-vendor)[\\/]/, priority: 20 },
             { name: 'xterm', test: /node_modules[\\/]@xterm[\\/]/, priority: 20 },
             { name: 'sugar-high', test: /node_modules[\\/]sugar-high[\\/]/, priority: 20 },
             { name: 'excel-export', test: /node_modules[\\/]write-excel-file[\\/]/, priority: 20 },

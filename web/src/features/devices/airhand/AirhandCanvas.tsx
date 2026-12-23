@@ -55,6 +55,7 @@ export interface AirhandCanvasProps {
 }
 
 export interface AirhandSessionApi {
+  canvas: HTMLCanvasElement;
   requestKeyframe: () => void;
   sendClipboard: (text: string) => void;
   pullClipboard: () => void;
@@ -135,7 +136,10 @@ export function AirhandCanvas({
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d', { desynchronized: true, alpha: false });
-    if (!ctx) return;
+    if (!ctx) {
+      callbacksRef.current.onFallbackRequired?.('无法初始化桌面画布');
+      return;
+    }
 
     let closed = false;
     let decoder: VideoDecoder | null = null;
@@ -158,6 +162,20 @@ export function AirhandCanvas({
     const ws = new WebSocket(wsUrl);
     ws.binaryType = 'arraybuffer';
     wsRef.current = ws;
+    let painted = false;
+    const retry = window.setTimeout(() => sendJSON({ type: 'keyframe' }), 4000);
+    const timeout = window.setTimeout(() => fail('Airhand 等待首帧超时'), 12000);
+    function stopWaiting() {
+      window.clearTimeout(retry);
+      window.clearTimeout(timeout);
+    }
+    function fail(reason: string) {
+      if (closed) return;
+      closed = true;
+      stopWaiting();
+      callbacksRef.current.onFallbackRequired?.(reason);
+      ws.close();
+    }
 
     const sendJSON = (obj: unknown) => {
       if (ws.readyState === WebSocket.OPEN) {
@@ -166,6 +184,7 @@ export function AirhandCanvas({
     };
 
     const api: AirhandSessionApi = {
+      canvas,
       requestKeyframe: () => sendJSON({ type: 'keyframe' }),
       sendClipboard: (text: string) => sendJSON({ type: 'clipboard', action: 'set', text }),
       pullClipboard: () => sendJSON({ type: 'clipboard', action: 'get' }),
@@ -209,6 +228,11 @@ export function AirhandCanvas({
               callbacksRef.current.onStats?.({ ...statsState });
             }
             ctx.drawImage(frame, 0, 0, canvas.width, canvas.height);
+            if (!painted && !closed) {
+              painted = true;
+              stopWaiting();
+              callbacksRef.current.onConnected?.();
+            }
           } finally {
             frame.close();
           }
@@ -256,7 +280,6 @@ export function AirhandCanvas({
           drawCursor: Boolean(quality.drawCursor),
         },
       });
-      callbacksRef.current.onConnected?.();
     });
 
     ws.addEventListener('message', (ev) => {
@@ -286,7 +309,7 @@ export function AirhandCanvas({
           } else if (mtype === 'clipboard' && typeof msg.text === 'string') {
             callbacksRef.current.onClipboard?.(msg.text);
           } else if (mtype === 'error' && typeof msg.message === 'string') {
-            callbacksRef.current.onFallbackRequired?.(msg.message);
+            fail(msg.message);
           }
         } catch {
           /* ignore malformed JSON */
@@ -369,12 +392,14 @@ export function AirhandCanvas({
 
     ws.addEventListener('close', (ev) => {
       if (closed) return;
+      stopWaiting();
+      closed = true;
       callbacksRef.current.onDisconnected?.(ev.reason || undefined);
     });
 
     ws.addEventListener('error', () => {
       if (closed) return;
-      callbacksRef.current.onFallbackRequired?.('Airhand 隧道连接异常');
+      fail('Airhand 隧道连接异常');
     });
 
     // Input handlers on canvas
@@ -457,6 +482,7 @@ export function AirhandCanvas({
 
     return () => {
       closed = true;
+      stopWaiting();
       callbacksRef.current.onReadyApi?.(null);
       canvas.removeEventListener('mousemove', onMouseMove);
       canvas.removeEventListener('mousedown', onMouseDown);
