@@ -1525,6 +1525,7 @@ export function DesktopWorkspace({
           protocolRef.current = 'airhand';
           setAirhandStats(null);
           const wsUrl = buildAdminWSUrl('/opsDevice/desktop/airhand-ws', {
+            transport: created.airhandTransport ?? '',
             sessionId: created.sessionId,
           });
           setAirhandWsUrl(wsUrl);
