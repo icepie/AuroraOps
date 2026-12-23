@@ -9,9 +9,14 @@ import ArrowDown01Icon from '@hugeicons/core-free-icons/ArrowDown01Icon';
 import ArrowDown02Icon from '@hugeicons/core-free-icons/ArrowDown02Icon';
 import ArrowLeft01Icon from '@hugeicons/core-free-icons/ArrowLeft01Icon';
 import ArrowRight01Icon from '@hugeicons/core-free-icons/ArrowRight01Icon';
+import AiBrain01Icon from '@hugeicons/core-free-icons/AiBrain01Icon';
 import ArrowUp02Icon from '@hugeicons/core-free-icons/ArrowUp02Icon';
 import ArrowUpDownIcon from '@hugeicons/core-free-icons/ArrowUpDownIcon';
+import AttachmentIcon from '@hugeicons/core-free-icons/AttachmentIcon';
 import Cancel01Icon from '@hugeicons/core-free-icons/Cancel01Icon';
+import ChevronDownIcon from '@hugeicons/core-free-icons/ChevronDownIcon';
+import ChevronRightIcon from '@hugeicons/core-free-icons/ChevronRightIcon';
+import CornerDownLeftIcon from '@hugeicons/core-free-icons/CornerDownLeftIcon';
 import CdIcon from '@hugeicons/core-free-icons/CdIcon';
 import ChartLineData01Icon from '@hugeicons/core-free-icons/ChartLineData01Icon';
 import CheckListIcon from '@hugeicons/core-free-icons/CheckListIcon';
@@ -40,8 +45,12 @@ import LinkSquare02Icon from '@hugeicons/core-free-icons/LinkSquare02Icon';
 import LockIcon from '@hugeicons/core-free-icons/LockIcon';
 import Logout01Icon from '@hugeicons/core-free-icons/Logout01Icon';
 import Menu01Icon from '@hugeicons/core-free-icons/Menu01Icon';
+import MessageSquareIcon from '@hugeicons/core-free-icons/MessageSquareIcon';
+import MessageSquarePlusIcon from '@hugeicons/core-free-icons/MessageSquarePlusIcon';
 import Moon02Icon from '@hugeicons/core-free-icons/Moon02Icon';
 import MoreHorizontalIcon from '@hugeicons/core-free-icons/MoreHorizontalIcon';
+import PanelLeftIcon from '@hugeicons/core-free-icons/PanelLeftIcon';
+import PanelRightIcon from '@hugeicons/core-free-icons/PanelRightIcon';
 import Mouse01Icon from '@hugeicons/core-free-icons/Mouse01Icon';
 import Notification01Icon from '@hugeicons/core-free-icons/Notification01Icon';
 import PinIcon from '@hugeicons/core-free-icons/PinIcon';
@@ -51,15 +60,19 @@ import RefreshIcon from '@hugeicons/core-free-icons/RefreshIcon';
 import Search01Icon from '@hugeicons/core-free-icons/Search01Icon';
 import ServerStack01Icon from '@hugeicons/core-free-icons/ServerStack01Icon';
 import Settings01Icon from '@hugeicons/core-free-icons/Settings01Icon';
+import Square01Icon from '@hugeicons/core-free-icons/Square01Icon';
+import StopIcon from '@hugeicons/core-free-icons/StopIcon';
 import Shield01Icon from '@hugeicons/core-free-icons/Shield01Icon';
 import Sun03Icon from '@hugeicons/core-free-icons/Sun03Icon';
 import Tick02Icon from '@hugeicons/core-free-icons/Tick02Icon';
+import TrashIcon from '@hugeicons/core-free-icons/TrashIcon';
 import Tv01Icon from '@hugeicons/core-free-icons/Tv01Icon';
 import UsbConnected01Icon from '@hugeicons/core-free-icons/UsbConnected01Icon';
 import UserGroupIcon from '@hugeicons/core-free-icons/UserGroupIcon';
 import ViewIcon from '@hugeicons/core-free-icons/ViewIcon';
 import ViewOffSlashIcon from '@hugeicons/core-free-icons/ViewOffSlashIcon';
 import Wifi01Icon from '@hugeicons/core-free-icons/Wifi01Icon';
+import ZapIcon from '@hugeicons/core-free-icons/ZapIcon';
 import { cva, type VariantProps } from 'class-variance-authority';
 import {
   AlertBanner,
@@ -135,6 +148,19 @@ const icons = {
   cd: CdIcon,
   usb: UsbConnected01Icon,
   monitor: Tv01Icon,
+  brain: AiBrain01Icon,
+  paperclip: AttachmentIcon,
+  chevronDown: ChevronDownIcon,
+  chevronRight: ChevronRightIcon,
+  cornerDownLeft: CornerDownLeftIcon,
+  messageSquare: MessageSquareIcon,
+  messagePlus: MessageSquarePlusIcon,
+  panelLeft: PanelLeftIcon,
+  panelRight: PanelRightIcon,
+  square: Square01Icon,
+  stop: StopIcon,
+  trash: TrashIcon,
+  zap: ZapIcon,
 } as const;
 
 export type IconName = keyof typeof icons;

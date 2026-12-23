@@ -142,12 +142,14 @@ function NavigationIcon({
 export function WorkspaceShell() {
   const location = useLocation();
   const navigate = useNavigate();
+  const isAgentWorkspace = location.pathname === '/ops/agent';
   const brand = useBranding();
   const { session, logout, invalidate } = useSession();
   const theme = useWorkspace((state) => state.theme);
   const setTheme = useWorkspace((state) => state.setTheme);
   const layout = useWorkspace((state) => state.layout);
   const showTabs = useWorkspace((state) => state.showTabs);
+  const showAppTabs = showTabs && !isAgentWorkspace;
   const showBreadcrumbs = useWorkspace((state) => state.showBreadcrumbs);
   const locked = useWorkspace((state) => state.locked);
   const lockScreen = useWorkspace((state) => state.lockScreen);
@@ -158,8 +160,8 @@ export function WorkspaceShell() {
   const desktop = useSyncExternalStore(subscribeDesktop, isDesktop, isServerDesktop);
   const compactSidebar = useWorkspace((state) => state.compactSidebar);
   const toggleSidebar = useWorkspace((state) => state.toggleSidebar);
-  const effectiveLayout = desktop ? layout : 'side';
-  const compact = desktop && effectiveLayout !== 'top' && compactSidebar;
+  const effectiveLayout = desktop ? (isAgentWorkspace ? 'side' : layout) : 'side';
+  const compact = desktop && (isAgentWorkspace || (effectiveLayout !== 'top' && compactSidebar));
   const drawerOpen = !desktop && open;
   const [folded, setFolded] = useState<Set<string>>(() => new Set());
 
@@ -771,8 +773,7 @@ export function WorkspaceShell() {
     </nav>
   );
 
-  const isViewportLocked =
-    location.pathname === '/ops/agent' || location.pathname === '/ops/chat';
+  const isViewportLocked = isAgentWorkspace || location.pathname === '/ops/chat';
 
   return (
     <>
@@ -782,6 +783,7 @@ export function WorkspaceShell() {
           compact && 'workspace--compact-nav',
           effectiveLayout === 'top' && 'workspace--top-nav',
           effectiveLayout === 'mix' && 'workspace--mix-nav',
+          isAgentWorkspace && 'workspace--agent-workspace',
           isViewportLocked && 'workspace--viewport-lock',
         )}
         inert={locked || undefined}
@@ -810,7 +812,7 @@ export function WorkspaceShell() {
               {sidebarNode}
               <div className="workspace-body">
                 {showBreadcrumbs && <div className="admin-sub-bar">{breadcrumbsNode}</div>}
-                {access && showTabs && <AppTabs />}
+                {access && showAppTabs && <AppTabs />}
                 {mainContentNode}
               </div>
             </div>
@@ -862,7 +864,7 @@ export function WorkspaceShell() {
               {effectiveLayout === 'top' && showBreadcrumbs && (
                 <div className="admin-sub-bar">{breadcrumbsNode}</div>
               )}
-              {access && showTabs && <AppTabs />}
+              {access && showAppTabs && <AppTabs />}
               {mainContentNode}
             </div>
           </>

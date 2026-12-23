@@ -162,6 +162,7 @@
   --bb-sidebar-collapsed-width: 3.75rem;
   --bb-sidebar-row-height: 1.875rem;
   --bb-shadow-overlay: 0 2px 6px rgba(0, 0, 0, 0.08), 0 12px 28px rgba(0, 0, 0, 0.1);
+  --shadow-lift: 0px -4px 12px -4px hsl(0 0% 20% / 0.07);
   --bb-scrim: rgb(0 0 0 / 42%);
   --bb-ease-out: cubic-bezier(0.32, 0.72, 0, 1);
   --bb-ease-in: cubic-bezier(0.4, 0, 1, 1);
@@ -268,6 +269,7 @@
   --sidebar-border: #282828;
   --sidebar-ring: var(--primary);
   --bb-shadow-overlay: 0 2px 8px rgba(0, 0, 0, 0.45), 0 14px 32px rgba(0, 0, 0, 0.4);
+  --shadow-lift: 0px -4px 12px -4px hsl(0 0% 0% / 0.26);
   --bb-scrim: rgb(0 0 0 / 56%);
   --ao-primary-hover: #efefef;
 }

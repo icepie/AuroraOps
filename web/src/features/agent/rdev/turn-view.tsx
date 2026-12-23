@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Icon } from '../../../components/ui';
 import { Markdown } from './markdown';
 import { ThinkingBlock } from './thinking-block';
 import { BundleRow, ToolRow } from './tool-row';
@@ -74,8 +75,8 @@ export function TurnView({
           <Markdown text={turn.text} />
         </div>
       ) : turn.streaming ? (
-        <div className="flex items-center gap-2 px-2 py-1 text-xs text-muted-foreground">
-          <span className="inline-block size-2 animate-pulse rounded-full bg-emerald-500" />
+        <div className="mt-4 flex min-h-7 items-center gap-2 px-2 text-sm text-muted-foreground">
+          <Icon name="refresh" className="size-3.5 animate-spin motion-reduce:animate-none" />
           <span className="animate-shine">正在思考与调用工具...</span>
         </div>
       ) : null}

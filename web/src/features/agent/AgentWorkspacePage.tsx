@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import {
@@ -28,10 +28,7 @@ import { OsIcon } from '../../components/bb/os-icon';
 import { useAccess } from '../../state/access';
 import { useSession } from '../../state/session';
 import {
-  Badge,
   Button,
-  Card,
-  CardContent,
   Checkbox,
   Dialog,
   DialogContent,
@@ -57,7 +54,6 @@ import {
   Textarea,
   appToast,
 } from '../../components/ui';
-import { PageHeader, PageShell } from '../../components/patterns';
 import {
   ApprovalCard,
   AskCard,
@@ -96,16 +92,20 @@ const DeviceTelemetryMonitor = lazy(() =>
 
 type RightPanelTab = 'desktop' | 'terminal' | 'files' | 'telemetry' | null;
 
-const QUICK_PROMPTS = [
-  { title: '全量设备巡检', text: '巡检所有在线设备的系统版本、IP 与运行状态，汇总输出 Markdown 表格' },
-  { title: '性能与负载诊断', text: '检查已选设备的 CPU、内存与磁盘占用情况，指出异常项' },
-  { title: '探索 CUA 桌面能力', text: '列出目标设备当前可用的 CUA 原生桌面自动化工具目录' },
-  { title: '网络与运行时间', text: '查看目标设备主机名、网卡 IP 与系统运行时间' },
-];
+const SIDEBAR_MIN_WIDTH = 240;
+const SIDEBAR_MAX_WIDTH = 460;
+const SIDEBAR_DEFAULT_WIDTH = 312;
 
-const SIDEBAR_MIN_WIDTH = 200;
-const SIDEBAR_MAX_WIDTH = 380;
-const SIDEBAR_DEFAULT_WIDTH = 260;
+const PERM_MODES: Array<{
+  mode: AgentPermMode;
+  label: string;
+  hint: string;
+  icon: IconName;
+}> = [
+  { mode: 'auto', label: '完全访问', hint: '所有工具调用不再询问', icon: 'zap' },
+  { mode: 'ask', label: '写操作需批准', hint: '危险工具执行前询问', icon: 'shield' },
+  { mode: 'ask_all', label: '始终询问', hint: '每次工具调用都询问', icon: 'shieldCheck' },
+];
 
 type SlashCommand = ExecutableSlashCommand & {
   label: string;
@@ -334,7 +334,7 @@ export function AgentWorkspacePage() {
   // Composer & live rdev TurnItem state
   const [input, setInput] = useState('');
   const [reasoningOverride, setReasoningOverride] = useState<string>('default');
-  const [permMode, setPermMode] = useState<AgentPermMode>('auto');
+  const [permMode, setPermMode] = useState<AgentPermMode>('ask');
   const [images, setImages] = useState<AgentImageAttachment[]>([]);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [streaming, setStreaming] = useState(false);
@@ -383,7 +383,7 @@ export function AgentWorkspacePage() {
       if (!group) {
         group = {
           key,
-          label: key === 'all' ? '全部设备' : device ? `#${device.id} ${device.name}` : `#${ids[0]}`,
+          label: key === 'all' ? '全部设备' : device ? device.name : `设备 #${ids[0]}`,
           online: key === 'all' ? devices.some((d) => d.online) : Boolean(device?.online),
           osName: device?.osName,
           threads: [],
@@ -936,63 +936,44 @@ export function AgentWorkspacePage() {
 
   if (statusQuery.isPending) {
     return (
-      <PageShell>
-        <PageHeader title="智能体" subtitle="AI 运维智能体工作台，支持多设备巡检、远程命令、文件读写与 CUA 原生桌面控制。" />
-        <div className="p-6">
-          <Card>
-            <PendingRows label="正在检查智能体服务状态" />
-          </Card>
-        </div>
-      </PageShell>
+      <div className="flex min-h-0 flex-1 items-center justify-center p-6">
+        <PendingRows label="正在检查智能体服务状态" />
+      </div>
     );
   }
 
   const st = statusQuery.data;
   if (!st?.enabled) {
     return (
-      <PageShell>
-        <PageHeader title="智能体" subtitle="AI 运维智能体工作台，支持多设备巡检、远程命令、文件读写与 CUA 原生桌面控制。" />
-        <div className="mx-auto max-w-2xl p-6">
-          <Card>
-            <CardContent className="flex flex-col items-center py-12 text-center">
-              <Badge pill tone="neutral">
-                默认已关闭
-              </Badge>
-              <h2 className="mt-3 text-lg font-semibold text-foreground">智能体功能当前未开启</h2>
-              <p className="mt-2 max-w-md text-sm leading-6 text-muted-foreground">
-                为保证生产环境安全可控，智能体功能默认处于关闭状态。请由超级管理员前往「系统设置 → 智能体配置」开启总开关并配置大模型接入参数。
-              </p>
-              {isSuper && (
-                <div className="mt-6">
-                  <Link to="/settings/agent">
-                    <Button kind="primary">前往智能体配置</Button>
-                  </Link>
-                </div>
-              )}
-            </CardContent>
-          </Card>
-        </div>
-      </PageShell>
+      <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-6 text-center text-sm text-muted-foreground">
+        <Icon name="cpu" size={22} />
+        <div className="text-base font-medium text-foreground">智能体功能当前未开启</div>
+        <p className="max-w-md leading-6 whitespace-pre-wrap">
+          为保证生产环境安全可控，智能体功能默认处于关闭状态。请由超级管理员前往「系统设置 → 智能体配置」开启总开关并配置大模型接入参数。
+        </p>
+        {isSuper && (
+          <Link to="/settings/agent">
+            <Button kind="primary">前往智能体配置</Button>
+          </Link>
+        )}
+      </div>
     );
   }
 
   if (!st.configured) {
     return (
-      <PageShell>
-        <PageHeader title="智能体" subtitle="AI 运维智能体工作台" />
-        <div className="mx-auto max-w-2xl p-6">
-          <Feedback title="尚未配置大模型参数">
-            <p className="mb-4 text-sm text-muted-foreground">
-              智能体总开关已开启，但尚未填写 API Base URL 或模型名称。请先完成模型配置。
-            </p>
-            {isSuper && (
-              <Link to="/settings/agent">
-                <Button kind="primary">配置模型参数</Button>
-              </Link>
-            )}
-          </Feedback>
-        </div>
-      </PageShell>
+      <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-6 text-center text-sm text-muted-foreground">
+        <Icon name="alert" size={22} />
+        <div className="text-base font-medium text-foreground">尚未配置大模型参数</div>
+        <p className="max-w-md leading-6 whitespace-pre-wrap">
+          智能体总开关已开启，但尚未填写 API Base URL 或模型名称。请先完成模型配置。
+        </p>
+        {isSuper && (
+          <Link to="/settings/agent">
+            <Button kind="primary">配置模型参数</Button>
+          </Link>
+        )}
+      </div>
     );
   }
 
@@ -1004,22 +985,28 @@ export function AgentWorkspacePage() {
       : selectedDeviceIds.length === 1
         ? (() => {
             const d = devices.find((x) => x.id === selectedDeviceIds[0]);
-            return d ? `#${d.id} ${d.name}` : `设备 #${selectedDeviceIds[0]}`;
+            return d ? d.name : `设备 #${selectedDeviceIds[0]}`;
           })()
         : `已选 ${selectedDeviceIds.length} 台设备`;
 
   return (
     <div
       ref={containerRef}
-      className="flex h-full min-h-0 w-full flex-1 overflow-hidden bg-background text-foreground"
+      className="agent-workspace relative flex h-full min-h-0 w-full flex-1 overflow-hidden bg-background text-foreground"
     >
       {/* 1. Left Thread Sidebar (rdev ThreadSidebar layout) */}
       {sidebarOpen && !panelFull && (
         <>
+          <button
+            type="button"
+            aria-label="关闭会话列表"
+            className="absolute inset-0 z-10 border-0 bg-background/60 p-0 md:hidden"
+            onClick={() => setSidebarOpen(false)}
+          />
           <aside
             aria-label="会话列表"
             style={{ width: sidebarWidth }}
-            className="flex shrink-0 flex-col overflow-hidden border-r border-border-seam bg-sidebar text-sidebar-foreground select-none"
+            className="flex shrink-0 flex-col overflow-hidden border-r border-border-seam bg-sidebar text-sidebar-foreground select-none max-md:absolute max-md:inset-y-0 max-md:left-0 max-md:z-20 max-md:w-[min(calc(100vw_-_48px),360px)]"
           >
             <div className="flex min-h-12 shrink-0 flex-wrap items-center gap-1 border-b border-border-seam px-2 py-2">
               <button
@@ -1028,7 +1015,7 @@ export function AgentWorkspacePage() {
                 onClick={() => createMut.mutate()}
                 className="flex h-7 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md pr-0 pl-2 text-sm transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring disabled:cursor-default disabled:opacity-70"
               >
-                <Icon name="plus" className="size-3.5 shrink-0 text-muted-foreground" />
+                <Icon name="messagePlus" className="size-3.5 shrink-0 text-muted-foreground" />
                 <span className="min-w-0 flex-1 truncate text-left">新对话</span>
               </button>
               <button
@@ -1093,7 +1080,7 @@ export function AgentWorkspacePage() {
               </DropdownMenu>
             </div>
             {sidebarSearchOpen && (
-              <div className="w-full px-2 pb-2">
+              <div className="w-full px-2 pb-0.5">
                 <Input
                   autoFocus
                   value={threadSearch}
@@ -1120,7 +1107,7 @@ export function AgentWorkspacePage() {
               {threadGroups.length === 0 ? (
                 <div className="flex items-center gap-2 px-2 py-2">
                   <Icon
-                    name={threadSearch.trim() ? 'search' : 'cpu'}
+                    name={threadSearch.trim() ? 'search' : 'messageSquare'}
                     className="size-3.5 shrink-0 text-subtle-foreground/50"
                   />
                   <span className="text-xs leading-4 text-muted-foreground">
@@ -1147,7 +1134,7 @@ export function AgentWorkspacePage() {
                           className="flex min-h-9 min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md px-1 text-left hover:bg-state-hover hover:text-foreground"
                         >
                           <Icon
-                            name="right"
+                            name="chevronRight"
                             className={`size-3 shrink-0 transition-transform ${
                               !collapsed ? 'rotate-90' : ''
                             }`}
@@ -1184,10 +1171,8 @@ export function AgentWorkspacePage() {
                               <div
                                 key={thread.id}
                                 title={`${scope} · ${thread.title || '新对话'}`}
-                                className={`group/thread relative flex min-h-[30px] cursor-pointer items-center gap-1.5 rounded-md px-2 text-sm transition-colors ${
-                                  active
-                                    ? 'bg-state-active font-medium text-foreground'
-                                    : 'text-muted-foreground hover:bg-state-hover hover:text-foreground'
+                                className={`group/thread relative flex h-8 w-full cursor-pointer items-center gap-1.5 rounded-md px-2 text-left text-sm text-sidebar-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground ${
+                                  active ? 'bg-state-active font-medium' : ''
                                 }`}
                                 onClick={() => {
                                   setActiveThreadId(thread.id);
@@ -1268,18 +1253,95 @@ export function AgentWorkspacePage() {
                   st.enabled ? 'bg-success' : 'bg-muted-foreground/40'
                 }`}
               />
-              <span className="min-w-0 flex-1 truncate" title={selectedDeviceLabel}>
-                {selectedDeviceLabel}
-              </span>
-              {isSuper && (
-                <Link
-                  to="/settings/agent"
-                  title="模型与工具配置"
-                  className="flex size-7 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-state-hover hover:text-foreground"
+              <div className="relative min-w-0 flex-1" ref={pickerRef}>
+                <button
+                  type="button"
+                  onClick={() => setDevicePickerOpen((v) => !v)}
+                  className="flex min-w-0 w-full items-center gap-1 rounded px-1 py-1 text-left hover:bg-state-hover"
                 >
-                  <Icon name="settings" className="size-3.5" />
-                </Link>
-              )}
+                  <span className="min-w-0 flex-1 truncate" title={selectedDeviceLabel}>
+                    {selectedDeviceLabel}
+                  </span>
+                  <Icon name="chevronDown" className="size-3 shrink-0" />
+                </button>
+                {devicePickerOpen && (
+                  <div className="absolute bottom-full left-0 z-50 mb-2 w-72 rounded-xl border border-border bg-popover p-2.5 shadow-[var(--bb-shadow-overlay)]">
+                    <div className="flex items-center justify-between gap-1.5 pb-2">
+                      <span className="text-xs font-semibold text-foreground">选择目标设备范围</span>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => void persistSelectedDevices([])}
+                          className={`rounded px-2 py-0.5 text-[11px] transition-colors ${
+                            selectedDeviceIds.length === 0
+                              ? 'bg-primary text-primary-foreground'
+                              : 'bg-surface-recessed text-muted-foreground hover:text-foreground'
+                          }`}
+                        >
+                          全部设备
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void persistSelectedDevices(
+                              devices.filter((d) => d.online).map((d) => d.id),
+                            )
+                          }
+                          className="rounded bg-surface-recessed px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:text-foreground"
+                        >
+                          仅选在线 ({onlineCount})
+                        </button>
+                      </div>
+                    </div>
+                    <Input
+                      value={deviceSearch}
+                      onChange={(e) => setDeviceSearch(e.target.value)}
+                      placeholder="筛选设备名称 / IP / ID..."
+                      className="mb-2"
+                    />
+                    <div className="max-h-64 space-y-1 overflow-y-auto pr-0.5">
+                      {filteredDevices.length === 0 ? (
+                        <div className="py-6 text-center text-xs text-muted-foreground">
+                          暂无匹配设备
+                        </div>
+                      ) : (
+                        filteredDevices.map((d) => {
+                          const checked = selectedDeviceIds.includes(d.id);
+                          return (
+                            <label
+                              key={d.id}
+                              className={`flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs transition-colors ${
+                                checked ? 'bg-state-active' : 'hover:bg-state-hover'
+                              }`}
+                            >
+                              <Checkbox
+                                checked={checked}
+                                onCheckedChange={() => toggleDeviceId(d.id)}
+                              />
+                              <OsIcon osName={d.osName} className="size-4 shrink-0" />
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1.5 truncate font-medium text-foreground">
+                                  <span
+                                    className={`inline-block size-1.5 shrink-0 rounded-full ${
+                                      d.online ? 'bg-success' : 'bg-muted-foreground/40'
+                                    }`}
+                                  />
+                                  <span className="truncate">
+                                    #{d.id} {d.name}
+                                  </span>
+                                </div>
+                                <div className="truncate text-[11px] text-muted-foreground">
+                                  {d.ip || '未知 IP'} · {d.osName || '未知系统'}
+                                </div>
+                              </div>
+                            </label>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
           </aside>
           <div
@@ -1287,7 +1349,7 @@ export function AgentWorkspacePage() {
             aria-orientation="vertical"
             title="拖拽调整侧栏宽度"
             onPointerDown={startSidebarResize}
-            className="group relative z-10 w-0 shrink-0 cursor-col-resize"
+            className="group relative z-10 w-0 shrink-0 cursor-col-resize max-md:hidden"
           >
             <span className="pointer-events-none absolute inset-y-0 left-0 z-10 w-px -translate-x-1/2 bg-transparent transition-colors group-hover:bg-sidebar-border" />
           </div>
@@ -1305,9 +1367,9 @@ export function AgentWorkspacePage() {
               aria-label={sidebarOpen ? '收起对话列表' : '展开对话列表'}
               aria-expanded={sidebarOpen}
               onClick={() => setSidebarOpen((v) => !v)}
-              className="shrink-0"
+              className="shrink-0 md:hidden"
             >
-              <Icon name="menu" size={15} />
+              <Icon name="panelLeft" size={15} />
             </Button>
             <span
               title={st.enabled ? '智能体服务可用' : '智能体服务不可用'}
@@ -1322,101 +1384,6 @@ export function AgentWorkspacePage() {
             >
               {activeThread?.title || '新对话'}
             </span>
-            <Badge pill tone="info" className="hidden shrink-0 sm:inline-flex">
-              {st.model}
-            </Badge>
-
-            {/* Multi-device scope picker */}
-            <div className="relative shrink-0" ref={pickerRef}>
-              <button
-                type="button"
-                onClick={() => setDevicePickerOpen((v) => !v)}
-                className="inline-flex h-8 max-w-[220px] items-center gap-1.5 rounded-md border border-border bg-card px-2 text-xs font-medium text-foreground transition-colors hover:bg-state-hover"
-              >
-                <Icon name="device" size={13} />
-                <span className="truncate">{selectedDeviceLabel}</span>
-                <Icon name="down" size={12} className="text-subtle-foreground" />
-              </button>
-
-              {devicePickerOpen && (
-                <div className="absolute right-0 top-10 z-50 w-80 rounded-xl border border-border bg-popover p-2.5 shadow-[var(--bb-shadow-overlay)]">
-                  <div className="flex items-center justify-between gap-1.5 pb-2">
-                    <span className="text-xs font-semibold text-foreground">选择目标设备范围</span>
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => void persistSelectedDevices([])}
-                        className={`rounded px-2 py-0.5 text-[11px] transition-colors ${
-                          selectedDeviceIds.length === 0
-                            ? 'bg-primary text-primary-foreground'
-                            : 'bg-surface-recessed text-muted-foreground hover:text-foreground'
-                        }`}
-                      >
-                        全部设备
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void persistSelectedDevices(
-                            devices.filter((d) => d.online).map((d) => d.id),
-                          )
-                        }
-                        className="rounded bg-surface-recessed px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:text-foreground"
-                      >
-                        仅选在线 ({onlineCount})
-                      </button>
-                    </div>
-                  </div>
-                  <Input
-                    value={deviceSearch}
-                    onChange={(e) => setDeviceSearch(e.target.value)}
-                    placeholder="筛选设备名称 / IP / ID..."
-                    className="mb-2"
-                  />
-                  <div className="max-h-64 space-y-1 overflow-y-auto pr-0.5">
-                    {filteredDevices.length === 0 ? (
-                      <div className="py-6 text-center text-xs text-muted-foreground">
-                        暂无匹配设备
-                      </div>
-                    ) : (
-                      filteredDevices.map((d) => {
-                        const checked = selectedDeviceIds.includes(d.id);
-                        return (
-                          <label
-                            key={d.id}
-                            className={`flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs transition-colors ${
-                              checked ? 'bg-state-active' : 'hover:bg-state-hover'
-                            }`}
-                          >
-                            <Checkbox
-                              checked={checked}
-                              onCheckedChange={() => toggleDeviceId(d.id)}
-                            />
-                            <OsIcon osName={d.osName} className="size-4 shrink-0" />
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-1.5 truncate font-medium text-foreground">
-                                <span
-                                  className={`inline-block size-1.5 shrink-0 rounded-full ${
-                                    d.online ? 'bg-success' : 'bg-muted-foreground/40'
-                                  }`}
-                                />
-                                <span className="truncate">
-                                  #{d.id} {d.name}
-                                </span>
-                              </div>
-                              <div className="truncate text-[11px] text-muted-foreground">
-                                {d.ip || '未知 IP'} · {d.osName || '未知系统'}
-                              </div>
-                            </div>
-                          </label>
-                        );
-                      })
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
-
             <div className="ml-auto flex shrink-0 items-center gap-1">
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
@@ -1481,48 +1448,10 @@ export function AgentWorkspacePage() {
                 onClick={() => setRightTab((prev) => (prev ? null : 'files'))}
                 className="shrink-0"
               >
-                <Icon name="splitRight" size={15} />
+                <Icon name="panelRight" size={15} />
               </Button>
             </div>
           </header>
-
-          {/* Selected device chips */}
-          {selectedDeviceIds.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5 border-b border-border-seam bg-surface-raised px-4 py-1.5">
-              <span className="text-[11px] text-muted-foreground">当前作用设备：</span>
-              {selectedDeviceIds.map((id) => {
-                const d = devices.find((x) => x.id === id);
-                return (
-                  <span
-                    key={id}
-                    className="inline-flex items-center gap-1 rounded-full border border-border-seam bg-background px-2 py-0.5 text-[11px] text-foreground"
-                  >
-                    <span
-                      className={`inline-block size-1.5 rounded-full ${
-                        d?.online ? 'bg-success' : 'bg-muted-foreground/40'
-                      }`}
-                    />
-                    <span>{d ? `#${d.id} ${d.name}` : `#${id}`}</span>
-                    <button
-                      type="button"
-                      onClick={() => toggleDeviceId(id)}
-                      className="ml-0.5 text-muted-foreground hover:text-foreground"
-                      title="移出范围"
-                    >
-                      ×
-                    </button>
-                  </span>
-                );
-              })}
-              <button
-                type="button"
-                onClick={() => void persistSelectedDevices([])}
-                className="ml-1 text-[11px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
-              >
-                切换为全部设备
-              </button>
-            </div>
-          )}
 
           {/* Transcript */}
           <div
@@ -1535,32 +1464,8 @@ export function AgentWorkspacePage() {
           >
             <div className="mx-auto flex w-full max-w-[760px] min-w-0 flex-col gap-1 px-4 pt-3 pb-3">
               {transcript.length === 0 && !liveUserMsg && !liveTurn && (
-                <div className="px-4 py-10 text-center">
-                  <div className="mx-auto mb-3 flex size-11 items-center justify-center rounded-xl border border-border-seam bg-background text-foreground">
-                    <Icon name="cpu" size={20} />
-                  </div>
-                  <div className="text-base font-semibold text-foreground">
-                    AuroraOps 运维智能体已就绪
-                  </div>
-                  <p className="mx-auto mt-1.5 max-w-lg text-xs leading-5 text-muted-foreground">
-                    支持单台、多台或全量终端协同诊断、远程命令执行、文件读写与 CUA 原生桌面自动化操作；支持输入
-                    `/new`、`/all`、`/online` 等快捷命令。
-                  </p>
-                  <div className="mt-6 grid grid-cols-1 gap-2.5 text-left sm:grid-cols-2">
-                    {QUICK_PROMPTS.map((q) => (
-                      <button
-                        key={q.title}
-                        type="button"
-                        onClick={() => void handleSend(q.text)}
-                        className="rounded-xl border border-border-seam bg-background p-3.5 text-left transition-colors hover:border-border hover:bg-surface-raised-solid"
-                      >
-                        <div className="text-xs font-semibold text-foreground">{q.title}</div>
-                        <div className="mt-1 text-xs leading-5 text-muted-foreground">
-                          {q.text}
-                        </div>
-                      </button>
-                    ))}
-                  </div>
+                <div className="px-4 py-12 text-center text-sm whitespace-pre-wrap text-muted-foreground">
+                  向 Agent 描述要执行的任务，例如设备诊断、巡检、命令执行或文件操作。
                 </div>
               )}
 
@@ -1676,13 +1581,13 @@ export function AgentWorkspacePage() {
           <footer className="shrink-0 px-4 pb-2">
             <div className="mx-auto w-full max-w-[760px]">
               {todos.length > 0 && <TodoCard todos={todos} t={agentT} />}
-              <div className="relative w-full rounded-xl border border-border bg-background shadow-[var(--bb-shadow-overlay)]">
+              <div className="relative w-full rounded-xl border border-border bg-background shadow-[var(--shadow-lift)]">
                 {slashOpen && (
                   <div
                     id="agent-slash-list"
                     role="listbox"
                     aria-label="斜杠命令"
-                    className="absolute inset-x-2 bottom-full z-20 mb-1 max-h-[min(20rem,45dvh)] overflow-y-auto rounded-lg border border-border bg-popover shadow-[var(--bb-shadow-overlay)]"
+                    className="absolute inset-x-2 bottom-full z-20 mb-1 max-h-[min(20rem,45dvh)] overflow-y-auto rounded-lg border border-border bg-surface-raised-solid shadow-[var(--shadow-lift)]"
                   >
                     <div className="px-2.5 pt-1.5 pb-1 text-2xs tracking-wide text-muted-foreground uppercase">
                       斜杠命令
@@ -1778,10 +1683,10 @@ export function AgentWorkspacePage() {
                   }
                   placeholder={
                     streaming
-                      ? '输入实时引导内容，或输入 /stop 停止...'
-                      : `给智能体发消息（目标：${selectedDeviceLabel}；Enter 发送，Shift+Enter 换行）`
+                      ? '输入引导内容，或输入 /stop 停止...'
+                      : '给 Agent 发消息...（Enter 发送，Shift+Enter 换行）'
                   }
-                  className="max-h-[max(68px,calc(50dvh-3rem))] min-h-[68px] w-full resize-none border-0 bg-transparent px-4 pt-3 pb-1 text-sm leading-relaxed shadow-none placeholder:font-light placeholder:text-subtle-foreground/70 focus-visible:ring-0"
+                  className="max-h-[max(68px,calc(50dvh-3rem))] min-h-[68px] w-full resize-none border-0 bg-transparent px-4 pt-3 pb-1 pr-14 text-sm leading-relaxed shadow-none placeholder:font-light placeholder:text-subtle-foreground/70 focus-visible:ring-0"
                   onChange={(e) => setInput(e.target.value)}
                   onPaste={(e) => {
                     if (e.clipboardData?.files?.length) {
@@ -1822,7 +1727,7 @@ export function AgentWorkspacePage() {
                   }}
                 />
 
-                <div className="flex flex-wrap items-center gap-2 px-3 pb-2.5">
+                <div className="relative flex shrink-0 select-none flex-row flex-wrap items-center gap-3 pb-2 pl-3.5 pr-[13px] pt-1.5">
                   <input
                     ref={fileInputRef}
                     type="file"
@@ -1834,91 +1739,146 @@ export function AgentWorkspacePage() {
                       e.target.value = '';
                     }}
                   />
-                  <button
-                    type="button"
-                    title="添加图片"
-                    aria-label="添加图片"
-                    onClick={() => fileInputRef.current?.click()}
-                    className="inline-flex h-7 items-center gap-1 rounded-md px-1.5 text-xs text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground"
-                  >
-                    <Icon name="plus" className="size-3.5" />
-                    <span className="hidden sm:inline">图片</span>
-                  </button>
-                  <div className="w-28">
-                    <Select
-                      value={permMode}
-                      onValueChange={(v) => setPermMode(v as AgentPermMode)}
-                    >
-                      <SelectTrigger className="h-7 text-[11px]">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="auto">权限: 自动</SelectItem>
-                        <SelectItem value="ask">权限: 高危审批</SelectItem>
-                        <SelectItem value="ask_all">权限: 全部审批</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div className="w-28">
+                  <div className="flex min-w-9 flex-1 items-center gap-1">
+                    <span className="flex h-8 min-w-0 items-center gap-1 px-1 text-xs text-muted-foreground">
+                      <Icon name="cpu" className="size-3.5 shrink-0" />
+                      <span className="truncate">{st.model || '未配置模型'}</span>
+                    </span>
                     <Select value={reasoningOverride} onValueChange={setReasoningOverride}>
-                      <SelectTrigger className="h-7 text-[11px]">
+                      <SelectTrigger
+                        aria-label="推理强度"
+                        className="h-8 w-fit min-w-0 items-center justify-start gap-1 border-none bg-transparent px-1 text-xs text-muted-foreground shadow-none"
+                      >
+                        <Icon name="brain" className="size-3.5 shrink-0" />
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="default">推理: 默认</SelectItem>
-                        <SelectItem value="off">推理: 关闭</SelectItem>
-                        <SelectItem value="low">推理: 低</SelectItem>
-                        <SelectItem value="medium">推理: 中</SelectItem>
-                        <SelectItem value="high">推理: 高</SelectItem>
+                        <SelectItem value="default">默认</SelectItem>
+                        <SelectItem value="off">关闭</SelectItem>
+                        <SelectItem value="low">低</SelectItem>
+                        <SelectItem value="medium">中</SelectItem>
+                        <SelectItem value="high">高</SelectItem>
                       </SelectContent>
                     </Select>
+                    <button
+                      type="button"
+                      title="添加图片"
+                      aria-label="添加图片"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="flex size-8 shrink-0 items-center justify-center rounded-md text-subtle-foreground/75 transition-colors hover:bg-state-hover hover:text-muted-foreground"
+                    >
+                      <Icon name="paperclip" className="size-4" />
+                    </button>
                   </div>
-                  {st.allowCua && (
-                    <Badge pill tone="neutral" className="hidden sm:inline-flex">
-                      CUA 桌面
-                    </Badge>
-                  )}
 
-                  <div className="ml-auto flex items-center gap-2">
-                    {activeThread &&
-                      (activeThread.inputTokens > 0 || activeThread.outputTokens > 0) && (
-                        <button
-                          type="button"
-                          disabled={compacting || streaming}
-                          onClick={() => void handleCompact()}
-                          title="点击压缩当前会话上下文"
-                          className="cursor-pointer disabled:opacity-50"
-                        >
-                          <ContextWindowIndicator
-                            used={activeThread.inputTokens + activeThread.outputTokens}
-                            t={agentT}
-                          />
-                        </button>
-                      )}
+                  <div className="flex min-w-0 max-w-full shrink-0 flex-wrap items-center justify-end gap-1">
+                    {streaming && input.trim() && (
+                      <Button
+                        kind="quiet"
+                        size="icon"
+                        aria-label="发送引导"
+                        title="发送引导 · Ctrl / ⌘ Enter"
+                        onClick={() => void handleSend()}
+                      >
+                        <Icon name="zap" size={15} />
+                      </Button>
+                    )}
                     {streaming ? (
-                      <>
-                        {input.trim() && (
-                          <Button kind="primary" onClick={() => void handleSend()}>
-                            发送引导
-                          </Button>
-                        )}
-                        <Button kind="destructive" onClick={handleStop}>
-                          停止
-                        </Button>
-                      </>
+                      <Button
+                        kind="secondary"
+                        size="icon"
+                        aria-label="停止"
+                        title="停止 · Esc"
+                        onClick={handleStop}
+                      >
+                        <Icon name="square" size={13} />
+                      </Button>
                     ) : (
                       <Button
                         kind="primary"
+                        size="icon"
                         aria-label="发送"
+                        title="发送 · Enter"
                         onClick={() => void handleSend()}
                         disabled={!input.trim() && images.length === 0}
                       >
-                        <Icon name="arrowUp" size={14} />
-                        发送
+                        <Icon name="cornerDownLeft" size={15} />
                       </Button>
                     )}
                   </div>
                 </div>
+              </div>
+
+              {/* rdev footer strip: device + connection | permissions + context */}
+              <div className="mt-1 flex min-h-6 max-h-6 select-none items-center justify-between gap-2 overflow-hidden pl-[15px] pr-3.5 max-md:mt-0 max-md:min-h-11 max-md:max-h-11">
+                <span className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden text-xs text-muted-foreground">
+                  {effectivePanelDeviceId ? (
+                    <OsIcon
+                      osName={devices.find((d) => d.id === effectivePanelDeviceId)?.osName}
+                      className="size-4 shrink-0"
+                    />
+                  ) : (
+                    <Icon name="device" className="size-4 shrink-0" />
+                  )}
+                  <span className="min-w-0 truncate">{selectedDeviceLabel}</span>
+                  <span
+                    className={`size-1.5 shrink-0 rounded-full ${
+                      st.enabled ? 'bg-success' : 'bg-destructive'
+                    }`}
+                  />
+                </span>
+                <span className="flex shrink-0 items-center gap-2">
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <button
+                        type="button"
+                        aria-label="权限模式"
+                        className="flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1 text-xs text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground"
+                      >
+                        <Icon
+                          name={PERM_MODES.find((p) => p.mode === permMode)?.icon ?? 'shield'}
+                          className="size-3.5"
+                        />
+                        {PERM_MODES.find((p) => p.mode === permMode)?.label ?? '写操作需批准'}
+                        <Icon name="chevronDown" className="size-3.5 text-subtle-foreground/75" />
+                      </button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      {PERM_MODES.map((p, i) => (
+                        <Fragment key={p.mode}>
+                          {i > 0 && <DropdownMenuSeparator />}
+                          <DropdownMenuItem onSelect={() => setPermMode(p.mode)}>
+                            <span className="flex min-w-0 flex-1 items-start gap-2">
+                              <Icon name={p.icon} className="size-4 shrink-0" />
+                              <span className="min-w-0 flex-1">
+                                <span className="block">{p.label}</span>
+                                <span className="block text-2xs text-muted-foreground">{p.hint}</span>
+                              </span>
+                            </span>
+                            {permMode === p.mode && (
+                              <Icon name="check" className="size-4 shrink-0" />
+                            )}
+                          </DropdownMenuItem>
+                        </Fragment>
+                      ))}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                  {activeThread &&
+                    (activeThread.inputTokens > 0 || activeThread.outputTokens > 0) && (
+                      <button
+                        type="button"
+                        disabled={compacting || streaming}
+                        onClick={() => void handleCompact()}
+                        title="点击压缩当前会话上下文"
+                        className="cursor-pointer disabled:opacity-50"
+                      >
+                        <ContextWindowIndicator
+                          used={activeThread.inputTokens + activeThread.outputTokens}
+                          t={agentT}
+                        />
+                      </button>
+                    )}
+                </span>
               </div>
             </div>
           </footer>
@@ -1948,12 +1908,12 @@ export function AgentWorkspacePage() {
           style={panelFull ? undefined : { width: `${panelWidthPct}%` }}
           className={
             panelFull
-              ? 'flex min-h-0 min-w-0 flex-1 flex-col bg-card'
-              : 'flex min-h-0 min-w-[360px] max-w-[75%] shrink-0 flex-col bg-card'
+              ? 'flex min-h-0 min-w-0 flex-1 flex-col bg-sidebar'
+              : 'flex min-h-0 min-w-[360px] max-w-[75%] shrink-0 flex-col bg-sidebar'
           }
         >
-          <div className="flex h-11 shrink-0 items-center gap-1.5 border-b border-border-seam bg-card px-2">
-            <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto no-scrollbar">
+          <div className="flex min-h-9 shrink-0 items-center justify-between gap-2 bg-sidebar px-4 py-0.5 select-none">
+            <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto no-scrollbar">
               {(
                 [
                   { id: 'files', label: '文件', icon: 'folder' },
@@ -1969,9 +1929,9 @@ export function AgentWorkspacePage() {
                     type="button"
                     aria-pressed={active}
                     onClick={() => setRightTab(item.id)}
-                    className={`inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs transition-colors ${
+                    className={`inline-flex h-7 max-w-[196px] shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-1.5 text-xs transition-colors ${
                       active
-                        ? 'bg-state-active font-medium text-foreground'
+                        ? 'bg-state-active text-foreground'
                         : 'text-muted-foreground hover:bg-state-hover hover:text-foreground'
                     }`}
                   >
@@ -1981,8 +1941,8 @@ export function AgentWorkspacePage() {
                 );
               })}
             </div>
-            <div className="flex shrink-0 items-center gap-1">
-              <div className="w-36">
+            <div className="flex min-w-0 shrink-0 items-center gap-1">
+              <div className="w-32">
                 <Select
                   value={String(effectivePanelDeviceId)}
                   onValueChange={(v) => setPanelDeviceId(Number(v) || 0)}
@@ -1999,11 +1959,6 @@ export function AgentWorkspacePage() {
                   </SelectContent>
                 </Select>
               </div>
-              {panelDeviceRow && (
-                <Badge dot tone={panelDeviceRow.online ? 'positive' : 'neutral'}>
-                  {panelDeviceRow.online ? '在线' : '离线'}
-                </Badge>
-              )}
               <Button
                 kind="quiet"
                 size="icon"
@@ -2029,7 +1984,7 @@ export function AgentWorkspacePage() {
             </div>
           </div>
 
-          <div className="min-h-0 flex-1 overflow-auto p-3">
+          <div className="min-h-0 flex-1 overflow-auto px-4 py-3">
             {!effectivePanelDeviceId ? (
               <Feedback title="暂无可用设备">请先接入至少一台设备。</Feedback>
             ) : panelDeviceDetailQuery.isPending ? (
