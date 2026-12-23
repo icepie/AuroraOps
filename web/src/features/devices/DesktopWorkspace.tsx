@@ -1968,7 +1968,7 @@ export function DesktopWorkspace({
       data-desktop-protocol={protocol}
     >
       {/* Row 1: RDev Primary Toolbar */}
-      <div className="flex flex-col gap-1 border-b border-border-seam bg-card px-3 py-2">
+      <div className="flex flex-col gap-1 border-b border-border-seam bg-sidebar px-3 py-2">
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <Badge dot tone={statusTone}>
             {statusLabel}

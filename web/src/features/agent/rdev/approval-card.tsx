@@ -29,14 +29,14 @@ export function ApprovalCard({
       className={cn(
         'w-full min-w-0 rounded-xl border px-4 py-3 text-xs',
         pending
-          ? 'border-warning/50 bg-card'
+          ? 'border-border bg-surface-recessed'
           : item.state === 'denied'
             ? 'border-destructive'
             : 'border-success',
       )}
     >
       <div className="flex flex-wrap items-center gap-2 text-xs leading-5 text-muted-foreground">
-        {pending && <span className="shrink-0 font-medium text-warning-text">待审批</span>}
+        {pending && <span className="shrink-0 font-medium text-muted-foreground">待审批</span>}
         <ToolIcon name={item.name} className="size-3.5 shrink-0 text-muted-foreground" />
         <span className="shrink-0 font-medium text-foreground">{item.name}</span>
         <span className="min-w-0 flex-1 basis-40 break-words font-medium text-foreground">

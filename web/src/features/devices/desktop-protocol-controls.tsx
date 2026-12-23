@@ -291,7 +291,7 @@ export function DesktopProtocolBar({
               className={cn(
                 'rounded-md px-2 py-1 text-xs font-medium transition-colors',
                 p === protocol
-                  ? 'bg-card text-foreground shadow-sm ring-1 ring-border-seam'
+                  ? 'bg-primary text-primary-foreground'
                   : 'text-muted-foreground hover:text-foreground',
               )}
             >

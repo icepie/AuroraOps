@@ -1757,7 +1757,7 @@ export function AgentWorkspacePage() {
           <footer className="shrink-0 px-3 pb-2 sm:px-4">
             <div className="mx-auto w-full max-w-[760px]">
               {todos.length > 0 && <TodoCard todos={todos} t={agentT} />}
-              <div className="relative w-full rounded-2xl border border-border bg-card shadow-[var(--shadow-lift)]">
+              <div className="relative w-full rounded-2xl border border-border bg-background shadow-[var(--shadow-lift)]">
                 {slashOpen && (
                   <div
                     id="agent-slash-list"
