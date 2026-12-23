@@ -170,7 +170,7 @@ export function DeviceHardwareDrawer({
       onClose={onClose}
       pending={collectMutation.isPending}
     >
-      <div className="space-y-4">
+      <div className="space-y-4 px-5 py-4">
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border-seam bg-surface-recessed/50 px-3 py-2">
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <OsIcon osName={target.osName} className="size-4 shrink-0" />
@@ -251,7 +251,7 @@ export function DeviceHardwareDrawer({
             该设备尚未上报客户端硬件快照。设备在线时可点击右上角「立即采集」主动拉取。
           </AlertBanner>
         ) : (
-          <div className="space-y-4">
+          <div className="space-y-4 px-5 py-4">
             {/* Core Hardware: System, Motherboard & CPU */}
             <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
               <Card className="overflow-hidden">

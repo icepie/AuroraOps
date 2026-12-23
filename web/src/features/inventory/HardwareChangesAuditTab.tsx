@@ -341,7 +341,7 @@ export function SnapshotDiffDialog({
       wide
       onClose={onClose}
     >
-      <div className="space-y-4">
+      <div className="space-y-4 px-5 py-4">
         {snapsQ.isPending ? (
           <PendingRows label="正在加载历史快照列表" />
         ) : snaps.length < 2 ? (

@@ -42,8 +42,9 @@ import { StatusDot } from './monitor-primitives';
 import { loadControlPreferences } from './control-preferences';
 import { overlayDeviceStatuses } from './status-stream';
 import { useDeviceStatus } from './use-device-status';
+import { BatchSchedulePanel, BatchWallpaperPanel } from './BatchScheduleAndWallpaper';
 
-type BatchMode = 'power' | 'exec';
+type BatchMode = 'power' | 'exec' | 'schedule' | 'wallpaper';
 
 function parseDeviceIds(raw: string | null): number[] {
   if (!raw) return [];
@@ -85,9 +86,11 @@ export function BatchOperationsPage() {
   const { can } = useAccess();
   const token = session?.token ?? '';
   const [params, setParams] = useSearchParams();
-  const [mode, setMode] = useState<BatchMode>(() =>
-    params.get('mode') === 'exec' ? 'exec' : 'power',
-  );
+  const [mode, setMode] = useState<BatchMode>(() => {
+    const m = params.get('mode');
+    if (m === 'exec' || m === 'schedule' || m === 'wallpaper') return m;
+    return 'power';
+  });
   const [action, setAction] = useState<BatchPowerAction>('wol');
   const [command, setCommand] = useState('');
   const [timeoutSec, setTimeoutSec] = useState(() => loadControlPreferences().batchDefaultTimeoutSec);
@@ -383,6 +386,8 @@ export function BatchOperationsPage() {
                   options={[
                     { value: 'power', label: '电源操作' },
                     { value: 'exec', label: '批量命令' },
+                    { value: 'schedule', label: '定时调度' },
+                    { value: 'wallpaper', label: '统一壁纸' },
                   ]}
                 />
               </CardHeader>
@@ -419,7 +424,7 @@ export function BatchOperationsPage() {
                       </Button>
                     </div>
                   </>
-                ) : (
+                ) : mode === 'exec' ? (
                   <>
                     {!canBatchExec && (
                       <AlertBanner tone="warning" icon={<Icon name="alert" size={14} />}>
@@ -460,6 +465,10 @@ export function BatchOperationsPage() {
                       </Button>
                     </div>
                   </>
+                ) : mode === 'schedule' ? (
+                  <BatchSchedulePanel token={token} selectedIds={selectedIds} />
+                ) : (
+                  <BatchWallpaperPanel token={token} selectedIds={selectedIds} />
                 )}
               </CardContent>
             </Card>

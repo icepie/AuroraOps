@@ -21,10 +21,13 @@ import (
 )
 
 type Handler struct {
-	db           *gorm.DB
-	tunnel       *tunnel.Manager
-	superRoleKey string
-	locationMu   sync.Mutex
+	db              *gorm.DB
+	tunnel          *tunnel.Manager
+	superRoleKey    string
+	locationMu      sync.Mutex
+	wallpaperDir    string
+	wallpaperSecret []byte
+	fileSource      FileSourceFunc
 }
 
 func NewHandler(db *gorm.DB, tm *tunnel.Manager) *Handler {
@@ -63,6 +66,9 @@ func (h *Handler) RecordAgentHeartbeat(ctx context.Context, deviceID uint64, pro
 		}
 		if len(prof.LocalIPs) > 0 && strings.TrimSpace(prof.LocalIPs[0]) != "" {
 			updates["ip"] = strings.TrimSpace(prof.LocalIPs[0])
+		}
+		if strings.TrimSpace(prof.ClientVersion) != "" {
+			updates["client_version"] = strings.TrimSpace(prof.ClientVersion)
 		}
 	}
 	_ = h.db.WithContext(ctx).Model(&OpsDevice{}).Where("id = ?", deviceID).Updates(updates).Error

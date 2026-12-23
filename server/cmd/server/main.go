@@ -304,6 +304,8 @@ func main() {
 	}
 	serverFilesHandler := serverfiles.NewHandler(sfBackend)
 	softwareHandler.WithFileSource(sfBackend.Open)
+	opsHandler.WithWallpaperConfig("storage/wallpapers", []byte(cfg.JWT.Secret), sfBackend.Open)
+	opsHandler.StartScheduler(runCtx)
 	enrollSvc.SetOnDeviceEnrolled(softwareHandler.OnDeviceEnrolled)
 	chatStore, err := chat.NewLocalStorage("storage/chat-attachments")
 	if err != nil {

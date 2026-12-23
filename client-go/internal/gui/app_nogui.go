@@ -9,6 +9,7 @@ type Options struct {
 	Version     string
 	InitialPage string
 	InitialMode string
+	StartHidden bool
 }
 
 var ErrGUINotBuilt = errors.New("gui support not compiled into this binary")

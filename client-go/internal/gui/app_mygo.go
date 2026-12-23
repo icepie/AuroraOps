@@ -68,6 +68,7 @@ type Options struct {
 	Version     string
 	InitialPage string
 	InitialMode string // "" (nearby default) | "manual"
+	StartHidden bool
 }
 
 type onboardingFailure struct {
@@ -503,6 +504,9 @@ func Run(opts Options) error {
 			}
 		})
 		app.setupTray()
+		if opts.StartHidden && app.tray != nil {
+			win.Hide()
+		}
 
 		win.OnClose(func(e *mygo.CloseEvent) {
 			app.mu.Lock()

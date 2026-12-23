@@ -58,6 +58,7 @@ import { DeviceScopeSidebar } from '../devices/DeviceScopeSidebar';
 import { SnapshotDiffDialog } from '../inventory/HardwareChangesAuditTab';
 import { AssetDetailDrawer, type AssetDrawerTab } from './AssetDetailDrawer';
 import { AssetEditorDialog } from './AssetEditorDialog';
+import { AssetExportDialog, type ExportColumnDef } from './AssetExportDialog';
 import { AssetStatStrip } from './AssetStatStrip';
 
 type RecordKindTab = 'all' | 'device' | 'unenrolled' | 'standalone';
@@ -155,6 +156,7 @@ export function AssetLedgerPage() {
   const [editing, setEditing] = useState<Partial<InventoryManualAsset> | null>(null);
   const [deleting, setDeleting] = useState<UnifiedAssetRow | null>(null);
   const [batchModalOpen, setBatchModalOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
   const [diffTarget, setDiffTarget] = useState<{ deviceId: number; deviceName: string } | null>(
     null,
   );
@@ -777,6 +779,16 @@ export function AssetLedgerPage() {
                   </span>
                 </Button>
               )}
+              <Button
+                type="button"
+                kind="secondary"
+                className="whitespace-nowrap"
+                disabled={rows.length === 0}
+                onClick={() => setExportOpen(true)}
+              >
+                <Icon name="export" size={14} />
+                <span>自定义导出</span>
+              </Button>
               {canEdit && (
                 <Button
                   type="button"
@@ -1147,6 +1159,48 @@ export function AssetLedgerPage() {
           if (deleting?.assetId) deleteMutation.mutate(deleting.assetId);
         }}
       />
+
+      {exportOpen && (
+        <AssetExportDialog<UnifiedAssetRow>
+          rows={selectedRows.length > 0 ? selectedRows : rows}
+          columns={[
+            { key: 'assetCode', defaultLabel: '资产编号', getValue: (r) => r.assetCode || '' },
+            { key: 'assetName', defaultLabel: '资产名称', getValue: (r) => r.assetName || '' },
+            {
+              key: 'recordKind',
+              defaultLabel: '台账类型',
+              getValue: (r) =>
+                r.recordKind === 'device' ? (r.enrolled ? '已建档终端' : '待建档终端') : '独立与外设',
+            },
+            {
+              key: 'lifecycleStatus',
+              defaultLabel: '状态',
+              getValue: (r) =>
+                LIFECYCLE_STATUS_META[r.lifecycleStatus as AssetLifecycleStatus]?.label ||
+                r.lifecycleStatus ||
+                '',
+            },
+            { key: 'ip', defaultLabel: 'IP 地址', getValue: (r) => r.ip || '' },
+            { key: 'hostname', defaultLabel: '主机名', getValue: (r) => r.hostname || '' },
+            { key: 'osName', defaultLabel: '操作系统', getValue: (r) => r.osName || '' },
+            { key: 'architecture', defaultLabel: 'CPU 架构', getValue: (r) => r.architecture || '' },
+            {
+              key: 'specs',
+              defaultLabel: '核心配置 / 规格',
+              getValue: (r) =>
+                [r.cpu, r.memory, r.gpu, r.specification, r.brand, r.model]
+                  .filter(Boolean)
+                  .join(' · '),
+            },
+            { key: 'serialNo', defaultLabel: '序列号 (SN)', getValue: (r) => r.serialNo || '' },
+            { key: 'custodian', defaultLabel: '责任人', getValue: (r) => r.custodian || '' },
+            { key: 'locationName', defaultLabel: '所在位置', getValue: (r) => r.locationPath || r.locationName || '' },
+            { key: 'warrantyExpireAt', defaultLabel: '维保到期日', getValue: (r) => r.warrantyExpireAt || '' },
+            { key: 'remark', defaultLabel: '备注', defaultSelected: false, getValue: (r) => r.remark || '' },
+          ] satisfies ExportColumnDef<UnifiedAssetRow>[]}
+          onClose={() => setExportOpen(false)}
+        />
+      )}
 
       {diffTarget && (
         <SnapshotDiffDialog

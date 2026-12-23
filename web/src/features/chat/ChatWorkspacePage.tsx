@@ -639,6 +639,13 @@ export function ChatWorkspacePage() {
                               </Button>
                             </div>
                           )}
+                          {m.supportStatus === 'accepted' && (
+                            <div className="mt-3 flex items-center gap-2">
+                              <Button kind="secondary" onClick={() => void handleSupport(m, 'complete')}>
+                                标记已完成
+                              </Button>
+                            </div>
+                          )}
                         </div>
                       ) : (
                         <div
@@ -766,7 +773,8 @@ export function ChatWorkspacePage() {
           onClose={() => setBroadcastOpen(false)}
           onSent={() => {
             setBroadcastOpen(false);
-            void queryClient.invalidateQueries({ queryKey: ['chat'] });
+            void queryClient.invalidateQueries({ queryKey: ['ops-chat-conversations'] });
+            void queryClient.invalidateQueries({ queryKey: ['ops-chat-messages'] });
           }}
         />
       )}

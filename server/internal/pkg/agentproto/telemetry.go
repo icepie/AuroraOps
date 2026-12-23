@@ -14,8 +14,9 @@ type HostGPUInfo struct {
 // Beszel's system.Details). Sent once after registration and on manual refresh.
 type HostProfile struct {
 	CollectedAt  string        `json:"collectedAt,omitempty"`
-	Hostname     string        `json:"hostname,omitempty"`
-	ClientFlavor string        `json:"clientFlavor,omitempty"` // "go" | "rust" | "android"
+	Hostname      string        `json:"hostname,omitempty"`
+	ClientFlavor  string        `json:"clientFlavor,omitempty"`  // "go" | "rust" | "android"
+	ClientVersion string        `json:"clientVersion,omitempty"` // e.g. "0.2.4"
 	OS           string        `json:"os,omitempty"`           // canonical GOOS: linux/darwin/windows/android/freebsd
 	OSName       string        `json:"osName,omitempty"`       // e.g. "Ubuntu 24.04.1 LTS", "fnOS 0.8.45", "macOS 15.2"
 	OSID         string        `json:"osId,omitempty"`         // e.g. "ubuntu", "fnos", "proxmox", "synology"

@@ -174,7 +174,7 @@ export function ServerFilesPage() {
       }),
     onSuccess: async (_, entry) => {
       appToast.success(`已将「${entry.name}」加入软件下发库`);
-      await queryClient.invalidateQueries({ queryKey: ['software', 'packages'] });
+      await queryClient.invalidateQueries({ queryKey: ['software-packages'] });
     },
     onError: (err) => appToast.error(err instanceof Error ? err.message : '加入软件下发库失败'),
   });
@@ -277,7 +277,11 @@ export function ServerFilesPage() {
             e.preventDefault();
             setDragging(true);
           }}
-          onDragLeave={() => setDragging(false)}
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+              setDragging(false);
+            }
+          }}
           onDrop={onDrop}
           className={dragging ? 'ring-2 ring-primary' : undefined}
         >
@@ -325,6 +329,11 @@ export function ServerFilesPage() {
           <CardContent className="pt-3">
             {listQ.isPending ? (
               <PendingRows label="正在读取服务端文件目录" />
+            ) : listQ.isError ? (
+              <Empty
+                title="读取服务端文件目录失败"
+                text={listQ.error instanceof Error ? listQ.error.message : '请检查服务端存储目录配置或稍后重试。'}
+              />
             ) : entries.length === 0 ? (
               <Empty
                 title={search ? '没有匹配的文件' : '当前目录为空'}

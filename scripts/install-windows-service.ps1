@@ -122,9 +122,9 @@ if (-not (Test-Path $TargetStateFile)) {
 Write-Host '[4/5] Registering & starting AuroraOpsAgent Windows Service (LocalSystem)...' -ForegroundColor Cyan
 & $TargetExe install-service --state-dir $StateDir
 
-# 5. Register desktop tray GUI logon task (runs in interactive user session, talks to LocalSystem via Named Pipe)
-Write-Host '[5/5] Registering desktop tray GUI logon task...' -ForegroundColor Cyan
-$GuiAction = New-ScheduledTaskAction -Execute $TargetExe -Argument 'gui' -WorkingDirectory $InstallDir
+# 5. Register desktop tray GUI logon task (runs silently in tray in interactive user session, talks to LocalSystem via Named Pipe)
+Write-Host '[5/5] Registering desktop tray GUI silent logon task...' -ForegroundColor Cyan
+$GuiAction = New-ScheduledTaskAction -Execute $TargetExe -Argument 'gui --start-hidden' -WorkingDirectory $InstallDir
 $GuiTrigger = New-ScheduledTaskTrigger -AtLogOn
 $GuiPrincipal = New-ScheduledTaskPrincipal -GroupId 'BUILTIN\Users' -RunLevel Limited
 $GuiSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew

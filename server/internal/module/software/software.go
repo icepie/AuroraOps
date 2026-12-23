@@ -1126,6 +1126,11 @@ func (h *Handler) executeForDevice(ctx context.Context, pkg Package, dev ops.Ops
 		} else if out.ExitCode != 0 {
 			code = "nonzero_exit"
 			msg = fmt.Sprintf("退出码 %d", out.ExitCode)
+			combined := strings.ToLower(out.Stderr + "\n" + out.Stdout)
+			if strings.Contains(combined, "sudo: a password is required") || strings.Contains(combined, "sudo: 需要密码") {
+				code = "permission_denied"
+				msg = "权限不足：客户端未以 root 系统服务运行，无法免密执行安装命令"
+			}
 		}
 	}
 	return TaskItem{

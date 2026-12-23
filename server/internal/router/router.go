@@ -173,6 +173,9 @@ func New(deps Dependencies) *gin.Engine {
 		if deps.SoftwareH != nil {
 			admin.GET("/opsSoftware/packages/:id/agent-download", deps.SoftwareH.AgentDownload)
 		}
+		if deps.OpsH != nil {
+			admin.GET("/opsDevice/wallpaper/:name", deps.OpsH.AgentWallpaperDownload)
+		}
 		if deps.BrandingH != nil {
 			admin.GET("/site/branding", deps.BrandingH.Site)
 			admin.GET("/site/branding/logo", deps.BrandingH.Logo)
@@ -327,6 +330,13 @@ func New(deps Dependencies) *gin.Engine {
 				protected.POST("/opsDevice/wake", deps.OpsH.DeviceWake)
 				protected.POST("/opsDevice/batchPower", deps.OpsH.BatchPower)
 				protected.POST("/opsDevice/batchExec", deps.OpsH.BatchExec)
+				protected.POST("/opsDevice/batchWallpaper", deps.OpsH.BatchWallpaper)
+				protected.GET("/opsSchedule/list", deps.OpsH.ScheduleList)
+				protected.POST("/opsSchedule/save", deps.OpsH.ScheduleSave)
+				protected.POST("/opsSchedule/:id/toggle", deps.OpsH.ScheduleToggle)
+				protected.POST("/opsSchedule/:id/run", deps.OpsH.ScheduleRunNow)
+				protected.POST("/opsSchedule/:id/delete", deps.OpsH.ScheduleDelete)
+				protected.GET("/opsSchedule/:id/runs", deps.OpsH.ScheduleRuns)
 				if deps.DiscoveryH != nil {
 					protected.GET("/opsDevice/scan", deps.DiscoveryH.GetScan)
 					protected.POST("/opsDevice/scan", deps.DiscoveryH.RunScan)

@@ -154,6 +154,7 @@ mod native {
         tray_available: bool,
         tray: Option<Tray>,
         started: bool,
+        start_hidden: bool,
         last_dark: bool,
         last_tray_key: Option<(TrayIconStyle, bool)>,
         last_tray_tooltip: String,
@@ -238,6 +239,7 @@ mod native {
                 tray_available: tray::desktop_tray_available(),
                 tray: None,
                 started: false,
+                start_hidden: false,
                 last_dark: false,
                 last_tray_key: None,
                 last_tray_tooltip: String::new(),
@@ -1354,7 +1356,6 @@ mod native {
         fn update(&mut self, app: &mut AppControl<'_>) {
             if !self.started {
                 self.started = true;
-                app.open_window(Window::MAIN, main_window_options());
 
                 if let Some(icon) = self.build_tray_bitmap(self.last_dark) {
                     if let Ok(tray) = Tray::new("cn.auroraops.client", &icon) {
@@ -1375,6 +1376,9 @@ mod native {
                     } else {
                         self.tray_available = false;
                     }
+                }
+                if !self.start_hidden || self.tray.is_none() {
+                    app.open_window(Window::MAIN, main_window_options());
                 }
             }
 
@@ -2389,6 +2393,7 @@ mod native {
         version: String,
         initial_page: String,
         initial_mode: String,
+        start_hidden: bool,
     ) -> Result<()> {
         #[cfg(target_os = "linux")]
         {
@@ -2402,7 +2407,8 @@ mod native {
                 anyhow::bail!("cannot launch GUI without DISPLAY or WAYLAND_DISPLAY");
             }
         }
-        let app = AuroraCpuiApp::new(ipc_addr, version, &initial_page, &initial_mode);
+        let mut app = AuroraCpuiApp::new(ipc_addr, version, &initial_page, &initial_mode);
+        app.start_hidden = start_hidden;
         let options = main_window_options();
         cpui::run_in_background(options, app)
             .map_err(|e| anyhow::anyhow!("cpui run failed: {e}"))
@@ -2447,8 +2453,9 @@ pub fn run(
     version: String,
     initial_page: String,
     initial_mode: String,
+    start_hidden: bool,
 ) -> anyhow::Result<()> {
-    native::run(ipc_addr, version, initial_page, initial_mode)
+    native::run(ipc_addr, version, initial_page, initial_mode, start_hidden)
 }
 
 #[cfg(not(feature = "gui"))]
@@ -2457,6 +2464,7 @@ pub fn run(
     _version: String,
     _initial_page: String,
     _initial_mode: String,
+    _start_hidden: bool,
 ) -> anyhow::Result<()> {
     anyhow::bail!("gui feature is not compiled into this binary")
 }

@@ -26,6 +26,12 @@ import * as monitor from '../monitor/data';
 const routeIcons: Record<string, IconName> = {
   '/devices': 'device',
   '/ops/hardware': 'cpu',
+  '/ops/batch': 'terminal',
+  '/ops/chat': 'bell',
+  '/ops/software': 'download',
+  '/ops/server-files': 'folder',
+  '/ops/scan': 'search',
+  '/ops/locations': 'globe',
   '/assets/overview': 'overview',
   '/assets/ledger': 'server',
   '/assets/peripherals': 'cpu',
@@ -46,8 +52,14 @@ const routeIcons: Record<string, IconName> = {
 const routeDescriptions: Record<string, string> = {
   '/devices': '查看与管理已登记运维终端',
   '/ops/hardware': '查看设备硬件、外设清单、手工台账与变更审计',
+  '/ops/batch': '批量电源操作、命令执行、定时开关机调度与统一更换壁纸',
+  '/ops/chat': '一对一远程协助申请、实时消息文件传输与全员公告推送',
+  '/ops/software': '分类管理软件商店安装包、自定义脚本与批量静默下发',
+  '/ops/server-files': '集中管理服务端软件包、脚本与对象存储共享文件',
+  '/ops/scan': '扫描局域网在线主机并快速引导客户端接入',
+  '/ops/locations': '维护机房、楼宇、工位等物理位置层级',
   '/assets/overview': '全局盘点建档率、架构分布、维保预警与待办治理',
-  '/assets/ledger': '一机一档统一资产台账、终端一键建档与独立资产维护',
+  '/assets/ledger': '一机一档统一资产台账、终端一键建档与自定义模板导出',
   '/assets/peripherals': '盘点 U 盘、打印机、光驱、核心部件并一键入账对账',
   '/assets/changes': '审计硬件升级与外设插拔记录，支持批量核查与快照对比',
   '/org/user': '维护后台账号与角色绑定',
@@ -72,7 +84,7 @@ export function DashboardPage() {
   const canSeeService = can(monitor.servicePath);
   const canSeeOnline = can(monitor.onlinePath);
 
-  const filters = { name: '', status: '' as const, groupId: '', page: 1, pageSize: 8 };
+  const filters = { name: '', status: '' as const, groupId: '', page: 1, pageSize: 200 };
   const devices = useQuery({
     queryKey: ['devices', session?.id, filters],
     queryFn: ({ signal }) => getDevices(token!, filters, signal),

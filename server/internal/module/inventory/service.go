@@ -228,6 +228,9 @@ func (s *Service) IngestSnapshot(
 				return err
 			}
 		}
+		if cv := strings.TrimSpace(payload.ClientVersion); cv != "" {
+			_ = tx.Model(&ops.OpsDevice{}).Where("id = ?", binding.DeviceID).Update("client_version", cv).Error
+		}
 
 		result = IngestResult{
 			SnapshotID:    snapRow.SnapshotID,

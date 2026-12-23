@@ -91,6 +91,9 @@ enum Commands {
         page: String,
         #[arg(long, default_value = "nearby")]
         mode: String,
+        /// Start silently in system tray without opening the main window
+        #[arg(long, alias = "silent", default_value_t = false)]
+        start_hidden: bool,
     },
     /// Print build variant & IPC metadata
     Version,
@@ -208,13 +211,14 @@ fn main() -> Result<()> {
             ipc_addr,
             page,
             mode,
+            start_hidden,
         } => {
             #[cfg(target_os = "linux")]
             if unsafe { libc::geteuid() } == 0 {
                 anyhow::bail!("run the Linux GUI as a regular user, not root");
             }
             let addr = ipc_addr.unwrap_or_else(ipc::default_address);
-            gui::run(addr, VERSION.to_string(), page, mode)
+            gui::run(addr, VERSION.to_string(), page, mode, start_hidden)
         }
     }
 }

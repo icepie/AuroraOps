@@ -126,6 +126,8 @@ func parseGUIFlags(args []string) (gui.Options, error) {
 	ipcAddr := fs.String("ipc-addr", ipc.DefaultAddress(), "local IPC endpoint of running service")
 	page := fs.String("page", "home", "initial view when already enrolled (home|profile|diagnostics|about)")
 	mode := fs.String("mode", "nearby", "initial unregistered step1 view (nearby|manual)")
+	startHidden := fs.Bool("start-hidden", false, "start silently in system tray without opening the main window")
+	silent := fs.Bool("silent", false, "alias of --start-hidden")
 	if err := fs.Parse(args); err != nil {
 		return gui.Options{}, err
 	}
@@ -134,6 +136,7 @@ func parseGUIFlags(args []string) (gui.Options, error) {
 		Version:     version,
 		InitialPage: *page,
 		InitialMode: *mode,
+		StartHidden: *startHidden || *silent,
 	}, nil
 }
 

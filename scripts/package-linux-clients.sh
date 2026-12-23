@@ -35,7 +35,35 @@ package_binary() {
   tar -C "$stage/tar" -czf "$tgz_out" "${pkg_name}-${ver}-linux-${arch}"
   echo "Built $tgz_out"
 
-  # 2. .deb & .rpm via nfpm
+  # 2. .deb & .rpm via nfpm (includes system-level root service + silent GUI autostart desktop entry)
+  cat >"$stage/auroraops-agent.service" <<EOF
+[Unit]
+Description=AuroraOps Client Service (Root)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+ExecStart=/usr/local/bin/${bin_name} service --state-dir /var/lib/auroraops/state --ipc-addr /run/auroraops-client.sock
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+  cat >"$stage/auroraops-client.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=AuroraOps
+Comment=AuroraOps 运维客户端（静默托盘自启）
+Exec=/usr/local/bin/${bin_name} gui --ipc-addr /run/auroraops-client.sock --start-hidden
+Terminal=false
+X-GNOME-Autostart-enabled=true
+NoDisplay=false
+EOF
+
   local nfpm_yaml="$stage/nfpm.yaml"
   cat >"$nfpm_yaml" <<EOF
 name: "${pkg_name}"
@@ -51,6 +79,14 @@ contents:
     dst: "/usr/local/bin/${bin_name}"
     file_info:
       mode: 0755
+  - src: "${stage}/auroraops-agent.service"
+    dst: "/etc/systemd/system/auroraops-agent.service"
+    file_info:
+      mode: 0644
+  - src: "${stage}/auroraops-client.desktop"
+    dst: "/etc/xdg/autostart/auroraops-client.desktop"
+    file_info:
+      mode: 0644
 EOF
 
   "$NFPM_BIN" pkg -f "$nfpm_yaml" -p deb -t "$OUT_DIR/${pkg_name}_${ver}_linux_${arch}.deb"

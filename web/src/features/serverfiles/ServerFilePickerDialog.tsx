@@ -57,7 +57,7 @@ export function ServerFilePickerDialog({
       }
       onClose={onClose}
     >
-      <div className="space-y-3">
+      <div className="space-y-3 px-5 py-4">
         <div className="flex flex-wrap items-center gap-1.5 rounded-md border border-border-seam bg-surface-recessed px-2.5 py-1.5 text-xs">
           <button
             type="button"
