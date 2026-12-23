@@ -2,6 +2,8 @@ server:
   address: ":8000"
   tcpAddress: ":8099"
   kcpAddress: ":8098"
+  quicAddress: ":4433"
+  quicCertDir: "storage/quic"
   # channelEndpoints: ["tcp://ops.example.com:8099", "kcp://ops.example.com:8098", "wss://ops.example.com/api/v1/client/channel/ws"]
   mode: "release" # debug | release | test
   adminPrefix: "/admin"

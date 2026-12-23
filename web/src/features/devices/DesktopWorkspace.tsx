@@ -50,6 +50,13 @@ import {
   type WeylusSelectOption,
 } from './desktop-weylus';
 import { formatRate } from './monitor-primitives';
+import {
+  AirhandCanvas,
+  type AirhandDisplayInfo,
+  type AirhandSessionApi,
+  type AirhandStats,
+} from './airhand/AirhandCanvas';
+import { supportsWebCodecs } from './airhand/media';
 
 const request = () => createApiClient(window.location.href);
 
@@ -58,7 +65,7 @@ const DEVICE_SOURCES_STORAGE_KEY = 'auroraops.desktop.device-sources.v1';
 const WEYLUS_SOURCES_STORAGE_KEY = 'auroraops.desktop.weylus-sources.v1';
 
 type DesktopState = 'idle' | 'connecting' | 'connected' | 'closed' | 'error';
-type DesktopProtocol = 'mjpeg' | 'weylus';
+type DesktopProtocol = 'airhand' | 'weylus' | 'mjpeg';
 type ResolutionMode = 'auto' | 'manual';
 type ViewFitMode = 'fit' | 'actual';
 
@@ -349,6 +356,19 @@ export function DesktopWorkspace({
 
   const [protocol, setProtocol] = useState<DesktopProtocol>('mjpeg');
   const protocolRef = useRef<DesktopProtocol>('mjpeg');
+  const [requestedProtocol, setRequestedProtocol] = useState<DesktopProtocol | ''>('');
+  const [supportedProtocols, setSupportedProtocols] = useState<DesktopProtocol[]>(['mjpeg']);
+  const [allowSessionSwitch, setAllowSessionSwitch] = useState(true);
+  const [airhandWsUrl, setAirhandWsUrl] = useState('');
+  const [airhandStats, setAirhandStats] = useState<AirhandStats | null>(null);
+  const [airhandDisplays, setAirhandDisplays] = useState<AirhandDisplayInfo[]>([]);
+  const [airhandQuality, setAirhandQuality] = useState({
+    fps: 60,
+    bitrateKbps: 8000,
+    adaptive: true,
+    drawCursor: false,
+  });
+  const airhandApiRef = useRef<AirhandSessionApi | null>(null);
   protocolRef.current = protocol;
 
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -1448,16 +1468,71 @@ export function DesktopWorkspace({
     request()<{
       sessionId: string;
       desktopProtocol?: DesktopProtocol;
+      supportedProtocols?: DesktopProtocol[];
       gpuWsPath?: string;
+      airhandWsPath?: string;
+      airhandTransport?: string;
+      desktopConfig?: {
+        allowSessionSwitch?: boolean;
+        maxFps?: number;
+        bitrateKbps?: number;
+        adaptiveBitrate?: boolean;
+        localCursor?: boolean;
+      };
     }>('/opsDevice/desktop/create', {
       token,
       method: 'POST',
-      body: { deviceId: device.id },
+      body: {
+        deviceId: device.id,
+        ...(requestedProtocol ? { protocol: requestedProtocol } : {}),
+      },
     })
       .then((created) => {
         if (cancelled) return;
+        const sup: DesktopProtocol[] =
+          created.supportedProtocols && created.supportedProtocols.length > 0
+            ? created.supportedProtocols
+            : ['mjpeg'];
+        setSupportedProtocols(sup);
+        if (typeof created.desktopConfig?.allowSessionSwitch === 'boolean') {
+          setAllowSessionSwitch(created.desktopConfig.allowSessionSwitch);
+        }
+        if (created.desktopConfig) {
+          setAirhandQuality({
+            fps: created.desktopConfig.maxFps || 60,
+            bitrateKbps: created.desktopConfig.bitrateKbps || 8000,
+            adaptive: created.desktopConfig.adaptiveBitrate ?? true,
+            drawCursor: !(created.desktopConfig.localCursor ?? true),
+          });
+        }
+
+        const wantAirhand =
+          !forceMjpeg &&
+          created.desktopProtocol === 'airhand' &&
+          Boolean(created.airhandWsPath) &&
+          supportsWebCodecs();
+
+        if (!forceMjpeg && created.desktopProtocol === 'airhand' && !supportsWebCodecs()) {
+          appToast.warning('当前浏览器不支持 WebCodecs，已自动回退到兼容桌面协议');
+        }
+
+        if (wantAirhand && created.airhandWsPath) {
+          setProtocol('airhand');
+          protocolRef.current = 'airhand';
+          setAirhandStats(null);
+          const wsUrl = buildAdminWSUrl('/opsDevice/desktop/airhand-ws', {
+            sessionId: created.sessionId,
+          });
+          setAirhandWsUrl(wsUrl);
+          return;
+        }
+        setAirhandWsUrl('');
+
         const useWeylus =
-          !forceMjpeg && created.desktopProtocol === 'weylus' && Boolean(created.gpuWsPath);
+          !forceMjpeg &&
+          (created.desktopProtocol === 'weylus' ||
+            (created.desktopProtocol === 'airhand' && !wantAirhand)) &&
+          Boolean(created.gpuWsPath);
         setProtocol(useWeylus ? 'weylus' : 'mjpeg');
         protocolRef.current = useWeylus ? 'weylus' : 'mjpeg';
 
@@ -1838,6 +1913,7 @@ export function DesktopWorkspace({
     disconnected,
     connectSeq,
     forceMjpeg,
+    requestedProtocol,
     schedulePaint,
     startWeylusMedia,
     flushWeylusBuffer,
@@ -1943,6 +2019,18 @@ export function DesktopWorkspace({
           : '已断开';
 
   const streamInfo = useMemo(() => {
+    if (protocol === 'airhand') {
+      const parts: string[] = [
+        airhandStats?.transport === 'quic' ? 'Airhand QUIC 4433' : 'Airhand WSS',
+        (airhandStats?.codec || 'H.264').toUpperCase(),
+      ];
+      if (airhandStats?.width && airhandStats?.height) {
+        parts.push(`${airhandStats.width}×${airhandStats.height}`);
+      }
+      if (airhandStats?.rttMs) parts.push(`RTT ${airhandStats.rttMs}ms`);
+      if (airhandDisplays.length > 1) parts.push(`${airhandDisplays.length} 屏`);
+      return parts.join(' · ');
+    }
     if (protocol === 'weylus') {
       const parts: string[] = ['H.264'];
       if (videoDims.w > 0 && videoDims.h > 0) parts.push(`${videoDims.w}×${videoDims.h}`);
@@ -1986,10 +2074,46 @@ export function DesktopWorkspace({
           <span className="font-medium text-foreground">
             {device.name} (#{device.id})
           </span>
+          {protocol === 'airhand' && state === 'connected' && (
+            <Badge pill tone="positive">
+              {airhandStats?.transport === 'quic'
+                ? 'Airhand · QUIC 4433'
+                : 'Airhand · WSS'}
+            </Badge>
+          )}
           {protocol === 'weylus' && state === 'connected' && (
             <Badge pill tone="info">
-              H.264
+              Weylus · H.264
             </Badge>
+          )}
+          {protocol === 'mjpeg' && state === 'connected' && (
+            <Badge pill tone="neutral">
+              MJPEG
+            </Badge>
+          )}
+          {allowSessionSwitch && supportedProtocols.length > 1 && (
+            <div className="inline-flex items-center rounded-md border border-border-seam bg-surface-recessed p-0.5 text-[11px]">
+              {supportedProtocols.map((p) => (
+                <button
+                  key={p}
+                  type="button"
+                  onClick={() => {
+                    if (p === protocol) return;
+                    setForceMjpeg(p === 'mjpeg');
+                    setRequestedProtocol(p);
+                    setConnectSeq((n) => n + 1);
+                  }}
+                  className={cn(
+                    'cursor-pointer rounded px-1.5 py-0.5 font-medium transition-colors',
+                    protocol === p
+                      ? 'bg-primary text-primary-foreground'
+                      : 'text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  {p === 'airhand' ? 'Airhand' : p === 'weylus' ? 'Weylus' : 'MJPEG'}
+                </button>
+              ))}
+            </div>
           )}
           {protocol === 'weylus' && !settings.gpuEnableVideo && state === 'connected' && (
             <Badge pill tone="warning">
@@ -2589,6 +2713,48 @@ export function DesktopWorkspace({
               ),
         )}
       >
+        {protocol === 'airhand' && airhandWsUrl && token && (
+          <div className="relative flex min-h-0 w-full flex-1 items-center justify-center overflow-hidden rounded-lg border border-border-seam bg-black">
+            <AirhandCanvas
+              wsUrl={airhandWsUrl}
+              token={token}
+              controlEnabled={settings.control}
+              fit={settings.fit}
+              quality={airhandQuality}
+              selectedDisplay={selectedSource || undefined}
+              onConnected={() => {
+                setState('connected');
+                setHasFrame(true);
+              }}
+              onDisconnected={() => {
+                setState('closed');
+              }}
+              onFallbackRequired={(reason) => {
+                appToast.warning(`${reason}，正在自动回退协议`);
+                const fallback: DesktopProtocol = supportedProtocols.includes('weylus')
+                  ? 'weylus'
+                  : 'mjpeg';
+                setRequestedProtocol(fallback);
+                if (fallback === 'mjpeg') setForceMjpeg(true);
+                setConnectSeq((n) => n + 1);
+              }}
+              onDisplays={(displays) => setAirhandDisplays(displays)}
+              onStats={(st) => {
+                setAirhandStats(st);
+                setFpsDisplay(st.fps);
+                setBpsDisplay((st.bitrateKbps * 1000) / 8);
+              }}
+              onClipboard={(text) => {
+                if (navigator.clipboard?.writeText) {
+                  void navigator.clipboard.writeText(text).catch(() => {});
+                }
+              }}
+              onReadyApi={(api) => {
+                airhandApiRef.current = api;
+              }}
+            />
+          </div>
+        )}
         {protocol === 'weylus' && (
           <div
             ref={viewerRef}

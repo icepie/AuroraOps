@@ -28,6 +28,8 @@ type ServerConfig struct {
 	Address            string   `yaml:"address"`
 	TCPAddress         string   `yaml:"tcpAddress"`
 	KCPAddress         string   `yaml:"kcpAddress"`
+	QUICAddress        string   `yaml:"quicAddress"`
+	QUICCertDir        string   `yaml:"quicCertDir"`
 	ChannelEndpoints   []string `yaml:"channelEndpoints"`
 	Mode               string   `yaml:"mode"`
 	AdminPrefix        string   `yaml:"adminPrefix"`
@@ -80,6 +82,8 @@ func Default() *Config {
 			Address:            ":8000",
 			TCPAddress:         ":8099",
 			KCPAddress:         ":8098",
+			QUICAddress:        ":4433",
+			QUICCertDir:        "storage/quic",
 			Mode:               "release",
 			AdminPrefix:        "/admin",
 			ReleaseDir:         "storage/releases",
@@ -152,6 +156,12 @@ func applyEnvOverrides(cfg *Config) {
 	}
 	if v := os.Getenv("AURORA_SERVER_ADDR"); v != "" {
 		cfg.Server.Address = v
+	}
+	if v, ok := os.LookupEnv("AURORA_QUIC_ADDR"); ok {
+		cfg.Server.QUICAddress = v
+	}
+	if v := os.Getenv("AURORA_QUIC_CERT_DIR"); v != "" {
+		cfg.Server.QUICCertDir = v
 	}
 	if v := os.Getenv("AURORA_DB_DRIVER"); v != "" {
 		cfg.Database.Driver = v

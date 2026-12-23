@@ -50,6 +50,11 @@ type Manager struct {
 	devices        map[uint64]*DeviceConn
 	agents         map[uint64]*AgentConn
 	gpuTunnels     map[uint64]*gpuDesktopTunnel
+	airhandQUIC    map[uint64]*airhandQUICPeer
+	airhandWS      map[uint64]*airhandWSPeer
+	quicRunning    bool
+	quicAddr       string
+	quicFingerprint string
 	disconnectedAt map[uint64]time.Time
 	sessions       map[string]*Session
 	pendingRPC     map[string]*pendingRPC
@@ -67,6 +72,8 @@ func NewManager() *Manager {
 		devices:        make(map[uint64]*DeviceConn),
 		agents:         make(map[uint64]*AgentConn),
 		gpuTunnels:     make(map[uint64]*gpuDesktopTunnel),
+		airhandQUIC:    make(map[uint64]*airhandQUICPeer),
+		airhandWS:      make(map[uint64]*airhandWSPeer),
 		disconnectedAt: make(map[uint64]time.Time),
 		sessions:       make(map[string]*Session),
 		pendingRPC:     make(map[string]*pendingRPC),

@@ -1,0 +1,474 @@
+import { useEffect, useRef } from 'react';
+import {
+  AIRHAND_KIND_CURSOR,
+  AIRHAND_KIND_VIDEO,
+  encodeAirhandAck,
+  extractH264CodecString,
+  parseAirhandCursorHeader,
+  parseAirhandVideoHeader,
+  airhandPacketKind,
+  airhandPayload,
+  supportsWebCodecs,
+} from './media';
+
+export interface AirhandStats {
+  transport: 'quic' | 'ws' | '';
+  codec: string;
+  encoder: string;
+  fps: number;
+  bitrateKbps: number;
+  rttMs: number;
+  width: number;
+  height: number;
+}
+
+export interface AirhandDisplayInfo {
+  id: string;
+  label: string;
+  width: number;
+  height: number;
+  primary: boolean;
+}
+
+export interface AirhandCanvasProps {
+  wsUrl: string;
+  token: string;
+  controlEnabled: boolean;
+  fit: 'fit' | 'actual';
+  quality: {
+    fps: number;
+    bitrateKbps: number;
+    maxShort?: number;
+    adaptive: boolean;
+    drawCursor?: boolean;
+  };
+  selectedDisplay?: string;
+  onConnected?: () => void;
+  onDisconnected?: (reason?: string) => void;
+  onFallbackRequired?: (reason: string) => void;
+  onDisplays?: (displays: AirhandDisplayInfo[]) => void;
+  onStats?: (stats: AirhandStats) => void;
+  onClipboard?: (text: string) => void;
+  onReadyApi?: (api: AirhandSessionApi | null) => void;
+}
+
+export interface AirhandSessionApi {
+  requestKeyframe: () => void;
+  sendClipboard: (text: string) => void;
+  pullClipboard: () => void;
+  sendKeyCombo: (codes: string[]) => void;
+  releaseAll: () => void;
+}
+
+export function AirhandCanvas({
+  wsUrl,
+  token,
+  controlEnabled,
+  fit,
+  quality,
+  selectedDisplay,
+  onConnected,
+  onDisconnected,
+  onFallbackRequired,
+  onDisplays,
+  onStats,
+  onClipboard,
+  onReadyApi,
+}: AirhandCanvasProps) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const wsRef = useRef<WebSocket | null>(null);
+  const controlRef = useRef(controlEnabled);
+  controlRef.current = controlEnabled;
+
+  const callbacksRef = useRef({
+    onConnected,
+    onDisconnected,
+    onFallbackRequired,
+    onDisplays,
+    onStats,
+    onClipboard,
+    onReadyApi,
+  });
+  callbacksRef.current = {
+    onConnected,
+    onDisconnected,
+    onFallbackRequired,
+    onDisplays,
+    onStats,
+    onClipboard,
+    onReadyApi,
+  };
+
+  // Sync quality changes live
+  useEffect(() => {
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    ws.send(
+      JSON.stringify({
+        type: 'quality',
+        fps: quality.fps,
+        bitrateKbps: quality.bitrateKbps,
+        maxShort: quality.maxShort ?? 0,
+        adaptive: quality.adaptive,
+        codec: 'h264',
+        drawCursor: Boolean(quality.drawCursor),
+      }),
+    );
+  }, [quality.fps, quality.bitrateKbps, quality.maxShort, quality.adaptive, quality.drawCursor]);
+
+  // Sync display switch live
+  useEffect(() => {
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN || !selectedDisplay) return;
+    ws.send(JSON.stringify({ type: 'display', source: selectedDisplay }));
+  }, [selectedDisplay]);
+
+  useEffect(() => {
+    if (!supportsWebCodecs()) {
+      callbacksRef.current.onFallbackRequired?.(
+        '当前浏览器不支持 WebCodecs 硬件解码，已自动回退兼容协议',
+      );
+      return;
+    }
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d', { desynchronized: true, alpha: false });
+    if (!ctx) return;
+
+    let closed = false;
+    let decoder: VideoDecoder | null = null;
+    let configuredCodec = '';
+    let waitKeyframe = true;
+    let lastDims = { w: 0, h: 0 };
+    const cursorSlots = new Map<number, string>();
+    const statsState: AirhandStats = {
+      transport: '',
+      codec: 'h264',
+      encoder: 'openh264',
+      fps: 0,
+      bitrateKbps: quality.bitrateKbps,
+      rttMs: 0,
+      width: 0,
+      height: 0,
+    };
+
+    const ws = new WebSocket(wsUrl);
+    ws.binaryType = 'arraybuffer';
+    wsRef.current = ws;
+
+    const sendJSON = (obj: unknown) => {
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify(obj));
+      }
+    };
+
+    const api: AirhandSessionApi = {
+      requestKeyframe: () => sendJSON({ type: 'keyframe' }),
+      sendClipboard: (text: string) => sendJSON({ type: 'clipboard', action: 'set', text }),
+      pullClipboard: () => sendJSON({ type: 'clipboard', action: 'get' }),
+      sendKeyCombo: (codes: string[]) => {
+        const events = [
+          ...codes.map((code) => ({ type: 'key', code, key: code, down: true })),
+          ...[...codes].reverse().map((code) => ({ type: 'key', code, key: code, down: false })),
+        ];
+        sendJSON({ type: 'input', events });
+      },
+      releaseAll: () => sendJSON({ type: 'input', events: [{ type: 'releaseAll' }] }),
+    };
+    callbacksRef.current.onReadyApi?.(api);
+
+    const ensureDecoder = (codecStr: string, w: number, h: number) => {
+      const key = `${codecStr}:${w}x${h}`;
+      if (decoder && decoder.state === 'configured' && configuredCodec === key) {
+        return;
+      }
+      if (decoder && decoder.state !== 'closed') {
+        try {
+          decoder.close();
+        } catch {
+          /* ignore */
+        }
+      }
+      decoder = new VideoDecoder({
+        output: (frame: VideoFrame) => {
+          try {
+            if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
+              canvas.width = frame.displayWidth;
+              canvas.height = frame.displayHeight;
+              lastDims = { w: frame.displayWidth, h: frame.displayHeight };
+              statsState.width = frame.displayWidth;
+              statsState.height = frame.displayHeight;
+              callbacksRef.current.onStats?.({ ...statsState });
+            }
+            ctx.drawImage(frame, 0, 0, canvas.width, canvas.height);
+          } finally {
+            frame.close();
+          }
+        },
+        error: () => {
+          waitKeyframe = true;
+          sendJSON({ type: 'keyframe' });
+        },
+      });
+      decoder.configure({
+        codec: codecStr,
+        codedWidth: w,
+        codedHeight: h,
+        optimizeForLatency: true,
+      });
+      configuredCodec = key;
+    };
+
+    ws.addEventListener('open', () => {
+      if (closed) return;
+      sendJSON({ type: 'auth', token });
+      sendJSON({
+        type: 'hello',
+        codecs: ['h264'],
+        quality: {
+          fps: quality.fps,
+          bitrateKbps: quality.bitrateKbps,
+          maxShort: quality.maxShort ?? 0,
+          adaptive: quality.adaptive,
+          codec: 'h264',
+          drawCursor: Boolean(quality.drawCursor),
+        },
+      });
+      callbacksRef.current.onConnected?.();
+    });
+
+    ws.addEventListener('message', (ev) => {
+      if (closed) return;
+      if (typeof ev.data === 'string') {
+        try {
+          const msg = JSON.parse(ev.data) as Record<string, unknown>;
+          const mtype = String(msg.type || '');
+          if (mtype === 'transport') {
+            statsState.transport = msg.mode === 'quic' ? 'quic' : 'ws';
+            callbacksRef.current.onStats?.({ ...statsState });
+          } else if (mtype === 'hello') {
+            if (Array.isArray(msg.displays)) {
+              callbacksRef.current.onDisplays?.(msg.displays as AirhandDisplayInfo[]);
+            }
+            if (typeof msg.encoder === 'string') {
+              statsState.encoder = msg.encoder;
+              callbacksRef.current.onStats?.({ ...statsState });
+            }
+          } else if (mtype === 'stats') {
+            statsState.fps = Number(msg.fps || 0);
+            statsState.bitrateKbps = Number(msg.bitrateKbps || statsState.bitrateKbps);
+            statsState.rttMs = Number(msg.rttMs || 0);
+            if (typeof msg.codec === 'string') statsState.codec = msg.codec;
+            if (typeof msg.encoder === 'string') statsState.encoder = msg.encoder;
+            callbacksRef.current.onStats?.({ ...statsState });
+          } else if (mtype === 'clipboard' && typeof msg.text === 'string') {
+            callbacksRef.current.onClipboard?.(msg.text);
+          } else if (mtype === 'error' && typeof msg.message === 'string') {
+            callbacksRef.current.onFallbackRequired?.(msg.message);
+          }
+        } catch {
+          /* ignore malformed JSON */
+        }
+        return;
+      }
+
+      if (ev.data instanceof ArrayBuffer) {
+        const pkt = new Uint8Array(ev.data);
+        const dv = new DataView(ev.data);
+        const kind = airhandPacketKind(dv);
+        if (kind === AIRHAND_KIND_VIDEO) {
+          const vh = parseAirhandVideoHeader(dv);
+          if (!vh) return;
+          // Send immediate binary Ack so host FlowController measures real RTT & clears window
+          if (ws.readyState === WebSocket.OPEN) {
+            ws.send(encodeAirhandAck(vh.stream, vh.seq, vh.captureUs).buffer as ArrayBuffer);
+          }
+          const payload = airhandPayload(pkt, dv);
+          if (payload.byteLength === 0) return;
+
+          if (waitKeyframe && !vh.keyframe) {
+            return;
+          }
+          if (vh.keyframe) {
+            const codecStr = extractH264CodecString(payload);
+            ensureDecoder(codecStr, vh.width, vh.height);
+            waitKeyframe = false;
+          }
+          if (!decoder || decoder.state !== 'configured') return;
+          if (decoder.decodeQueueSize > 8 && !vh.keyframe) {
+            // Skip stale delta frame when decoder falls behind
+            return;
+          }
+          try {
+            const chunk = new EncodedVideoChunk({
+              type: vh.keyframe ? 'key' : 'delta',
+              timestamp: vh.captureUs,
+              data: payload,
+            });
+            decoder.decode(chunk);
+          } catch {
+            waitKeyframe = true;
+            sendJSON({ type: 'keyframe' });
+          }
+        } else if (kind === AIRHAND_KIND_CURSOR) {
+          const ch = parseAirhandCursorHeader(dv);
+          if (!ch) return;
+          if (!ch.visible) {
+            canvas.style.cursor = 'none';
+          } else if (ch.shape) {
+            const rgba = airhandPayload(pkt, dv);
+            if (rgba.byteLength >= ch.shape.width * ch.shape.height * 4) {
+              const curCanvas = document.createElement('canvas');
+              curCanvas.width = ch.shape.width;
+              curCanvas.height = ch.shape.height;
+              const curCtx = curCanvas.getContext('2d');
+              if (curCtx) {
+                const imgData = new ImageData(
+                  new Uint8ClampedArray(rgba.slice(0, ch.shape.width * ch.shape.height * 4)),
+                  ch.shape.width,
+                  ch.shape.height,
+                );
+                curCtx.putImageData(imgData, 0, 0);
+                const css = `url(${curCanvas.toDataURL()}) ${ch.shape.hotX} ${ch.shape.hotY}, auto`;
+                cursorSlots.set(ch.slot, css);
+                canvas.style.cursor = css;
+              }
+            }
+          } else if (ch.cached && cursorSlots.has(ch.slot)) {
+            canvas.style.cursor = cursorSlots.get(ch.slot) || 'default';
+          } else {
+            canvas.style.cursor = 'default';
+          }
+        }
+      }
+    });
+
+    ws.addEventListener('close', (ev) => {
+      if (closed) return;
+      callbacksRef.current.onDisconnected?.(ev.reason || undefined);
+    });
+
+    ws.addEventListener('error', () => {
+      if (closed) return;
+      callbacksRef.current.onFallbackRequired?.('Airhand 隧道连接异常');
+    });
+
+    // Input handlers on canvas
+    const toNormalized = (e: MouseEvent) => {
+      const rect = canvas.getBoundingClientRect();
+      const x = rect.width > 0 ? Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width)) : 0;
+      const y =
+        rect.height > 0 ? Math.min(1, Math.max(0, (e.clientY - rect.top) / rect.height)) : 0;
+      return { x, y };
+    };
+
+    const btnName = (b: number) => (b === 2 ? 'right' : b === 1 ? 'middle' : 'left');
+
+    const onMouseMove = (e: MouseEvent) => {
+      if (!controlRef.current) return;
+      const { x, y } = toNormalized(e);
+      sendJSON({ type: 'input', events: [{ type: 'mouseMove', x, y, stream: 0 }] });
+    };
+    const onMouseDown = (e: MouseEvent) => {
+      if (!controlRef.current) return;
+      e.preventDefault();
+      canvas.focus();
+      const { x, y } = toNormalized(e);
+      sendJSON({
+        type: 'input',
+        events: [
+          { type: 'mouseMove', x, y, stream: 0 },
+          { type: 'mouseButton', button: btnName(e.button), down: true },
+        ],
+      });
+    };
+    const onMouseUp = (e: MouseEvent) => {
+      if (!controlRef.current) return;
+      e.preventDefault();
+      sendJSON({
+        type: 'input',
+        events: [{ type: 'mouseButton', button: btnName(e.button), down: false }],
+      });
+    };
+    const onWheel = (e: WheelEvent) => {
+      if (!controlRef.current) return;
+      e.preventDefault();
+      sendJSON({
+        type: 'input',
+        events: [{ type: 'wheel', dx: e.deltaX, dy: e.deltaY }],
+      });
+    };
+    const onContextMenu = (e: MouseEvent) => {
+      e.preventDefault();
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!controlRef.current) return;
+      e.preventDefault();
+      sendJSON({
+        type: 'input',
+        events: [{ type: 'key', code: e.code, key: e.key, down: true }],
+      });
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (!controlRef.current) return;
+      e.preventDefault();
+      sendJSON({
+        type: 'input',
+        events: [{ type: 'key', code: e.code, key: e.key, down: false }],
+      });
+    };
+    const onBlur = () => {
+      if (!controlRef.current) return;
+      sendJSON({ type: 'input', events: [{ type: 'releaseAll' }] });
+    };
+
+    canvas.addEventListener('mousemove', onMouseMove);
+    canvas.addEventListener('mousedown', onMouseDown);
+    canvas.addEventListener('mouseup', onMouseUp);
+    canvas.addEventListener('wheel', onWheel, { passive: false });
+    canvas.addEventListener('contextmenu', onContextMenu);
+    canvas.addEventListener('keydown', onKeyDown);
+    canvas.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
+
+    return () => {
+      closed = true;
+      callbacksRef.current.onReadyApi?.(null);
+      canvas.removeEventListener('mousemove', onMouseMove);
+      canvas.removeEventListener('mousedown', onMouseDown);
+      canvas.removeEventListener('mouseup', onMouseUp);
+      canvas.removeEventListener('wheel', onWheel);
+      canvas.removeEventListener('contextmenu', onContextMenu);
+      canvas.removeEventListener('keydown', onKeyDown);
+      canvas.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
+      if (wsRef.current === ws) wsRef.current = null;
+      try {
+        ws.close();
+      } catch {
+        /* ignore */
+      }
+      if (decoder && decoder.state !== 'closed') {
+        try {
+          decoder.close();
+        } catch {
+          /* ignore */
+        }
+      }
+      void lastDims;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wsUrl, token]);
+
+  return (
+    <canvas
+      ref={canvasRef}
+      tabIndex={0}
+      className={
+        fit === 'fit'
+          ? 'max-h-full max-w-full object-contain outline-none select-none'
+          : 'block outline-none select-none'
+      }
+    />
+  );
+}

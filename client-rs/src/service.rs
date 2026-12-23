@@ -1015,6 +1015,14 @@ impl Daemon {
                 crate::weylus_tunnel::run(store_for_gpu, local_addr).await;
             });
         }
+        let _airhand_guard = crate::airhand::service::start();
+        if let Some(ref svc) = _airhand_guard {
+            let store_for_airhand = Arc::clone(&self.store);
+            let local_addr = svc.bind_addr();
+            tokio::spawn(async move {
+                crate::airhand::tunnel::run(store_for_airhand, local_addr).await;
+            });
+        }
 
         if !self.cfg.disable_discovery {
             let store = Arc::clone(&self.store);
@@ -1180,12 +1188,17 @@ impl Daemon {
             channel.run().await;
         });
 
-        let _weylus_guard = if let Some(external_addr) = self.cfg.external_weylus_addr {
+        let (_weylus_guard, _airhand_guard) = if let Some(external_addr) = self.cfg.external_weylus_addr {
             let store_for_gpu = Arc::clone(&self.store);
             tokio::spawn(async move {
                 crate::weylus_tunnel::run(store_for_gpu, external_addr).await;
             });
-            None
+            let store_for_airhand = Arc::clone(&self.store);
+            let airhand_addr = crate::airhand::helper_airhand_addr(external_addr);
+            tokio::spawn(async move {
+                crate::airhand::tunnel::run(store_for_airhand, airhand_addr).await;
+            });
+            (None, None)
         } else {
             let weylus = crate::weylus_service::start();
             if let Some(ref svc) = weylus {
@@ -1195,7 +1208,15 @@ impl Daemon {
                     crate::weylus_tunnel::run(store_for_gpu, local_addr).await;
                 });
             }
-            weylus
+            let airhand = crate::airhand::service::start();
+            if let Some(ref svc) = airhand {
+                let store_for_airhand = Arc::clone(&self.store);
+                let local_addr = svc.bind_addr();
+                tokio::spawn(async move {
+                    crate::airhand::tunnel::run(store_for_airhand, local_addr).await;
+                });
+            }
+            (weylus, airhand)
         };
 
         if !self.cfg.disable_discovery {

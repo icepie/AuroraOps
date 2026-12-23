@@ -1,3 +1,4 @@
+pub mod airhand;
 pub mod audio;
 pub mod capture_policy;
 mod channel;

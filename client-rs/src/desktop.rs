@@ -148,25 +148,25 @@ fn apply_desktop_config_patch(
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
-struct DesktopInputEvent {
+pub(crate) struct DesktopInputEvent {
     #[serde(rename = "type", default)]
-    ev_type: String,
+    pub(crate) ev_type: String,
     #[serde(default)]
-    x: i32,
+    pub(crate) x: i32,
     #[serde(default)]
-    y: i32,
+    pub(crate) y: i32,
     #[serde(default)]
-    button: i32,
+    pub(crate) button: i32,
     #[serde(default)]
-    delta_x: f64,
+    pub(crate) delta_x: f64,
     #[serde(default)]
-    delta_y: f64,
+    pub(crate) delta_y: f64,
     #[serde(default)]
-    key: String,
+    pub(crate) key: String,
     #[serde(default)]
-    code: String,
+    pub(crate) code: String,
     #[serde(default)]
-    text: String,
+    pub(crate) text: String,
 }
 
 /// Tracks held keyboard keys and mouse buttons so blur (`release_all`) or
@@ -650,7 +650,7 @@ async fn handle_clipboard(sid: String, req: DesktopClipboardMsg, tx: mpsc::Sende
     }
 }
 
-async fn read_host_clipboard() -> Result<String, String> {
+pub(crate) async fn read_host_clipboard() -> Result<String, String> {
     #[cfg(target_os = "macos")]
     {
         let out = tokio::process::Command::new("pbpaste")
@@ -700,7 +700,7 @@ async fn read_host_clipboard() -> Result<String, String> {
     Err("当前系统暂不支持剪贴板同步".into())
 }
 
-async fn write_host_clipboard(text: &str) -> Result<(), String> {
+pub(crate) async fn write_host_clipboard(text: &str) -> Result<(), String> {
     use tokio::io::AsyncWriteExt;
     #[cfg(target_os = "macos")]
     let candidates: &[(&str, &[&str])] = &[("pbcopy", &[])];
@@ -813,6 +813,65 @@ mod linux_x11 {
                 .map(|m| m.is_file() && m.len() > 0)
                 .unwrap_or(false)
         })
+    }
+
+    pub(super) fn connect_x11_pub() -> anyhow::Result<(RustConnection, usize, String)> {
+        connect_x11()
+    }
+
+    pub(super) fn find_root_visual_pub(screen: &Screen) -> Option<Visualtype> {
+        find_root_visual(screen)
+    }
+
+    pub(super) fn enumerate_sources_pub(
+        conn: &RustConnection,
+        screen: &Screen,
+        disp: &str,
+    ) -> (Vec<DesktopSource>, HashMap<String, (i16, i16, u16, u16)>) {
+        let (sources, rects) = enumerate_sources(conn, screen, disp);
+        let mapped = rects
+            .into_iter()
+            .map(|(k, r)| (k, (r.x, r.y, r.w, r.h)))
+            .collect();
+        (sources, mapped)
+    }
+
+    pub(super) fn capture_x11_rgb_pub(
+        conn: &RustConnection,
+        screen: &Screen,
+        visual: &Visualtype,
+        rect: (i16, i16, u16, u16),
+    ) -> anyhow::Result<RgbImage> {
+        capture_x11_rgb(
+            conn,
+            screen,
+            visual,
+            CaptureRect {
+                x: rect.0,
+                y: rect.1,
+                w: rect.2,
+                h: rect.3,
+            },
+        )
+    }
+
+    pub(super) fn apply_xtest_input_pub(
+        conn: &RustConnection,
+        root: u32,
+        rect: (i16, i16, u16, u16),
+        ev: &DesktopInputEvent,
+    ) {
+        apply_xtest_input(
+            conn,
+            root,
+            CaptureRect {
+                x: rect.0,
+                y: rect.1,
+                w: rect.2,
+                h: rect.3,
+            },
+            ev,
+        );
     }
 
     fn connect_x11() -> anyhow::Result<(RustConnection, usize, String)> {
@@ -1388,6 +1447,22 @@ mod windows_gdi {
             let _ = SetThreadDesktop(desktop);
             Some(InputDesktopGuard(desktop))
         }
+    }
+
+    pub(super) fn attach_input_desktop_pub() -> Option<InputDesktopGuard> {
+        InputDesktopGuard::attach_to_input_desktop()
+    }
+
+    pub(super) fn virtual_rect_pub() -> (i32, i32, i32, i32) {
+        virtual_rect()
+    }
+
+    pub(super) fn capture_gdi_rgb_pub(x: i32, y: i32, w: i32, h: i32) -> anyhow::Result<RgbImage> {
+        capture_gdi_rgb(x, y, w, h)
+    }
+
+    pub(super) fn apply_win_input_pub(vx: i32, vy: i32, vw: i32, vh: i32, ev: &DesktopInputEvent) {
+        apply_win_input(vx, vy, vw, vh, ev);
     }
 
     fn virtual_rect() -> (i32, i32, i32, i32) {
@@ -2036,6 +2111,25 @@ mod macos_cg {
         fn CFRelease(cf: *mut c_void);
     }
 
+    pub(super) fn capture_main_display_pub() -> anyhow::Result<(RgbImage, (f64, f64, f64, f64))> {
+        let (img, r) = capture_main_display()?;
+        Ok((img, (r.origin.x, r.origin.y, r.size.width, r.size.height)))
+    }
+
+    pub(super) fn apply_mac_input_pub(bounds: (i32, i32, i32, i32), ev: &DesktopInputEvent) {
+        let rect = CGRect {
+            origin: CGPoint {
+                x: bounds.0 as f64,
+                y: bounds.1 as f64,
+            },
+            size: CGSize {
+                width: bounds.2.max(1) as f64,
+                height: bounds.3.max(1) as f64,
+            },
+        };
+        apply_mac_input(rect, bounds.2.max(1) as u32, bounds.3.max(1) as u32, ev);
+    }
+
     fn capture_main_display() -> anyhow::Result<(RgbImage, CGRect)> {
         unsafe {
             let did = CGMainDisplayID();
@@ -2309,6 +2403,198 @@ mod macos_cg {
                 }
             }
         }
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) struct RawDesktopBackend {
+    conn: x11rb::rust_connection::RustConnection,
+    screen_num: usize,
+    disp: String,
+    visual: x11rb::protocol::xproto::Visualtype,
+    sources: Vec<DesktopSource>,
+    rects: HashMap<String, (i16, i16, u16, u16)>,
+    held: HeldInputTracker,
+}
+
+#[cfg(target_os = "linux")]
+impl RawDesktopBackend {
+    pub(crate) fn open() -> anyhow::Result<Self> {
+        use x11rb::connection::Connection;
+        let (conn, screen_num, disp) = linux_x11::connect_x11_pub()?;
+        let screen = &conn.setup().roots[screen_num];
+        let visual = linux_x11::find_root_visual_pub(screen)
+            .ok_or_else(|| anyhow::anyhow!("no root X11 visual"))?;
+        let (sources, raw_rects) = linux_x11::enumerate_sources_pub(&conn, screen, &disp);
+        let rects = raw_rects
+            .into_iter()
+            .map(|(k, r)| (k, (r.0, r.1, r.2, r.3)))
+            .collect();
+        Ok(Self {
+            conn,
+            screen_num,
+            disp,
+            visual,
+            sources,
+            rects,
+            held: HeldInputTracker::default(),
+        })
+    }
+
+    pub(crate) fn sources(&self) -> &[DesktopSource] {
+        &self.sources
+    }
+
+    pub(crate) fn capture_rgb(&self, source: &str) -> anyhow::Result<(RgbImage, (i32, i32, i32, i32))> {
+        use x11rb::connection::Connection;
+        let screen = &self.conn.setup().roots[self.screen_num];
+        let rect = self
+            .rects
+            .get(source)
+            .or_else(|| self.rects.get("auto"))
+            .copied()
+            .unwrap_or((0, 0, screen.width_in_pixels, screen.height_in_pixels));
+        let img = linux_x11::capture_x11_rgb_pub(&self.conn, screen, &self.visual, rect)?;
+        Ok((img, (rect.0 as i32, rect.1 as i32, rect.2 as i32, rect.3 as i32)))
+    }
+
+    pub(crate) fn inject_input(&mut self, bounds: (i32, i32, i32, i32), ev: &DesktopInputEvent) {
+        use x11rb::connection::Connection;
+        let screen = &self.conn.setup().roots[self.screen_num];
+        let rect = (bounds.0 as i16, bounds.1 as i16, bounds.2 as u16, bounds.3 as u16);
+        if ev.ev_type == "release_all" {
+            for rel in self.held.drain_release_events() {
+                linux_x11::apply_xtest_input_pub(&self.conn, screen.root, rect, &rel);
+            }
+            return;
+        }
+        self.held.record(ev);
+        linux_x11::apply_xtest_input_pub(&self.conn, screen.root, rect, ev);
+    }
+
+    pub(crate) fn release_all(&mut self, bounds: (i32, i32, i32, i32)) {
+        let ev = DesktopInputEvent {
+            ev_type: "release_all".into(),
+            ..Default::default()
+        };
+        self.inject_input(bounds, &ev);
+    }
+}
+
+#[cfg(target_os = "windows")]
+pub(crate) struct RawDesktopBackend {
+    sources: Vec<DesktopSource>,
+    held: HeldInputTracker,
+}
+
+#[cfg(target_os = "windows")]
+impl RawDesktopBackend {
+    pub(crate) fn open() -> anyhow::Result<Self> {
+        let (_x, _y, w, h) = windows_gdi::virtual_rect_pub();
+        let sources = vec![DesktopSource {
+            id: "auto".into(),
+            label: format!("主屏幕 ({w}x{h})"),
+            kind: "screen".into(),
+            backend: "win32-gdi".into(),
+            width: w,
+            height: h,
+            primary: true,
+        }];
+        Ok(Self {
+            sources,
+            held: HeldInputTracker::default(),
+        })
+    }
+
+    pub(crate) fn sources(&self) -> &[DesktopSource] {
+        &self.sources
+    }
+
+    pub(crate) fn capture_rgb(&self, _source: &str) -> anyhow::Result<(RgbImage, (i32, i32, i32, i32))> {
+        let _guard = windows_gdi::attach_input_desktop_pub();
+        let (x, y, w, h) = windows_gdi::virtual_rect_pub();
+        let img = windows_gdi::capture_gdi_rgb_pub(x, y, w, h)?;
+        Ok((img, (x, y, w, h)))
+    }
+
+    pub(crate) fn inject_input(&mut self, bounds: (i32, i32, i32, i32), ev: &DesktopInputEvent) {
+        let _guard = windows_gdi::attach_input_desktop_pub();
+        if ev.ev_type == "release_all" {
+            for rel in self.held.drain_release_events() {
+                windows_gdi::apply_win_input_pub(bounds.0, bounds.1, bounds.2, bounds.3, &rel);
+            }
+            return;
+        }
+        self.held.record(ev);
+        windows_gdi::apply_win_input_pub(bounds.0, bounds.1, bounds.2, bounds.3, ev);
+    }
+
+    pub(crate) fn release_all(&mut self, bounds: (i32, i32, i32, i32)) {
+        let ev = DesktopInputEvent {
+            ev_type: "release_all".into(),
+            ..Default::default()
+        };
+        self.inject_input(bounds, &ev);
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) struct RawDesktopBackend {
+    sources: Vec<DesktopSource>,
+    held: HeldInputTracker,
+}
+
+#[cfg(target_os = "macos")]
+impl RawDesktopBackend {
+    pub(crate) fn open() -> anyhow::Result<Self> {
+        Ok(Self {
+            sources: vec![DesktopSource {
+                id: "auto".into(),
+                label: "主屏幕".into(),
+                kind: "screen".into(),
+                backend: "macos-cg".into(),
+                width: 1920,
+                height: 1080,
+                primary: true,
+            }],
+            held: HeldInputTracker::default(),
+        })
+    }
+
+    pub(crate) fn sources(&self) -> &[DesktopSource] {
+        &self.sources
+    }
+
+    pub(crate) fn capture_rgb(&self, _source: &str) -> anyhow::Result<(RgbImage, (i32, i32, i32, i32))> {
+        let (img, bounds) = macos::capture_main_display_pub()?;
+        Ok((
+            img,
+            (
+                bounds.0 as i32,
+                bounds.1 as i32,
+                bounds.2 as i32,
+                bounds.3 as i32,
+            ),
+        ))
+    }
+
+    pub(crate) fn inject_input(&mut self, bounds: (i32, i32, i32, i32), ev: &DesktopInputEvent) {
+        if ev.ev_type == "release_all" {
+            for rel in self.held.drain_release_events() {
+                macos::apply_mac_input_pub(bounds, &rel);
+            }
+            return;
+        }
+        self.held.record(ev);
+        macos::apply_mac_input_pub(bounds, ev);
+    }
+
+    pub(crate) fn release_all(&mut self, bounds: (i32, i32, i32, i32)) {
+        let ev = DesktopInputEvent {
+            ev_type: "release_all".into(),
+            ..Default::default()
+        };
+        self.inject_input(bounds, &ev);
     }
 }
 

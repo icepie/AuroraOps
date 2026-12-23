@@ -55,6 +55,7 @@ type OpsDevice struct {
 	HeartbeatAt       *time.Time     `json:"heartbeatAt" gorm:"column:heartbeat_at"`
 	MonitorSnapshot   string         `json:"monitorSnapshot" gorm:"column:monitor_snapshot;type:text"`
 	MonitorReportedAt *time.Time     `json:"monitorReportedAt" gorm:"column:monitor_reported_at"`
+	DesktopProtocol   string         `json:"desktopProtocol" gorm:"column:desktop_protocol;size:16;default:''"`
 	Sort              int            `json:"sort" gorm:"column:sort;default:10"`
 	Remark            string         `json:"remark" gorm:"column:remark;size:255;default:''"`
 	Status            int            `json:"status" gorm:"column:status;default:1"`
@@ -109,5 +110,5 @@ type OpsAsset struct {
 }
 
 func AutoMigrate(db *gorm.DB) error {
-	return db.AutoMigrate(&OpsLocation{}, &OpsDeviceGroup{}, &OpsDevice{}, &OpsAsset{})
+	return db.AutoMigrate(&OpsLocation{}, &OpsDeviceGroup{}, &OpsDevice{}, &OpsAsset{}, &OpsDesktopConfig{})
 }

@@ -819,7 +819,11 @@ func (h *Handler) TerminalCreate(c *gin.Context) {
 }
 
 func (h *Handler) DesktopCreate(c *gin.Context) {
-	var req sessionCreateReq
+	var req struct {
+		DeviceID  uint64 `json:"deviceId" binding:"required"`
+		Protocol  string `json:"protocol"`
+		Transport string `json:"transport"`
+	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.Fail(c, response.CodeBadRequest, err.Error())
 		return
@@ -831,19 +835,49 @@ func (h *Handler) DesktopCreate(c *gin.Context) {
 	if claims, ok := middleware.CurrentClaims(c); ok && claims != nil {
 		userID = claims.UserID
 	}
+	var dev OpsDevice
+	_ = h.db.WithContext(c.Request.Context()).Select("id, desktop_protocol").First(&dev, req.DeviceID).Error
+
+	globalCfg := h.LoadDesktopConfig(c.Request.Context())
+	hasAirhand := h.tunnel.HasAirhandDesktopTunnel(req.DeviceID)
+	hasWeylus := h.tunnel.HasGPUDesktopTunnel(req.DeviceID)
+
+	supportedProtocols := make([]string, 0, 3)
+	if hasAirhand {
+		supportedProtocols = append(supportedProtocols, DesktopProtocolAirhand)
+	}
+	if hasWeylus {
+		supportedProtocols = append(supportedProtocols, DesktopProtocolWeylus)
+	}
+	supportedProtocols = append(supportedProtocols, DesktopProtocolMjpeg)
+
+	desktopProtocol := resolveDesktopProtocol(req.Protocol, dev.DesktopProtocol, globalCfg, hasAirhand, hasWeylus)
 	sess := h.tunnel.CreateSessionForUser(tunnel.SessionDesktop, req.DeviceID, userID)
-	desktopProtocol := "mjpeg"
+
+	transportPref := req.Transport
+	if transportPref == "" {
+		transportPref = globalCfg.TransportMode
+	}
+	airhandTransport := ""
+	airhandWsPath := ""
+	if hasAirhand {
+		airhandTransport = h.tunnel.AirhandTransportForDevice(req.DeviceID, transportPref)
+		airhandWsPath = fmt.Sprintf("/admin/opsDevice/desktop/airhand-ws?sessionId=%s&transport=%s", sess.ID, transportPref)
+	}
 	gpuWsPath := ""
-	if h.tunnel.HasGPUDesktopTunnel(req.DeviceID) {
-		desktopProtocol = "weylus"
+	if hasWeylus {
 		gpuWsPath = fmt.Sprintf("/admin/opsDevice/desktop/gpu-ws?sessionId=%s", sess.ID)
 	}
 	response.OK(c, gin.H{
-		"sessionId":       sess.ID,
-		"deviceId":        sess.DeviceID,
-		"wsPath":          fmt.Sprintf("/admin/opsDevice/desktop/ws?sessionId=%s", sess.ID),
-		"gpuWsPath":       gpuWsPath,
-		"desktopProtocol": desktopProtocol,
+		"sessionId":          sess.ID,
+		"deviceId":           sess.DeviceID,
+		"wsPath":             fmt.Sprintf("/admin/opsDevice/desktop/ws?sessionId=%s", sess.ID),
+		"gpuWsPath":          gpuWsPath,
+		"airhandWsPath":      airhandWsPath,
+		"airhandTransport":   airhandTransport,
+		"desktopProtocol":    desktopProtocol,
+		"supportedProtocols": supportedProtocols,
+		"desktopConfig":      globalCfg,
 	})
 }
 

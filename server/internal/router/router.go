@@ -107,6 +107,15 @@ func New(deps Dependencies) *gin.Engine {
 			}
 			clientAPI.GET("/channel/ws", deps.Tunnel.HandleDeviceChannelWS(authDevice, heartbeatHook))
 			clientAPI.GET("/gpu-desktop-tunnel", deps.Tunnel.HandleGPUDesktopTunnelWS(authDevice))
+			clientAPI.GET("/airhand-tunnel", deps.Tunnel.HandleAirhandAgentWS(authDevice))
+			clientAPI.GET("/airhand-quic-info", func(c *gin.Context) {
+				st := deps.Tunnel.AirhandQUICStatus()
+				c.JSON(http.StatusOK, gin.H{
+					"code":    0,
+					"message": "ok",
+					"data":    st,
+				})
+			})
 			if deps.ChatH != nil {
 				clientAPI.POST("/chat/upload", deps.ChatH.ClientUpload(authDevice))
 				clientAPI.GET("/chat/attachment/:id", deps.ChatH.ClientDownloadAttachment(authDevice))
@@ -219,6 +228,7 @@ func New(deps Dependencies) *gin.Engine {
 			admin.GET("/opsDevice/terminal/ws", deps.Tunnel.HandleWSFirstFrameOrHeader(tunnel.SessionTerminal, deps.JWT.Parse, deps.AuthH.CheckPrincipal))
 			admin.GET("/opsDevice/desktop/ws", deps.Tunnel.HandleWSFirstFrameOrHeader(tunnel.SessionDesktop, deps.JWT.Parse, deps.AuthH.CheckPrincipal))
 			admin.GET("/opsDevice/desktop/gpu-ws", deps.Tunnel.HandleGPUDesktopWS(deps.JWT.Parse, deps.AuthH.CheckPrincipal))
+			admin.GET("/opsDevice/desktop/airhand-ws", deps.Tunnel.HandleAirhandDesktopWS(deps.JWT.Parse, deps.AuthH.CheckPrincipal))
 		}
 		if deps.ChatH != nil && deps.JWT != nil && deps.AuthH != nil {
 			admin.GET("/opsChat/ws", deps.ChatH.WSHandler(
@@ -392,6 +402,8 @@ func New(deps Dependencies) *gin.Engine {
 				}
 				protected.POST("/opsDevice/terminal/create", deps.OpsH.TerminalCreate)
 				protected.POST("/opsDevice/desktop/create", deps.OpsH.DesktopCreate)
+				protected.GET("/opsDesktop/config", deps.OpsH.DesktopConfigGet)
+				protected.POST("/opsDesktop/config", deps.OpsH.DesktopConfigSave)
 				if deps.SoftwareH != nil {
 					protected.GET("/opsSoftware/packages", deps.SoftwareH.ListPackages)
 					protected.POST("/opsSoftware/inspect", deps.SoftwareH.InspectUpload)

@@ -451,6 +451,13 @@ func main() {
 			}
 		}()
 	}
+	if cfg.Server.QUICAddress != "" {
+		go func() {
+			if err := tunnelMgr.ServeAirhandQUIC(runCtx, cfg.Server.QUICAddress, cfg.Server.QUICCertDir, authDevice); err != nil {
+				slog.Error("Airhand QUIC server error", "error", err)
+			}
+		}()
+	}
 
 	srv := &http.Server{
 		Addr:         cfg.Server.Address,

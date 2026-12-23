@@ -606,8 +606,19 @@ mod imp {
         let _weylus = crate::weylus_service::start_exact(bind_addr).ok_or_else(|| {
             anyhow::anyhow!("failed to start embedded Weylus GPU desktop on {bind_addr}")
         })?;
+        let airhand_addr = crate::airhand::helper_airhand_addr(bind_addr);
+        let _airhand = crate::airhand::service::start_exact(airhand_addr);
+        if _airhand.is_some() {
+            log_line(&format!(
+                "desktop-helper Airhand active on {airhand_addr}"
+            ));
+        } else {
+            log_line(&format!(
+                "desktop-helper warning: Airhand failed to bind {airhand_addr}"
+            ));
+        }
         log_line(&format!(
-            "desktop-helper Weylus active on {bind_addr} (capture={capture_addr})"
+            "desktop-helper Weylus active on {bind_addr} (capture={capture_addr}, airhand={airhand_addr})"
         ));
         loop {
             std::thread::sleep(Duration::from_secs(60));
