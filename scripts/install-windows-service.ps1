@@ -122,13 +122,15 @@ if (-not (Test-Path $TargetStateFile)) {
 Write-Host '[4/5] Registering & starting AuroraOpsAgent Windows Service (LocalSystem)...' -ForegroundColor Cyan
 & $TargetExe install-service --state-dir $StateDir
 
-# 5. Register desktop tray GUI logon task (runs silently in tray in interactive user session, talks to LocalSystem via Named Pipe)
-Write-Host '[5/5] Registering desktop tray GUI silent logon task...' -ForegroundColor Cyan
+# 5. Register desktop tray GUI silent autostart (both HKLM Run for standard Windows logon + Scheduled Task)
+Write-Host '[5/5] Registering desktop tray GUI silent autostart...' -ForegroundColor Cyan
+Set-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' -Name 'AuroraOpsGui' -Value "`"$TargetExe`" gui --start-hidden"
 $GuiAction = New-ScheduledTaskAction -Execute $TargetExe -Argument 'gui --start-hidden' -WorkingDirectory $InstallDir
 $GuiTrigger = New-ScheduledTaskTrigger -AtLogOn
 $GuiPrincipal = New-ScheduledTaskPrincipal -GroupId 'BUILTIN\Users' -RunLevel Limited
 $GuiSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
 Register-ScheduledTask -TaskName 'AuroraOpsClientGui' -Action $GuiAction -Trigger $GuiTrigger -Principal $GuiPrincipal -Settings $GuiSettings -Force | Out-Null
+try { Start-ScheduledTask -TaskName 'AuroraOpsClientGui' -ErrorAction SilentlyContinue } catch {}
 
 # 6. Create Start Menu and Public Desktop shortcuts
 try {
