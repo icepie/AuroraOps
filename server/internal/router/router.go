@@ -347,6 +347,8 @@ func New(deps Dependencies) *gin.Engine {
 				protected.GET("/opsDevice/wallpaperPresets", deps.OpsH.ListWallpaperPresets)
 				protected.POST("/opsDevice/wallpaperPresets/save", deps.OpsH.SaveWallpaperPreset)
 				protected.POST("/opsDevice/wallpaperPresets/:id/delete", deps.OpsH.DeleteWallpaperPreset)
+				protected.GET("/opsDevice/wallpaperStatus", deps.OpsH.WallpaperStatusList)
+				protected.POST("/opsDevice/wallpaperCheck", deps.OpsH.WallpaperCheckNow)
 				protected.GET("/opsSchedule/list", deps.OpsH.ScheduleList)
 				protected.POST("/opsSchedule/save", deps.OpsH.ScheduleSave)
 				protected.POST("/opsSchedule/:id/toggle", deps.OpsH.ScheduleToggle)

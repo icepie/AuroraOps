@@ -34,6 +34,8 @@ const (
 	FrameExecCommandRes      = "exec_command_res"
 	FrameSetWallpaper        = "set_wallpaper"
 	FrameSetWallpaperRes     = "set_wallpaper_res"
+	FrameGetWallpaper        = "get_wallpaper"
+	FrameGetWallpaperRes     = "get_wallpaper_res"
 
 	FrameTermOpen   = "term_open"
 	FrameTermInput  = "term_input"

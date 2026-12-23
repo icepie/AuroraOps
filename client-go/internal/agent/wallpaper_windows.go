@@ -34,9 +34,51 @@ var (
 
 const (
 	spiSetDeskWallpaper = 0x0014
+	spiGetDeskWallpaper = 0x0073
 	spifUpdateIniFile   = 0x01
 	spifSendChange      = 0x02
 )
+
+func getNativeWallpaper() (wallpaperInfo, error) {
+	// Prefer active logged-in interactive user hive under HKEY_USERS\S-1-5-21-* (works from Session 0 SYSTEM service).
+	if hku, err := registry.OpenKey(registry.USERS, "", registry.ENUMERATE_SUB_KEYS); err == nil {
+		if names, err := hku.ReadSubKeyNames(-1); err == nil {
+			for _, sid := range names {
+				if strings.HasPrefix(sid, "S-1-5-21-") && !strings.HasSuffix(sid, "_Classes") {
+					if k, err := registry.OpenKey(registry.USERS, sid+`\Control Panel\Desktop`, registry.QUERY_VALUE); err == nil {
+						if val, _, err := k.GetStringValue("Wallpaper"); err == nil && strings.TrimSpace(val) != "" {
+							_ = k.Close()
+							_ = hku.Close()
+							return wallpaperInfo{Path: strings.TrimSpace(val)}, nil
+						}
+						_ = k.Close()
+					}
+				}
+			}
+		}
+		_ = hku.Close()
+	}
+	// Fallback to HKCU
+	if k, err := registry.OpenKey(registry.CURRENT_USER, `Control Panel\Desktop`, registry.QUERY_VALUE); err == nil {
+		val, _, err := k.GetStringValue("Wallpaper")
+		_ = k.Close()
+		if err == nil && strings.TrimSpace(val) != "" {
+			return wallpaperInfo{Path: strings.TrimSpace(val)}, nil
+		}
+	}
+	// Fallback to Win32 SystemParametersInfoW(SPI_GETDESKWALLPAPER)
+	buf := make([]uint16, 1024)
+	r1, _, _ := procSystemParamsInfo.Call(
+		uintptr(spiGetDeskWallpaper),
+		uintptr(len(buf)),
+		uintptr(unsafe.Pointer(&buf[0])),
+		0,
+	)
+	if r1 != 0 {
+		return wallpaperInfo{Path: strings.TrimSpace(windows.UTF16ToString(buf))}, nil
+	}
+	return wallpaperInfo{}, nil
+}
 
 func winWallpaperStyle(fit string) (style, tile string) {
 	switch fit {

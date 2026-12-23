@@ -2,17 +2,50 @@ package agent
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 
 	"auroraops-client/internal/agentproto"
 )
+
+type wallpaperInfo struct {
+	Path    string `json:"path"`
+	SHA256  string `json:"sha256,omitempty"`
+	Managed bool   `json:"managed"`
+}
+
+func hashWallpaperFile(p string) string {
+	p = strings.TrimSpace(p)
+	if p == "" {
+		return ""
+	}
+	f, err := os.Open(p)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, io.LimitReader(f, 32<<20)); err != nil {
+		return ""
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func isManagedWallpaperPath(p string) bool {
+	lower := strings.ToLower(strings.TrimSpace(p))
+	return strings.Contains(lower, `auroraops\wp\w-`) ||
+		strings.Contains(lower, `auroraops\wallpapers\wallpaper-`) ||
+		strings.Contains(lower, `/auroraops-wallpaper-`)
+}
 
 type setWallpaperPayload struct {
 	URL string `json:"url"`
@@ -137,6 +170,30 @@ func (c *Channel) handleSetWallpaper(ctx context.Context, send func(agentproto.F
 	out, _ := json.Marshal(map[string]any{"ok": true, "message": msg})
 	_ = send(agentproto.Frame{
 		Type:      agentproto.FrameSetWallpaperRes,
+		RequestID: req.RequestID,
+		Payload:   out,
+	})
+}
+
+func (c *Channel) handleGetWallpaper(_ context.Context, send func(agentproto.Frame) error, req agentproto.Frame) {
+	info, err := getNativeWallpaper()
+	if err != nil {
+		_ = send(agentproto.Frame{
+			Type:      agentproto.FrameGetWallpaperRes,
+			RequestID: req.RequestID,
+			Error:     err.Error(),
+		})
+		return
+	}
+	if info.Path != "" {
+		info.Managed = isManagedWallpaperPath(info.Path)
+		if info.SHA256 == "" {
+			info.SHA256 = hashWallpaperFile(info.Path)
+		}
+	}
+	out, _ := json.Marshal(info)
+	_ = send(agentproto.Frame{
+		Type:      agentproto.FrameGetWallpaperRes,
 		RequestID: req.RequestID,
 		Payload:   out,
 	})

@@ -1,7 +1,7 @@
 //! Native de-shell wallpaper applier for Windows (Win32 API) and Linux (direct gsettings/D-Bus).
 //! Zero PowerShell, zero cmd.exe, zero bash/curl/wget, zero shell quoting issues.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, Deserialize)]
@@ -11,6 +11,51 @@ pub struct SetWallpaperRequest {
     pub fit: String,
     #[serde(default)]
     pub ext: String,
+}
+
+#[derive(Debug, Serialize, Default)]
+pub struct WallpaperInfo {
+    pub path: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub sha256: String,
+    pub managed: bool,
+}
+
+fn is_managed_wallpaper_path(p: &str) -> bool {
+    let lower = p.trim().to_ascii_lowercase();
+    lower.contains(r"auroraops\wp\w-")
+        || lower.contains(r"auroraops\wallpapers\wallpaper-")
+        || lower.contains("/auroraops-wallpaper-")
+}
+
+fn hash_file_sha256(path: &str) -> String {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let Ok(bytes) = std::fs::read(trimmed) else {
+        return String::new();
+    };
+    if bytes.is_empty() || bytes.len() > 32 * 1024 * 1024 {
+        return String::new();
+    }
+    let digest = ring::digest::digest(&ring::digest::SHA256, &bytes);
+    hex::encode(digest.as_ref())
+}
+
+pub async fn inspect_current_wallpaper() -> Result<WallpaperInfo, String> {
+    tokio::task::spawn_blocking(|| {
+        let mut info = get_native_wallpaper()?;
+        if !info.path.is_empty() {
+            info.managed = is_managed_wallpaper_path(&info.path);
+            if info.sha256.is_empty() {
+                info.sha256 = hash_file_sha256(&info.path);
+            }
+        }
+        Ok(info)
+    })
+    .await
+    .map_err(|e| format!("读取壁纸任务异常: {e}"))?
 }
 
 pub fn rewrite_url_with_server_base(raw_url: &str, server_base: &str) -> Option<String> {
@@ -288,6 +333,93 @@ fn apply_native_wallpaper(data: &[u8], ext: &str, fit: &str) -> Result<String, S
     }
 }
 
+#[cfg(windows)]
+fn get_native_wallpaper() -> Result<WallpaperInfo, String> {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use std::ptr;
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn SystemParametersInfoW(uiAction: u32, uiParam: u32, pvParam: *mut u16, fWinIni: u32) -> i32;
+    }
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn RegOpenKeyExW(hKey: isize, lpSubKey: *const u16, ulOptions: u32, samDesired: u32, phkResult: *mut isize) -> i32;
+        fn RegQueryValueExW(hKey: isize, lpValueName: *const u16, lpReserved: *mut u32, lpType: *mut u32, lpData: *mut u8, lpcbData: *mut u32) -> i32;
+        fn RegEnumKeyExW(hKey: isize, dwIndex: u32, lpName: *mut u16, lpcchName: *mut u32, lpReserved: *mut u32, lpClass: *mut u16, lpcchClass: *mut u32, lpftLastWriteTime: *mut u8) -> i32;
+        fn RegCloseKey(hKey: isize) -> i32;
+    }
+
+    const HKEY_CURRENT_USER: isize = -2147483647;
+    const HKEY_USERS: isize = -2147483645;
+    const KEY_QUERY_VALUE: u32 = 0x0001;
+    const KEY_ENUMERATE_SUB_KEYS: u32 = 0x0008;
+    const SPI_GETDESKWALLPAPER: u32 = 0x0073;
+
+    fn to_wide(s: &str) -> Vec<u16> {
+        OsStr::new(s).encode_wide().chain(Some(0)).collect()
+    }
+
+    fn read_reg_wallpaper(root: isize, subkey: &str) -> Option<String> {
+        let sub_w = to_wide(subkey);
+        let val_w = to_wide("Wallpaper");
+        let mut hkey: isize = 0;
+        unsafe {
+            if RegOpenKeyExW(root, sub_w.as_ptr(), 0, KEY_QUERY_VALUE, &mut hkey) != 0 {
+                return None;
+            }
+            let mut buf = [0u16; 1024];
+            let mut cb = (buf.len() * 2) as u32;
+            let rc = RegQueryValueExW(hkey, val_w.as_ptr(), ptr::null_mut(), ptr::null_mut(), buf.as_mut_ptr() as *mut u8, &mut cb);
+            let _ = RegCloseKey(hkey);
+            if rc != 0 || cb < 2 {
+                return None;
+            }
+            let n = (cb as usize / 2).min(buf.len());
+            let s = String::from_utf16_lossy(&buf[..n]).trim_end_matches('\0').trim().to_string();
+            if s.is_empty() { None } else { Some(s) }
+        }
+    }
+
+    // 1. Check active user hives under HKEY_USERS\S-1-5-21-* (works from Session 0 SYSTEM)
+    unsafe {
+        let empty = to_wide("");
+        let mut hku: isize = 0;
+        if RegOpenKeyExW(HKEY_USERS, empty.as_ptr(), 0, KEY_ENUMERATE_SUB_KEYS, &mut hku) == 0 {
+            let mut idx = 0u32;
+            loop {
+                let mut buf = [0u16; 256];
+                let mut len = buf.len() as u32;
+                let rc = RegEnumKeyExW(hku, idx, buf.as_mut_ptr(), &mut len, ptr::null_mut(), ptr::null_mut(), ptr::null_mut(), ptr::null_mut());
+                if rc != 0 {
+                    break;
+                }
+                idx += 1;
+                let sid = String::from_utf16_lossy(&buf[..len as usize]);
+                if sid.starts_with("S-1-5-21-") && !sid.ends_with("_Classes") {
+                    if let Some(p) = read_reg_wallpaper(HKEY_USERS, &format!(r"{sid}\Control Panel\Desktop")) {
+                        let _ = RegCloseKey(hku);
+                        return Ok(WallpaperInfo { path: p, ..Default::default() });
+                    }
+                }
+            }
+            let _ = RegCloseKey(hku);
+        }
+    }
+    if let Some(p) = read_reg_wallpaper(HKEY_CURRENT_USER, r"Control Panel\Desktop") {
+        return Ok(WallpaperInfo { path: p, ..Default::default() });
+    }
+    let mut buf = [0u16; 1024];
+    unsafe {
+        if SystemParametersInfoW(SPI_GETDESKWALLPAPER, buf.len() as u32, buf.as_mut_ptr(), 0) != 0 {
+            let s = String::from_utf16_lossy(&buf).trim_end_matches('\0').trim().to_string();
+            return Ok(WallpaperInfo { path: s, ..Default::default() });
+        }
+    }
+    Ok(WallpaperInfo::default())
+}
+
 #[cfg(target_os = "linux")]
 fn apply_native_wallpaper(data: &[u8], ext: &str, fit: &str) -> Result<String, String> {
     use std::collections::HashMap;
@@ -471,6 +603,70 @@ fn apply_native_wallpaper(data: &[u8], ext: &str, fit: &str) -> Result<String, S
     } else {
         Ok(format!("壁纸已通过系统接口原生生效（{applied} 个桌面会话）"))
     }
+}
+
+#[cfg(target_os = "linux")]
+fn get_native_wallpaper() -> Result<WallpaperInfo, String> {
+    use std::fs;
+    use std::os::unix::fs::MetadataExt;
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
+
+    let is_root = unsafe { libc::geteuid() == 0 };
+    let queries = [
+        ["get", "org.mate.background", "picture-filename"],
+        ["get", "org.ukui.desktop.background", "picture-filename"],
+        ["get", "org.gnome.desktop.background", "picture-uri"],
+    ];
+
+    if let Ok(entries) = fs::read_dir("/run/user") {
+        for e in entries.flatten() {
+            let Ok(uid) = e.file_name().to_string_lossy().parse::<u32>() else {
+                continue;
+            };
+            if uid < 1000 {
+                continue;
+            }
+            let bus_path = e.path().join("bus");
+            if !bus_path.exists() {
+                continue;
+            }
+            let gid = e.metadata().map(|m| m.gid()).unwrap_or(uid);
+            let bus = format!("unix:path={}", bus_path.display());
+            for q in &queries {
+                let mut cmd = Command::new("gsettings");
+                cmd.args(q)
+                    .env("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
+                    .env("DBUS_SESSION_BUS_ADDRESS", &bus)
+                    .env("XDG_RUNTIME_DIR", format!("/run/user/{uid}"))
+                    .stdin(Stdio::null())
+                    .stderr(Stdio::null());
+                if is_root && uid != 0 {
+                    cmd.uid(uid).gid(gid);
+                }
+                if let Ok(out) = cmd.output() {
+                    if out.status.success() {
+                        let raw = String::from_utf8_lossy(&out.stdout);
+                        let clean = raw
+                            .trim()
+                            .trim_matches(|c| c == '\'' || c == '"')
+                            .trim_start_matches("file://")
+                            .trim()
+                            .to_string();
+                        if !clean.is_empty() {
+                            return Ok(WallpaperInfo { path: clean, ..Default::default() });
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(WallpaperInfo::default())
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+fn get_native_wallpaper() -> Result<WallpaperInfo, String> {
+    Err("当前操作系统暂不支持读取壁纸".to_string())
 }
 
 #[cfg(not(any(windows, target_os = "linux")))]

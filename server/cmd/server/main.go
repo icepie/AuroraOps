@@ -307,6 +307,7 @@ func main() {
 	softwareHandler.WithFileSource(sfBackend.Open)
 	opsHandler.WithWallpaperConfig("storage/wallpapers", []byte(cfg.JWT.Secret), sfBackend.Open)
 	opsHandler.StartScheduler(runCtx)
+	opsHandler.StartWallpaperEnforcer(runCtx)
 	enrollSvc.SetOnDeviceEnrolled(func(ctx context.Context, deviceID uint64) {
 		softwareHandler.OnDeviceEnrolled(ctx, deviceID)
 		opsHandler.OnDeviceEnrolled(ctx, deviceID)

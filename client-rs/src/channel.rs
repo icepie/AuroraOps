@@ -414,6 +414,25 @@ impl AgentChannel {
                                             let _ = tx_clone.send(res).await;
                                         });
                                     }
+                                    "get_wallpaper" => {
+                                        let tx_clone = tx.clone();
+                                        tokio::spawn(async move {
+                                            let mut res = AgentFrame {
+                                                frame_type: "get_wallpaper_res".into(),
+                                                request_id: frame.request_id,
+                                                ..Default::default()
+                                            };
+                                            match crate::wallpaper::inspect_current_wallpaper().await {
+                                                Ok(info) => {
+                                                    res.payload = serde_json::to_value(&info).ok();
+                                                }
+                                                Err(err) => {
+                                                    res.error = Some(err);
+                                                }
+                                            }
+                                            let _ = tx_clone.send(res).await;
+                                        });
+                                    }
                                     "power_command" => {
                                         let tx_clone = tx.clone();
                                         tokio::spawn(async move {

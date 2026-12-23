@@ -35,28 +35,37 @@ type FileSourceFunc func(ctx context.Context, path string) (io.ReadCloser, int64
 
 // OpsWallpaperPolicy stores the global wallpaper settings & auto-apply policy (singleton id=1).
 type OpsWallpaperPolicy struct {
-	ID             uint64    `gorm:"column:id;primaryKey" json:"id"`
-	ServerFilePath string    `gorm:"column:server_file_path;size:512" json:"serverFilePath"`
-	Fit            string    `gorm:"column:fit;size:32;default:fill" json:"fit"`
-	WatermarkJSON  string    `gorm:"column:watermark_json;type:text" json:"watermarkJson"`
-	AutoOnEnroll   bool      `gorm:"column:auto_on_enroll;not null;default:false" json:"autoOnEnroll"`
-	AutoOnOnline   bool      `gorm:"column:auto_on_online;not null;default:false" json:"autoOnOnline"`
-	PublicBaseURL  string    `gorm:"column:public_base_url;size:255" json:"publicBaseURL"`
-	Version        int64     `gorm:"column:version;not null;default:0" json:"version"`
-	UpdatedBy      string    `gorm:"column:updated_by;size:64" json:"updatedBy"`
-	UpdatedAt      time.Time `gorm:"column:updated_at;autoUpdateTime" json:"updatedAt"`
+	ID                 uint64     `gorm:"column:id;primaryKey" json:"id"`
+	ServerFilePath     string     `gorm:"column:server_file_path;size:512" json:"serverFilePath"`
+	Fit                string     `gorm:"column:fit;size:32;default:fill" json:"fit"`
+	WatermarkJSON      string     `gorm:"column:watermark_json;type:text" json:"watermarkJson"`
+	AutoOnEnroll       bool       `gorm:"column:auto_on_enroll;not null;default:false" json:"autoOnEnroll"`
+	AutoOnOnline       bool       `gorm:"column:auto_on_online;not null;default:false" json:"autoOnOnline"`
+	EnforceEnabled     bool       `gorm:"column:enforce_enabled;not null;default:false" json:"enforceEnabled"`
+	EnforceIntervalMin int        `gorm:"column:enforce_interval_min;not null;default:30" json:"enforceIntervalMin"`
+	LastEnforceAt      *time.Time `gorm:"column:last_enforce_at" json:"lastEnforceAt,omitempty"`
+	LastEnforceSummary string     `gorm:"column:last_enforce_summary;size:255" json:"lastEnforceSummary"`
+	PublicBaseURL      string     `gorm:"column:public_base_url;size:255" json:"publicBaseURL"`
+	Version            int64      `gorm:"column:version;not null;default:0" json:"version"`
+	UpdatedBy          string     `gorm:"column:updated_by;size:64" json:"updatedBy"`
+	UpdatedAt          time.Time  `gorm:"column:updated_at;autoUpdateTime" json:"updatedAt"`
 }
 
 func (OpsWallpaperPolicy) TableName() string { return "hg_ops_wallpaper_policy" }
 
-// OpsWallpaperApplied tracks per-device auto-wallpaper delivery & deduplication.
+// OpsWallpaperApplied tracks per-device auto-wallpaper delivery, current wallpaper observation, and drift status.
 type OpsWallpaperApplied struct {
-	ID            uint64    `gorm:"column:id;primaryKey;autoIncrement" json:"id"`
-	DeviceID      uint64    `gorm:"column:device_id;uniqueIndex;not null" json:"deviceId"`
-	PolicyVersion int64     `gorm:"column:policy_version;not null;default:0" json:"policyVersion"`
-	Status        string    `gorm:"column:status;size:24;not null" json:"status"` // queued | succeeded | failed
-	Message       string    `gorm:"column:message;size:255" json:"message"`
-	UpdatedAt     time.Time `gorm:"column:updated_at;autoUpdateTime" json:"updatedAt"`
+	ID            uint64     `gorm:"column:id;primaryKey;autoIncrement" json:"id"`
+	DeviceID      uint64     `gorm:"column:device_id;uniqueIndex;not null" json:"deviceId"`
+	PolicyVersion int64      `gorm:"column:policy_version;not null;default:0" json:"policyVersion"`
+	Status        string     `gorm:"column:status;size:24;not null" json:"status"` // queued | succeeded | failed
+	Message       string     `gorm:"column:message;size:255" json:"message"`
+	AppliedSHA256 string     `gorm:"column:applied_sha256;size:64" json:"appliedSha256"`
+	CurrentPath   string     `gorm:"column:current_path;size:512" json:"currentPath"`
+	CurrentSHA256 string     `gorm:"column:current_sha256;size:64" json:"currentSha256"`
+	DriftStatus   string     `gorm:"column:drift_status;size:24" json:"driftStatus"` // matched | drifted | unknown | pending
+	CheckedAt     *time.Time `gorm:"column:checked_at" json:"checkedAt,omitempty"`
+	UpdatedAt     time.Time  `gorm:"column:updated_at;autoUpdateTime" json:"updatedAt"`
 }
 
 func (OpsWallpaperApplied) TableName() string { return "hg_ops_wallpaper_applied" }
@@ -356,29 +365,38 @@ func (h *Handler) GetWallpaperPolicy(c *gin.Context) {
 // SaveWallpaperPolicy updates the global wallpaper settings & auto-apply policy.
 func (h *Handler) SaveWallpaperPolicy(c *gin.Context) {
 	var req struct {
-		ServerFilePath string `json:"serverFilePath"`
-		Fit            string `json:"fit"`
-		WatermarkJSON  string `json:"watermarkJson"`
-		AutoOnEnroll   bool   `json:"autoOnEnroll"`
-		AutoOnOnline   bool   `json:"autoOnOnline"`
+		ServerFilePath     string `json:"serverFilePath"`
+		Fit                string `json:"fit"`
+		WatermarkJSON      string `json:"watermarkJson"`
+		AutoOnEnroll       bool   `json:"autoOnEnroll"`
+		AutoOnOnline       bool   `json:"autoOnOnline"`
+		EnforceEnabled     bool   `json:"enforceEnabled"`
+		EnforceIntervalMin int    `json:"enforceIntervalMin"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.Fail(c, response.CodeBadRequest, "参数格式错误")
 		return
 	}
 	sfPath := strings.TrimSpace(req.ServerFilePath)
-	if (req.AutoOnEnroll || req.AutoOnOnline) && sfPath == "" {
-		response.Fail(c, response.CodeBadRequest, "开启自动设置壁纸前，请先选择或上传一张壁纸")
+	if (req.AutoOnEnroll || req.AutoOnOnline || req.EnforceEnabled) && sfPath == "" {
+		response.Fail(c, response.CodeBadRequest, "开启自动/定时壁纸策略前，请先选择或上传一张壁纸")
 		return
 	}
 	fit := strings.TrimSpace(req.Fit)
 	if fit == "" {
 		fit = "fill"
 	}
+	intervalMin := req.EnforceIntervalMin
+	if intervalMin < 5 {
+		intervalMin = 30
+	}
+	if intervalMin > 1440 {
+		intervalMin = 1440
+	}
 	var existing OpsWallpaperPolicy
 	_ = h.db.WithContext(c.Request.Context()).Where("id = ?", 1).First(&existing).Error
 	ver := existing.Version
-	if ver == 0 || existing.ServerFilePath != sfPath || existing.Fit != fit {
+	if ver == 0 || existing.ServerFilePath != sfPath || existing.Fit != fit || existing.WatermarkJSON != req.WatermarkJSON {
 		ver = time.Now().UnixMilli()
 	}
 	updatedBy := ""
@@ -386,15 +404,19 @@ func (h *Handler) SaveWallpaperPolicy(c *gin.Context) {
 		updatedBy = claims.Username
 	}
 	pol := OpsWallpaperPolicy{
-		ID:             1,
-		ServerFilePath: sfPath,
-		Fit:            fit,
-		WatermarkJSON:  req.WatermarkJSON,
-		AutoOnEnroll:   req.AutoOnEnroll,
-		AutoOnOnline:   req.AutoOnOnline,
-		PublicBaseURL:  resolveWallpaperBaseURL(c),
-		Version:        ver,
-		UpdatedBy:      updatedBy,
+		ID:                 1,
+		ServerFilePath:     sfPath,
+		Fit:                fit,
+		WatermarkJSON:      req.WatermarkJSON,
+		AutoOnEnroll:       req.AutoOnEnroll,
+		AutoOnOnline:       req.AutoOnOnline,
+		EnforceEnabled:     req.EnforceEnabled,
+		EnforceIntervalMin: intervalMin,
+		LastEnforceAt:      existing.LastEnforceAt,
+		LastEnforceSummary: existing.LastEnforceSummary,
+		PublicBaseURL:      resolveWallpaperBaseURL(c),
+		Version:            ver,
+		UpdatedBy:          updatedBy,
 	}
 	if err := h.db.WithContext(c.Request.Context()).Save(&pol).Error; err != nil {
 		response.Fail(c, response.CodeInternal, err.Error())
@@ -803,6 +825,201 @@ func (h *Handler) BatchWallpaper(c *gin.Context) {
 		"succeeded": succ,
 		"failed":    fail,
 		"results":   results,
+	})
+}
+
+// StartWallpaperEnforcer runs a 1-minute background loop that periodically checks online
+// devices' current wallpaper (via native get_wallpaper RPC) and restores drifted devices.
+func (h *Handler) StartWallpaperEnforcer(ctx context.Context) {
+	if h == nil || h.db == nil {
+		return
+	}
+	go func() {
+		ticker := time.NewTicker(1 * time.Minute)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case now := <-ticker.C:
+				h.tickWallpaperEnforcer(ctx, now)
+			}
+		}
+	}()
+}
+
+func (h *Handler) tickWallpaperEnforcer(ctx context.Context, now time.Time) {
+	var pol OpsWallpaperPolicy
+	if err := h.db.WithContext(ctx).Where("id = ?", 1).First(&pol).Error; err != nil {
+		return
+	}
+	if !pol.EnforceEnabled || strings.TrimSpace(pol.ServerFilePath) == "" || pol.PublicBaseURL == "" {
+		return
+	}
+	interval := pol.EnforceIntervalMin
+	if interval < 5 {
+		interval = 30
+	}
+	if pol.LastEnforceAt != nil && now.Sub(*pol.LastEnforceAt) < time.Duration(interval)*time.Minute {
+		return
+	}
+	h.runWallpaperComplianceCheck(ctx, pol, nil, true)
+}
+
+type observedWallpaper struct {
+	Path    string `json:"path"`
+	SHA256  string `json:"sha256"`
+	Managed bool   `json:"managed"`
+}
+
+func (h *Handler) inspectDeviceWallpaper(ctx context.Context, dev OpsDevice) (observedWallpaper, bool) {
+	if h.tunnel == nil || !h.tunnel.HasAgentChannel(dev.ID) {
+		return observedWallpaper{}, false
+	}
+	rpcCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	resp, err := h.tunnel.SendRPC(rpcCtx, dev.ID, agentproto.Frame{Type: agentproto.FrameGetWallpaper})
+	cancel()
+	if err != nil || resp.Error != "" {
+		return observedWallpaper{}, false
+	}
+	var obs observedWallpaper
+	if err := json.Unmarshal(resp.Payload, &obs); err != nil {
+		return observedWallpaper{}, false
+	}
+	return obs, true
+}
+
+func (h *Handler) runWallpaperComplianceCheck(ctx context.Context, pol OpsWallpaperPolicy, deviceIDs []uint64, autoRestore bool) (checked, matched, restored, failed int) {
+	var devices []OpsDevice
+	q := h.db.WithContext(ctx)
+	if len(deviceIDs) > 0 {
+		q = q.Where("id IN ?", deviceIDs)
+	}
+	_ = q.Find(&devices).Error
+
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 8)
+	now := time.Now()
+
+	for _, dev := range devices {
+		if h.tunnel == nil || !h.tunnel.HasAgentChannel(dev.ID) {
+			continue
+		}
+		wg.Add(1)
+		go func(d OpsDevice) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+
+			var applied OpsWallpaperApplied
+			hasApplied := h.db.WithContext(ctx).Where("device_id = ?", d.ID).First(&applied).Error == nil
+
+			obs, ok := h.inspectDeviceWallpaper(ctx, d)
+			drift := "unknown"
+			needsRestore := false
+			if ok {
+				if obs.Managed && hasApplied && applied.Status == "succeeded" && applied.PolicyVersion == pol.Version {
+					if applied.AppliedSHA256 == "" || obs.SHA256 == "" || strings.EqualFold(obs.SHA256, applied.AppliedSHA256) {
+						drift = "matched"
+					} else {
+						drift = "drifted"
+						needsRestore = true
+					}
+				} else if obs.Managed && pol.Version == 0 {
+					drift = "matched"
+				} else {
+					drift = "drifted"
+					needsRestore = true
+				}
+			} else if !hasApplied || applied.Status != "succeeded" || applied.PolicyVersion != pol.Version {
+				drift = "pending"
+				needsRestore = true
+			}
+
+			if needsRestore && autoRestore && strings.TrimSpace(pol.ServerFilePath) != "" && pol.PublicBaseURL != "" {
+				h.applyPolicyForDevice(ctx, d.ID, pol)
+				var after OpsWallpaperApplied
+				if h.db.WithContext(ctx).Where("device_id = ?", d.ID).First(&after).Error == nil && after.Status == "succeeded" {
+					drift = "matched"
+					mu.Lock()
+					checked++
+					restored++
+					mu.Unlock()
+					_ = h.db.WithContext(ctx).Model(&OpsWallpaperApplied{}).Where("device_id = ?", d.ID).Updates(map[string]any{
+						"drift_status": "matched",
+						"checked_at":   &now,
+					}).Error
+					return
+				}
+				mu.Lock()
+				checked++
+				failed++
+				mu.Unlock()
+				return
+			}
+
+			rec := OpsWallpaperApplied{
+				DeviceID:      d.ID,
+				PolicyVersion: applied.PolicyVersion,
+				Status:        applied.Status,
+				Message:       applied.Message,
+				AppliedSHA256: applied.AppliedSHA256,
+				CurrentPath:   obs.Path,
+				CurrentSHA256: obs.SHA256,
+				DriftStatus:   drift,
+				CheckedAt:     &now,
+			}
+			if rec.Status == "" {
+				rec.Status = "checked"
+			}
+			_ = h.db.WithContext(ctx).Where("device_id = ?", d.ID).Assign(rec).FirstOrCreate(&rec).Error
+
+			mu.Lock()
+			checked++
+			if drift == "matched" {
+				matched++
+			}
+			mu.Unlock()
+		}(dev)
+	}
+	wg.Wait()
+
+	summary := fmt.Sprintf("巡检 %d 台在线终端：合规 %d，已恢复 %d，失败 %d", checked, matched, restored, failed)
+	_ = h.db.WithContext(ctx).Model(&OpsWallpaperPolicy{}).Where("id = ?", 1).Updates(map[string]any{
+		"last_enforce_at":      &now,
+		"last_enforce_summary": summary,
+	}).Error
+	return checked, matched, restored, failed
+}
+
+// WallpaperStatusList returns per-device observed wallpaper and compliance records.
+func (h *Handler) WallpaperStatusList(c *gin.Context) {
+	var list []OpsWallpaperApplied
+	_ = h.db.WithContext(c.Request.Context()).Order("device_id ASC").Find(&list).Error
+	response.OK(c, gin.H{"list": list})
+}
+
+// WallpaperCheckNow immediately inspects online devices' current wallpaper and optionally restores drifted ones.
+func (h *Handler) WallpaperCheckNow(c *gin.Context) {
+	var req struct {
+		DeviceIDs   []uint64 `json:"deviceIds"`
+		AutoRestore bool     `json:"autoRestore"`
+	}
+	_ = c.ShouldBindJSON(&req)
+	var pol OpsWallpaperPolicy
+	if err := h.db.WithContext(c.Request.Context()).Where("id = ?", 1).First(&pol).Error; err != nil {
+		pol = OpsWallpaperPolicy{ID: 1, Fit: "fill"}
+	}
+	if pol.PublicBaseURL == "" {
+		pol.PublicBaseURL = resolveWallpaperBaseURL(c)
+	}
+	checked, matched, restored, failed := h.runWallpaperComplianceCheck(c.Request.Context(), pol, req.DeviceIDs, req.AutoRestore)
+	response.OK(c, gin.H{
+		"checked":  checked,
+		"matched":  matched,
+		"restored": restored,
+		"failed":   failed,
 	})
 }
 

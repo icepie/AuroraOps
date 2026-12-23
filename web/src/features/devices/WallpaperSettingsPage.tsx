@@ -10,7 +10,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createApiClient } from '../../api/client';
 import { getDevices } from '../../api/operations';
 import { OsIcon } from '../../components/bb/os-icon';
-import { PageContent, PageHeader, PageShell } from '../../components/patterns';
+import { PageContent, PageHeader, PageShell, SingleSelect } from '../../components/patterns';
 import {
   appToast,
   Badge,
@@ -56,9 +56,23 @@ interface WallpaperPolicy {
   watermarkJson?: string;
   autoOnEnroll: boolean;
   autoOnOnline: boolean;
+  enforceEnabled: boolean;
+  enforceIntervalMin: number;
+  lastEnforceAt?: string;
+  lastEnforceSummary?: string;
   version: number;
   updatedBy?: string;
   updatedAt?: string;
+}
+
+interface WallpaperDeviceStatus {
+  deviceId: number;
+  policyVersion: number;
+  status: string;
+  message: string;
+  currentPath: string;
+  driftStatus: 'matched' | 'drifted' | 'unknown' | 'pending' | string;
+  checkedAt?: string;
 }
 
 interface WallpaperPreset {
@@ -119,9 +133,11 @@ export function WallpaperSettingsPage() {
   const [pickerOpen, setPickerOpen] = useState(false);
   const [uploadingFile, setUploadingFile] = useState(false);
 
-  // Auto-apply policy toggles & named presets
+  // Auto-apply policy toggles, periodic enforcement & named presets
   const [autoOnEnroll, setAutoOnEnroll] = useState(false);
   const [autoOnOnline, setAutoOnOnline] = useState(false);
+  const [enforceEnabled, setEnforceEnabled] = useState(false);
+  const [enforceIntervalMin, setEnforceIntervalMin] = useState(30);
   const [policyHydrated, setPolicyHydrated] = useState(false);
   const [activePresetId, setActivePresetId] = useState<number | null>(null);
   const [presetModalOpen, setPresetModalOpen] = useState(false);
@@ -148,10 +164,32 @@ export function WallpaperSettingsPage() {
       ),
   });
 
+  const statusQ = useQuery({
+    queryKey: ['ops-wallpaper-status'],
+    enabled: Boolean(token),
+    queryFn: ({ signal }) =>
+      createApiClient(window.location.href)<{ list: WallpaperDeviceStatus[] }>(
+        '/opsDevice/wallpaperStatus',
+        { token, signal },
+      ),
+  });
+
+  const statusByDeviceId = useMemo(() => {
+    const m = new Map<number, WallpaperDeviceStatus>();
+    for (const s of statusQ.data?.list ?? []) {
+      m.set(s.deviceId, s);
+    }
+    return m;
+  }, [statusQ.data?.list]);
+
   useEffect(() => {
     if (!policyQ.data || policyHydrated) return;
     setAutoOnEnroll(Boolean(policyQ.data.autoOnEnroll));
     setAutoOnOnline(Boolean(policyQ.data.autoOnOnline));
+    setEnforceEnabled(Boolean(policyQ.data.enforceEnabled));
+    if (policyQ.data.enforceIntervalMin && policyQ.data.enforceIntervalMin >= 5) {
+      setEnforceIntervalMin(policyQ.data.enforceIntervalMin);
+    }
     if (policyQ.data.fit) {
       setFit(policyQ.data.fit);
     }
@@ -418,8 +456,8 @@ export function WallpaperSettingsPage() {
           setFile(null);
         }
       }
-      if ((autoOnEnroll || autoOnOnline) && !targetPath) {
-        throw new Error('请先上传或从服务端文件库选择一张壁纸，再开启自动设置策略');
+      if ((autoOnEnroll || autoOnOnline || enforceEnabled) && !targetPath) {
+        throw new Error('请先上传或从服务端文件库选择一张壁纸，再开启自动/定时壁纸策略');
       }
       return createApiClient(window.location.href)<WallpaperPolicy>('/opsDevice/wallpaperPolicy', {
         method: 'POST',
@@ -430,18 +468,47 @@ export function WallpaperSettingsPage() {
           watermarkJson: buildWatermarkJsonPayload(),
           autoOnEnroll,
           autoOnOnline,
+          enforceEnabled,
+          enforceIntervalMin,
         },
       });
     },
     onSuccess: async (saved) => {
       await queryClient.invalidateQueries({ queryKey: ['ops-wallpaper-policy'] });
-      if (saved.autoOnEnroll || saved.autoOnOnline) {
-        appToast.success('已保存壁纸设置与自动下发策略（动态水印将按每台设备自动渲染）');
+      if (saved.autoOnEnroll || saved.autoOnOnline || saved.enforceEnabled) {
+        appToast.success('已保存壁纸设置与自动/定时巡检策略');
       } else {
         appToast.success('已保存壁纸设置，下次打开将自动恢复');
       }
     },
     onError: (err) => appToast.error(err instanceof Error ? err.message : '保存壁纸设置失败'),
+  });
+
+  const checkNowMutation = useMutation({
+    mutationFn: (autoRestore: boolean) =>
+      createApiClient(window.location.href)<{
+        checked: number;
+        matched: number;
+        restored: number;
+        failed: number;
+      }>('/opsDevice/wallpaperCheck', {
+        method: 'POST',
+        token,
+        body: {
+          deviceIds: selectedIds.length > 0 ? selectedIds : undefined,
+          autoRestore,
+        },
+      }),
+    onSuccess: async (res, autoRestore) => {
+      await queryClient.invalidateQueries({ queryKey: ['ops-wallpaper-status'] });
+      await queryClient.invalidateQueries({ queryKey: ['ops-wallpaper-policy'] });
+      appToast.success(
+        autoRestore
+          ? `巡检完成：共 ${res.checked} 台，合规 ${res.matched}，已自动恢复 ${res.restored}${res.failed ? `，失败 ${res.failed}` : ''}`
+          : `读取完成：共检查 ${res.checked} 台在线设备，合规 ${res.matched} 台`,
+      );
+    },
+    onError: (err) => appToast.error(err instanceof Error ? err.message : '巡检设备壁纸失败'),
   });
 
   const pushMutation = useMutation({
@@ -1358,6 +1425,82 @@ export function WallpaperSettingsPage() {
                     </span>
                   </button>
                 </div>
+
+                {/* Periodic Check & Enforce Row */}
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border-seam bg-card px-3 py-2.5">
+                  <div className="flex min-w-0 flex-1 items-center gap-3">
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={enforceEnabled}
+                      onClick={() => setEnforceEnabled((v) => !v)}
+                      className="flex cursor-pointer items-center gap-2.5 text-left"
+                    >
+                      <span
+                        className={cn(
+                          'relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors',
+                          enforceEnabled ? 'bg-emerald-500' : 'bg-muted-foreground/30',
+                        )}
+                      >
+                        <span
+                          className={cn(
+                            'inline-block size-3 rounded-full bg-white shadow transition-transform',
+                            enforceEnabled ? 'translate-x-3.5' : 'translate-x-0.5',
+                          )}
+                        />
+                      </span>
+                      <div>
+                        <p className="text-xs font-medium text-foreground">定时检查当前壁纸并自动恢复</p>
+                        <p className="text-[11px] text-muted-foreground">
+                          {policyQ.data?.lastEnforceSummary
+                            ? `上次巡检：${policyQ.data.lastEnforceSummary}`
+                            : '按周期读取终端当前壁纸，若被用户手动修改则自动恢复下发'}
+                        </p>
+                      </div>
+                    </button>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="w-32">
+                      <SingleSelect<number>
+                        id="wp-enforce-interval"
+                        label="巡检周期"
+                        layout="inline"
+                        size="compact"
+                        value={enforceIntervalMin}
+                        options={[
+                          { value: 5, label: '每 5 分钟' },
+                          { value: 15, label: '每 15 分钟' },
+                          { value: 30, label: '每 30 分钟' },
+                          { value: 60, label: '每 1 小时' },
+                          { value: 180, label: '每 3 小时' },
+                          { value: 360, label: '每 6 小时' },
+                        ]}
+                        onValueChange={(v) => setEnforceIntervalMin(v)}
+                      />
+                    </div>
+                    <Button
+                      kind="quiet"
+                      className="h-7 px-2 text-xs"
+                      disabled={checkNowMutation.isPending}
+                      onClick={() => checkNowMutation.mutate(false)}
+                      title="仅读取并检测终端当前壁纸状态"
+                    >
+                      <Icon name="search" size={12} />
+                      <span>读取检查</span>
+                    </Button>
+                    <Button
+                      kind="secondary"
+                      className="h-7 px-2 text-xs"
+                      disabled={checkNowMutation.isPending}
+                      onClick={() => checkNowMutation.mutate(true)}
+                      title="检测并自动恢复已被篡改或未下发的终端壁纸"
+                    >
+                      <Icon name="refresh" size={12} />
+                      <span>{checkNowMutation.isPending ? '巡检中…' : '巡检并恢复'}</span>
+                    </Button>
+                  </div>
+                </div>
               </div>
 
               {/* Display Mode Cards */}
@@ -1456,6 +1599,10 @@ export function WallpaperSettingsPage() {
                 ) : (
                   filteredDevices.map((d) => {
                     const checked = selectedIds.includes(d.id);
+                    const wpStatus = statusByDeviceId.get(d.id);
+                    const curFile = wpStatus?.currentPath
+                      ? wpStatus.currentPath.split(/[\\/]/).pop()
+                      : '';
                     return (
                       <button
                         key={d.id}
@@ -1477,6 +1624,28 @@ export function WallpaperSettingsPage() {
                             <p className="truncate text-[11px] text-muted-foreground">
                               {d.ip || '—'} · {d.osName || '未知系统'}
                             </p>
+                            {wpStatus && (wpStatus.driftStatus || curFile) && (
+                              <p
+                                className={cn(
+                                  'mt-0.5 truncate text-[10px]',
+                                  wpStatus.driftStatus === 'drifted'
+                                    ? 'text-amber-500'
+                                    : wpStatus.driftStatus === 'matched'
+                                      ? 'text-emerald-500'
+                                      : 'text-muted-foreground',
+                                )}
+                                title={wpStatus.currentPath || wpStatus.message}
+                              >
+                                {wpStatus.driftStatus === 'matched'
+                                  ? '壁纸已合规'
+                                  : wpStatus.driftStatus === 'drifted'
+                                    ? '壁纸已被修改'
+                                    : wpStatus.driftStatus === 'pending'
+                                      ? '待下发'
+                                      : '已检测'}
+                                {curFile ? ` · ${curFile}` : ''}
+                              </p>
+                            )}
                           </div>
                         </div>
 

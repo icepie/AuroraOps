@@ -144,6 +144,59 @@ func runAsDesktopUser(sess linuxDesktopSession, name string, args ...string) err
 	return cmd.Run()
 }
 
+func runAsDesktopUserOutput(sess linuxDesktopSession, name string, args ...string) (string, error) {
+	bin, err := exec.LookPath(name)
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, bin, args...)
+	env := []string{
+		"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+		"DBUS_SESSION_BUS_ADDRESS=" + sess.bus,
+		fmt.Sprintf("XDG_RUNTIME_DIR=/run/user/%d", sess.uid),
+		"DISPLAY=" + sess.disp,
+	}
+	if sess.xauth != "" {
+		env = append(env, "XAUTHORITY="+sess.xauth)
+	}
+	cmd.Env = env
+	if os.Geteuid() == 0 && sess.uid != 0 {
+		cmd.SysProcAttr = &syscall.SysProcAttr{
+			Credential: &syscall.Credential{Uid: sess.uid, Gid: sess.gid},
+		}
+	}
+	out, err := cmd.Output()
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+func getNativeWallpaper() (wallpaperInfo, error) {
+	sessions := discoverLinuxDesktopSessions()
+	queries := [][]string{
+		{"get", "org.mate.background", "picture-filename"},
+		{"get", "org.ukui.desktop.background", "picture-filename"},
+		{"get", "org.gnome.desktop.background", "picture-uri"},
+	}
+	for _, sess := range sessions {
+		for _, q := range queries {
+			out, err := runAsDesktopUserOutput(sess, "gsettings", q...)
+			if err != nil {
+				continue
+			}
+			clean := strings.Trim(strings.TrimSpace(out), "'\"")
+			clean = strings.TrimPrefix(clean, "file://")
+			if clean != "" {
+				return wallpaperInfo{Path: clean}, nil
+			}
+		}
+	}
+	return wallpaperInfo{}, nil
+}
+
 func applyNativeWallpaper(data []byte, ext, fit string) (string, error) {
 	dir := "/usr/share/backgrounds"
 	if err := os.MkdirAll(dir, 0o755); err != nil {
