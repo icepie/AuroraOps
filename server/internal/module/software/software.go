@@ -141,18 +141,26 @@ func AutoMigrate(db *gorm.DB) error {
 
 type FileSourceFunc func(ctx context.Context, relPath string) (io.ReadCloser, int64, string, error)
 
+type AuditLogFunc func(deviceID uint64, deviceName, action, title, status string, durationMs int64, detail any)
+
 type Handler struct {
 	db             *gorm.DB
 	tunnel         *tunnel.Manager
 	dir            string
 	signSecret     []byte
 	fileSource     FileSourceFunc
+	auditLog       AuditLogFunc
 	baseURLMu      sync.RWMutex
 	defaultBaseURL string
 }
 
 func (h *Handler) WithFileSource(fn FileSourceFunc) *Handler {
 	h.fileSource = fn
+	return h
+}
+
+func (h *Handler) WithAuditLog(fn AuditLogFunc) *Handler {
+	h.auditLog = fn
 	return h
 }
 
@@ -1520,18 +1528,37 @@ func (h *Handler) Deploy(c *gin.Context) {
 				defer wg.Done()
 				sem <- struct{}{}
 				defer func() { <-sem }()
-				out := h.executeForDevice(bgCtx, p, j.dev, bURL, args, custom, tSec)
 				itemID := persistedItems[j.itemIdx].ID
+				startLog := fmt.Sprintf("[%s] 开始向 %s (%s/%s) 下发应用「%s」，正在下载校验并执行安装…\n",
+					time.Now().Format("15:04:05"), j.dev.Name, devicePlatform(j.dev), deviceArch(j.dev), p.Name)
+				_ = h.db.WithContext(bgCtx).Model(&TaskItem{}).Where("id = ?", itemID).Update("stdout", startLog).Error
+
+				out := h.executeForDevice(bgCtx, p, j.dev, bURL, args, custom, tSec)
+				fullStdout := startLog + out.Stdout
+				if out.OK {
+					fullStdout += fmt.Sprintf("\n[%s] 安装完成（耗时 %d ms）", time.Now().Format("15:04:05"), out.DurationMs)
+				} else {
+					fullStdout += fmt.Sprintf("\n[%s] 执行结束：%s", time.Now().Format("15:04:05"), out.Message)
+				}
 				_ = h.db.WithContext(bgCtx).Model(&TaskItem{}).Where("id = ?", itemID).Updates(map[string]any{
 					"status":      out.Status,
 					"ok":          out.OK,
 					"code":        out.Code,
 					"message":     out.Message,
 					"exit_code":   out.ExitCode,
-					"stdout":      out.Stdout,
+					"stdout":      fullStdout,
 					"stderr":      out.Stderr,
 					"duration_ms": out.DurationMs,
 				}).Error
+				if h.auditLog != nil {
+					st := "ok"
+					if !out.OK {
+						st = "failed"
+					}
+					h.auditLog(j.dev.ID, j.dev.Name, "device.software_install",
+						fmt.Sprintf("软件安装「%s」：%s", p.Name, out.Message), st, out.DurationMs,
+						map[string]any{"taskId": taskID, "packageId": p.ID, "code": out.Code, "exitCode": out.ExitCode})
+				}
 				h.recomputeTaskCounts(bgCtx, taskID)
 			}(job)
 		}

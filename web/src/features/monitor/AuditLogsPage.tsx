@@ -82,11 +82,13 @@ export function AuditLogsPage() {
   const [status, setStatus] = useState<string>('all');
   const [keyword, setKeyword] = useState('');
   const [page, setPage] = useState(1);
+  const [live, setLive] = useState(true);
   const [detailRow, setDetailRow] = useState<AuditLogRow | null>(null);
 
   const logsQ = useQuery({
     queryKey: ['audit-logs', session?.id, category, level, status, keyword, page],
     enabled: Boolean(token),
+    refetchInterval: live && page === 1 ? 2000 : false,
     queryFn: ({ signal }) => {
       const params = new URLSearchParams({
         category,
@@ -119,20 +121,68 @@ export function AuditLogsPage() {
   const counts = logsQ.data?.counts ?? {};
   const totalPages = Math.max(1, Math.ceil(total / 30));
 
+  const exportCsv = () => {
+    if (list.length === 0) {
+      appToast.warning('当前页暂无可导出的日志');
+      return;
+    }
+    const esc = (v: string) => (/[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+    const header = ['ID', '时间', '分类', '级别', '动作', '摘要', '操作人', '来源IP', '设备', '结果', '耗时(ms)'].join(',');
+    const rows = list.map((r) =>
+      [
+        String(r.id),
+        new Date(r.createdAt).toLocaleString('zh-CN'),
+        CATEGORY_META[r.category]?.label ?? r.category,
+        LEVEL_META[r.level]?.label ?? r.level,
+        r.action,
+        r.title,
+        r.actorName || '系统',
+        r.actorIp || '',
+        r.deviceId > 0 ? `#${r.deviceId} ${r.deviceName}` : '',
+        r.status === 'ok' ? '成功' : '失败',
+        String(r.durationMs || 0),
+      ]
+        .map(esc)
+        .join(','),
+    );
+    const blob = new Blob(['\uFEFF' + [header, ...rows].join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `auroraops-logs-${category}-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <PageShell>
       <PageHeader
         title="日志中心"
         subtitle="统一检索与审计设备运行日志、管理员用户操作日志与服务端系统事件日志。"
         actions={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              kind={live ? 'primary' : 'secondary'}
+              onClick={() => setLive((v) => !v)}
+            >
+              <span
+                className={`inline-block size-2 rounded-full ${
+                  live ? 'animate-pulse bg-emerald-400' : 'bg-muted-foreground'
+                }`}
+              />
+              <span>{live ? '实时监控中 (2s)' : '开启实时监控'}</span>
+            </Button>
+            <Button kind="secondary" onClick={exportCsv} disabled={list.length === 0}>
+              <Icon name="export" size={14} />
+              <span>导出 CSV</span>
+            </Button>
             <Button
               kind="secondary"
               disabled={cleanupMutation.isPending}
               onClick={() => cleanupMutation.mutate()}
             >
               <Icon name="delete" size={14} />
-              <span>清理 90 天前日志</span>
+              <span>清理 90 天前</span>
             </Button>
             <Button kind="secondary" onClick={() => void logsQ.refetch()} disabled={logsQ.isFetching}>
               <Icon name="refresh" size={14} />

@@ -335,6 +335,22 @@ func main() {
 		},
 	})
 	auditLogHandler := auditlog.NewHandler(gdb)
+	softwareHandler.WithAuditLog(func(deviceID uint64, deviceName, action, title, status string, durationMs int64, detail any) {
+		lvl := auditlog.LevelInfo
+		if status != "ok" {
+			lvl = auditlog.LevelWarn
+		}
+		auditLogger.LogDevice(auditlog.Entry{
+			Level:      lvl,
+			Action:     action,
+			Title:      title,
+			DeviceID:   deviceID,
+			DeviceName: deviceName,
+			Status:     status,
+			DurationMs: durationMs,
+			Detail:     detail,
+		})
+	})
 	chatHandler := chat.NewHandler(chatSvc, opsHandler, enforcer.SuperRoleKey())
 	tunnelMgr.SetAgentChatHooks(
 		func(ctx context.Context, deviceID uint64) {

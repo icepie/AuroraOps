@@ -812,17 +812,45 @@ export function SoftwareDeployPage() {
         {/* Active Task Result */}
         {activeTask && (
           <Card>
-            <CardHeader className="flex flex-row items-center justify-between border-b border-border-seam">
-              <CardTitle className="text-sm">
-                下发回执 #{activeTask.task.id} · {activeTask.task.packageName}
-              </CardTitle>
-              <div className="flex items-center gap-2 text-xs">
+            <CardHeader className="flex flex-wrap flex-row items-center justify-between gap-2 border-b border-border-seam">
+              <div className="flex items-center gap-2">
+                <CardTitle className="text-sm">
+                  下发回执 #{activeTask.task.id} · {activeTask.task.packageName}
+                </CardTitle>
+                {(activeTask.task.status === 'running' ||
+                  activeTask.items.some((it) => it.status === 'running')) && (
+                  <Badge pill tone="info">
+                    <span className="mr-1 inline-block size-1.5 animate-pulse rounded-full bg-current" />
+                    实时同步中
+                  </Badge>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-2 text-xs">
                 <Badge pill tone="positive">成功 {activeTask.task.succeeded}</Badge>
                 {(activeTask.task.queued ?? 0) > 0 && (
                   <Badge pill tone="warning">待上线 {activeTask.task.queued}</Badge>
                 )}
                 {activeTask.task.failed > 0 && (
-                  <Badge pill tone="destructive">失败 {activeTask.task.failed}</Badge>
+                  <>
+                    <Badge pill tone="destructive">失败 {activeTask.task.failed}</Badge>
+                    <Button
+                      kind="secondary"
+                      className="h-7 px-2 text-xs"
+                      disabled={deployMutation.isPending}
+                      onClick={() => {
+                        const failedIds = activeTask.items
+                          .filter((it) => it.status === 'failed')
+                          .map((it) => it.deviceId);
+                        if (failedIds.length > 0) {
+                          setSelectedPkgId(activeTask.task.packageId);
+                          setSelectedDeviceIds(failedIds);
+                          appToast.message(`已勾选 ${failedIds.length} 台失败设备，可直接点击「开始批量下发」重试`);
+                        }
+                      }}
+                    >
+                      选中失败设备重试
+                    </Button>
+                  </>
                 )}
               </div>
             </CardHeader>
@@ -835,14 +863,28 @@ export function SoftwareDeployPage() {
                     </span>
                     <Badge
                       pill
-                      tone={it.status === 'succeeded' ? 'positive' : it.status === 'queued' ? 'warning' : 'destructive'}
+                      tone={
+                        it.status === 'succeeded'
+                          ? 'positive'
+                          : it.status === 'running'
+                            ? 'info'
+                            : it.status === 'queued'
+                              ? 'warning'
+                              : 'destructive'
+                      }
                     >
-                      {it.status === 'succeeded' ? '成功' : it.status === 'queued' ? '待上线执行' : `失败 (${it.code})`}
+                      {it.status === 'succeeded'
+                        ? '成功'
+                        : it.status === 'running'
+                          ? '执行中…'
+                          : it.status === 'queued'
+                            ? '待上线执行'
+                            : `失败 (${it.code})`}
                     </Badge>
                   </div>
                   <p className="mt-1 text-muted-foreground">{it.message}</p>
                   {(it.stdout || it.stderr) && (
-                    <pre className="mt-1.5 max-h-44 overflow-y-auto whitespace-pre-wrap break-all rounded-md bg-surface-recessed p-2.5 font-mono text-[11px] leading-relaxed">
+                    <pre className="mt-1.5 max-h-48 overflow-y-auto whitespace-pre-wrap break-all rounded-md bg-surface-recessed p-2.5 font-mono text-[11px] leading-relaxed">
                       {[it.stdout, it.stderr].filter(Boolean).join('\n')}
                     </pre>
                   )}
