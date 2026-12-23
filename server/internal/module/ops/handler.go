@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -430,6 +431,10 @@ type batchPowerItemResult struct {
 	Targets    []string `json:"targets,omitempty"`
 }
 
+func batchWorkerLimit() int {
+	return min(64, max(16, runtime.GOMAXPROCS(0)*4))
+}
+
 func (h *Handler) BatchPower(c *gin.Context) {
 	var req batchPowerReq
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -481,8 +486,7 @@ func (h *Handler) BatchPower(c *gin.Context) {
 	}
 
 	results := make([]batchPowerItemResult, len(uniqueIDs))
-	const maxBatchConcurrency = 10
-	sem := make(chan struct{}, maxBatchConcurrency)
+	sem := make(chan struct{}, batchWorkerLimit())
 	var wg sync.WaitGroup
 
 	for idx, id := range uniqueIDs {
@@ -676,7 +680,7 @@ func (h *Handler) BatchExec(c *gin.Context) {
 	})
 
 	results := make([]batchExecItemResult, len(uniqueIDs))
-	sem := make(chan struct{}, 10)
+	sem := make(chan struct{}, batchWorkerLimit())
 	var wg sync.WaitGroup
 
 	for idx, id := range uniqueIDs {

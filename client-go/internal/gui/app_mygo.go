@@ -2545,36 +2545,76 @@ func (a *auroraApp) renderServiceOfflineCard(svcErr string) {
 }
 
 func (a *auroraApp) renderEnrolledHome(st state.PublicStatus, diag service.DiagnosticsSnapshot) {
+	a.mu.Lock()
+	chatUnread := a.chatUnread
+	chatCount := len(a.chatMessages)
+	a.mu.Unlock()
+
+	statusLabel := "待连接"
+	statusBg := "#FEF3C7"
+	statusFg := "#92400E"
+	if st.ManagementConnected {
+		if st.Transport != "" {
+			statusLabel = "在线 · 通道已建立（" + strings.ToUpper(st.Transport) + "）"
+		} else {
+			statusLabel = "在线 · 通道已建立"
+		}
+		statusBg = "#DCFCE7"
+		statusFg = "#166534"
+	} else if st.Online {
+		statusLabel = "在线 · 重连中"
+	}
+
+	// 1. 状态主卡
 	ui.Column().Style(cardStyle).Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
-			ui.Box().Style(s.Width(10), s.Height(10), s.Radius(999), s.Background(bindingStatusColor(st.BindingState, st.Online)))
-			ui.Text(nonEmpty(st.DeviceName, "已登记设备")).Style(s.FontSize(16), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text), s.Grow(1))
-			ui.Text(fmt.Sprintf("设备 #%d", st.DeviceID)).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+			ui.Text(fmt.Sprintf("%s (设备 #%d)", nonEmpty(st.DeviceName, "已登记设备"), st.DeviceID)).
+				Style(s.FontSize(16), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
+			ui.Box().Style(s.Padding(2, 8), s.Radius(999), s.Background(s.Hex(statusBg))).Children(func() {
+				ui.Text(statusLabel).Style(s.FontSize(11), s.TextColor(s.Hex(statusFg)))
+			})
+			ui.Box().Style(s.Grow(1))
+			ui.Text("v"+a.opts.Version).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 		})
 
-		ui.Text("服务端地址："+st.ServerURL).Style(s.FontSize(12), s.TextColor(s.Palette.Text))
-		connDesc := "未连接"
-		if st.ManagementConnected {
-			if st.Transport != "" {
-				connDesc = "已连接（" + strings.ToUpper(st.Transport) + "）"
-			} else {
-				connDesc = "已连接"
-			}
-		}
-		ui.Text("登记状态："+st.BindingState+"  ·  管理通道："+connDesc).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
-		if st.Location != "" {
-			ui.Text("位置："+st.Location).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+		ui.Text("服务端："+st.ServerURL).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+
+		if !st.ManagementConnected && strings.TrimSpace(st.LastError) != "" {
+			ui.Box().Style(s.Width(s.Fill), s.Padding(6, 10), s.Radius(8), s.Background(s.Hex("#FEE2E2"))).Children(func() {
+				ui.Text("最近异常："+st.LastError).Style(s.FontSize(11), s.TextColor(s.Hex("#B91C1C")))
+			})
 		}
 
-		ui.Row().Style(s.Gap(10), s.Padding(6, 0, 0, 0)).Children(func() {
-			cryButton.Solid("设备资料").Style(s.Height(36), s.Padding(0, 18)).OnClick(func() {
+		ui.Row().Style(s.Gap(8), s.Padding(4, 0, 0, 0)).Children(func() {
+			cryButton.Solid("申请远程协助").Style(s.Height(34), s.Padding(0, 16)).OnClick(func() {
+				a.mu.Lock()
+				a.page = "chat"
+				a.chatUnread = 0
+				a.showSupportBar = true
+				a.mu.Unlock()
+				a.bumpOnUI()
+				go a.refreshChat()
+			})
+			chatBtnLabel := "协助与消息"
+			if chatUnread > 0 {
+				chatBtnLabel = fmt.Sprintf("协助与消息 (%d)", chatUnread)
+			}
+			cryButton.Outline(chatBtnLabel).Style(s.Height(34), s.Padding(0, 14)).OnClick(func() {
+				a.mu.Lock()
+				a.page = "chat"
+				a.chatUnread = 0
+				a.mu.Unlock()
+				a.bumpOnUI()
+				go a.refreshChat()
+			})
+			cryButton.Outline("设备资料").Style(s.Height(34), s.Padding(0, 14)).OnClick(func() {
 				a.mu.Lock()
 				a.page = "profile"
 				a.mu.Unlock()
 				a.bumpOnUI()
 				a.loadServerProfile()
 			})
-			cryButton.Outline(fmt.Sprintf("诊断日志（待上报 %d）", diag.PendingCount)).Style(s.Height(36), s.Padding(0, 16)).OnClick(func() {
+			cryButton.Outline(fmt.Sprintf("诊断日志（待上报 %d）", diag.PendingCount)).Style(s.Height(34), s.Padding(0, 12)).OnClick(func() {
 				a.mu.Lock()
 				a.page = "diagnostics"
 				a.mu.Unlock()
@@ -2583,8 +2623,28 @@ func (a *auroraApp) renderEnrolledHome(st state.PublicStatus, diag service.Diagn
 		})
 	})
 
+	// 2. 运行与资产摘要卡
 	ui.Column().Style(cardStyle).Children(func() {
-		ui.Text("托盘图标").Style(s.FontSize(13), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
+		ui.Text("运行与资产摘要").Style(s.FontSize(13), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
+		locText := nonEmpty(strings.TrimSpace(st.Location), "未分配位置")
+		uuidShort := st.DeviceUUID
+		if len(uuidShort) > 12 {
+			uuidShort = uuidShort[:12] + "…"
+		}
+		ui.Text(fmt.Sprintf("位置：%s · 资料版本：v%d · 设备标识：%s", locText, st.ProfileVersion, uuidShort)).
+			Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+		udpText := "未启用"
+		if st.UDPAvailable {
+			udpText = "可用"
+		}
+		ui.Text(fmt.Sprintf("局域网发现：%s · 待上报日志：%d 条 · 会话消息：%d 条", udpText, diag.PendingCount, chatCount)).
+			Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+	})
+
+	// 3. 托盘图标与后台常驻卡
+	ui.Column().Style(cardStyle).Children(func() {
+		ui.Text("托盘图标与后台常驻").Style(s.FontSize(13), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
+		ui.Text("关闭窗口后后台服务与远程协助通道继续运行").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 		ui.Row().Style(s.Gap(8)).Children(func() {
 			a.mu.Lock()
 			curStyle := a.trayStyle

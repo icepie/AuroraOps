@@ -127,6 +127,18 @@ fn default_state_dir() -> PathBuf {
     }
 }
 
+pub(crate) fn build_service_runtime() -> Result<tokio::runtime::Runtime> {
+    let cores = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4);
+    Ok(tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(cores.clamp(4, 32))
+        .max_blocking_threads((cores * 4).clamp(16, 64))
+        .thread_name("auroraops-rt")
+        .enable_all()
+        .build()?)
+}
+
 fn main() -> Result<()> {
     let cli = Cli::parse();
     match cli.command {
@@ -144,9 +156,7 @@ fn main() -> Result<()> {
             ipc_addr,
             ca_cert,
         } => {
-            let rt = tokio::runtime::Builder::new_multi_thread()
-                .enable_all()
-                .build()?;
+            let rt = build_service_runtime()?;
             rt.block_on(async move {
                 let addr = ipc_addr.unwrap_or_else(ipc::default_address);
                 let daemon = Arc::new(service::Daemon::new(service::ServiceConfig {
@@ -172,10 +182,7 @@ fn main() -> Result<()> {
         }
         Commands::SystemService => {
             let daemon = Arc::new(service::Daemon::new(system_mode::config(VERSION)?)?);
-            tokio::runtime::Builder::new_multi_thread()
-                .enable_all()
-                .build()?
-                .block_on(daemon.serve())
+            build_service_runtime()?.block_on(daemon.serve())
         }
         Commands::WindowsService {
             state_dir,

@@ -367,6 +367,47 @@ fn clamp_opts(opts: &mut DesktopOpenOpts) {
     }
 }
 
+fn parallel_bgrx_to_rgb(src: &[u8], dst: &mut [u8], pixels: usize) {
+    const PARALLEL_PIXEL_THRESHOLD: usize = 512 * 512;
+    let max_pixels = pixels.min(src.len() / 4).min(dst.len() / 3);
+    if max_pixels == 0 {
+        return;
+    }
+    let workers = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+        .min(16);
+    if workers <= 1 || max_pixels < PARALLEL_PIXEL_THRESHOLD {
+        for (s, d) in src[..max_pixels * 4]
+            .chunks_exact(4)
+            .zip(dst[..max_pixels * 3].chunks_exact_mut(3))
+        {
+            d[0] = s[2];
+            d[1] = s[1];
+            d[2] = s[0];
+        }
+        return;
+    }
+    let pixels_per_worker = max_pixels.div_ceil(workers);
+    std::thread::scope(|scope| {
+        for (chunk_idx, dst_chunk) in dst[..max_pixels * 3]
+            .chunks_mut(pixels_per_worker * 3)
+            .enumerate()
+        {
+            let start_px = chunk_idx * pixels_per_worker;
+            let count_px = dst_chunk.len() / 3;
+            let src_chunk = &src[start_px * 4..(start_px + count_px) * 4];
+            scope.spawn(move || {
+                for (s, d) in src_chunk.chunks_exact(4).zip(dst_chunk.chunks_exact_mut(3)) {
+                    d[0] = s[2];
+                    d[1] = s[1];
+                    d[2] = s[0];
+                }
+            });
+        }
+    });
+}
+
 fn encode_frame_jpeg(
     img: &RgbImage,
     max_width: u32,
@@ -766,13 +807,7 @@ mod linux_x11 {
 
         let mut rgb = vec![0u8; pixels * 3];
         if fast_bgrx {
-            for i in 0..pixels {
-                let s = i * 4;
-                let d = i * 3;
-                rgb[d] = data[s + 2];
-                rgb[d + 1] = data[s + 1];
-                rgb[d + 2] = data[s];
-            }
+            parallel_bgrx_to_rgb(&data, &mut rgb, pixels);
         } else {
             for i in 0..pixels {
                 let s = i * bpp;
@@ -1213,11 +1248,7 @@ mod windows_gdi {
             }
             let pixels = (w as usize) * (h as usize);
             let mut rgb = vec![0u8; pixels * 3];
-            for i in 0..pixels {
-                rgb[i * 3] = bgra[i * 4 + 2];
-                rgb[i * 3 + 1] = bgra[i * 4 + 1];
-                rgb[i * 3 + 2] = bgra[i * 4];
-            }
+            parallel_bgrx_to_rgb(&bgra, &mut rgb, pixels);
             RgbImage::from_raw(w as u32, h as u32, rgb)
                 .ok_or_else(|| anyhow::anyhow!("failed to construct RGB image"))
         }

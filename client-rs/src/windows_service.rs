@@ -295,9 +295,7 @@ mod imp {
     ) -> Result<()> {
         let _ = std::fs::create_dir_all(&cfg.state_dir);
 
-        let rt = tokio::runtime::Builder::new_multi_thread()
-            .enable_all()
-            .build()
+        let rt = crate::build_service_runtime()
             .context("build tokio runtime for Windows service")?;
 
         let daemon = Arc::new(crate::service::Daemon::new(crate::service::ServiceConfig {

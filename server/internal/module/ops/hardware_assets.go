@@ -319,7 +319,7 @@ func (h *Handler) BatchCollectInventory(c *gin.Context) {
 	}
 
 	results := make([]batchCollectItemResult, len(uniqueIDs))
-	sem := make(chan struct{}, 10)
+	sem := make(chan struct{}, batchWorkerLimit())
 	var wg sync.WaitGroup
 
 	for idx, id := range uniqueIDs {

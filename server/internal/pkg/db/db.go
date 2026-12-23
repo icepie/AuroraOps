@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"runtime"
 	"strings"
 	"time"
 
@@ -58,9 +59,14 @@ func Open(cfg config.DatabaseConfig) (*gorm.DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	if cfg.MaxIdleConns > 0 {
-		sqlDB.SetMaxIdleConns(cfg.MaxIdleConns)
+	cpus := runtime.NumCPU()
+	maxIdle := cfg.MaxIdleConns
+	if maxIdle <= 0 {
+		maxIdle = max(8, cpus*2)
 	}
+	sqlDB.SetMaxIdleConns(maxIdle)
+	sqlDB.SetConnMaxIdleTime(5 * time.Minute)
+	sqlDB.SetConnMaxLifetime(30 * time.Minute)
 	if isSQLite {
 		// Enable WAL + busy_timeout so concurrent readers and short writes do not hit SQLITE_BUSY,
 		// while still allowing re-entrant pool connections (e.g. Casbin SavePolicy during transactions).
@@ -68,6 +74,9 @@ func Open(cfg config.DatabaseConfig) (*gorm.DB, error) {
 			"PRAGMA journal_mode=WAL;",
 			"PRAGMA busy_timeout=5000;",
 			"PRAGMA synchronous=NORMAL;",
+			"PRAGMA cache_size=-32768;",
+			"PRAGMA temp_store=MEMORY;",
+			"PRAGMA mmap_size=268435456;",
 			"PRAGMA foreign_keys=ON;",
 		} {
 			if err := gdb.Exec(pragma).Error; err != nil {
@@ -75,8 +84,12 @@ func Open(cfg config.DatabaseConfig) (*gorm.DB, error) {
 			}
 		}
 	}
-	if cfg.MaxOpenConns > 0 {
-		sqlDB.SetMaxOpenConns(cfg.MaxOpenConns)
+	maxOpen := cfg.MaxOpenConns
+	if maxOpen <= 0 && !isSQLite {
+		maxOpen = max(16, cpus*4)
+	}
+	if maxOpen > 0 {
+		sqlDB.SetMaxOpenConns(maxOpen)
 	}
 	return gdb, nil
 }

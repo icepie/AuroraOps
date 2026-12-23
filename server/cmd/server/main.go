@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -38,6 +39,7 @@ import (
 )
 
 func main() {
+	runtime.GOMAXPROCS(runtime.NumCPU())
 	cfgPath := flag.String("config", "configs/config.yaml", "path to YAML config file")
 	autoMigrate := flag.Bool("migrate", false, "run GORM AutoMigrate for application tables on startup")
 	flag.Parse()
