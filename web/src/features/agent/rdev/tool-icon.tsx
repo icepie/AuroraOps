@@ -29,9 +29,10 @@ export function ToolIcon({
   name,
   className,
 }: {
-  name: string;
+  name?: string;
   className?: string;
 }) {
-  const key = name.startsWith('cua_') ? 'cua_call' : name;
+  const safe = typeof name === 'string' ? name : '';
+  const key = safe.startsWith('cua_') ? 'cua_call' : safe;
   return <Icon name={TOOL_ICON_NAMES[key] ?? 'toolbox'} className={className} />;
 }

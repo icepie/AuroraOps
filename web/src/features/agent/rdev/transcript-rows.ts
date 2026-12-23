@@ -35,8 +35,9 @@ const TOOL_WORK_KIND: Record<string, WorkKind> = {
 
 export const PAST_ROW_DIM_CLASS = 'opacity-40';
 
-export function workKindOf(toolName: string): WorkKind {
-  return TOOL_WORK_KIND[toolName] ?? (toolName.startsWith('cua_') ? 'desktop' : 'generic');
+export function workKindOf(toolName?: string): WorkKind {
+  const safe = typeof toolName === 'string' ? toolName : '';
+  return TOOL_WORK_KIND[safe] ?? (safe.startsWith('cua_') ? 'desktop' : 'generic');
 }
 
 export function rowTarget(tool: ToolItem): string {

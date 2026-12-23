@@ -126,7 +126,31 @@ function parseToolCalls(raw?: string): AgentToolCall[] {
   if (!raw) return [];
   try {
     const arr = JSON.parse(raw);
-    return Array.isArray(arr) ? arr : [];
+    if (!Array.isArray(arr)) return [];
+    return arr.map((item: Record<string, unknown>, idx: number) => {
+      const fn =
+        item && typeof item.function === 'object' && item.function !== null
+          ? (item.function as Record<string, unknown>)
+          : null;
+      const name =
+        typeof item?.name === 'string'
+          ? item.name
+          : typeof fn?.name === 'string'
+            ? fn.name
+            : '';
+      const rawArgs = item?.arguments ?? fn?.arguments;
+      const args =
+        typeof rawArgs === 'string'
+          ? rawArgs
+          : rawArgs !== undefined
+            ? JSON.stringify(rawArgs)
+            : '{}';
+      return {
+        id: typeof item?.id === 'string' && item.id ? item.id : `call_${idx}`,
+        name,
+        arguments: args,
+      };
+    });
   } catch {
     return [];
   }
