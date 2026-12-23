@@ -48,4 +48,26 @@ export {
 } from './PageLayout';
 export { PaginationBar, type PaginationBarProps } from './PaginationBar';
 export { ScopeFilterSidebar, type ScopeFilterSidebarProps } from './ScopeFilterSidebar';
+export {
+  DEFAULT_DEVICE_FILTER_VALUE,
+  DeviceFilterToolbar,
+  DeviceScopeTreePanel,
+  ONLINE_FILTER_LABELS,
+  PLATFORM_FILTER_LABELS,
+  filterScopeTree,
+  findScopeLabel,
+  toDepartmentTree,
+  toLocationTree,
+  useDeviceScopeFilter,
+  type ActiveFilterChip,
+  type DeviceFilterFeatures,
+  type DeviceFilterToolbarProps,
+  type DeviceFilterValue,
+  type DeviceOnlineFilter,
+  type DevicePlatformFilter,
+  type ScopeTab,
+  type ScopeTreeNode,
+  type DeviceScopeTreePanelProps,
+  type UseDeviceScopeFilterOptions,
+} from './device-filter';
 export { SingleSelect, type SingleSelectOption, type SingleSelectProps } from './SingleSelect';

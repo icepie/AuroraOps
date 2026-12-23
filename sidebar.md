@@ -32,6 +32,8 @@
     - [设备批量操作与壁纸](/docs/设备批量操作.md)
     - [软件商店与文件管理](/docs/软件商店与文件管理.md)
     - [外设管控与界面重设计（草稿）](/docs/superpowers/specs/2026-12-23-peripheral-control-and-ui-redesign-draft.md)
+    - [设备日志与目录位置设计（草稿）](/docs/superpowers/specs/2026-12-23-device-logging-and-paths-draft.md)
+    - [全局设备筛选器统一组件设计（草稿）](/docs/superpowers/specs/2026-12-23-unified-device-filter-draft.md)
 
 - 界面与验收规范
 

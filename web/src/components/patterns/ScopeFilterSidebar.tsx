@@ -1,4 +1,5 @@
+/* Unified ScopeFilterSidebar backed by patterns/device-filter. */
 export {
-  DeviceScopeSidebar as ScopeFilterSidebar,
-  type DeviceScopeSidebarProps as ScopeFilterSidebarProps,
-} from '../../features/devices/DeviceScopeSidebar';
+  DeviceScopeTreePanel as ScopeFilterSidebar,
+  type DeviceScopeTreePanelProps as ScopeFilterSidebarProps,
+} from './device-filter';

@@ -7,7 +7,6 @@ import {
   listInventoryChanges,
   type InventoryChangeBatch,
 } from '../../api/inventory';
-import { getLocationOptions } from '../../api/operations';
 import {
   Badge,
   Button,
@@ -24,19 +23,19 @@ import {
   appToast,
 } from '../../components/ui';
 import {
+  DeviceScopeTreePanel,
   FilterDropdown,
   FormField,
   PageContent,
   PageHeader,
   PageShell,
   SearchField,
+  useDeviceScopeFilter,
 } from '../../components/patterns';
 import { useAccess } from '../../state/access';
 import { useSession } from '../../state/session';
 import { Unavailable } from '../admin';
 import { AdminDialog, FormActions } from '../admin/AdminDialog';
-import { useDeviceDepartments } from '../devices/DeviceDepartment';
-import { DeviceScopeSidebar } from '../devices/DeviceScopeSidebar';
 import { timeLabel } from '../devices/device-model';
 import { SnapshotDiffDialog } from '../inventory/HardwareChangesAuditTab';
 import { AssetStatStrip } from './AssetStatStrip';
@@ -64,9 +63,6 @@ export function AssetChangesPage() {
   const [typeFilter, setTypeFilter] = useState<string>('all');
   const [searchInput, setSearchInput] = useState('');
   const [keyword, setKeyword] = useState('');
-  const [locationId, setLocationId] = useState('');
-  const [departmentId, setDepartmentId] = useState('');
-  const [treeOpen, setTreeOpen] = useState(true);
 
   const [selectedBatchKeys, setSelectedBatchKeys] = useState<Set<string>>(() => new Set());
   const [collapsedKeys, setCollapsedKeys] = useState<Set<string>>(() => new Set());
@@ -78,10 +74,15 @@ export function AssetChangesPage() {
   const allowed = can('/opsAsset/changes');
   const canAck = can('/opsAsset/changes/ack', 'POST');
   const canDiff = can('/opsAsset/snapshots') && can('/opsAsset/snapshotDiff');
-  const canFilterLocation = can('/opsLocation/option');
-
-  const effectiveLocationId = canFilterLocation && locationId ? Number(locationId) : 0;
-  const effectiveDepartmentId = can('/dept/option') && departmentId ? Number(departmentId) : 0;
+  const scopeFilter = useDeviceScopeFilter({
+    enabled: allowed,
+    persistKey: 'global-device-scope',
+  });
+  const {
+    effectiveLocationId,
+    effectiveDepartmentId,
+    hasScopeCapability: showSidebar,
+  } = scopeFilter;
 
   const changesQ = useQuery({
     queryKey: [
@@ -106,14 +107,6 @@ export function AssetChangesPage() {
         signal,
       ),
   });
-
-  const locations = useQuery({
-    queryKey: ['ops-location-options', session?.id],
-    enabled: Boolean(session && allowed && canFilterLocation),
-    queryFn: ({ signal }) => getLocationOptions(session!.token, signal),
-    staleTime: 90_000,
-  });
-  const departments = useDeviceDepartments(allowed && can('/dept/option'));
 
   const ackMutation = useMutation({
     mutationFn: ({ batches, note }: { batches: InventoryChangeBatch[]; note: string }) => {
@@ -222,7 +215,6 @@ export function AssetChangesPage() {
     });
   }
 
-  const showSidebar = canFilterLocation || departments.allowed;
 
   return (
     <PageShell>
@@ -323,20 +315,7 @@ export function AssetChangesPage() {
             />
 
             <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
-              {showSidebar && (
-                <DeviceScopeSidebar
-                  open={treeOpen}
-                  onToggleOpen={() => setTreeOpen((v) => !v)}
-                  canLocation={canFilterLocation}
-                  canDepartment={departments.allowed}
-                  locations={locations.data?.list}
-                  departments={departments.query.data?.list}
-                  locationId={locationId}
-                  departmentId={departmentId}
-                  onSelectLocation={setLocationId}
-                  onSelectDepartment={setDepartmentId}
-                />
-              )}
+              {showSidebar && <DeviceScopeTreePanel {...scopeFilter.sidebarProps} />}
 
               <div className="min-w-0 flex-1">
                 <Card className="overflow-hidden">

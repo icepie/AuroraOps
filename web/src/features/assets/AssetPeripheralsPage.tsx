@@ -9,7 +9,6 @@ import {
   type ObservedItemRow,
   type UnifiedAssetRow,
 } from '../../api/inventory';
-import { getLocationOptions } from '../../api/operations';
 import {
   Badge,
   Button,
@@ -22,18 +21,18 @@ import {
 } from '../../components/ui';
 import {
   DataTable,
+  DeviceScopeTreePanel,
   FilterBar,
   PageContent,
   PageHeader,
   PageShell,
   SearchField,
+  useDeviceScopeFilter,
   type DataTableColumn,
 } from '../../components/patterns';
 import { useAccess } from '../../state/access';
 import { useSession } from '../../state/session';
 import { Failed, Unavailable } from '../admin';
-import { useDeviceDepartments } from '../devices/DeviceDepartment';
-import { DeviceScopeSidebar } from '../devices/DeviceScopeSidebar';
 import { timeLabel } from '../devices/device-model';
 import { SnapshotDiffDialog } from '../inventory/HardwareChangesAuditTab';
 import { AssetDetailDrawer } from './AssetDetailDrawer';
@@ -70,9 +69,6 @@ export function AssetPeripheralsPage() {
   const [searchInput, setSearchInput] = useState('');
   const [keyword, setKeyword] = useState('');
   const [includeVirtual, setIncludeVirtual] = useState(false);
-  const [locationId, setLocationId] = useState('');
-  const [departmentId, setDepartmentId] = useState('');
-  const [treeOpen, setTreeOpen] = useState(true);
   const [page, setPage] = useState(1);
   const [rowSelection, setRowSelection] = useState<RowSelectionState>({});
 
@@ -82,9 +78,18 @@ export function AssetPeripheralsPage() {
 
   const allowed = can('/opsAsset/items');
   const canEnrollItem = can('/opsAsset/enrollItem', 'POST');
-  const canFilterLocation = can('/opsLocation/option');
-  const effectiveLocationId = canFilterLocation && locationId ? Number(locationId) : 0;
-  const effectiveDepartmentId = can('/dept/option') && departmentId ? Number(departmentId) : 0;
+  const scopeFilter = useDeviceScopeFilter({
+    enabled: allowed,
+    persistKey: 'global-device-scope',
+    onFilterChange: () => setPage(1),
+  });
+  const {
+    effectiveLocationId,
+    effectiveDepartmentId,
+    treeOpen,
+    toggleTree,
+    hasScopeCapability: showSidebar,
+  } = scopeFilter;
 
   const itemsQ = useQuery({
     queryKey: [
@@ -113,15 +118,6 @@ export function AssetPeripheralsPage() {
         signal,
       ),
   });
-
-  const locations = useQuery({
-    queryKey: ['ops-location-options', session?.id],
-    enabled: Boolean(session && allowed && canFilterLocation),
-    queryFn: ({ signal }) => getLocationOptions(session!.token, signal),
-    staleTime: 90_000,
-  });
-
-  const departments = useDeviceDepartments(allowed);
 
   const enrollItemMutation = useMutation({
     mutationFn: (r: ObservedItemRow) =>
@@ -378,7 +374,6 @@ export function AssetPeripheralsPage() {
   );
 
   const pills = section === 'peripherals' ? PERIPHERAL_PILLS : COMPONENT_PILLS;
-  const showSidebar = canFilterLocation || departments.allowed;
 
   return (
     <PageShell>
@@ -405,26 +400,7 @@ export function AssetPeripheralsPage() {
           <Unavailable />
         ) : (
           <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
-            {showSidebar && (
-              <DeviceScopeSidebar
-                open={treeOpen}
-                onToggleOpen={() => setTreeOpen((v) => !v)}
-                canLocation={canFilterLocation}
-                canDepartment={departments.allowed}
-                locations={locations.data?.list}
-                departments={departments.query.data?.list}
-                locationId={locationId}
-                departmentId={departmentId}
-                onSelectLocation={(id) => {
-                  setLocationId(id);
-                  setPage(1);
-                }}
-                onSelectDepartment={(id) => {
-                  setDepartmentId(id);
-                  setPage(1);
-                }}
-              />
-            )}
+            {showSidebar && <DeviceScopeTreePanel {...scopeFilter.sidebarProps} />}
 
             <div className="min-w-0 flex-1 space-y-3">
               <div className="flex flex-wrap items-center gap-1.5">
@@ -504,6 +480,20 @@ export function AssetPeripheralsPage() {
                       setKeyword(searchInput.trim());
                     }}
                   >
+                    {showSidebar && !treeOpen && (
+                      <Button
+                        type="button"
+                        kind={scopeFilter.hasScopeSelection ? 'secondary' : 'quiet'}
+                        size="standard"
+                        aria-label="展开位置与部门筛选器"
+                        aria-expanded={false}
+                        onClick={toggleTree}
+                        className="gap-1.5"
+                      >
+                        <Icon name="rows" size={13} />
+                        <span>范围筛选</span>
+                      </Button>
+                    )}
                     <SearchField
                       value={searchInput}
                       onChange={setSearchInput}
