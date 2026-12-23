@@ -49,6 +49,7 @@ interface WallpaperPolicy {
   id: number;
   serverFilePath: string;
   fit: FitMode;
+  watermarkJson?: string;
   autoOnEnroll: boolean;
   autoOnOnline: boolean;
   version: number;
@@ -125,6 +126,19 @@ export function WallpaperSettingsPage() {
     }
     if (policyQ.data.serverFilePath && !serverFilePath && !file) {
       setServerFilePath(policyQ.data.serverFilePath);
+    }
+    if (policyQ.data.watermarkJson) {
+      try {
+        const parsed = JSON.parse(policyQ.data.watermarkJson) as Partial<WallpaperWatermarkConfig>;
+        setWm((prev) => ({
+          ...prev,
+          ...parsed,
+          // Never restore stale ephemeral blob: URLs across reloads
+          logoUrl: parsed.logoUrl && !parsed.logoUrl.startsWith('blob:') ? parsed.logoUrl : prev.logoUrl,
+        }));
+      } catch {
+        // ignore invalid saved watermark JSON
+      }
     }
     setPolicyHydrated(true);
   }, [policyQ.data, policyHydrated, serverFilePath, file]);
@@ -302,12 +316,17 @@ export function WallpaperSettingsPage() {
       if ((autoOnEnroll || autoOnOnline) && !targetPath) {
         throw new Error('请先上传或从服务端文件库选择一张壁纸，再开启自动设置策略');
       }
+      const wmPayload = JSON.stringify({
+        ...wm,
+        logoUrl: wm.logoUrl.startsWith('blob:') ? '' : wm.logoUrl,
+      });
       return createApiClient(window.location.href)<WallpaperPolicy>('/opsDevice/wallpaperPolicy', {
         method: 'POST',
         token,
         body: {
           serverFilePath: targetPath,
           fit,
+          watermarkJson: wmPayload,
           autoOnEnroll,
           autoOnOnline,
         },
@@ -316,12 +335,12 @@ export function WallpaperSettingsPage() {
     onSuccess: async (saved) => {
       await queryClient.invalidateQueries({ queryKey: ['ops-wallpaper-policy'] });
       if (saved.autoOnEnroll || saved.autoOnOnline) {
-        appToast.success('已保存自动壁纸策略，新注册或上线终端将自动生效');
+        appToast.success('已保存壁纸设置与自动下发策略');
       } else {
-        appToast.success('已关闭自动壁纸策略');
+        appToast.success('已保存壁纸设置，下次打开将自动恢复');
       }
     },
-    onError: (err) => appToast.error(err instanceof Error ? err.message : '保存自动壁纸策略失败'),
+    onError: (err) => appToast.error(err instanceof Error ? err.message : '保存壁纸设置失败'),
   });
 
   const pushMutation = useMutation({
@@ -371,6 +390,28 @@ export function WallpaperSettingsPage() {
       };
       if (!res.ok || json.code !== 0 || !json.data) {
         throw new Error(json.message || '下发壁纸失败');
+      }
+      // Persist last pushed wallpaper & settings so reopening the page restores them automatically
+      if (pushServerPath) {
+        try {
+          await createApiClient(window.location.href)('/opsDevice/wallpaperPolicy', {
+            method: 'POST',
+            token,
+            body: {
+              serverFilePath: pushServerPath,
+              fit,
+              watermarkJson: JSON.stringify({
+                ...wm,
+                logoUrl: wm.logoUrl.startsWith('blob:') ? '' : wm.logoUrl,
+              }),
+              autoOnEnroll,
+              autoOnOnline,
+            },
+          });
+          await queryClient.invalidateQueries({ queryKey: ['ops-wallpaper-policy'] });
+        } catch {
+          // best-effort persist
+        }
       }
       return json.data;
     },
@@ -469,23 +510,33 @@ export function WallpaperSettingsPage() {
         title="壁纸设置"
         subtitle="向受管 Windows 与银河麒麟（UKUI / MATE / GNOME / XFCE）终端统一下发桌面壁纸，支持拖拽水印、实时屏幕预览与多种适配模式。"
         actions={
-          <Button
-            kind="primary"
-            disabled={!canPush}
-            onClick={() => pushMutation.mutate(selectedIds)}
-          >
-            <Icon name="monitor" size={14} />
-            <span>
-              {pushMutation.isPending
-                ? '正在合成并下发…'
-                : `立即下发壁纸 (${selectedIds.length} 台)`}
-            </span>
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              kind="secondary"
+              disabled={savePolicyMutation.isPending}
+              onClick={() => savePolicyMutation.mutate()}
+            >
+              <Icon name="check" size={14} />
+              <span>{savePolicyMutation.isPending ? '保存中…' : '保存设置'}</span>
+            </Button>
+            <Button
+              kind="primary"
+              disabled={!canPush}
+              onClick={() => pushMutation.mutate(selectedIds)}
+            >
+              <Icon name="monitor" size={14} />
+              <span>
+                {pushMutation.isPending
+                  ? '正在合成并下发…'
+                  : `立即下发壁纸 (${selectedIds.length} 台)`}
+              </span>
+            </Button>
+          </div>
         }
       />
 
       <PageContent size="wide" className="space-y-4">
-        <div className="grid items-stretch gap-4 xl:grid-cols-[minmax(0,1fr)_400px]">
+        <div className="grid items-stretch gap-4 lg:grid-cols-[minmax(0,1fr)_340px] xl:grid-cols-[minmax(0,1fr)_360px]">
           {/* Left: Wallpaper Studio & Live Monitor Preview */}
           <Card className="overflow-hidden">
             <CardHeader className="border-b border-border-seam py-3">

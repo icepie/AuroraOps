@@ -32,11 +32,12 @@ const maxWallpaperBytes = 32 << 20 // 32 MiB
 // FileSourceFunc opens a file from Server File Manager by relative path.
 type FileSourceFunc func(ctx context.Context, path string) (io.ReadCloser, int64, string, error)
 
-// OpsWallpaperPolicy stores the global auto-apply wallpaper policy (singleton id=1).
+// OpsWallpaperPolicy stores the global wallpaper settings & auto-apply policy (singleton id=1).
 type OpsWallpaperPolicy struct {
 	ID             uint64    `gorm:"column:id;primaryKey" json:"id"`
 	ServerFilePath string    `gorm:"column:server_file_path;size:512" json:"serverFilePath"`
 	Fit            string    `gorm:"column:fit;size:32;default:fill" json:"fit"`
+	WatermarkJSON  string    `gorm:"column:watermark_json;type:text" json:"watermarkJson"`
 	AutoOnEnroll   bool      `gorm:"column:auto_on_enroll;not null;default:false" json:"autoOnEnroll"`
 	AutoOnOnline   bool      `gorm:"column:auto_on_online;not null;default:false" json:"autoOnOnline"`
 	PublicBaseURL  string    `gorm:"column:public_base_url;size:255" json:"publicBaseURL"`
@@ -300,11 +301,12 @@ func (h *Handler) GetWallpaperPolicy(c *gin.Context) {
 	response.OK(c, pol)
 }
 
-// SaveWallpaperPolicy updates the global auto-wallpaper policy (autoOnEnroll / autoOnOnline).
+// SaveWallpaperPolicy updates the global wallpaper settings & auto-apply policy.
 func (h *Handler) SaveWallpaperPolicy(c *gin.Context) {
 	var req struct {
 		ServerFilePath string `json:"serverFilePath"`
 		Fit            string `json:"fit"`
+		WatermarkJSON  string `json:"watermarkJson"`
 		AutoOnEnroll   bool   `json:"autoOnEnroll"`
 		AutoOnOnline   bool   `json:"autoOnOnline"`
 	}
@@ -335,6 +337,7 @@ func (h *Handler) SaveWallpaperPolicy(c *gin.Context) {
 		ID:             1,
 		ServerFilePath: sfPath,
 		Fit:            fit,
+		WatermarkJSON:  req.WatermarkJSON,
 		AutoOnEnroll:   req.AutoOnEnroll,
 		AutoOnOnline:   req.AutoOnOnline,
 		PublicBaseURL:  resolveWallpaperBaseURL(c),
