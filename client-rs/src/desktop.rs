@@ -1426,7 +1426,7 @@ mod windows_gdi {
 
     const DESKTOP_CAPTURE_ACCESS: u32 = 0x01FF;
 
-    struct InputDesktopGuard(HDESK);
+    pub(super) struct InputDesktopGuard(HDESK);
 
     impl Drop for InputDesktopGuard {
         fn drop(&mut self) {
@@ -1450,7 +1450,7 @@ mod windows_gdi {
     }
 
     pub(super) fn attach_input_desktop_pub() -> Option<InputDesktopGuard> {
-        InputDesktopGuard::attach_to_input_desktop()
+        attach_thread_to_input_desktop()
     }
 
     pub(super) fn virtual_rect_pub() -> (i32, i32, i32, i32) {
