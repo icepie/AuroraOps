@@ -1,4 +1,4 @@
-import { Fragment, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
@@ -19,7 +19,6 @@ import {
   type AgentMessage,
   type AgentPermMode,
   type AgentStreamEvent,
-  type AgentThread,
   type AgentToolCall,
 } from '../../api/agent';
 import { getDevice, getDevices } from '../../api/operations';
@@ -27,7 +26,6 @@ import { overlayDeviceStatuses } from '../devices/status-stream';
 import { useDeviceStatus } from '../devices/use-device-status';
 import { DeviceRail } from '../devices/DeviceRail';
 import { useDeviceRailGroups } from '../devices/use-device-rail-groups';
-import { OsIcon } from '../../components/bb/os-icon';
 import { useAccess } from '../../state/access';
 import { useSession } from '../../state/session';
 import {
@@ -38,91 +36,36 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-  Feedback,
   Icon,
-  type IconName,
-  Input,
-  PanelLoadingSkeleton,
   PendingRows,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-  Textarea,
   appToast,
 } from '../../components/ui';
+import { TooltipProvider } from '../../components/bb/tooltip';
 import {
-  ApprovalCard,
-  AskCard,
-  ContextWindowIndicator,
-  MessageActionBar,
-  ScrollToBottomButton,
-  ThreadRenameInput,
-  TodoCard,
-  TurnView,
-  agentT,
-  copyText,
+  AgentChatPane,
+  AgentRightPanel,
+  AgentThreadSidebar,
+  SIDEBAR_DEFAULT_WIDTH,
+  SIDEBAR_MAX_WIDTH,
+  SIDEBAR_MIN_WIDTH,
+  ThreadRenameDialog,
   dispatchSlashCommand,
   matchSlashCommand,
   useComposerAutosize,
+  type AgentDisplayEntry,
+  type AgentRightPanelTab,
+  type AgentSlashCommand,
   type ApprovalItem,
   type AskItem,
-  type ExecutableSlashCommand,
+  type RenameTarget,
   type TodoItem,
   type ToolItem,
   type TurnItem,
 } from './rdev';
 import './rdev/styles/agent-rdev.css';
 
-const DesktopWorkspace = lazy(() =>
-  import('../devices/DesktopWorkspace').then((m) => ({ default: m.DesktopWorkspace })),
-);
-const TerminalWorkspace = lazy(() =>
-  import('../devices/TerminalWorkspace').then((m) => ({ default: m.TerminalWorkspace })),
-);
-const FilesWorkspace = lazy(() =>
-  import('../devices/FilesWorkspace').then((m) => ({ default: m.FilesWorkspace })),
-);
-const DeviceTelemetryMonitor = lazy(() =>
-  import('../devices/DeviceTelemetryMonitor').then((m) => ({ default: m.DeviceTelemetryMonitor })),
-);
-
-type RightPanelTab = 'desktop' | 'terminal' | 'files' | 'telemetry' | null;
-
-const SIDEBAR_MIN_WIDTH = 240;
-const SIDEBAR_MAX_WIDTH = 460;
-const SIDEBAR_DEFAULT_WIDTH = 280;
-
-const PERM_MODES: Array<{
-  mode: AgentPermMode;
-  label: string;
-  hint: string;
-  icon: IconName;
-}> = [
-  { mode: 'auto', label: '完全访问', hint: '本轮及后续执行的工具调用自动批准', icon: 'unlock' },
-  { mode: 'ask', label: '写操作需批准', hint: '危险工具执行前询问', icon: 'folderEdit' },
-  { mode: 'ask_all', label: '始终询问', hint: '每次工具调用都询问', icon: 'securityCheck' },
-];
-
-type SlashCommand = ExecutableSlashCommand & {
-  label: string;
-  desc: string;
-  icon: IconName;
-};
-
-interface ThreadGroup {
-  key: string;
-  label: string;
-  online: boolean;
-  osName?: string;
-  threads: AgentThread[];
-}
+type RightPanelTab = AgentRightPanelTab | null;
+type SlashCommand = AgentSlashCommand;
 
 function parseToolCalls(raw?: string): AgentToolCall[] {
   if (!raw) return [];
@@ -159,11 +102,7 @@ function parseToolCalls(raw?: string): AgentToolCall[] {
 }
 
 /** Converts persisted flat DB messages into rdev-style User Bubbles + grouped Assistant TurnItems. */
-type DisplayEntry =
-  | { kind: 'user'; id: number; text: string; createdAt?: string }
-  | { kind: 'turn'; turn: TurnItem };
-
-function buildTranscript(messages: AgentMessage[]): DisplayEntry[] {
+function buildTranscript(messages: AgentMessage[]): AgentDisplayEntry[] {
   const toolResultByCallId = new Map<string, AgentMessage>();
   for (const m of messages) {
     if (m.role === 'tool' && m.toolCallId) {
@@ -171,7 +110,7 @@ function buildTranscript(messages: AgentMessage[]): DisplayEntry[] {
     }
   }
 
-  const out: DisplayEntry[] = [];
+  const out: AgentDisplayEntry[] = [];
   let currentTurn: TurnItem | null = null;
   let keySeq = 1;
 
@@ -293,9 +232,6 @@ export function AgentWorkspacePage() {
     }
     return SIDEBAR_DEFAULT_WIDTH;
   });
-  const [sidebarSearchOpen, setSidebarSearchOpen] = useState(false);
-  const [threadSearch, setThreadSearch] = useState('');
-  const [collapsedGroups, setCollapsedGroups] = useState<string[]>([]);
   const [searchParams, setSearchParams] = useSearchParams();
   const parsedThreadId = Number(searchParams.get('thread'));
   const activeThreadId = Number.isSafeInteger(parsedThreadId) && parsedThreadId > 0 ? parsedThreadId : null;
@@ -309,15 +245,13 @@ export function AgentWorkspacePage() {
   }, [setSearchParams]);
   const [renamingId, setRenamingId] = useState<number | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<{ id: number; title: string } | null>(null);
-  const [renameTarget, setRenameTarget] = useState<{ id: number; title: string } | null>(null);
-  const [renameInput, setRenameInput] = useState('');
+  const [renameTarget, setRenameTarget] = useState<RenameTarget | null>(null);
   const [managementError, setManagementError] = useState('');
   const [copiedUserId, setCopiedUserId] = useState<number | null>(null);
 
   // Multi-device scope state ([] = 全部设备)
   const [selectedDeviceIds, setSelectedDeviceIds] = useState<number[]>([]);
   const [devicePickerOpen, setDevicePickerOpen] = useState(false);
-  const pickerRef = useRef<HTMLDivElement | null>(null);
 
   // Right dockable panel (rdev style: Desktop / Terminal / Files / Telemetry + drag resize + full width)
   const [rightTab, setRightTab] = useState<RightPanelTab>(null);
@@ -342,30 +276,14 @@ export function AgentWorkspacePage() {
   });
   const containerRef = useRef<HTMLDivElement | null>(null);
 
-  const startSidebarResize = (e: React.PointerEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    const startX = e.clientX;
-    const startWidth = sidebarWidth;
-    let nextWidth = sidebarWidth;
-    const onMove = (ev: PointerEvent) => {
-      nextWidth = Math.max(
-        SIDEBAR_MIN_WIDTH,
-        Math.min(SIDEBAR_MAX_WIDTH, startWidth + ev.clientX - startX),
-      );
-      setSidebarWidth(nextWidth);
-    };
-    const onUp = () => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-      try {
-        window.localStorage.setItem('auroraops.agent.sidebarWidth', String(nextWidth));
-      } catch {
-        /* ignore */
-      }
-    };
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-  };
+  const commitSidebarWidth = useCallback((nextWidth: number) => {
+    setSidebarWidth(nextWidth);
+    try {
+      window.localStorage.setItem('auroraops.agent.sidebarWidth', String(Math.round(nextWidth)));
+    } catch {
+      /* ignore */
+    }
+  }, []);
 
   const startPanelResize = (e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
@@ -422,63 +340,8 @@ export function AgentWorkspacePage() {
   const [slashDismissed, setSlashDismissed] = useState(false);
 
   const threads = threadsQuery.data?.list ?? [];
-  const filteredThreads = useMemo(() => {
-    const kw = threadSearch.trim().toLowerCase();
-    if (!kw) return threads;
-    return threads.filter((t) => {
-      const ids = t.deviceIds?.length ? t.deviceIds : t.deviceId ? [t.deviceId] : [];
-      const deviceText = ids
-        .map((id) => {
-          const d = devices.find((item) => item.id === id);
-          return d ? `${d.name} ${d.ip}` : String(id);
-        })
-        .join(' ');
-      return (
-        (t.title || '').toLowerCase().includes(kw) ||
-        String(t.id).includes(kw) ||
-        deviceText.toLowerCase().includes(kw)
-      );
-    });
-  }, [threads, threadSearch, devices]);
-
-  const threadGroups = useMemo<ThreadGroup[]>(() => {
-    const groups = new Map<string, ThreadGroup>();
-    for (const thread of filteredThreads) {
-      const ids = thread.deviceIds?.length ? thread.deviceIds : thread.deviceId ? [thread.deviceId] : [];
-      const key = ids.length === 0 ? 'all' : String(ids[0]);
-      const device = key === 'all' ? undefined : devices.find((d) => d.id === ids[0]);
-      let group = groups.get(key);
-      if (!group) {
-        group = {
-          key,
-          label: key === 'all' ? '全部设备' : device ? device.name : `设备 #${ids[0]}`,
-          online: key === 'all' ? devices.some((d) => d.online) : Boolean(device?.online),
-          osName: device?.osName,
-          threads: [],
-        };
-        groups.set(key, group);
-      }
-      group.threads.push(thread);
-    }
-    return [...groups.values()].sort((a, b) => {
-      if (a.key === 'all') return -1;
-      if (b.key === 'all') return 1;
-      return Number(b.online) - Number(a.online) || a.label.localeCompare(b.label);
-    });
-  }, [filteredThreads, devices]);
 
   useComposerAutosize(composerRef, input);
-
-  useEffect(() => {
-    if (!devicePickerOpen) return;
-    const onDown = (e: MouseEvent) => {
-      if (pickerRef.current && !pickerRef.current.contains(e.target as Node)) {
-        setDevicePickerOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', onDown);
-    return () => document.removeEventListener('mousedown', onDown);
-  }, [devicePickerOpen]);
 
   useEffect(() => {
     if (activeThreadId === null && threads.length > 0) {
@@ -747,13 +610,6 @@ export function AgentWorkspacePage() {
         appToast.error(err instanceof Error ? err.message : '重命名失败');
       });
     return true;
-  };
-
-  const submitRenameDialog = () => {
-    if (!renameTarget) return;
-    if (renameThread(renameTarget.id, renameInput)) {
-      setRenameTarget(null);
-    }
   };
 
   const handleStop = () => {
@@ -1223,1177 +1079,280 @@ export function AgentWorkspacePage() {
           })()
         : `已选 ${selectedDeviceIds.length} 台设备`;
 
+  const effectivePanelDevice = effectivePanelDeviceId
+    ? (devices.find((d) => d.id === effectivePanelDeviceId) ?? null)
+    : null;
+
   return (
-    <div
-      ref={containerRef}
-      className="agent-workspace relative flex h-full min-h-0 w-full flex-1 overflow-hidden bg-background text-foreground"
-    >
-      {/* 1. Left Thread Sidebar (rdev ThreadSidebar layout) */}
-      {sidebarOpen && !panelExpanded && (
-        <>
-          <button
-            type="button"
-            aria-label="关闭会话列表"
-            className="absolute inset-0 z-10 border-0 bg-background/60 p-0 md:hidden"
-            onClick={() => setSidebarOpen(false)}
+    <TooltipProvider delayDuration={350}>
+      <div
+        ref={containerRef}
+        className="agent-workspace relative flex h-full min-h-0 w-full flex-1 overflow-hidden bg-background text-foreground"
+      >
+        {/* 1. Left Thread Sidebar (get-bb/bb + rdev ThreadSidebar) */}
+        <AgentThreadSidebar
+          open={sidebarOpen && !panelExpanded}
+          narrow={narrow}
+          width={sidebarWidth}
+          onWidthChange={setSidebarWidth}
+          onWidthCommit={commitSidebarWidth}
+          onClose={() => setSidebarOpen(false)}
+          threads={threads}
+          activeThreadId={activeThreadId}
+          streaming={streaming}
+          creating={createMut.isPending}
+          renamingId={renamingId}
+          managementError={managementError}
+          isSuper={isSuper}
+          serviceEnabled={Boolean(st.enabled)}
+          devices={devices}
+          devicesLoading={devicesQuery.isPending}
+          deviceListError={deviceListError}
+          deviceGroups={deviceGroups}
+          selectedDeviceIds={selectedDeviceIds}
+          selectedDeviceLabel={selectedDeviceLabel}
+          onlineCount={onlineCount}
+          devicePickerOpen={devicePickerOpen}
+          onDevicePickerOpenChange={setDevicePickerOpen}
+          onToggleDeviceId={toggleDeviceId}
+          onSelectDevices={(ids) => {
+            void persistSelectedDevices(ids);
+          }}
+          onRefreshDevices={refreshDevices}
+          onNewThread={() => createMut.mutate()}
+          onSelectThread={(id) => {
+            setActiveThreadId(id);
+            setManagementError('');
+          }}
+          onRenameStart={(id) => {
+            setRenamingId(id);
+            setManagementError('');
+          }}
+          onRenameCommit={(id, title) => renameThread(id, title)}
+          onRenameFinish={() => setRenamingId(null)}
+          onDeleteRequest={(target) => {
+            setManagementError('');
+            setDeleteTarget(target);
+          }}
+          onRefreshThreads={() => {
+            void qc.invalidateQueries({ queryKey: ['ops-agent-threads'] });
+            void qc.invalidateQueries({ queryKey: ['ops-agent-thread', activeThreadId] });
+          }}
+        />
+
+        {/* 2. Center Chat Pane (get-bb/bb + rdev ChatPaneView) */}
+        {!panelExpanded && (
+          <AgentChatPane
+            sidebarOpen={sidebarOpen}
+            onToggleSidebar={() => setSidebarOpen((v) => !v)}
+            rightPanelOpen={rightTab !== null}
+            onToggleRightPanel={() => setRightTab((prev) => (prev ? null : 'files'))}
+            serviceEnabled={Boolean(st.enabled)}
+            modelName={st.model || ''}
+            activeThread={activeThread}
+            streaming={streaming}
+            reconnecting={reconnecting}
+            compacting={compacting}
+            transcript={transcript}
+            lastTurnKey={lastTurnKey}
+            liveUserMsg={liveUserMsg}
+            liveTurn={liveTurn}
+            approvals={approvals}
+            asks={asks}
+            todos={todos}
+            copiedUserId={copiedUserId}
+            onCopyUserMessage={(id) => {
+              setCopiedUserId(id);
+              window.setTimeout(() => setCopiedUserId(null), 1500);
+            }}
+            onAddToChat={handleAddToChat}
+            onApprove={(id, decision) => {
+              if (!activeThreadId || !token) return;
+              const target = approvals.find((a) => a.id === id);
+              setApprovals((prev) => prev.filter((a) => a.id !== id));
+              void approveAgentTool(token, activeThreadId, id, decision).catch((err) => {
+                if (target) {
+                  setApprovals((prev) => (prev.some((a) => a.id === id) ? prev : [...prev, target]));
+                }
+                appToast.error(err instanceof Error ? err.message : '审批提交失败');
+              });
+            }}
+            onAnswerAsk={(id, answer) => {
+              if (!activeThreadId || !token) return;
+              const target = asks.find((a) => a.id === id);
+              setAsks((prev) => prev.filter((a) => a.id !== id));
+              void answerAgentAsk(token, activeThreadId, id, answer).catch((err) => {
+                if (target) {
+                  setAsks((prev) => (prev.some((a) => a.id === id) ? prev : [...prev, target]));
+                }
+                appToast.error(err instanceof Error ? err.message : '提交回答失败');
+              });
+            }}
+            transcriptRef={transcriptRef}
+            scrollEndRef={scrollEndRef}
+            scrollAtBottom={scrollAtBottom}
+            onScrollAtBottomChange={setScrollAtBottom}
+            composerRef={composerRef}
+            fileInputRef={fileInputRef}
+            input={input}
+            onInputChange={setInput}
+            composerError={composerError || null}
+            images={images}
+            onAttachFiles={(files) => {
+              void attachImageFiles(files);
+            }}
+            onRemoveImage={(idx) => {
+              setImages((prev) => prev.filter((_, i) => i !== idx));
+            }}
+            slashOpen={slashOpen}
+            slashFiltered={slashFiltered}
+            slashIndex={slashIndex}
+            onSlashIndexChange={setSlashIndex}
+            onSlashDismiss={() => setSlashDismissed(true)}
+            onAcceptSlash={acceptSlash}
+            reasoningOverride={reasoningOverride}
+            onReasoningChange={setReasoningOverride}
+            permMode={permMode}
+            onPermModeChange={setPermMode}
+            selectedDeviceLabel={selectedDeviceLabel}
+            effectivePanelDevice={effectivePanelDevice}
+            onOpenDevicePicker={() => {
+              setSidebarOpen(true);
+              setDevicePickerOpen(true);
+            }}
+            onSend={() => {
+              void handleSend();
+            }}
+            onStop={handleStop}
+            onRefreshThread={() => {
+              void qc.invalidateQueries({ queryKey: ['ops-agent-thread', activeThreadId] });
+            }}
+            onCompactThread={() => {
+              void handleCompact();
+            }}
+            onRenameActiveThread={() => {
+              if (!activeThread) return;
+              setRenameTarget({ id: activeThread.id, title: activeThread.title || '新对话' });
+            }}
+            onDeleteActiveThread={() => {
+              if (!activeThread) return;
+              setManagementError('');
+              setDeleteTarget({ id: activeThread.id, title: activeThread.title || '新对话' });
+            }}
           />
-          <aside
-            aria-label="会话列表"
-            style={{ width: narrow ? "min(calc(100% - 48px), 360px)" : sidebarWidth }}
-            className="flex shrink-0 flex-col overflow-hidden border-r border-border-seam bg-sidebar text-sidebar-foreground select-none max-md:absolute max-md:inset-y-0 max-md:left-0 max-md:z-20 "
-          >
-            <div className="flex min-h-12 shrink-0 flex-wrap items-center gap-1 border-b border-border-seam px-2 py-2">
-              <button
-                type="button"
-                disabled={createMut.isPending}
-                onClick={() => createMut.mutate()}
-                className="flex h-7 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md pr-0 pl-2 text-sm transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring disabled:cursor-default disabled:opacity-70"
-              >
-                <Icon name="messagePlus" className="size-3.5 shrink-0 text-muted-foreground" />
-                <span className="min-w-0 flex-1 truncate text-left">新对话</span>
-              </button>
-              <button
-                type="button"
-                aria-label="搜索会话"
-                aria-expanded={sidebarSearchOpen}
-                onClick={() => {
-                  setSidebarSearchOpen((open) => {
-                    if (open) setThreadSearch('');
-                    return !open;
-                  });
+        )}
+
+        {/* 3. Right Dockable Device Workspace Panel (get-bb/bb + rdev SecondaryPanel) */}
+        {rightTab && (
+          <AgentRightPanel
+            tab={rightTab}
+            onTabChange={setRightTab}
+            widthPct={panelWidthPct}
+            expanded={panelExpanded}
+            full={panelFull}
+            onToggleFull={() => setPanelFull((v) => !v)}
+            onClose={() => {
+              setPanelFull(false);
+              setRightTab(null);
+            }}
+            onStartResize={startPanelResize}
+            devices={devices}
+            effectiveDeviceId={effectivePanelDeviceId || null}
+            deviceRow={panelDeviceRow ?? null}
+            deviceDetail={panelDeviceDetailQuery.data}
+            deviceDetailLoading={panelDeviceDetailQuery.isPending}
+            deviceDetailFetching={panelDeviceDetailQuery.isFetching}
+            onRefreshDeviceDetail={() => {
+              void panelDeviceDetailQuery.refetch();
+            }}
+            onOpenDevicePicker={() => setPanelPickerOpen(true)}
+          />
+        )}
+
+        {/* Panel Device Switcher Dialog */}
+        <Dialog open={panelPickerOpen} onOpenChange={setPanelPickerOpen}>
+          <DialogContent className="sm:max-w-sm">
+            <DialogHeader>
+              <DialogTitle>切换面板设备</DialogTitle>
+              <DialogDescription>可选设备来自当前会话的设备范围。</DialogDescription>
+            </DialogHeader>
+            <div className="h-[min(55dvh,26rem)]">
+              <DeviceRail
+                devices={scopedDevices}
+                selectedId={effectivePanelDeviceId ? String(effectivePanelDeviceId) : ''}
+                allowDrag={false}
+                onSelect={(id) => {
+                  setPanelDeviceId(Number(id));
+                  setPanelPickerOpen(false);
                 }}
-                className={`flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-sm transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring ${
-                  sidebarSearchOpen ? 'bg-state-active' : ''
-                }`}
-              >
-                <Icon name="search" className="size-3.5 shrink-0 text-muted-foreground" />
-              </button>
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    kind="quiet"
-                    size="icon"
-                    aria-label="会话列表操作"
-                    className="text-subtle-foreground hover:text-muted-foreground data-[state=open]:text-muted-foreground"
-                  >
-                    <Icon name="more" size={15} />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent side="right" align="start" sideOffset={8}>
-                  <DropdownMenuItem
-                    onSelect={() => {
-                      void qc.invalidateQueries({ queryKey: ['ops-agent-threads'] });
-                      void qc.invalidateQueries({ queryKey: ['ops-agent-thread', activeThreadId] });
-                    }}
-                  >
-                    <Icon name="refresh" className="size-4" />
-                    刷新会话
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onSelect={() => {
-                      setCollapsedGroups([]);
-                      setThreadSearch('');
-                      setSidebarSearchOpen(false);
-                    }}
-                  >
-                    <Icon name="rows" className="size-4" />
-                    展开全部
-                  </DropdownMenuItem>
-                  {isSuper && (
-                    <>
-                      <DropdownMenuSeparator />
-                      <DropdownMenuItem asChild>
-                        <Link to="/settings/agent" className="flex items-center gap-2">
-                          <Icon name="settings" className="size-4" />
-                          模型与工具配置
-                        </Link>
-                      </DropdownMenuItem>
-                    </>
-                  )}
-                </DropdownMenuContent>
-              </DropdownMenu>
+                loading={devicesQuery.isPending}
+                error={deviceListError}
+                onRefresh={refreshDevices}
+                className="lg:w-full xl:w-full"
+                {...deviceGroups}
+              />
             </div>
-            {sidebarSearchOpen && (
-              <div className="w-full px-2 pb-0.5">
-                <Input
-                  autoFocus
-                  value={threadSearch}
-                  onChange={(e) => setThreadSearch(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Escape' && !e.nativeEvent.isComposing) {
-                      e.stopPropagation();
-                      setThreadSearch('');
-                      setSidebarSearchOpen(false);
-                    }
-                  }}
-                  aria-label="搜索会话"
-                  placeholder="搜索会话 / 设备..."
-                  className="bg-background"
-                />
-              </div>
-            )}
+          </DialogContent>
+        </Dialog>
+
+        {/* Rename Thread Dialog (get-bb/bb + rdev ThreadRenameDialog) */}
+        <ThreadRenameDialog
+          target={renameTarget}
+          open={renameTarget !== null}
+          onCommit={(id, title) => {
+            renameThread(id, title);
+          }}
+          onClose={() => setRenameTarget(null)}
+        />
+
+        {/* Delete Confirmation Dialog */}
+        <Dialog
+          open={deleteTarget !== null}
+          onOpenChange={(open) => {
+            if (!open && !deleteMut.isPending) {
+              setDeleteTarget(null);
+              setManagementError('');
+            }
+          }}
+        >
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>删除会话</DialogTitle>
+              <DialogDescription>
+                确定删除「{deleteTarget?.title || ''}」吗？删除后将无法恢复该会话的历史记录。
+              </DialogDescription>
+            </DialogHeader>
             {managementError && (
-              <p role="alert" className="px-3 py-2 text-xs text-destructive-text">
+              <p role="alert" className="text-xs text-destructive-text">
                 {managementError}
               </p>
             )}
-            <div className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2 py-2">
-              {threadGroups.length === 0 ? (
-                <div className="flex items-center gap-2 px-2 py-2">
-                  <Icon
-                    name={threadSearch.trim() ? 'search' : 'messageSquare'}
-                    className="size-3.5 shrink-0 text-subtle-foreground/50"
-                  />
-                  <span className="text-xs leading-4 text-muted-foreground">
-                    {threadSearch.trim() ? '未找到匹配的会话' : '暂无历史对话'}
-                  </span>
-                </div>
-              ) : (
-                threadGroups.map((group) => {
-                  const collapsed = !threadSearch.trim() && collapsedGroups.includes(group.key);
-                  return (
-                    <div key={group.key} className="mb-2 flex flex-col gap-0.5">
-                      <div className="group/devhead sticky top-0 z-10 flex min-h-9 items-center gap-1 bg-sidebar px-1 text-xs text-muted-foreground select-none">
-                        <button
-                          type="button"
-                          aria-expanded={!collapsed}
-                          title={group.label}
-                          onClick={() =>
-                            setCollapsedGroups((prev) =>
-                              collapsed
-                                ? prev.filter((id) => id !== group.key)
-                                : [...prev, group.key],
-                            )
-                          }
-                          className="flex min-h-9 min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md px-1 text-left hover:bg-state-hover hover:text-foreground"
-                        >
-                          <Icon
-                            name="chevronRight"
-                            className={`size-3 shrink-0 transition-transform ${
-                              !collapsed ? 'rotate-90' : ''
-                            }`}
-                          />
-                          <OsIcon osName={group.osName} className="size-3.5" />
-                          <span className="min-w-0 flex-1 truncate font-medium">{group.label}</span>
-                          <span className="shrink-0 text-2xs tabular-nums text-subtle-foreground">
-                            {group.threads.length}
-                          </span>
-                          <span
-                            className={`size-1.5 shrink-0 rounded-full ${
-                              group.online ? 'bg-success' : 'bg-muted-foreground/40'
-                            }`}
-                          />
-                        </button>
-                      </div>
-                      {!collapsed && (
-                        <div className="ml-3 flex flex-col gap-0.5 border-l border-border-seam pl-1">
-                          {group.threads.map((thread) => {
-                            const ids = thread.deviceIds?.length
-                              ? thread.deviceIds
-                              : thread.deviceId
-                                ? [thread.deviceId]
-                                : [];
-                            const active = thread.id === activeThreadId;
-                            const scope =
-                              ids.length === 0
-                                ? '全部设备'
-                                : ids.length === 1
-                                  ? `#${ids[0]}`
-                                  : `${ids.length} 台设备`;
-                            const running = (active && streaming) || thread.running;
-                            return (
-                              <div
-                                key={thread.id}
-                                title={`${scope} · ${thread.title || '新对话'}`}
-                                className={`group/thread relative flex h-8 w-full cursor-pointer items-center gap-1.5 rounded-md px-2 text-left text-sm text-sidebar-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground ${
-                                  active ? 'bg-state-active font-medium' : ''
-                                }`}
-                                onClick={() => {
-                                  setActiveThreadId(thread.id);
-                                  setManagementError('');
-                                  if (narrow) setSidebarOpen(false);
-                                }}
-                              >
-                                {renamingId === thread.id ? (
-                                  <ThreadRenameInput
-                                    title={thread.title || '新对话'}
-                                    label="重命名会话"
-                                    onCommit={(title) => renameThread(thread.id, title)}
-                                    onFinish={() => setRenamingId(null)}
-                                  />
-                                ) : (
-                                  <button
-                                    type="button"
-                                    aria-pressed={active}
-                                    className="h-full min-w-0 flex-1 truncate text-left font-inherit focus-visible:outline focus-visible:outline-ring"
-                                  >
-                                    {thread.title || '新对话'}
-                                  </button>
-                                )}
-                                {thread.waiting ? (
-                                  <span title="等待审批或回复" className="size-2 shrink-0 rounded-full bg-attention" />
-                                ) : running && (
-                                  <span
-                                    className="size-3.5 shrink-0 animate-spin rounded-full border-2 border-timeline-accent border-r-transparent"
-                                    aria-label="执行中"
-                                  />
-                                )}
-                                {renamingId !== thread.id && (
-                                  <DropdownMenu>
-                                    <DropdownMenuTrigger asChild>
-                                      <button
-                                        type="button"
-                                        aria-label="会话操作"
-                                        className="flex size-7 shrink-0 items-center justify-center rounded-md text-subtle-foreground max-md:opacity-100 md:opacity-0 transition-opacity group-hover/thread:opacity-100 group-focus-within/thread:opacity-100 data-[state=open]:bg-state-active data-[state=open]:opacity-100 hover:bg-state-hover hover:text-muted-foreground"
-                                        onClick={(e) => e.stopPropagation()}
-                                        onPointerDown={(e) => e.stopPropagation()}
-                                      >
-                                        <Icon name="more" className="size-4" />
-                                      </button>
-                                    </DropdownMenuTrigger>
-                                    <DropdownMenuContent side="right" align="start" sideOffset={8}>
-                                      <DropdownMenuItem
-                                        onSelect={() => {
-                                          setRenamingId(thread.id);
-                                          setManagementError('');
-                                        }}
-                                      >
-                                        <Icon name="edit" className="size-4" />
-                                        重命名
-                                      </DropdownMenuItem>
-                                      <DropdownMenuItem
-                                        variant="destructive"
-                                        onSelect={() => {
-                                          setManagementError('');
-                                          setDeleteTarget({ id: thread.id, title: thread.title || '新对话' });
-                                        }}
-                                      >
-                                        <Icon name="delete" className="size-4" />
-                                        删除会话
-                                      </DropdownMenuItem>
-                                    </DropdownMenuContent>
-                                  </DropdownMenu>
-                                )}
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })
-              )}
-            </div>
-            <div className="flex shrink-0 items-center gap-1.5 border-t border-border-seam p-2 text-xs text-muted-foreground select-none">
-              <span
-                className={`size-1.5 shrink-0 rounded-full ${
-                  st.enabled ? 'bg-success' : 'bg-muted-foreground/40'
-                }`}
-              />
-              <div className="relative min-w-0 flex-1" ref={pickerRef}>
-                <button
-                  type="button"
-                  aria-expanded={devicePickerOpen}
-                  onClick={() => setDevicePickerOpen((v) => !v)}
-                  className="flex min-w-0 w-full items-center gap-1 rounded px-1 py-1 text-left hover:bg-state-hover"
-                >
-                  <span className="min-w-0 flex-1 truncate" title={selectedDeviceLabel}>
-                    {selectedDeviceLabel}
-                  </span>
-                  <Icon name="chevronDown" className="size-3 shrink-0" />
-                </button>
-                {devicePickerOpen && (
-                  <div className="absolute bottom-full left-0 z-50 mb-2 w-72 max-w-[calc(100vw-72px)] rounded-xl border border-border bg-popover p-2.5 shadow-[var(--bb-shadow-overlay)]">
-                    <div className="flex items-center justify-between gap-1.5 pb-2">
-                      <span className="text-xs font-semibold text-foreground">选择目标设备范围</span>
-                      <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => void persistSelectedDevices([])}
-                          className={`rounded px-2 py-0.5 text-[11px] transition-colors ${
-                            selectedDeviceIds.length === 0
-                              ? 'bg-primary text-primary-foreground'
-                              : 'bg-surface-recessed text-muted-foreground hover:text-foreground'
-                          }`}
-                        >
-                          全部设备
-                        </button>
-                        <button
-                          type="button"
-                          disabled={onlineCount === 0}
-                          onClick={() =>
-                            void persistSelectedDevices(
-                              devices.filter((d) => d.online).map((d) => d.id),
-                            )
-                          }
-                          className="rounded bg-surface-recessed px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:text-foreground disabled:opacity-50"
-                        >
-                          仅选在线 ({onlineCount})
-                        </button>
-                      </div>
-                    </div>
-                    <div className="h-[min(50dvh,22rem)]">
-                      <DeviceRail
-                        devices={devices}
-                        selectedIds={selectedDeviceIds}
-                        allowDrag={false}
-                        onSelect={(id) => toggleDeviceId(Number(id))}
-                        loading={devicesQuery.isPending}
-                        error={deviceListError}
-                        onRefresh={refreshDevices}
-                        className="lg:w-full xl:w-full"
-                        {...deviceGroups}
-                      />
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
-          </aside>
-          <div
-            role="separator"
-            aria-orientation="vertical"
-            title="拖拽调整侧栏宽度"
-            onPointerDown={startSidebarResize}
-            className="group relative z-10 w-0 shrink-0 cursor-col-resize max-md:hidden"
-          >
-            <span className="pointer-events-none absolute inset-y-0 left-0 z-10 w-px -translate-x-1/2 bg-transparent transition-colors group-hover:bg-sidebar-border" />
-          </div>
-        </>
-      )}
-
-      {/* 2. Center Chat Pane (powered by copied rdev conversation components) */}
-      {!panelExpanded && (
-        <section className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
-          {/* Slim header: sidebar toggle + status + thread title | scope + actions */}
-          <header className="flex h-12 shrink-0 items-center gap-x-2 border-b border-border-seam px-3 text-xs text-muted-foreground select-none">
-            <Button
-              kind="quiet"
-              size="icon"
-              aria-label={sidebarOpen ? '收起对话列表' : '展开对话列表'}
-              aria-expanded={sidebarOpen}
-              onClick={() => setSidebarOpen((v) => !v)}
-              className="shrink-0"
-            >
-              <Icon name="panelLeft" size={15} />
-            </Button>
-            <span
-              title={st.enabled ? '智能体服务可用' : '智能体服务不可用'}
-              className={`size-2 shrink-0 rounded-full ${
-                st.enabled ? 'bg-success' : 'bg-destructive'
-              }`}
-            />
-            {streaming && <span className="shrink-0">{reconnecting ? "正在恢复连接" : "执行中"}</span>}
-            <span
-              title={activeThread?.title || '新对话'}
-              className="min-w-0 flex-1 truncate text-sm text-foreground"
-            >
-              {activeThread?.title || '新对话'}
-            </span>
-            <div className="ml-auto flex shrink-0 items-center gap-1">
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    kind="quiet"
-                    size="icon"
-                    aria-label="会话操作"
-                    className="shrink-0"
-                  >
-                    <Icon name="more" size={15} />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end">
-                  <DropdownMenuItem
-                    disabled={!activeThread}
-                    onSelect={() => {
-                      void qc.invalidateQueries({ queryKey: ['ops-agent-thread', activeThreadId] });
-                    }}
-                  >
-                    <Icon name="refresh" className="size-4" />
-                    刷新会话
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    disabled={!activeThread || streaming || compacting}
-                    onSelect={() => void handleCompact()}
-                  >
-                    <Icon name="sort" className="size-4" />
-                    {compacting ? '正在压缩...' : '压缩上下文'}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    disabled={!activeThread}
-                    onSelect={() => {
-                      if (!activeThread) return;
-                      setRenameInput(activeThread.title || '新对话');
-                      setRenameTarget({ id: activeThread.id, title: activeThread.title || '新对话' });
-                    }}
-                  >
-                    <Icon name="edit" className="size-4" />
-                    重命名
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem
-                    variant="destructive"
-                    disabled={!activeThread}
-                    onSelect={() => {
-                      if (!activeThread) return;
-                      setManagementError('');
-                      setDeleteTarget({ id: activeThread.id, title: activeThread.title || '新对话' });
-                    }}
-                  >
-                    <Icon name="delete" className="size-4" />
-                    删除会话
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-              <Button
-                kind="quiet"
-                size="icon"
-                aria-label="切换右侧面板"
-                aria-pressed={rightTab !== null}
-                title={rightTab ? '隐藏右侧面板' : '显示右侧面板'}
-                onClick={() => setRightTab((prev) => (prev ? null : 'files'))}
-                className="shrink-0"
-              >
-                <Icon name="panelRight" size={15} />
-              </Button>
-            </div>
-          </header>
-
-          {/* Transcript */}
-          <div
-            ref={transcriptRef}
-            onScroll={(e) => {
-              const el = e.currentTarget;
-              setScrollAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < 96);
-            }}
-            className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto"
-          >
-            <div className="mx-auto flex w-full max-w-[760px] min-w-0 flex-col gap-1 px-4 pt-3 pb-3">
-              {transcript.length === 0 && !liveUserMsg && !liveTurn && (
-                <div className="mx-auto w-full max-w-lg px-2 py-12 text-center">
-                  <h2 className="text-xl font-semibold tracking-tight text-foreground">今天需要处理什么？</h2>
-                  <p className="mt-2 text-sm text-muted-foreground">选择目标设备后，描述希望智能体协助完成的任务。</p>
-                  <div className="mt-6 grid grid-cols-1 gap-2 sm:grid-cols-2">
-                    {['检查设备运行状态', '分析近期异常日志', '查看硬件与系统信息', '检查磁盘空间使用情况'].map((prompt) => (
-                      <button key={prompt} type="button"
-                        className="rounded-lg border border-border-seam bg-card px-3 py-3 text-left text-sm hover:bg-state-hover"
-                        onClick={() => {
-                          setInput(prompt);
-                          composerRef.current?.focus();
-                        }}>
-                        {prompt}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {transcript.map((entry) =>
-                entry.kind === 'user' ? (
-                  <div
-                    key={`u-${entry.id}`}
-                    className="group/message ml-auto flex w-fit max-w-[70%] flex-col items-end"
-                  >
-                    <div className="max-w-full rounded-xl border border-border-seam bg-surface-recessed px-4 py-2.5 text-sm leading-relaxed break-words whitespace-pre-wrap text-foreground">
-                      {entry.text}
-                    </div>
-                    <MessageActionBar
-                      align="end"
-                      text={entry.text}
-                      timestamp={entry.createdAt ? new Date(entry.createdAt).getTime() : undefined}
-                      copied={copiedUserId === entry.id}
-                      onCopy={(txt) => {
-                        void copyText(txt).then(() => {
-                          setCopiedUserId(entry.id);
-                          window.setTimeout(() => setCopiedUserId(null), 1500);
-                        });
-                      }}
-                      onAddToChat={handleAddToChat}
-                      t={agentT}
-                    />
-                  </div>
-                ) : (
-                  <div key={`t-${entry.turn.key}`} className="group/message">
-                    <TurnView
-                      turn={entry.turn}
-                      t={agentT}
-                      dimmed={entry.turn.key !== lastTurnKey && !streaming}
-                      onAddToChat={handleAddToChat}
-                    />
-                  </div>
-                ),
-              )}
-
-              {liveUserMsg && (
-                <div className="group/message ml-auto flex w-fit max-w-[70%] flex-col items-end">
-                  <div className="max-w-full rounded-xl border border-border-seam bg-surface-recessed px-4 py-2.5 text-sm leading-relaxed break-words whitespace-pre-wrap text-foreground">
-                    {liveUserMsg}
-                  </div>
-                </div>
-              )}
-
-              {liveTurn && (
-                <div className="group/message">
-                  <TurnView
-                    turn={liveTurn}
-                    t={agentT}
-                    active
-                    onAddToChat={handleAddToChat}
-                  />
-                </div>
-              )}
-              {streaming && approvals.length === 0 && asks.length === 0 && !liveTurn?.tools.some((tool) => !tool.done) && (
-                <div className="text-xs text-muted-foreground" role="status">
-                  {reconnecting ? '正在恢复执行连接' : '正在执行'}
-                </div>
-              )}
-
-              {approvals.map((item) => (
-                <ApprovalCard
-                  key={item.id}
-                  item={item}
-                  t={agentT}
-                  onDecide={(decision) => {
-                    if (!activeThreadId || !token) return;
-                    setApprovals((prev) => prev.filter((a) => a.id !== item.id));
-                    void approveAgentTool(token, activeThreadId, item.id, decision).catch(
-                      (err) => {
-                        setApprovals((prev) =>
-                          prev.some((a) => a.id === item.id) ? prev : [...prev, item],
-                        );
-                        appToast.error(err instanceof Error ? err.message : '审批提交失败');
-                      },
-                    );
-                  }}
-                />
-              ))}
-              {asks.map((item) => (
-                <AskCard
-                  key={item.id}
-                  item={item}
-                  t={agentT}
-                  onAnswer={(answer) => {
-                    if (!activeThreadId || !token) return;
-                    setAsks((prev) => prev.filter((a) => a.id !== item.id));
-                    void answerAgentAsk(token, activeThreadId, item.id, answer).catch(
-                      (err) => {
-                        setAsks((prev) =>
-                          prev.some((a) => a.id === item.id) ? prev : [...prev, item],
-                        );
-                        appToast.error(err instanceof Error ? err.message : '提交回答失败');
-                      },
-                    );
-                  }}
-                />
-              ))}
-
-              <div ref={scrollEndRef} />
-            </div>
-          </div>
-
-          <ScrollToBottomButton
-            visible={!scrollAtBottom}
-            active={streaming}
-            label="滚动到底部"
-            onClick={() => {
-              setScrollAtBottom(true);
-              const el = transcriptRef.current;
-              if (el) el.scrollTop = el.scrollHeight;
-            }}
-          />
-
-          {/* Composer */}
-          <footer className="shrink-0 px-3 pb-2 sm:px-4">
-            <div className="mx-auto w-full max-w-[760px]">
-              {todos.length > 0 && <TodoCard todos={todos} t={agentT} />}
-              <div className="relative w-full rounded-2xl border border-border bg-background shadow-[var(--shadow-lift)]">
-                {slashOpen && (
-                  <div
-                    id="agent-slash-list"
-                    role="listbox"
-                    aria-label="斜杠命令"
-                    className="absolute inset-x-2 bottom-full z-20 mb-1 max-h-[min(20rem,45dvh)] overflow-y-auto rounded-lg border border-border bg-surface-raised-solid shadow-[var(--shadow-lift)]"
-                  >
-                    <div className="px-2.5 pt-1.5 pb-1 text-2xs tracking-wide text-muted-foreground uppercase">
-                      斜杠命令
-                    </div>
-                    {slashFiltered.map((command, i) => {
-                      const selectedIndex = Math.min(slashIndex, slashFiltered.length - 1);
-                      return (
-                        <button
-                          key={command.name}
-                          type="button"
-                          id={`agent-slash-list-${command.name}`}
-                          role="option"
-                          aria-selected={i === selectedIndex}
-                          tabIndex={-1}
-                          onMouseDown={(e) => e.preventDefault()}
-                          onMouseEnter={() => setSlashIndex(i)}
-                          onClick={() => acceptSlash(command)}
-                          className={`flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-sm transition-colors ${
-                            i === selectedIndex
-                              ? 'bg-state-active text-foreground'
-                              : 'text-muted-foreground hover:bg-state-hover'
-                          }`}
-                        >
-                          <Icon name={command.icon} className="size-3.5 shrink-0" />
-                          <span className="shrink-0 font-medium text-foreground">
-                            /{command.name}
-                          </span>
-                          <span className="min-w-0 flex-1 truncate text-xs">
-                            {command.label} · {command.desc}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-
-                {composerError && (
-                  <p role="alert" className="px-4 pt-2 text-xs text-destructive-text">
-                    {composerError}
-                  </p>
-                )}
-
-                {images.length > 0 && (
-                  <div className="flex flex-wrap gap-2 px-3 pt-2.5">
-                    {images.map((img, i) => (
-                      <span key={`${img.name}-${i}`} className="relative shrink-0">
-                        {img.previewUrl && (
-                          <img
-                            src={img.previewUrl}
-                            alt={img.name}
-                            className="h-16 w-24 rounded-md border border-border-seam object-cover"
-                          />
-                        )}
-                        <button
-                          type="button"
-                          aria-label={`移除图片 ${img.name}`}
-                          title={`移除图片 ${img.name}`}
-                          onMouseDown={(e) => e.preventDefault()}
-                          onClick={() => {
-                            setImages((prev) => prev.filter((_, idx) => idx !== i));
-                            composerRef.current?.focus({ preventScroll: true });
-                          }}
-                          className="absolute -right-1 -top-1 z-10 inline-flex size-4 items-center justify-center rounded-full bg-black/55 text-white transition-colors hover:bg-black/70"
-                        >
-                          <Icon name="close" className="size-2.5" />
-                        </button>
-                      </span>
-                    ))}
-                  </div>
-                )}
-
-                {streaming && (
-                  <div role="status" className="px-4 pt-2 text-xs text-muted-foreground">
-                    智能体执行中，可直接输入内容并回车发送实时引导
-                  </div>
-                )}
-
-                <Textarea
-                  ref={composerRef}
-                  rows={1}
-                  value={input}
-                  role="combobox"
-                  aria-label="给智能体发消息"
-                  aria-autocomplete="list"
-                  aria-expanded={slashOpen}
-                  aria-controls={slashOpen ? 'agent-slash-list' : undefined}
-                  aria-activedescendant={
-                    slashOpen
-                      ? `agent-slash-list-${
-                          slashFiltered[Math.min(slashIndex, slashFiltered.length - 1)]?.name
-                        }`
-                      : undefined
-                  }
-                  placeholder={
-                    streaming
-                      ? '输入引导内容，或输入 /stop 停止...'
-                      : '给 Agent 发消息...（Enter 发送，Shift+Enter 换行）'
-                  }
-                  className="max-h-[max(68px,calc(50dvh-3rem))] min-h-[68px] w-full resize-none border-0 bg-transparent px-4 pt-3 pb-1 pr-14 text-sm leading-relaxed shadow-none placeholder:font-light placeholder:text-subtle-foreground/70 focus-visible:ring-0"
-                  onChange={(e) => setInput(e.target.value)}
-                  onPaste={(e) => {
-                    if (e.clipboardData?.files?.length) {
-                      e.preventDefault();
-                      void attachImageFiles(e.clipboardData.files);
-                    }
-                  }}
-                  onKeyDown={(e) => {
-                    const composing = e.nativeEvent.isComposing || e.keyCode === 229;
-                    if (slashOpen && !composing) {
-                      if (e.key === 'ArrowDown') {
-                        e.preventDefault();
-                        setSlashIndex((i) => (i + 1) % slashFiltered.length);
-                        return;
-                      }
-                      if (e.key === 'ArrowUp') {
-                        e.preventDefault();
-                        setSlashIndex(
-                          (i) => (i - 1 + slashFiltered.length) % slashFiltered.length,
-                        );
-                        return;
-                      }
-                      if ((e.key === 'Enter' || e.key === 'Tab') && !e.shiftKey) {
-                        e.preventDefault();
-                        acceptSlash(slashFiltered[Math.min(slashIndex, slashFiltered.length - 1)]);
-                        return;
-                      }
-                      if (e.key === 'Escape') {
-                        e.preventDefault();
-                        setSlashDismissed(true);
-                        return;
-                      }
-                    }
-                    if (e.key === 'Enter' && !e.shiftKey && !composing) {
-                      e.preventDefault();
-                      void handleSend();
-                    }
-                  }}
-                />
-
-                <div className="relative flex shrink-0 select-none flex-row flex-wrap items-center gap-3 pb-2 pl-3.5 pr-[13px] pt-1.5">
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    accept="image/*"
-                    multiple
-                    className="hidden"
-                    onChange={(e) => {
-                      if (e.target.files) void attachImageFiles(e.target.files);
-                      e.target.value = '';
-                    }}
-                  />
-                  <div className="flex min-w-9 flex-1 items-center gap-1">
-                    <span className="flex h-8 min-w-0 items-center gap-1 px-1 text-xs text-muted-foreground">
-                      <Icon name="cpu" className="size-3.5 shrink-0" />
-                      <span className="truncate">{st.model || '未配置模型'}</span>
-                    </span>
-                    <Select value={reasoningOverride} onValueChange={setReasoningOverride}>
-                      <SelectTrigger
-                        aria-label="推理强度"
-                        className="h-8 w-fit min-w-0 items-center justify-start gap-1 border-none bg-transparent px-1 text-xs text-muted-foreground shadow-none"
-                      >
-                        <Icon name="brain" className="size-3.5 shrink-0" />
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="default">默认</SelectItem>
-                        <SelectItem value="off">关闭</SelectItem>
-                        <SelectItem value="low">低</SelectItem>
-                        <SelectItem value="medium">中</SelectItem>
-                        <SelectItem value="high">高</SelectItem>
-                      </SelectContent>
-                    </Select>
-                    <button
-                      type="button"
-                      title="添加图片"
-                      aria-label="添加图片"
-                      onClick={() => fileInputRef.current?.click()}
-                      className="flex size-8 shrink-0 items-center justify-center rounded-md text-subtle-foreground/75 transition-colors hover:bg-state-hover hover:text-muted-foreground"
-                    >
-                      <Icon name="paperclip" className="size-4" />
-                    </button>
-                  </div>
-
-                  <div className="flex min-w-0 max-w-full shrink-0 flex-wrap items-center justify-end gap-1">
-                    {streaming && input.trim() && (
-                      <Button
-                        kind="quiet"
-                        size="icon"
-                        aria-label="发送引导"
-                        title="发送引导 · Ctrl / ⌘ Enter"
-                        onClick={() => void handleSend()}
-                      >
-                        <Icon name="zap" size={15} />
-                      </Button>
-                    )}
-                    {streaming ? (
-                      <Button
-                        kind="secondary"
-                        size="icon"
-                        aria-label="停止"
-                        title="停止 · Esc"
-                        onClick={handleStop}
-                      >
-                        <Icon name="square" size={13} />
-                      </Button>
-                    ) : (
-                      <Button
-                        kind="primary"
-                        size="icon"
-                        aria-label="发送"
-                        title="发送 · Enter"
-                        onClick={() => void handleSend()}
-                        disabled={!input.trim() && images.length === 0}
-                      >
-                        <Icon name="cornerDownLeft" size={15} />
-                      </Button>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              {/* rdev footer strip: device + connection | permissions + context */}
-              <div className="mt-1 flex min-h-6 max-h-6 select-none items-center justify-between gap-2 overflow-hidden pl-[15px] pr-3.5 max-md:mt-0 max-md:min-h-11 max-md:max-h-11">
-                <button type="button" aria-label="选择目标设备" title={selectedDeviceLabel}
-                  onClick={() => { setSidebarOpen(true); setDevicePickerOpen(true); }}
-                  className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden rounded text-xs text-muted-foreground hover:text-foreground">
-                  {effectivePanelDeviceId ? (
-                    <OsIcon
-                      osName={devices.find((d) => d.id === effectivePanelDeviceId)?.osName}
-                      className="size-4 shrink-0"
-                    />
-                  ) : (
-                    <Icon name="device" className="size-4 shrink-0" />
-                  )}
-                  <span className="min-w-0 truncate">{selectedDeviceLabel}</span>
-                  <span
-                    className={`size-1.5 shrink-0 rounded-full ${
-                      st.enabled ? 'bg-success' : 'bg-destructive'
-                    }`}
-                  />
-                </button>
-                <span className="flex shrink-0 items-center gap-2">
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <button
-                        type="button"
-                        aria-label="下次执行权限模式"
-                        title="新执行轮次的工具审批策略"
-                        className={`flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1 text-xs transition-colors ${
-                          permMode === 'auto'
-                            ? 'text-warning-text hover:text-warning-text data-[state=open]:text-warning-text'
-                            : 'text-muted-foreground hover:text-foreground'
-                        }`}
-                      >
-                        <Icon
-                          name={PERM_MODES.find((p) => p.mode === permMode)?.icon ?? 'shield'}
-                          className="size-3.5"
-                        />
-                        {PERM_MODES.find((p) => p.mode === permMode)?.label ?? '写操作需批准'}
-                        <Icon name="chevronDown" className="size-3.5 text-subtle-foreground/75" />
-                      </button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end">
-                      {PERM_MODES.map((p, i) => (
-                        <Fragment key={p.mode}>
-                          {i > 0 && <DropdownMenuSeparator />}
-                          <DropdownMenuItem onSelect={() => setPermMode(p.mode)}>
-                            <span
-                              className={`flex min-w-0 flex-1 items-start gap-2 ${
-                                p.mode === 'auto' ? 'text-warning-text' : ''
-                              }`}
-                            >
-                              <Icon name={p.icon} className="size-4 shrink-0" />
-                              <span className="min-w-0 flex-1">
-                                <span className="block">{p.label}</span>
-                                <span className="block text-2xs text-muted-foreground">{p.hint}</span>
-                              </span>
-                            </span>
-                            {permMode === p.mode && (
-                              <Icon name="check" className="size-4 shrink-0" />
-                            )}
-                          </DropdownMenuItem>
-                        </Fragment>
-                      ))}
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                  {activeThread &&
-                    (activeThread.inputTokens > 0 || activeThread.outputTokens > 0) && (
-                      <button
-                        type="button"
-                        disabled={compacting || streaming}
-                        onClick={() => void handleCompact()}
-                        title="点击压缩当前会话上下文"
-                        className="cursor-pointer disabled:opacity-50"
-                      >
-                        <ContextWindowIndicator
-                          used={activeThread.inputTokens + activeThread.outputTokens}
-                          t={agentT}
-                        />
-                      </button>
-                    )}
-                </span>
-              </div>
-            </div>
-          </footer>
-        </section>
-      )}
-
-      {/* Draggable Split Resize Handle */}
-      {rightTab && !panelExpanded && (
-        <div
-          role="separator"
-          aria-orientation="vertical"
-          title="拖拽调整右侧面板宽度"
-          onPointerDown={startPanelResize}
-          className="group relative z-10 w-0 shrink-0 cursor-col-resize"
-        >
-          <span className="absolute inset-y-0 -left-2 w-4 cursor-col-resize touch-none" />
-          <span
-            aria-hidden
-            className="pointer-events-none absolute inset-y-0 left-0 z-10 w-px bg-border-seam transition-colors group-hover:bg-border"
-          />
-        </div>
-      )}
-
-      {/* 3. Right Dockable Device Workspace Panel (rdev AgentRightPanel layout) */}
-      {rightTab && (
-        <aside
-          style={panelExpanded ? undefined : { width: `${panelWidthPct}%` }}
-          className={
-            panelExpanded
-              ? 'flex min-h-0 min-w-0 flex-1 flex-col bg-sidebar'
-              : 'flex min-h-0 min-w-[360px] max-w-[75%] shrink-0 flex-col bg-sidebar'
-          }
-        >
-          <div className="flex min-h-9 shrink-0 items-center justify-between gap-2 bg-sidebar px-4 py-0.5 select-none">
-            <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto no-scrollbar">
-              {(
-                [
-                  { id: 'files', label: '文件', icon: 'folder' },
-                  { id: 'terminal', label: '终端', icon: 'terminal' },
-                  { id: 'desktop', label: '桌面', icon: 'monitor' },
-                  { id: 'telemetry', label: '监控', icon: 'activity' },
-                ] as const
-              ).map((item) => {
-                const active = rightTab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => setRightTab(item.id)}
-                    className={`inline-flex h-7 max-w-[196px] shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-1.5 text-xs transition-colors ${
-                      active
-                        ? 'bg-state-active text-foreground'
-                        : 'text-muted-foreground hover:bg-state-hover hover:text-foreground'
-                    }`}
-                  >
-                    <Icon name={item.icon} className="size-3.5 shrink-0" />
-                    {item.label}
-                  </button>
-                );
-              })}
-            </div>
-            <div className="flex min-w-0 shrink-0 items-center gap-1">
-              <Button
-                kind="quiet"
-                className="h-7 max-w-32 gap-1 px-2 text-xs"
-                onClick={() => setPanelPickerOpen(true)}
-                aria-label="切换面板设备"
-              >
-                <span className="truncate">{panelDeviceRow?.name ?? '选择设备'}</span>
-                <Icon name="chevronDown" className="size-3 shrink-0" />
-              </Button>
-              <Button
-                kind="quiet"
-                size="icon"
-                onClick={() => setPanelFull((v) => !v)}
-                className="max-md:hidden"
-                title={panelFull ? '退出全屏' : '最大化右侧面板'}
-                aria-label={panelFull ? '退出全屏' : '最大化右侧面板'}
-                aria-pressed={panelFull}
-              >
-                <span className="text-sm leading-none">{panelFull ? '⤡' : '⤢'}</span>
-              </Button>
-              <Button
-                kind="quiet"
-                size="icon"
-                onClick={() => {
-                  setPanelFull(false);
-                  setRightTab(null);
-                }}
-                title="关闭右侧面板"
-                aria-label="关闭右侧面板"
-              >
-                <Icon name="close" size={14} />
-              </Button>
-            </div>
-          </div>
-
-          <div className="min-h-0 flex-1 overflow-auto px-4 py-3">
-            {!effectivePanelDeviceId ? (
-              <Feedback title="暂无可用设备">请先接入至少一台设备。</Feedback>
-            ) : panelDeviceDetailQuery.isPending ? (
-              <PanelLoadingSkeleton variant={rightTab} compact label="正在加载设备工作区…" />
-            ) : panelDeviceDetailQuery.data ? (
-              <Suspense
-                fallback={<PanelLoadingSkeleton variant={rightTab} compact label="正在加载模块…" />}
-              >
-                {rightTab === 'desktop' ? (
-                  <DesktopWorkspace
-                    device={panelDeviceDetailQuery.data}
-                    online={Boolean(panelDeviceRow?.online)}
-                    immersive={false}
-                    onToggleImmersive={() => {}}
-                  />
-                ) : rightTab === 'terminal' ? (
-                  <TerminalWorkspace
-                    device={panelDeviceDetailQuery.data}
-                    online={Boolean(panelDeviceRow?.online)}
-                    devices={devices}
-                  />
-                ) : rightTab === 'files' ? (
-                  <FilesWorkspace
-                    device={panelDeviceDetailQuery.data}
-                    online={Boolean(panelDeviceRow?.online)}
-                  />
-                ) : (
-                  <DeviceTelemetryMonitor
-                    device={panelDeviceDetailQuery.data}
-                    online={Boolean(panelDeviceRow?.online)}
-                    onRefresh={() => void panelDeviceDetailQuery.refetch()}
-                    refreshing={panelDeviceDetailQuery.isFetching}
-                  />
-                )}
-              </Suspense>
-            ) : (
-              <Feedback title="无法加载设备详情">请确认对该设备拥有访问权限。</Feedback>
-            )}
-          </div>
-          {panelDeviceRow && (
-            <div className="flex h-8 shrink-0 items-center justify-between border-t border-border-seam bg-sidebar/80 px-3.5 text-2xs text-muted-foreground">
-              <span className="inline-flex min-w-0 items-center gap-1.5 truncate">
-                <span
-                  aria-hidden="true"
-                  className={`size-1.5 shrink-0 rounded-full ${
-                    panelDeviceRow.online ? 'bg-success' : 'bg-muted-foreground/40'
-                  }`}
-                />
-                <span className="truncate font-medium text-foreground/90">
-                  {panelDeviceRow.name}
-                </span>
-                {panelDeviceRow.ip && (
-                  <span className="font-mono text-subtle-foreground tabular-nums">
-                    · {panelDeviceRow.ip}
-                  </span>
-                )}
-              </span>
-              <span className="shrink-0 font-mono text-subtle-foreground">
-                {rightTab === 'desktop'
-                  ? '实时桌面'
-                  : rightTab === 'terminal'
-                    ? '远程终端'
-                    : rightTab === 'files'
-                      ? '文件浏览'
-                      : '实时遥测'}
-              </span>
-            </div>
-          )}
-        </aside>
-      )}
-
-      {/* Rename thread dialog (no native prompt) */}
-      <Dialog open={panelPickerOpen} onOpenChange={setPanelPickerOpen}>
-        <DialogContent className="sm:max-w-sm">
-          <DialogHeader>
-            <DialogTitle>切换面板设备</DialogTitle>
-            <DialogDescription>可选设备来自当前会话的设备范围。</DialogDescription>
-          </DialogHeader>
-          <div className="h-[min(55dvh,26rem)]">
-            <DeviceRail
-              devices={scopedDevices}
-              selectedId={effectivePanelDeviceId ? String(effectivePanelDeviceId) : ''}
-              allowDrag={false}
-              onSelect={(id) => {
-                setPanelDeviceId(Number(id));
-                setPanelPickerOpen(false);
-              }}
-              loading={devicesQuery.isPending}
-              error={deviceListError}
-              onRefresh={refreshDevices}
-              className="lg:w-full xl:w-full"
-              {...deviceGroups}
-            />
-          </div>
-        </DialogContent>
-      </Dialog>
-
-      <Dialog
-        open={renameTarget !== null}
-        onOpenChange={(open) => {
-          if (!open) setRenameTarget(null);
-        }}
-      >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>重命名会话</DialogTitle>
-            <DialogDescription>修改当前会话在侧栏和标题栏显示的名称。</DialogDescription>
-          </DialogHeader>
-          <form
-            onSubmit={(event) => {
-              event.preventDefault();
-              submitRenameDialog();
-            }}
-          >
-            <Input
-              autoFocus
-              value={renameInput}
-              maxLength={80}
-              onChange={(event) => setRenameInput(event.target.value)}
-              placeholder="会话名称"
-            />
             <DialogFooter className="mt-4">
-              <Button kind="secondary" onClick={() => setRenameTarget(null)}>
+              <Button
+                kind="secondary"
+                disabled={deleteMut.isPending}
+                onClick={() => {
+                  setDeleteTarget(null);
+                  setManagementError('');
+                }}
+              >
                 取消
               </Button>
-              <Button kind="primary" type="submit" disabled={!renameInput.trim()}>
-                保存
+              <Button
+                kind="destructive"
+                disabled={deleteMut.isPending}
+                onClick={() => {
+                  if (!deleteTarget) return;
+                  setManagementError('');
+                  deleteMut.mutate(deleteTarget.id);
+                }}
+              >
+                {deleteMut.isPending ? '正在删除...' : '删除'}
               </Button>
             </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
-
-      {/* Delete confirmation dialog (no native confirm) */}
-      <Dialog
-        open={deleteTarget !== null}
-        onOpenChange={(open) => {
-          if (!open && !deleteMut.isPending) {
-            setDeleteTarget(null);
-            setManagementError('');
-          }
-        }}
-      >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>删除会话</DialogTitle>
-            <DialogDescription>
-              确定删除「{deleteTarget?.title || ''}」吗？删除后将无法恢复该会话的历史记录。
-            </DialogDescription>
-          </DialogHeader>
-          {managementError && (
-            <p role="alert" className="text-xs text-destructive-text">
-              {managementError}
-            </p>
-          )}
-          <DialogFooter className="mt-4">
-            <Button
-              kind="secondary"
-              disabled={deleteMut.isPending}
-              onClick={() => {
-                setDeleteTarget(null);
-                setManagementError('');
-              }}
-            >
-              取消
-            </Button>
-            <Button
-              kind="destructive"
-              disabled={deleteMut.isPending}
-              onClick={() => {
-                if (!deleteTarget) return;
-                setManagementError('');
-                deleteMut.mutate(deleteTarget.id);
-              }}
-            >
-              {deleteMut.isPending ? '正在删除...' : '删除'}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    </div>
+          </DialogContent>
+        </Dialog>
+      </div>
+    </TooltipProvider>
   );
 }

@@ -41,6 +41,7 @@ export {
 } from './dialog';
 export {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuIndicator,
   DropdownMenuItem,
@@ -48,8 +49,27 @@ export {
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from './dropdown';
+export { ConversationTimeline, type ConversationTimelineProps } from './conversation';
+export {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+  type PopoverContentProps,
+  type PopoverProps,
+  type PopoverTriggerProps,
+} from './popover';
+export { TabPill, type TabPillProps } from './tab-pill';
+export {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from './tooltip';
 export { EmptyState, type EmptyStateProps } from './empty-state';
 export {
   FilePicker,
