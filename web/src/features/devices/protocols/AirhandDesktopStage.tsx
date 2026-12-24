@@ -1,3 +1,4 @@
+import type { CSSProperties } from 'react';
 import {
   AirhandCanvas,
   type AirhandCanvasProps,
@@ -11,6 +12,7 @@ export type { AirhandCanvasProps, AirhandDisplayInfo, AirhandSessionApi, Airhand
 
 /**
  * Reusable Airhand (QUIC UDP 4433 / WSS + WebCodecs avcC/AVCC) remote desktop stage.
+ * Uses layout-aware CSS zoom so scrollbars expand cleanly in both windowed and fullscreen modes.
  */
 export function AirhandDesktopStage({
   fullscreen = false,
@@ -27,10 +29,7 @@ export function AirhandDesktopStage({
       {isScaled ? (
         <div
           className="m-auto flex shrink-0 items-center justify-center"
-          style={{
-            transform: `scale(${zoom})`,
-            transformOrigin: 'top left',
-          }}
+          style={{ zoom } as CSSProperties}
         >
           <AirhandCanvas {...props} fit="actual" />
         </div>

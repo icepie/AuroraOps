@@ -2,7 +2,7 @@
 import type { AirhandAudioStatus } from './airhand/AirhandCanvas';
 import { AirhandControls } from './protocols/AirhandControls';
 import { DesktopFullscreenBar } from './protocols/DesktopFullscreenBar';
-import { DesktopZoomControl, type DesktopZoom } from './protocols/DesktopZoomControl';
+import { DesktopSvgIcon, DesktopZoomControl, type DesktopZoom } from './protocols/DesktopZoomControl';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Device } from '../../api/contracts';
 import { createApiClient } from '../../api/client';
@@ -2108,15 +2108,15 @@ export function DesktopWorkspace({
               onClick={() => airhandApiRef.current?.setAudio(!audioStatus.enabled)}
               className="h-7 gap-1.5 px-2 text-xs"
             >
-              <span
-                aria-hidden="true"
+              <DesktopSvgIcon
+                name={audioStatus.enabled ? 'volumeOn' : 'volumeOff'}
+                size={14}
                 className={cn(
-                  'size-1.5 rounded-full',
                   audioStatus.enabled
                     ? audioStatus.state === 'error'
-                      ? 'bg-destructive'
-                      : 'bg-success'
-                    : 'bg-muted-foreground/50',
+                      ? 'text-destructive'
+                      : 'text-success'
+                    : 'text-muted-foreground',
                 )}
               />
               <span>
@@ -2163,7 +2163,7 @@ export function DesktopWorkspace({
               onClick={handleScreenshot}
               className="size-7"
             >
-              <Icon name="download" size={14} />
+              <DesktopSvgIcon name="camera" size={14} />
             </Button>
           </Tooltip>
           <span className="session-separator" aria-hidden="true" />
@@ -2188,9 +2188,9 @@ export function DesktopWorkspace({
               </Button>
             </Tooltip>
           )}
-          <Tooltip label="全屏显示">
+          <Tooltip label={isFullscreen ? '退出全屏' : '全屏显示'}>
             <Button kind="quiet" size="icon" aria-label="全屏" onClick={handleFullscreen} className="size-7">
-              <Icon name="monitor" size={14} />
+              <DesktopSvgIcon name={isFullscreen ? 'minimize' : 'maximize'} size={14} />
             </Button>
           </Tooltip>
           {state === 'connected' || state === 'connecting' ? (
@@ -2860,36 +2860,55 @@ export function DesktopWorkspace({
           />
         )}
         {protocol === 'weylus' && (
-          <WeylusDesktopStage
-            viewerRef={viewerRef}
-            videoRef={videoRef}
-            overlayRef={overlayRef}
+          <div
+            className={cn(
+              'flex min-h-0 w-full flex-1',
+              typeof zoom === 'number' ? 'overflow-auto' : 'overflow-hidden',
+            )}
+          >
+            <div
+              className="m-auto flex h-full w-full min-h-0 flex-1"
+              style={typeof zoom === 'number' ? ({ zoom } as React.CSSProperties) : undefined}
+            >
+              <WeylusDesktopStage
+                viewerRef={viewerRef}
+                videoRef={videoRef}
+                overlayRef={overlayRef}
+                hasFrame={hasFrame}
+                controlling={controlling}
+                showCursor={settings.showCursor}
+                objectFit={gpuObjectFit}
+                state={state}
+                errorMsg={errorMsg}
+                disconnected={disconnected}
+                onVideoDims={setVideoDims}
+              />
+            </div>
+          </div>
+        )}
+        <div
+          className={cn(
+            protocol === 'mjpeg' ? 'm-auto flex shrink-0 items-center justify-center' : 'hidden',
+          )}
+          style={protocol === 'mjpeg' && typeof zoom === 'number' ? ({ zoom } as React.CSSProperties) : undefined}
+        >
+          <MjpegDesktopStage
+            active={protocol === 'mjpeg'}
+            canvasRef={canvasRef}
+            stageRef={stageRef}
+            lastMoveSentRef={lastMoveSentRef}
             hasFrame={hasFrame}
+            fit={settings.fit}
             controlling={controlling}
             showCursor={settings.showCursor}
-            objectFit={gpuObjectFit}
+            remoteCssCursor={remoteCssCursor}
             state={state}
             errorMsg={errorMsg}
             disconnected={disconnected}
-            onVideoDims={setVideoDims}
+            mapPointerCoords={mapPointerCoords}
+            sendInput={sendInput}
           />
-        )}
-        <MjpegDesktopStage
-          active={protocol === 'mjpeg'}
-          canvasRef={canvasRef}
-          stageRef={stageRef}
-          lastMoveSentRef={lastMoveSentRef}
-          hasFrame={hasFrame}
-          fit={settings.fit}
-          controlling={controlling}
-          showCursor={settings.showCursor}
-          remoteCssCursor={remoteCssCursor}
-          state={state}
-          errorMsg={errorMsg}
-          disconnected={disconnected}
-          mapPointerCoords={mapPointerCoords}
-          sendInput={sendInput}
-        />
+        </div>
       </div>
     </Card>
   );

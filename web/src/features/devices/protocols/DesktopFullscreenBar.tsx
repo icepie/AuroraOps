@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Icon, cn } from '../../../components/ui';
 import {
   DESKTOP_ZOOM_STEPS,
+  DesktopSvgIcon,
   formatDesktopZoom,
   stepDesktopZoom,
   type DesktopZoom,
@@ -197,12 +198,10 @@ export function DesktopFullscreenBar({
             type="button"
             disabled={audioDisabled}
             onClick={onToggleAudio}
+            title={audioEnabled ? '关闭远程声音' : '开启远程声音'}
             className={cn(hudBtn, audioEnabled && 'bg-emerald-500/20 text-emerald-300')}
           >
-            <span
-              aria-hidden="true"
-              className={cn('size-1.5 rounded-full', audioEnabled ? 'bg-emerald-400' : 'bg-zinc-500')}
-            />
+            <DesktopSvgIcon name={audioEnabled ? 'volumeOn' : 'volumeOff'} size={14} />
             <span>{audioEnabled ? '声音开' : '声音'}</span>
           </button>
         )}
@@ -212,11 +211,12 @@ export function DesktopFullscreenBar({
           <button
             type="button"
             aria-label="缩小画面"
+            title="缩小"
             disabled={typeof zoom === 'number' && zoom <= DESKTOP_ZOOM_STEPS[0]}
             onClick={() => onZoomChange(stepDesktopZoom(zoom, 'out'))}
-            className="inline-flex size-6 cursor-pointer items-center justify-center rounded-full text-sm text-zinc-200 hover:bg-white/15 hover:text-white disabled:opacity-40"
+            className="inline-flex size-6 cursor-pointer items-center justify-center rounded-full text-zinc-200 hover:bg-white/15 hover:text-white disabled:opacity-40"
           >
-            −
+            <DesktopSvgIcon name="zoomOut" size={13} />
           </button>
           <button
             type="button"
@@ -230,11 +230,12 @@ export function DesktopFullscreenBar({
           <button
             type="button"
             aria-label="放大画面"
+            title="放大"
             disabled={typeof zoom === 'number' && zoom >= DESKTOP_ZOOM_STEPS[DESKTOP_ZOOM_STEPS.length - 1]}
             onClick={() => onZoomChange(stepDesktopZoom(zoom, 'in'))}
-            className="inline-flex size-6 cursor-pointer items-center justify-center rounded-full text-sm text-zinc-200 hover:bg-white/15 hover:text-white disabled:opacity-40"
+            className="inline-flex size-6 cursor-pointer items-center justify-center rounded-full text-zinc-200 hover:bg-white/15 hover:text-white disabled:opacity-40"
           >
-            +
+            <DesktopSvgIcon name="zoomIn" size={13} />
           </button>
           {openMenu === 'zoom' && (
             <div
@@ -340,7 +341,7 @@ export function DesktopFullscreenBar({
           onClick={onScreenshot}
           className={cn(hudBtn, 'w-[30px] justify-center px-0')}
         >
-          <Icon name="download" size={14} />
+          <DesktopSvgIcon name="camera" size={14} />
         </button>
 
         {showKeyframe && onRequestKeyframe && (
@@ -359,16 +360,17 @@ export function DesktopFullscreenBar({
         <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-white/14" />
 
         <button type="button" onClick={onExitFullscreen} className={hudBtn}>
-          <Icon name="close" size={14} />
+          <DesktopSvgIcon name="minimize" size={14} />
           <span>退出全屏</span>
         </button>
 
         <button
           type="button"
           onClick={onDisconnect}
-          className="inline-flex h-[30px] cursor-pointer items-center rounded-full px-2.5 text-[13px] text-rose-300 transition-colors hover:bg-rose-500/20 hover:text-rose-200"
+          className="inline-flex h-[30px] cursor-pointer items-center gap-1 rounded-full px-2.5 text-[13px] text-rose-300 transition-colors hover:bg-rose-500/20 hover:text-rose-200"
         >
-          断开
+          <DesktopSvgIcon name="power" size={13} />
+          <span>断开</span>
         </button>
       </nav>
     </div>

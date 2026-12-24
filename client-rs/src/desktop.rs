@@ -1062,10 +1062,23 @@ mod linux_x11 {
         const BUTTON_RELEASE: u8 = 5;
         const KEY_PRESS: u8 = 2;
         const KEY_RELEASE: u8 = 3;
+        const WHEEL_STEP: f64 = 60.0;
+
+        // Drain queued X11 events (e.g. MappingNotify) so the connection buffer never stalls.
+        while conn.poll_for_event().ok().flatten().is_some() {}
+
+        static WHEEL_ACC: std::sync::OnceLock<std::sync::Mutex<(f64, f64)>> =
+            std::sync::OnceLock::new();
+        let wheel_acc = WHEEL_ACC.get_or_init(|| std::sync::Mutex::new((0.0, 0.0)));
 
         match ev.ev_type.as_str() {
             "mouse_move" => {
                 let _ = conn.xtest_fake_input(MOTION_NOTIFY, 0, 0, root, abs_x, abs_y, 0);
+            }
+            "mouse_delta" => {
+                let rx = ev.x.clamp(i16::MIN as i32, i16::MAX as i32) as i16;
+                let ry = ev.y.clamp(i16::MIN as i32, i16::MAX as i32) as i16;
+                let _ = conn.xtest_fake_input(MOTION_NOTIFY, 1, 0, root, rx, ry, 0);
             }
             "mouse_down" => {
                 let btn = x11_button(ev.button);
@@ -1078,15 +1091,36 @@ mod linux_x11 {
                 let _ = conn.xtest_fake_input(BUTTON_RELEASE, btn, 0, root, abs_x, abs_y, 0);
             }
             "wheel" => {
-                if ev.delta_y != 0.0 {
-                    let btn = if ev.delta_y < 0.0 { 4 } else { 5 };
-                    let _ = conn.xtest_fake_input(BUTTON_PRESS, btn, 0, root, abs_x, abs_y, 0);
-                    let _ = conn.xtest_fake_input(BUTTON_RELEASE, btn, 0, root, abs_x, abs_y, 0);
-                }
-                if ev.delta_x != 0.0 {
-                    let btn = if ev.delta_x < 0.0 { 6 } else { 7 };
-                    let _ = conn.xtest_fake_input(BUTTON_PRESS, btn, 0, root, abs_x, abs_y, 0);
-                    let _ = conn.xtest_fake_input(BUTTON_RELEASE, btn, 0, root, abs_x, abs_y, 0);
+                if let Ok(mut acc) = wheel_acc.lock() {
+                    let add = |a: f64, d: f64| if a * d < 0.0 { d } else { a + d };
+                    if ev.delta_y != 0.0 {
+                        let d = if ev.delta_y.abs() >= WHEEL_STEP {
+                            ev.delta_y
+                        } else {
+                            ev.delta_y * 1.5
+                        };
+                        acc.1 = add(acc.1, d);
+                        while acc.1.abs() >= WHEEL_STEP {
+                            let btn = if acc.1 < 0.0 { 4 } else { 5 };
+                            let _ = conn.xtest_fake_input(BUTTON_PRESS, btn, 0, root, abs_x, abs_y, 0);
+                            let _ = conn.xtest_fake_input(BUTTON_RELEASE, btn, 0, root, abs_x, abs_y, 0);
+                            acc.1 -= WHEEL_STEP * acc.1.signum();
+                        }
+                    }
+                    if ev.delta_x != 0.0 {
+                        let d = if ev.delta_x.abs() >= WHEEL_STEP {
+                            ev.delta_x
+                        } else {
+                            ev.delta_x * 1.5
+                        };
+                        acc.0 = add(acc.0, d);
+                        while acc.0.abs() >= WHEEL_STEP {
+                            let btn = if acc.0 < 0.0 { 6 } else { 7 };
+                            let _ = conn.xtest_fake_input(BUTTON_PRESS, btn, 0, root, abs_x, abs_y, 0);
+                            let _ = conn.xtest_fake_input(BUTTON_RELEASE, btn, 0, root, abs_x, abs_y, 0);
+                            acc.0 -= WHEEL_STEP * acc.0.signum();
+                        }
+                    }
                 }
             }
             "key_down" => {
@@ -1099,6 +1133,30 @@ mod linux_x11 {
                 let kc = x11_keycode(&ev.code, &ev.key);
                 if kc != 0 {
                     let _ = conn.xtest_fake_input(KEY_RELEASE, kc, 0, root, 0, 0, 0);
+                }
+            }
+            "text" => {
+                const SHIFT_L: u8 = 50;
+                for ch in ev.text.chars() {
+                    let (kc, shift) = match ch {
+                        '\r' | '\n' => (36, false),
+                        '\t' => (23, false),
+                        ' ' => (65, false),
+                        'a'..='z' => (x11_keycode("", &ch.to_string()), false),
+                        'A'..='Z' => (x11_keycode("", &ch.to_string()), true),
+                        '0'..='9' => (x11_keycode("", &ch.to_string()), false),
+                        _ => (0, false),
+                    };
+                    if kc != 0 {
+                        if shift {
+                            let _ = conn.xtest_fake_input(KEY_PRESS, SHIFT_L, 0, root, 0, 0, 0);
+                        }
+                        let _ = conn.xtest_fake_input(KEY_PRESS, kc, 0, root, 0, 0, 0);
+                        let _ = conn.xtest_fake_input(KEY_RELEASE, kc, 0, root, 0, 0, 0);
+                        if shift {
+                            let _ = conn.xtest_fake_input(KEY_RELEASE, SHIFT_L, 0, root, 0, 0, 0);
+                        }
+                    }
                 }
             }
             _ => {}
@@ -1546,41 +1604,57 @@ mod windows_gdi {
                 SendInput(1, &input, std::mem::size_of::<INPUT>() as i32);
             }
         };
+        const MOUSEEVENTF_XDOWN: u32 = 0x0080;
+        const MOUSEEVENTF_XUP: u32 = 0x0100;
+        const KEYEVENTF_EXTENDEDKEY: u32 = 0x0001;
+        const KEYEVENTF_UNICODE: u32 = 0x0004;
+
         match ev.ev_type.as_str() {
             "mouse_move" => send_mouse(MOUSEEVENTF_MOVE, 0),
-            "mouse_down" => {
-                let flag = match ev.button {
-                    1 => MOUSEEVENTF_MIDDLEDOWN,
-                    2 => MOUSEEVENTF_RIGHTDOWN,
-                    _ => MOUSEEVENTF_LEFTDOWN,
-                };
-                send_mouse(MOUSEEVENTF_MOVE | flag, 0);
-            }
-            "mouse_up" => {
-                let flag = match ev.button {
-                    1 => MOUSEEVENTF_MIDDLEUP,
-                    2 => MOUSEEVENTF_RIGHTUP,
-                    _ => MOUSEEVENTF_LEFTUP,
-                };
-                send_mouse(MOUSEEVENTF_MOVE | flag, 0);
-            }
+            "mouse_down" => match ev.button {
+                1 => send_mouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_MIDDLEDOWN, 0),
+                2 => send_mouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_RIGHTDOWN, 0),
+                3 => send_mouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_XDOWN, 1),
+                4 => send_mouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_XDOWN, 2),
+                _ => send_mouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_LEFTDOWN, 0),
+            },
+            "mouse_up" => match ev.button {
+                1 => send_mouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_MIDDLEUP, 0),
+                2 => send_mouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_RIGHTUP, 0),
+                3 => send_mouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_XUP, 1),
+                4 => send_mouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_XUP, 2),
+                _ => send_mouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_LEFTUP, 0),
+            },
             "wheel" => {
                 if ev.delta_y != 0.0 {
-                    let delta = if ev.delta_y < 0.0 { 120i32 } else { -120i32 };
+                    let raw = (-ev.delta_y * 1.2).round() as i32;
+                    let delta = if raw == 0 {
+                        if ev.delta_y < 0.0 { 30 } else { -30 }
+                    } else {
+                        raw.clamp(-600, 600)
+                    };
                     send_mouse(MOUSEEVENTF_WHEEL, delta as u32);
                 }
                 if ev.delta_x != 0.0 {
-                    let delta = if ev.delta_x > 0.0 { 120i32 } else { -120i32 };
+                    let raw = (ev.delta_x * 1.2).round() as i32;
+                    let delta = if raw == 0 {
+                        if ev.delta_x > 0.0 { 30 } else { -30 }
+                    } else {
+                        raw.clamp(-600, 600)
+                    };
                     send_mouse(MOUSEEVENTF_HWHEEL, delta as u32);
                 }
             }
             "key_down" | "key_up" => {
-                if let Some(vk) = win_vk(&ev.code, &ev.key) {
-                    let flags = if ev.ev_type == "key_up" {
+                if let Some((vk, extended)) = win_vk(&ev.code, &ev.key) {
+                    let mut flags = if ev.ev_type == "key_up" {
                         KEYEVENTF_KEYUP
                     } else {
                         0
                     };
+                    if extended {
+                        flags |= KEYEVENTF_EXTENDEDKEY;
+                    }
                     let input = INPUT {
                         r#type: INPUT_KEYBOARD,
                         Anonymous: INPUT_0 {
@@ -1598,47 +1672,125 @@ mod windows_gdi {
                     }
                 }
             }
+            "text" => {
+                let mut inputs: Vec<INPUT> = Vec::new();
+                for ch in ev.text.chars() {
+                    if ch == '\r' || ch == '\n' {
+                        for flags in [0u32, KEYEVENTF_KEYUP] {
+                            inputs.push(INPUT {
+                                r#type: INPUT_KEYBOARD,
+                                Anonymous: INPUT_0 {
+                                    ki: KEYBDINPUT {
+                                        wVk: 0x0D,
+                                        wScan: 0,
+                                        dwFlags: flags,
+                                        time: 0,
+                                        dwExtraInfo: 0,
+                                    },
+                                },
+                            });
+                        }
+                        continue;
+                    }
+                    if ch == '\t' {
+                        for flags in [0u32, KEYEVENTF_KEYUP] {
+                            inputs.push(INPUT {
+                                r#type: INPUT_KEYBOARD,
+                                Anonymous: INPUT_0 {
+                                    ki: KEYBDINPUT {
+                                        wVk: 0x09,
+                                        wScan: 0,
+                                        dwFlags: flags,
+                                        time: 0,
+                                        dwExtraInfo: 0,
+                                    },
+                                },
+                            });
+                        }
+                        continue;
+                    }
+                    if ch.is_control() {
+                        continue;
+                    }
+                    let mut buf = [0u16; 2];
+                    for &unit in ch.encode_utf16(&mut buf).iter() {
+                        for flags in [KEYEVENTF_UNICODE, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP] {
+                            inputs.push(INPUT {
+                                r#type: INPUT_KEYBOARD,
+                                Anonymous: INPUT_0 {
+                                    ki: KEYBDINPUT {
+                                        wVk: 0,
+                                        wScan: unit,
+                                        dwFlags: flags,
+                                        time: 0,
+                                        dwExtraInfo: 0,
+                                    },
+                                },
+                            });
+                        }
+                    }
+                }
+                if !inputs.is_empty() {
+                    unsafe {
+                        SendInput(
+                            inputs.len() as u32,
+                            inputs.as_ptr(),
+                            std::mem::size_of::<INPUT>() as i32,
+                        );
+                    }
+                }
+            }
             _ => {}
         }
     }
 
-    fn win_vk(code: &str, key: &str) -> Option<u16> {
+    fn win_vk(code: &str, key: &str) -> Option<(u16, bool)> {
         if let Some(rest) = code.strip_prefix("Key") {
             let b = rest.as_bytes().first().copied()?;
             if b.is_ascii_uppercase() {
-                return Some(b as u16);
+                return Some((b as u16, false));
             }
         }
         if let Some(rest) = code.strip_prefix("Digit") {
             let b = rest.as_bytes().first().copied()?;
             if b.is_ascii_digit() {
-                return Some(b as u16);
+                return Some((b as u16, false));
             }
         }
-        let vk = match code {
-            "Backspace" => 0x08, "Tab" => 0x09, "Enter" | "NumpadEnter" => 0x0D,
-            "ShiftLeft" | "ShiftRight" => 0x10, "ControlLeft" | "ControlRight" => 0x11,
-            "AltLeft" | "AltRight" => 0x12, "CapsLock" => 0x14, "Escape" => 0x1B,
-            "Space" => 0x20, "PageUp" => 0x21, "PageDown" => 0x22, "End" => 0x23,
-            "Home" => 0x24, "ArrowLeft" => 0x25, "ArrowUp" => 0x26, "ArrowRight" => 0x27,
-            "ArrowDown" => 0x28, "Insert" => 0x2D, "Delete" => 0x2E,
-            "MetaLeft" | "OSLeft" => 0x5B, "MetaRight" | "OSRight" => 0x5C,
-            "F1" => 0x70, "F2" => 0x71, "F3" => 0x72, "F4" => 0x73, "F5" => 0x74, "F6" => 0x75,
-            "F7" => 0x76, "F8" => 0x77, "F9" => 0x78, "F10" => 0x79, "F11" => 0x7A, "F12" => 0x7B,
-            "Semicolon" => 0xBA, "Equal" => 0xBB, "Comma" => 0xBC, "Minus" => 0xBD,
-            "Period" => 0xBE, "Slash" => 0xBF, "Backquote" => 0xC0,
-            "BracketLeft" => 0xDB, "Backslash" => 0xDC, "BracketRight" => 0xDD, "Quote" => 0xDE,
+        let res = match code {
+            "Backspace" => (0x08, false), "Tab" => (0x09, false),
+            "Enter" => (0x0D, false), "NumpadEnter" => (0x0D, true),
+            "ShiftLeft" => (0xA0, false), "ShiftRight" => (0xA1, true),
+            "ControlLeft" => (0xA2, false), "ControlRight" => (0xA3, true),
+            "AltLeft" => (0xA4, false), "AltRight" => (0xA5, true),
+            "CapsLock" => (0x14, false), "Escape" => (0x1B, false),
+            "Space" => (0x20, false), "PageUp" => (0x21, true), "PageDown" => (0x22, true),
+            "End" => (0x23, true), "Home" => (0x24, true),
+            "ArrowLeft" => (0x25, true), "ArrowUp" => (0x26, true),
+            "ArrowRight" => (0x27, true), "ArrowDown" => (0x28, true),
+            "Insert" => (0x2D, true), "Delete" => (0x2E, true),
+            "MetaLeft" | "OSLeft" => (0x5B, true), "MetaRight" | "OSRight" => (0x5C, true),
+            "ContextMenu" => (0x5D, true),
+            "F1" => (0x70, false), "F2" => (0x71, false), "F3" => (0x72, false),
+            "F4" => (0x73, false), "F5" => (0x74, false), "F6" => (0x75, false),
+            "F7" => (0x76, false), "F8" => (0x77, false), "F9" => (0x78, false),
+            "F10" => (0x79, false), "F11" => (0x7A, false), "F12" => (0x7B, false),
+            "Semicolon" => (0xBA, false), "Equal" => (0xBB, false), "Comma" => (0xBC, false),
+            "Minus" => (0xBD, false), "Period" => (0xBE, false), "Slash" => (0xBF, false),
+            "Backquote" => (0xC0, false), "BracketLeft" => (0xDB, false),
+            "Backslash" => (0xDC, false), "BracketRight" => (0xDD, false),
+            "Quote" => (0xDE, false),
             _ => {
                 if key.len() == 1 {
                     let b = key.as_bytes()[0].to_ascii_uppercase();
                     if b.is_ascii_alphanumeric() {
-                        return Some(b as u16);
+                        return Some((b as u16, false));
                     }
                 }
                 return None;
             }
         };
-        Some(vk)
+        Some(res)
     }
 
     fn handle_helper_conn(mut stream: TcpStream) {
