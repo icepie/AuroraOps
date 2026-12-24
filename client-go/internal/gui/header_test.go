@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"testing"
 
+	"auroraops-client/internal/state"
+
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
@@ -69,7 +71,7 @@ func TestWindowHeaderRespectsNativeControlInsets(t *testing.T) {
 				if !ok || drag.W < 24 || drag.X < tc.bar.Left || drag.X+drag.W > actions.X+1 {
 					t.Fatalf("missing usable drag area: drag=%+v actions=%+v", drag, actions)
 				}
-				themeBtn, ok := tt.AccessNamed("主题：浅色")
+				themeBtn, ok := tt.Access("主题：浅色")
 				if !ok || themeBtn.Bounds.H != 34 || themeBtn.Bounds.X+themeBtn.Bounds.W > 920-tc.bar.Right+1 {
 					t.Fatalf("theme button must sit cleanly inside header next to native controls: ok=%v btn=%+v", ok, themeBtn)
 				}
@@ -78,53 +80,29 @@ func TestWindowHeaderRespectsNativeControlInsets(t *testing.T) {
 	}
 }
 
-func TestMyGo1InteractiveSmoke(t *testing.T) {
+func TestChatComposerRemainsVisibleAtMinimumWindowSize(t *testing.T) {
+	const width, height = 540, 480
 	app := &auroraApp{
+		page:           "chat",
 		themeMode:      "light",
-		onboardingMode: "nearby",
-		wizardStep:     1,
-		page:           "home",
-		logs:           NewLogRing(16, nil),
+		serviceOnline:  true,
+		showSupportBar: true,
 	}
 	app.status.Enrolled = true
-	app.status.DeviceName = "测试终端-01"
-	app.status.ServerURL = "https://ops.example.com"
-	app.serviceOnline = true
-
-	tt := ui.NewTester(app.view, 920, 640)
-	if !tt.HasText("测试终端-01") {
-		t.Fatalf("expected enrolled device name on home page, got %q", tt.Texts())
+	for id := uint64(1); id <= 30; id++ {
+		app.chatMessages = append(app.chatMessages, state.ChatMessage{
+			ID: id, Direction: "s2c", Content: "一条用于验证滚动和输入区位置的消息",
+		})
 	}
 
-	// Switch to diagnostics tab and verify CrychicUI Terminal renders
-	if err := tt.Click("诊断日志"); err != nil {
-		t.Fatalf("click diagnostics nav: %v", err)
-	}
-	if !tt.HasText("auroraops · diagnostics") {
-		t.Fatalf("expected diagnostics terminal header, got %q", tt.Texts())
-	}
+	tester := ui.NewTester(app.view, width, height)
+	tester.Frame()
 
-	// Switch theme via popover picker
-	if err := tt.Click("主题：浅色"); err != nil {
-		t.Fatalf("click theme trigger: %v", err)
-	}
-	if err := tt.Click("深色"); err != nil {
-		t.Fatalf("click dark theme option: %v", err)
-	}
-	if app.themeModeSig.Peek() != "dark" {
-		t.Fatalf("themeMode = %q, want dark", app.themeModeSig.Peek())
-	}
-
-	// Open & close password modal via CrychicUI Modal
-	app.openPasswordModal("save_profile")
-	tt.Frame()
-	if !tt.HasText("验证设备密码") {
-		t.Fatalf("expected password modal, got %q", tt.Texts())
-	}
-	if err := tt.Click("取消"); err != nil {
-		t.Fatalf("click modal cancel: %v", err)
-	}
-	if app.pwdModalOpenSig.Peek() {
-		t.Fatalf("expected password modal closed after cancel")
+	for _, label := range []string{"发送申请", "+ 选择文件", "粘贴剪贴板", "发送"} {
+		button, ok := tester.Access(label)
+		bounds := button.Bounds
+		if !ok || bounds.W <= 0 || bounds.H <= 0 || bounds.X < 0 || bounds.Y < 0 || bounds.X+bounds.W > width || bounds.Y+bounds.H > height {
+			t.Errorf("chat action %q must remain visible while the conversation scrolls: %+v (found: %v)", label, bounds, ok)
+		}
 	}
 }

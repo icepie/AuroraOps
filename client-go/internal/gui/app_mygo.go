@@ -2,9 +2,9 @@
 
 package gui
 
-// Native MyGo 1.0 + CrychicUI desktop client for AuroraOps (稳定版).
-// Uses retained signal-based MyGo 1.0 UI and github.com/icepie/CrychicUI
-// components with strict IPC v1 isolation from the background service process.
+// Native MyGo + CrychicUI desktop client for AuroraOps (稳定版).
+// Reuses CrychicUI buttons, icons, popovers, and tokens with strict IPC v1
+// isolation from the background service process.
 
 import (
 	"context"
@@ -21,16 +21,15 @@ import (
 	"auroraops-client/internal/ipc"
 	"auroraops-client/internal/service"
 	"auroraops-client/internal/state"
+	cryButton "github.com/ELY-Open-Source/CrychicUI/button"
+	cryCode "github.com/ELY-Open-Source/CrychicUI/code"
+	cryDisplay "github.com/ELY-Open-Source/CrychicUI/display"
+	cryFeedback "github.com/ELY-Open-Source/CrychicUI/feedback"
+	cryIcon "github.com/ELY-Open-Source/CrychicUI/icon"
+	cryOverlay "github.com/ELY-Open-Source/CrychicUI/overlay"
+	crySound "github.com/ELY-Open-Source/CrychicUI/sound"
 	"github.com/egoist/mygo"
-	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	cryButton "github.com/icepie/CrychicUI/button"
-	cryCode "github.com/icepie/CrychicUI/code"
-	cryDisplay "github.com/icepie/CrychicUI/display"
-	cryFeedback "github.com/icepie/CrychicUI/feedback"
-	cryIcon "github.com/icepie/CrychicUI/icon"
-	cryOverlay "github.com/icepie/CrychicUI/overlay"
-	crySound "github.com/icepie/CrychicUI/sound"
 )
 
 const (
@@ -100,18 +99,10 @@ type regionInput struct {
 	CityName     string
 }
 
-type regionSignals struct {
-	ProvinceCode *ui.Signal[string]
-	ProvinceName *ui.Signal[string]
-	CityCode     *ui.Signal[string]
-	CityName     *ui.Signal[string]
-}
-
 type auroraApp struct {
 	opts      Options
 	ipcClient *ipc.Client
 	window    *mygo.Window
-	uiCtx     *ui.Context
 	tray      *mygo.Tray
 	trayItems struct {
 		status     *mygo.MenuItem
@@ -150,6 +141,7 @@ type auroraApp struct {
 	// Post-enrollment pages: "home" | "profile" | "diagnostics" | "about"
 	page          string
 	themeMode     string // "system" | "light" | "dark"
+	themeMenuOpen bool
 	trayStyle     TrayIconStyle
 	busy          bool
 	pendingToasts []ui.Toast
@@ -161,10 +153,12 @@ type auroraApp struct {
 	deviceNameInput     string
 	locationInput       string
 	locationChoice      uint64
+	locationMenuOpen    bool
 	profileLocations    []enrollclient.ClientLocationNode
 	profileLocationID   uint64
 	profileLocTreeOpen  bool
 	profileLocCollapsed map[uint64]bool
+	passwordModalOpen   bool
 	passwordModalMode   string // "save_profile" | "unregister"
 	passwordInput       string
 	passwordConfirm     string
@@ -176,32 +170,6 @@ type auroraApp struct {
 	multiFieldInputs    map[string]map[string]bool
 	regionInputs        map[string]*regionInput
 	imageFieldIDs       map[string][]string
-
-	// MyGo 1.0 reactive signals (lazily initialized on UI thread)
-	signalsReady      bool
-	revSig            *ui.Signal[uint64]
-	enrolledSig       *ui.Signal[bool]
-	statusHeaderSig   *ui.Signal[uint64]
-	themeModeSig      *ui.Signal[string]
-	themeMenuOpenSig  *ui.Signal[bool]
-	pwdModalOpenSig   *ui.Signal[bool]
-	pwdModalModeSig   *ui.Signal[string]
-	locChoiceIdxSig   *ui.Signal[int]
-	locMenuOpenSig    *ui.Signal[bool]
-	serverSig         *ui.Signal[string]
-	caCertSig         *ui.Signal[string]
-	tokenSig          *ui.Signal[string]
-	deviceNameSig     *ui.Signal[string]
-	locationSig       *ui.Signal[string]
-	passwordSig       *ui.Signal[string]
-	passwordConfirmSig *ui.Signal[string]
-	editPasswordSig   *ui.Signal[string]
-	oldPwdSig         *ui.Signal[string]
-	newPwdSig         *ui.Signal[string]
-	confirmNewPwdSig  *ui.Signal[string]
-	textFieldSigs     map[string]*ui.Signal[string]
-	regionFieldSigs   map[string]*regionSignals
-
 	// Chat & Remote Assistance state
 	chatMessages        []state.ChatMessage
 	chatUnread          int
@@ -217,229 +185,11 @@ type auroraApp struct {
 	chatDownloadedPaths map[uint64]string
 	chatThumbCache      map[uint64]*ui.Bitmap
 	chatStagedThumb     *ui.Bitmap
-	chatDraftSig        *ui.Signal[string]
-	supportNoteSig      *ui.Signal[string]
+	chatDraft           string
+	supportNote         string
 }
 
 func Supported() bool { return true }
-
-func (a *auroraApp) ensureSignals() {
-	if a.signalsReady {
-		return
-	}
-	a.mu.Lock()
-	if a.profileLocCollapsed == nil {
-		a.profileLocCollapsed = map[uint64]bool{}
-	}
-	if a.textFieldInputs == nil {
-		a.textFieldInputs = map[string]*string{}
-	}
-	if a.multiFieldInputs == nil {
-		a.multiFieldInputs = map[string]map[string]bool{}
-	}
-	if a.regionInputs == nil {
-		a.regionInputs = map[string]*regionInput{}
-	}
-	if a.imageFieldIDs == nil {
-		a.imageFieldIDs = map[string][]string{}
-	}
-	if a.themeMode == "" {
-		a.themeMode = "system"
-	}
-	if a.page == "" {
-		a.page = "home"
-	}
-	if a.wizardStep == 0 {
-		a.wizardStep = 1
-	}
-	if a.onboardingMode == "" {
-		a.onboardingMode = "nearby"
-	}
-	enrolled := a.status.Enrolled
-	theme := a.themeMode
-	modalMode := a.passwordModalMode
-	srv, ca, tok := a.serverInput, a.caCertInput, a.tokenInput
-	devName, loc := a.deviceNameInput, a.locationInput
-	pwd, pwdConf, editPwd := a.passwordInput, a.passwordConfirm, a.editPassword
-	oldP, newP, confNewP := a.oldPwdInput, a.newPwdInput, a.confirmNewPwd
-	a.mu.Unlock()
-
-	a.revSig = ui.NewSignal[uint64](0)
-	a.enrolledSig = ui.NewSignal(enrolled)
-	a.statusHeaderSig = ui.NewSignal[uint64](0)
-	a.themeModeSig = ui.NewSignal(theme)
-	a.themeMenuOpenSig = ui.NewSignal(false)
-	a.pwdModalOpenSig = ui.NewSignal(false)
-	a.pwdModalModeSig = ui.NewSignal(modalMode)
-	a.locChoiceIdxSig = ui.NewSignal(0)
-	a.chatDraftSig = ui.NewSignal("")
-	a.supportNoteSig = ui.NewSignal("")
-	a.locMenuOpenSig = ui.NewSignal(false)
-
-	a.serverSig = ui.NewSignal(srv)
-	a.caCertSig = ui.NewSignal(ca)
-	a.tokenSig = ui.NewSignal(tok)
-	a.deviceNameSig = ui.NewSignal(devName)
-	a.locationSig = ui.NewSignal(loc)
-	a.passwordSig = ui.NewSignal(pwd)
-	a.passwordConfirmSig = ui.NewSignal(pwdConf)
-	a.editPasswordSig = ui.NewSignal(editPwd)
-	a.oldPwdSig = ui.NewSignal(oldP)
-	a.newPwdSig = ui.NewSignal(newP)
-	a.confirmNewPwdSig = ui.NewSignal(confNewP)
-	a.textFieldSigs = map[string]*ui.Signal[string]{}
-	a.regionFieldSigs = map[string]*regionSignals{}
-	a.signalsReady = true
-}
-
-func (a *auroraApp) syncInputSignalsToStateLocked() {
-	if !a.signalsReady {
-		return
-	}
-	a.serverInput = a.serverSig.Peek()
-	a.caCertInput = a.caCertSig.Peek()
-	a.tokenInput = a.tokenSig.Peek()
-	a.deviceNameInput = a.deviceNameSig.Peek()
-	a.locationInput = a.locationSig.Peek()
-	a.passwordInput = a.passwordSig.Peek()
-	a.passwordConfirm = a.passwordConfirmSig.Peek()
-	a.editPassword = a.editPasswordSig.Peek()
-	a.oldPwdInput = a.oldPwdSig.Peek()
-	a.newPwdInput = a.newPwdSig.Peek()
-	a.confirmNewPwd = a.confirmNewPwdSig.Peek()
-	for k, sig := range a.textFieldSigs {
-		v := sig.Peek()
-		if a.textFieldInputs[k] == nil {
-			sCopy := v
-			a.textFieldInputs[k] = &sCopy
-		} else {
-			*a.textFieldInputs[k] = v
-		}
-	}
-	for k, rs := range a.regionFieldSigs {
-		if a.regionInputs[k] == nil {
-			a.regionInputs[k] = &regionInput{}
-		}
-		a.regionInputs[k].ProvinceCode = rs.ProvinceCode.Peek()
-		a.regionInputs[k].ProvinceName = rs.ProvinceName.Peek()
-		a.regionInputs[k].CityCode = rs.CityCode.Peek()
-		a.regionInputs[k].CityName = rs.CityName.Peek()
-	}
-}
-
-func (a *auroraApp) syncStateToSignalsOnUI() {
-	if !a.signalsReady {
-		return
-	}
-	a.mu.Lock()
-	enrolled := a.status.Enrolled
-	theme := a.themeMode
-	srv, ca, tok := a.serverInput, a.caCertInput, a.tokenInput
-	devName, loc := a.deviceNameInput, a.locationInput
-	pwd, pwdConf, editPwd := a.passwordInput, a.passwordConfirm, a.editPassword
-	oldP, newP, confNewP := a.oldPwdInput, a.newPwdInput, a.confirmNewPwd
-	textCopies := make(map[string]string, len(a.textFieldInputs))
-	for k, p := range a.textFieldInputs {
-		if p != nil {
-			textCopies[k] = *p
-		}
-	}
-	regionCopies := make(map[string]regionInput, len(a.regionInputs))
-	for k, r := range a.regionInputs {
-		if r != nil {
-			regionCopies[k] = *r
-		}
-	}
-	var toasts []ui.Toast
-	if len(a.pendingToasts) > 0 {
-		toasts = append([]ui.Toast(nil), a.pendingToasts...)
-		a.pendingToasts = nil
-	}
-	a.mu.Unlock()
-
-	if a.uiCtx != nil {
-		for _, toast := range toasts {
-			a.uiCtx.AddToast(toast)
-		}
-	}
-	a.enrolledSig.Set(enrolled)
-	a.themeModeSig.Set(theme)
-	a.serverSig.Set(srv)
-	a.caCertSig.Set(ca)
-	a.tokenSig.Set(tok)
-	a.deviceNameSig.Set(devName)
-	a.locationSig.Set(loc)
-	a.passwordSig.Set(pwd)
-	a.passwordConfirmSig.Set(pwdConf)
-	a.editPasswordSig.Set(editPwd)
-	a.oldPwdSig.Set(oldP)
-	a.newPwdSig.Set(newP)
-	a.confirmNewPwdSig.Set(confNewP)
-	for k, v := range textCopies {
-		if sig, ok := a.textFieldSigs[k]; ok {
-			sig.Set(v)
-		} else {
-			a.textFieldSigs[k] = ui.NewSignal(v)
-		}
-	}
-	for k, r := range regionCopies {
-		if rs, ok := a.regionFieldSigs[k]; ok {
-			rs.ProvinceCode.Set(r.ProvinceCode)
-			rs.ProvinceName.Set(r.ProvinceName)
-			rs.CityCode.Set(r.CityCode)
-			rs.CityName.Set(r.CityName)
-		} else {
-			a.regionFieldSigs[k] = &regionSignals{
-				ProvinceCode: ui.NewSignal(r.ProvinceCode),
-				ProvinceName: ui.NewSignal(r.ProvinceName),
-				CityCode:     ui.NewSignal(r.CityCode),
-				CityName:     ui.NewSignal(r.CityName),
-			}
-		}
-	}
-	a.statusHeaderSig.Update(func(v uint64) uint64 { return v + 1 })
-	a.revSig.Update(func(v uint64) uint64 { return v + 1 })
-}
-
-func (a *auroraApp) getTextFieldSignal(key string) *ui.Signal[string] {
-	if sig, ok := a.textFieldSigs[key]; ok {
-		return sig
-	}
-	a.mu.Lock()
-	val := ""
-	if ptr := a.textFieldInputs[key]; ptr != nil {
-		val = *ptr
-	} else {
-		empty := ""
-		a.textFieldInputs[key] = &empty
-	}
-	a.mu.Unlock()
-	sig := ui.NewSignal(val)
-	a.textFieldSigs[key] = sig
-	return sig
-}
-
-func (a *auroraApp) getRegionSignals(key string) *regionSignals {
-	if rs, ok := a.regionFieldSigs[key]; ok {
-		return rs
-	}
-	a.mu.Lock()
-	var init regionInput
-	if cur := a.regionInputs[key]; cur != nil {
-		init = *cur
-	} else {
-		a.regionInputs[key] = &regionInput{}
-	}
-	a.mu.Unlock()
-	rs := &regionSignals{
-		ProvinceCode: ui.NewSignal(init.ProvinceCode),
-		ProvinceName: ui.NewSignal(init.ProvinceName),
-		CityCode:     ui.NewSignal(init.CityCode),
-		CityName:     ui.NewSignal(init.CityName),
-	}
-	a.regionFieldSigs[key] = rs
-	return rs
-}
 
 func Run(opts Options) error {
 	if ok, reason := HasGUIEnvironment(); !ok {
@@ -645,21 +395,7 @@ func (a *auroraApp) showWindow() {
 
 func (a *auroraApp) notifyUI() {
 	if a.window != nil {
-		a.window.Update(func() {
-			a.syncStateToSignalsOnUI()
-		})
-		return
-	}
-	if a.uiCtx != nil {
-		a.uiCtx.Post(func() {
-			a.syncStateToSignalsOnUI()
-		})
-	}
-}
-
-func (a *auroraApp) bumpOnUI() {
-	if a.signalsReady {
-		a.syncStateToSignalsOnUI()
+		a.window.Update(func() {})
 	}
 }
 
@@ -673,9 +409,7 @@ func (a *auroraApp) enqueueToast(kind, title string) {
 		Title: title,
 	})
 	a.mu.Unlock()
-	if a.logs != nil {
-		a.logs.Append("INFO", title)
-	}
+	a.logs.Append("INFO", title)
 	a.notifyUI()
 }
 
@@ -694,24 +428,20 @@ func (a *auroraApp) toast(msg string) {
 func (a *auroraApp) setThemeMode(mode string) {
 	a.mu.Lock()
 	a.themeMode = mode
+	a.themeMenuOpen = false
 	style := a.trayStyle
 	a.mu.Unlock()
 
-	if a.signalsReady {
-		a.themeModeSig.Set(mode)
-		a.themeMenuOpenSig.Set(false)
-	}
-	if a.window != nil {
-		switch mode {
-		case "light":
-			mygo.Theme.SetSource(mygo.ThemeLight)
-		case "dark":
-			mygo.Theme.SetSource(mygo.ThemeDark)
-		default:
-			mygo.Theme.SetSource(mygo.ThemeSystem)
-		}
+	switch mode {
+	case "light":
+		mygo.Theme.SetSource(mygo.ThemeLight)
+	case "dark":
+		mygo.Theme.SetSource(mygo.ThemeDark)
+	default:
+		mygo.Theme.SetSource(mygo.ThemeSystem)
 	}
 	a.applyTrayIcon(style)
+	a.notifyUI()
 }
 
 func (a *auroraApp) refreshFromService() {
@@ -797,6 +527,7 @@ func (a *auroraApp) refreshNearbyServers() {
 	a.nearbyStatus = res.Status
 	a.nearbyReason = res.Reason
 	a.nearbyCandidates = res.Candidates
+	// Highlight single verified candidate by default without auto-connecting or enrolling.
 	if len(res.Candidates) == 1 {
 		a.selectedNearbyID = res.Candidates[0].ID
 	} else {
@@ -826,7 +557,6 @@ func (a *auroraApp) selectedNearby() *service.NearbyServer {
 
 func (a *auroraApp) probeAndFetchSchema() {
 	a.mu.Lock()
-	a.syncInputSignalsToStateLocked()
 	if a.busy {
 		a.mu.Unlock()
 		return
@@ -842,7 +572,7 @@ func (a *auroraApp) probeAndFetchSchema() {
 	a.busy = true
 	a.failure = nil
 	a.mu.Unlock()
-	a.bumpOnUI()
+	a.notifyUI()
 
 	go func() {
 		defer func() {
@@ -892,6 +622,7 @@ func (a *auroraApp) probeAndFetchSchema() {
 		a.serverInfo = &info
 		a.schema = &schema
 		a.locationChoice = 0
+		a.locationMenuOpen = false
 		a.profileFields = schema.Fields
 		if a.locationInput == "" && schema.LocationHint != "" {
 			a.locationInput = schema.LocationHint
@@ -900,14 +631,6 @@ func (a *auroraApp) probeAndFetchSchema() {
 		a.failure = nil
 		a.wizardStep = 2
 		a.mu.Unlock()
-		if a.window != nil {
-			a.window.Update(func() {
-				if a.signalsReady {
-					a.locChoiceIdxSig.Set(0)
-					a.locMenuOpenSig.Set(false)
-				}
-			})
-		}
 		if !info.AccessPasswordRequired && token == "" {
 			a.toast("连接成功（免密接入），请完善设备资料")
 		} else {
@@ -949,7 +672,6 @@ func makeFailureFromIPCError(err error, serverURL string, duringSchema bool) *on
 
 func (a *auroraApp) submitEnrollment() {
 	a.mu.Lock()
-	a.syncInputSignalsToStateLocked()
 	if a.busy {
 		a.mu.Unlock()
 		return
@@ -982,7 +704,7 @@ func (a *auroraApp) submitEnrollment() {
 	}
 	a.busy = true
 	a.mu.Unlock()
-	a.bumpOnUI()
+	a.notifyUI()
 
 	go func() {
 		defer func() {
@@ -1008,6 +730,7 @@ func (a *auroraApp) submitEnrollment() {
 		a.profileVersion = st.ProfileVersion
 		a.locationInput = st.Location
 		a.locationChoice = 0
+		a.locationMenuOpen = false
 		a.tokenInput = ""
 		a.passwordInput = ""
 		a.passwordConfirm = ""
@@ -1060,17 +783,13 @@ func (a *auroraApp) openPasswordModal(mode string) {
 	a.mu.Lock()
 	a.editPassword = ""
 	a.passwordModalMode = mode
+	a.passwordModalOpen = true
 	a.mu.Unlock()
-	if a.signalsReady {
-		a.editPasswordSig.Set("")
-		a.pwdModalModeSig.Set(mode)
-		a.pwdModalOpenSig.Set(true)
-	}
+	a.notifyUI()
 }
 
 func (a *auroraApp) saveProfileChanges() {
 	a.mu.Lock()
-	a.syncInputSignalsToStateLocked()
 	if a.busy {
 		a.mu.Unlock()
 		return
@@ -1111,11 +830,9 @@ func (a *auroraApp) saveProfileChanges() {
 		ProfileValues:   values,
 	}
 	a.busy = true
+	a.passwordModalOpen = false
 	a.mu.Unlock()
-	if a.signalsReady {
-		a.pwdModalOpenSig.Set(false)
-	}
-	a.bumpOnUI()
+	a.notifyUI()
 
 	go func() {
 		defer func() {
@@ -1148,7 +865,6 @@ func (a *auroraApp) saveProfileChanges() {
 
 func (a *auroraApp) unregisterDevice() {
 	a.mu.Lock()
-	a.syncInputSignalsToStateLocked()
 	if a.busy {
 		a.mu.Unlock()
 		return
@@ -1160,11 +876,9 @@ func (a *auroraApp) unregisterDevice() {
 		return
 	}
 	a.busy = true
+	a.passwordModalOpen = false
 	a.mu.Unlock()
-	if a.signalsReady {
-		a.pwdModalOpenSig.Set(false)
-	}
-	a.bumpOnUI()
+	a.notifyUI()
 
 	go func() {
 		defer func() {
@@ -1198,7 +912,6 @@ func (a *auroraApp) unregisterDevice() {
 
 func (a *auroraApp) changeDevicePassword() {
 	a.mu.Lock()
-	a.syncInputSignalsToStateLocked()
 	if a.busy {
 		a.mu.Unlock()
 		return
@@ -1225,7 +938,7 @@ func (a *auroraApp) changeDevicePassword() {
 	}
 	a.busy = true
 	a.mu.Unlock()
-	a.bumpOnUI()
+	a.notifyUI()
 
 	go func() {
 		defer func() {
@@ -1268,10 +981,6 @@ func (a *auroraApp) flushDiagnostics() {
 }
 
 func (a *auroraApp) pickAndStageImage(fieldKey string, multiple bool) {
-	a.mu.Lock()
-	a.syncInputSignalsToStateLocked()
-	a.mu.Unlock()
-
 	go func() {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 			Parent:   a.window,
@@ -1332,8 +1041,8 @@ func (a *auroraApp) ensureFieldInputsLocked(fields []enrollclient.FieldDefinitio
 				a.multiFieldInputs[f.FieldKey] = map[string]bool{}
 				if arr, ok := raw.([]any); ok {
 					for _, item := range arr {
-						if str, ok := item.(string); ok {
-							a.multiFieldInputs[f.FieldKey][str] = true
+						if s, ok := item.(string); ok {
+							a.multiFieldInputs[f.FieldKey][s] = true
 						}
 					}
 				}
@@ -1354,8 +1063,8 @@ func (a *auroraApp) ensureFieldInputsLocked(fields []enrollclient.FieldDefinitio
 				if arr, ok := raw.([]any); ok {
 					ids := make([]string, 0, len(arr))
 					for _, item := range arr {
-						if str, ok := item.(string); ok {
-							ids = append(ids, str)
+						if s, ok := item.(string); ok {
+							ids = append(ids, s)
 						}
 					}
 					a.imageFieldIDs[f.FieldKey] = ids
@@ -1363,8 +1072,8 @@ func (a *auroraApp) ensureFieldInputsLocked(fields []enrollclient.FieldDefinitio
 			}
 		default:
 			if a.textFieldInputs[f.FieldKey] == nil {
-				str := ""
-				a.textFieldInputs[f.FieldKey] = &str
+				s := ""
+				a.textFieldInputs[f.FieldKey] = &s
 			}
 			if raw, ok := values[f.FieldKey]; ok && raw != nil {
 				*a.textFieldInputs[f.FieldKey] = fmt.Sprint(raw)
@@ -1431,512 +1140,323 @@ func (a *auroraApp) collectProfileValuesLocked(fields []enrollclient.FieldDefini
 	return out, nil
 }
 
-// =========================================================================
-// MyGo 1.0 Retained View Tree
-// =========================================================================
+func (a *auroraApp) view(c *ui.Context) {
+	applyModernTheme(c, a.themeMode)
+	t := c.Theme()
 
-var (
-	cardStyle = s.Of(
-		s.Width(s.Fill),
-		s.Padding(22, 24),
-		s.Gap(12),
-		s.Radius(12),
-		s.Background(s.Palette.Surface),
-		s.BorderWidth(1),
-		s.BorderColor(s.Palette.Border),
-	)
-	subBoxStyle = s.Of(
-		s.Width(s.Fill),
-		s.Padding(14, 16),
-		s.Gap(8),
-		s.Radius(10),
-		s.Background(s.Palette.Background),
-		s.BorderWidth(1),
-		s.BorderColor(s.Palette.Border),
-	)
-	mutedLinkStyle = s.Of(
-		s.FontSize(12),
-		s.TextColor(s.Palette.TextMuted),
-		s.Hover(s.TextColor(s.Palette.Text)),
-	)
-)
-
-func (a *auroraApp) view() {
-	a.ensureSignals()
-	c := ui.Current()
-	a.uiCtx = c
-
-	// Reactive theme sync (light / dark / follow system).
-	ui.Effect(func() {
-		applyModernTheme(c, a.themeModeSig.Get())
-	})
-
-	// Flush any toasts queued before view mounted.
 	a.mu.Lock()
-	var initialToasts []ui.Toast
 	if len(a.pendingToasts) > 0 {
-		initialToasts = append([]ui.Toast(nil), a.pendingToasts...)
+		batch := append([]ui.Toast(nil), a.pendingToasts...)
 		a.pendingToasts = nil
+		a.mu.Unlock()
+		for _, toast := range batch {
+			c.AddToast(toast)
+		}
+		a.mu.Lock()
+	}
+	svcOnline := a.serviceOnline
+	svcErr := a.serviceErr
+	st := a.status
+	diag := a.diag
+	page := a.page
+	chatUnread := a.chatUnread
+	step := a.wizardStep
+	mode := a.onboardingMode
+	showAdv := a.showAdvanced
+	showOnbDiag := a.showOnboardingDiag
+	busy := a.busy
+	nearbyLoading := a.nearbyLoading
+	nearbyReason := a.nearbyReason
+	candidates := append([]service.NearbyServer(nil), a.nearbyCandidates...)
+	selectedID := a.selectedNearbyID
+	var failCopy *onboardingFailure
+	if a.failure != nil {
+		cp := *a.failure
+		failCopy = &cp
+	}
+	fields := append([]enrollclient.FieldDefinition(nil), a.profileFields...)
+	var locations []enrollclient.EnrollmentLocation
+	if a.schema != nil {
+		locations = append(locations, a.schema.Locations...)
 	}
 	a.mu.Unlock()
-	for _, toast := range initialToasts {
-		c.AddToast(toast)
+
+	if !st.Enrolled {
+		a.renderUnregisteredShell(
+			c, t, svcOnline, svcErr, st, diag,
+			step, mode, showAdv, showOnbDiag, busy,
+			nearbyLoading, nearbyReason, candidates, selectedID, failCopy, fields, locations,
+		)
+		cryFeedback.Toaster(c, cryFeedback.ToasterOptions{Close: "关闭"}).AlignItems(ui.Center)
+		return
 	}
 
-	ui.Show(
-		a.enrolledSig.Get,
-		func() { a.renderRegisteredShell(c) },
-		func() { a.renderUnregisteredShell(c) },
-	)
+	width, _ := c.Size()
+	compact := width < 720
 
-	a.renderPasswordConfirmModal()
-	cryFeedback.Toaster(cryFeedback.ToasterOptions{Close: "关闭", Align: s.Center})
-}
-
-func (a *auroraApp) renderBrandMark(size float32) {
-	if a.brandLogo != nil {
-		ui.Image(a.brandLogo).Style(s.Width(size), s.Height(size), s.Shrink(0))
-	}
-}
-
-func (a *auroraApp) renderThemeIconPicker() {
-	iconFor := func(mode string) (string, string) {
-		switch mode {
-		case "light":
-			return "sun", "主题：浅色"
-		case "dark":
-			return "moon", "主题：深色"
-		default:
-			return "monitor", "主题：跟随系统"
+	ui.Column(c).Fill().Background(t.Background).AlignItems(ui.Stretch).Justify(ui.Start).Children(func() {
+		a.renderRegisteredHeader(c, t, svcOnline, st)
+		if compact {
+			a.renderTopNav(c, t, page, chatUnread)
 		}
-	}
-
-	ui.Box().Style(s.Shrink(0)).Children(func() {
-		trigger := ui.ButtonBase().
-			Label(func() string {
-				_, tip := iconFor(a.themeModeSig.Get())
-				return tip
-			}).
-			Tooltip(func() string {
-				_, tip := iconFor(a.themeModeSig.Get())
-				return tip
-			}).
-			Style(
-				s.Width(34),
-				s.Height(34),
-				s.MinWidth(34),
-				s.MinHeight(34),
-				s.Radius(8),
-				s.Align(s.Center),
-				s.Justify(s.Center),
-				s.Background(s.Transparent),
-				s.Hover(s.Background(s.Palette.SurfaceHover)),
-				s.Pressed(s.Background(s.Palette.SurfacePressed)),
-				s.When(a.themeMenuOpenSig.Get, s.Background(s.Palette.SurfaceHover)),
-				s.Cursor(s.CursorPointer),
-			).
-			OnClick(func() {
-				a.themeMenuOpenSig.Set(!a.themeMenuOpenSig.Peek())
-			})
-
-		trigger.Children(func() {
-			ui.Icon(func() *ui.SVG {
-				name, _ := iconFor(a.themeModeSig.Get())
-				return cryIcon.Must(name)
-			}).Style(s.Width(16), s.Height(16), s.TextColor(s.Palette.TextMuted))
-		})
-
-		ui.PopoverBase(trigger, a.themeMenuOpenSig, func(panel ui.Element) {
-			panel.Style(
-				s.Margin(6, 0, 0, 0),
-				s.Padding(6),
-				s.Width(148),
-				s.Radius(10),
-				s.Background(s.Palette.Surface),
-				s.BorderWidth(1),
-				s.BorderColor(s.Palette.Border),
-				s.Shadow(s.BoxShadow{Y: 8, Blur: 24, Color: s.RGBA(0, 0, 0, 0.14)}),
-			)
-			ui.Column().Style(s.Width(s.Fill), s.Gap(2), s.Align(s.Stretch)).Children(func() {
-				for _, opt := range []struct {
-					mode  string
-					icon  string
-					label string
-				}{
-					{"system", "monitor", "跟随系统"},
-					{"light", "sun", "浅色"},
-					{"dark", "moon", "深色"},
-				} {
-					m, ic, lbl := opt.mode, opt.icon, opt.label
-					isSel := func() bool { return a.themeModeSig.Get() == m }
-					ui.ButtonBase().Label(lbl).Style(
-						s.Width(s.Fill),
-						s.Height(32),
-						s.Padding(0, 10),
-						s.Gap(8),
-						s.Radius(7),
-						s.Align(s.Center),
-						s.Background(s.Transparent),
-						s.Hover(s.Background(s.Palette.SurfaceHover)),
-						s.When(isSel, s.Background(s.Palette.Accent.Alpha(0.12))),
-						s.Cursor(s.CursorPointer),
-					).OnClick(func() {
-						a.setThemeMode(m)
-					}).Children(func() {
-						ui.Icon(cryIcon.Must(ic)).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.Text))
-						ui.Text(lbl).Style(s.FontSize(12), s.TextColor(s.Palette.Text), s.Grow(1))
-						ui.Show(isSel, func() {
-							ui.Icon(cryIcon.Must("check")).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.Accent))
-						})
-					})
-				}
-			})
-		})
-	})
-}
-
-func (a *auroraApp) renderWindowHeader(c *ui.Context, extraActions func()) {
-	barReader := c.TitleBar()
-	sizeReader := c.Size()
-
-	ui.Row().Label("窗口顶部栏").DragWindow().Style(
-		s.Width(s.Fill),
-		s.Shrink(0),
-		s.Gap(8),
-		s.Align(s.Center),
-		s.Background(s.Palette.Surface),
-		s.Dynamic(func() s.Attr {
-			bar := barReader.Get()
-			return s.Of(
-				s.Height(workspaceHeaderHeight(bar)),
-				s.Padding(0, bar.Right+8, 0, bar.Left+8),
-			)
-		}),
-	).Children(func() {
-		ui.Show(func() bool {
-			bar := barReader.Get()
-			sz := sizeReader.Get()
-			return sz.Width-(bar.Left+8)-(bar.Right+8) >= 220
-		}, func() {
-			ui.Row().Label("窗口标题").Style(s.Gap(8), s.Align(s.Center), s.Shrink(0)).Children(func() {
-				a.renderBrandMark(24)
-				ui.Show(func() bool {
-					bar := barReader.Get()
-					sz := sizeReader.Get()
-					return sz.Width-(bar.Left+8)-(bar.Right+8) >= 320
-				}, func() {
-					ui.Text("AuroraOps").Style(
-						s.FontSize(13),
-						s.FontWeight(s.Bold),
-						s.TextColor(s.Palette.Text),
-						s.SingleLine(true),
-						s.Shrink(0),
-					)
+		ui.Row(c).FillWidth().Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
+			if !compact {
+				a.renderSidebar(c, t, diag.PendingCount, page, chatUnread)
+			}
+			if page == "chat" {
+				ui.Column(c).Grow(1).MinWidth(0).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
+					if !svcOnline {
+						a.renderServiceOfflineCard(c, t, svcErr)
+					}
+					a.renderChatPage(c, t)
+				})
+				return
+			}
+			ui.Scroll(c).FillWidth().Grow(1).MinHeight(0).AlignItems(ui.Start).Justify(ui.Start).Children(func() {
+				ui.Column(c).FillWidth().MaxWidth(840).Padding(24, 28).Gap(16).AlignItems(ui.Stretch).Justify(ui.Start).Children(func() {
+					if !svcOnline {
+						a.renderServiceOfflineCard(c, t, svcErr)
+					}
+					switch page {
+					case "profile":
+						a.renderProfilePage(c, t, st, fields, busy)
+					case "diagnostics":
+						a.renderDiagnosticsPage(c, t, st, diag, busy)
+					case "about":
+						a.renderAboutPage(c, t)
+					default:
+						a.renderEnrolledHome(c, t, st, diag)
+					}
 				})
 			})
 		})
+	})
 
-		ui.Box().Label("窗口拖动区域").Style(s.Grow(1), s.MinWidth(24), s.Height(34))
+	a.renderPasswordConfirmModal(c, t, busy)
+	cryFeedback.Toaster(c, cryFeedback.ToasterOptions{Close: "关闭"}).AlignItems(ui.Center)
+}
 
-		ui.Row().Label("顶部操作").Style(s.Gap(4), s.Shrink(0), s.Align(s.Center)).Children(func() {
+func (a *auroraApp) renderBrandMark(c *ui.Context, size float32) {
+	if a.brandLogo != nil {
+		ui.Image(c, a.brandLogo).Size(size, size).Shrink(0)
+	}
+}
+
+// renderThemeIconPicker uses CrychicUI's IconButton (with tooltip & keyboard
+// focus) plus an anchored PopoverBase selecting system / light / dark.
+func (a *auroraApp) renderThemeIconPicker(c *ui.Context, t *ui.Theme) {
+	iconName := "monitor"
+	tip := "主题：跟随系统"
+	switch a.themeMode {
+	case "light":
+		iconName = "sun"
+		tip = "主题：浅色"
+	case "dark":
+		iconName = "moon"
+		tip = "主题：深色"
+	}
+
+	ui.Box(c).Shrink(0).Children(func() {
+		trigger := ui.ButtonBase(c.Key("theme-icon-trigger")).Label(tip).Tooltip(tip).
+			Size(34, 34).MinWidth(34).MinHeight(34).Radius(8).
+			AlignItems(ui.Center).Justify(ui.Center)
+		bg := ui.Transparent
+		if trigger.Pressed() {
+			bg = t.SurfacePressed
+		} else if trigger.Hovered() || a.themeMenuOpen {
+			bg = t.SurfaceHover
+		}
+		trigger.Background(bg).Children(func() {
+			ui.Icon(c, cryIcon.Must(iconName)).Size(16, 16).TextColor(t.TextMuted)
+		})
+		a.mu.Lock()
+		menuOpen := a.themeMenuOpen
+		a.mu.Unlock()
+		if trigger.Clicked() {
+			menuOpen = !menuOpen
+			a.mu.Lock()
+			a.themeMenuOpen = menuOpen
+			a.mu.Unlock()
+		}
+		ui.PopoverBase(c, trigger, &menuOpen, func(panel ui.Element) {
+			panel.Margin(6, 0, 0, 0).Padding(6).Width(148).Radius(10).
+				Background(t.Surface).Border(1, t.Border).Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, 0.14)).
+				Children(func() {
+					ui.Column(c).FillWidth().Gap(2).AlignItems(ui.Stretch).Children(func() {
+						for _, opt := range []struct {
+							mode  string
+							icon  string
+							label string
+						}{
+							{"system", "monitor", "跟随系统"},
+							{"light", "sun", "浅色"},
+							{"dark", "moon", "深色"},
+						} {
+							selected := a.themeMode == opt.mode
+							bg := ui.Color{}
+							if selected {
+								bg = t.Accent.Alpha(0.12)
+							}
+							item := ui.ButtonBase(c.Key("theme-opt-"+opt.mode)).Label(opt.label).
+								FillWidth().Height(32).Padding(0, 10).Gap(8).Radius(7).
+								AlignItems(ui.Center).Background(bg)
+							item.Children(func() {
+								ui.Icon(c, cryIcon.Must(opt.icon)).Size(14, 14).TextColor(t.Text)
+								ui.Text(c, opt.label).FontSize(12).TextColor(t.Text).Grow(1)
+								if selected {
+									ui.Icon(c, cryIcon.Must("check")).Size(14, 14).TextColor(t.Accent)
+								}
+							})
+							if item.Clicked() {
+								a.setThemeMode(opt.mode)
+								menuOpen = false
+							}
+						}
+					})
+				})
+		})
+		a.mu.Lock()
+		a.themeMenuOpen = menuOpen
+		a.mu.Unlock()
+	})
+}
+
+// renderWindowHeader draws a single native-integrated title bar under the OS
+// window controls, reserving c.TitleBar() insets (handles Windows, macOS,
+// GTK/UKUI left or right button layouts, and fullscreen). Interactive buttons
+// such as the theme switcher sit right next to the window controls while empty
+// space retains native drag and double-click maximize behavior.
+func (a *auroraApp) renderWindowHeader(c *ui.Context, t *ui.Theme, extraActions func()) {
+	bar := c.TitleBar()
+	width, _ := c.Size()
+	left, right := bar.Left+8, bar.Right+8
+	available := width - left - right
+	showBrand := available >= 220
+
+	ui.Row(c).Label("窗口顶部栏").FillWidth().Height(workspaceHeaderHeight(bar)).Shrink(0).
+		Gap(8).Padding(0, right, 0, left).AlignItems(ui.Center).DragWindow().
+		Background(t.Surface).Children(func() {
+		if showBrand {
+			ui.Row(c).Label("窗口标题").Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
+				a.renderBrandMark(c, 24)
+				if available >= 320 {
+					ui.Text(c, "AuroraOps").FontSize(13).Bold().TextColor(t.Text).SingleLine().Shrink(0)
+				}
+			})
+		}
+		ui.Box(c).Label("窗口拖动区域").Grow(1).MinWidth(24).Height(34)
+		ui.Row(c).Label("顶部操作").Gap(4).Shrink(0).AlignItems(ui.Center).Children(func() {
 			if extraActions != nil {
 				extraActions()
 			}
-			a.renderThemeIconPicker()
+			a.renderThemeIconPicker(c, t)
 		})
 	})
 }
 
-func (a *auroraApp) renderRegisteredShell(c *ui.Context) {
-	sizeReader := c.Size()
-
-	ui.Column().Style(
-		s.Width(s.Fill),
-		s.Height(s.Fill),
-		s.Background(s.Palette.Background),
-		s.Align(s.Stretch),
-		s.Justify(s.Start),
-	).Children(func() {
-		a.renderRegisteredHeader(c)
-
-		ui.Show(func() bool { return sizeReader.Get().Width < 720 }, func() {
-			a.renderTopNav()
-		})
-
-		ui.Row().Style(
-			s.Width(s.Fill),
-			s.Grow(1),
-			s.MinHeight(0),
-			s.Align(s.Stretch),
-		).Children(func() {
-			ui.Show(func() bool { return sizeReader.Get().Width >= 720 }, func() {
-				a.renderSidebar()
-			})
-
-			ui.Show(func() bool {
-				_ = a.revSig.Get()
-				a.mu.Lock()
-				isChat := a.page == "chat"
-				a.mu.Unlock()
-				return isChat
-			}, func() {
-				ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Align(s.Stretch)).Children(func() {
-					ui.Dynamic(func() {
-						_ = a.revSig.Get()
-						a.renderChatPage()
-					})
-				})
-			})
-			ui.Show(func() bool {
-				_ = a.revSig.Get()
-				a.mu.Lock()
-				isChat := a.page == "chat"
-				a.mu.Unlock()
-				return !isChat
-			}, func() {
-			ui.ScrollView().Style(
-				s.Width(s.Fill),
-				s.Grow(1),
-				s.MinHeight(0),
-				s.Align(s.Start),
-			).Children(func() {
-				ui.Column().Style(
-					s.Width(s.Fill),
-					s.MaxWidth(840),
-					s.Padding(24, 28),
-					s.Gap(16),
-					s.Align(s.Stretch),
-				).Children(func() {
-					ui.Dynamic(func() {
-						_ = a.revSig.Get()
-						a.mu.Lock()
-						svcOnline := a.serviceOnline
-						svcErr := a.serviceErr
-						st := a.status
-						diag := a.diag
-						page := a.page
-						busy := a.busy
-						fields := append([]enrollclient.FieldDefinition(nil), a.profileFields...)
-						a.mu.Unlock()
-
-						if !svcOnline {
-							a.renderServiceOfflineCard(svcErr)
-						}
-						switch page {
-						case "chat":
-						case "profile":
-							a.renderProfilePage(st, fields, busy)
-						case "diagnostics":
-							a.renderDiagnosticsPage(st, diag, busy)
-						case "about":
-							a.renderAboutPage()
-						default:
-							a.renderEnrolledHome(st, diag)
-						}
-					})
-				})
-			})
-			})
-		})
-	})
-}
-
-func (a *auroraApp) renderRegisteredHeader(c *ui.Context) {
-	a.renderWindowHeader(c, func() {
-		ui.Dynamic(func() {
-			_ = a.statusHeaderSig.Get()
-			a.mu.Lock()
-			svcOnline := a.serviceOnline
-			st := a.status
-			a.mu.Unlock()
-
-			statusText := "已登记 · 等待连接"
-			dotColor := s.Palette.Warning
-			if !svcOnline {
-				statusText = "后台服务未连接"
-				dotColor = s.Palette.Danger
-			} else if st.Online {
-				statusText = "已连接"
-				if st.Transport != "" {
-					statusText = fmt.Sprintf("已连接（%s）", strings.ToUpper(st.Transport))
-				}
-				dotColor = s.Palette.Success
-			}
-			ui.Box().Role(ui.RoleStatus).Label(statusText).Tooltip(statusText).Style(
-				s.Width(28),
-				s.Height(28),
-				s.Shrink(0),
-				s.Align(s.Center),
-				s.Justify(s.Center),
-			).Children(func() {
-				ui.Box().Style(
-					s.Width(14),
-					s.Height(14),
-					s.Radius(999),
-					s.Background(dotColor.Alpha(0.18)),
-					s.Align(s.Center),
-					s.Justify(s.Center),
-				).Children(func() {
-					ui.Box().Style(s.Width(8), s.Height(8), s.Radius(999), s.Background(dotColor))
-				})
-			})
-		})
-	})
-}
-
-func (a *auroraApp) renderUnregisteredShell(c *ui.Context) {
-	ui.Column().Style(
-		s.Width(s.Fill),
-		s.Height(s.Fill),
-		s.Background(s.Palette.Background),
-		s.Align(s.Stretch),
-		s.Justify(s.Start),
-	).Children(func() {
-		a.renderWindowHeader(c, func() {
-			ui.Dynamic(func() {
-				_ = a.revSig.Get()
-				a.mu.Lock()
-				showOnbDiag := a.showOnboardingDiag
-				a.mu.Unlock()
-				if showOnbDiag {
-					cryButton.TextButton("返回连接").Style(s.FontSize(12)).OnClick(func() {
-						a.mu.Lock()
-						a.showOnboardingDiag = false
-						a.mu.Unlock()
-						a.bumpOnUI()
-					})
-				}
-			})
-		})
-
-		ui.ScrollView().Style(
-			s.Width(s.Fill),
-			s.Grow(1),
-			s.MinHeight(0),
-			s.Align(s.Center),
-		).Children(func() {
-			ui.Column().Style(
-				s.Width(s.Fill),
-				s.MaxWidth(500),
-				s.Padding(28, 24),
-				s.Gap(16),
-				s.Align(s.Stretch),
-			).Children(func() {
-				ui.Dynamic(func() {
-					_ = a.revSig.Get()
+func (a *auroraApp) renderUnregisteredShell(
+	c *ui.Context,
+	t *ui.Theme,
+	svcOnline bool,
+	svcErr string,
+	st state.PublicStatus,
+	diag service.DiagnosticsSnapshot,
+	step int,
+	mode string,
+	showAdv bool,
+	showOnbDiag bool,
+	busy bool,
+	nearbyLoading bool,
+	nearbyReason string,
+	candidates []service.NearbyServer,
+	selectedID string,
+	failure *onboardingFailure,
+	fields []enrollclient.FieldDefinition,
+	locations []enrollclient.EnrollmentLocation,
+) {
+	ui.Column(c).Fill().Background(t.Background).AlignItems(ui.Stretch).Justify(ui.Start).Children(func() {
+		a.renderWindowHeader(c, t, func() {
+			if showOnbDiag {
+				if cryButton.TextButton(c.Key("onb-back-connect"), "返回连接").FontSize(12).Clicked() {
 					a.mu.Lock()
-					svcOnline := a.serviceOnline
-					svcErr := a.serviceErr
-					st := a.status
-					diag := a.diag
-					step := a.wizardStep
-					mode := a.onboardingMode
-					showAdv := a.showAdvanced
-					showOnbDiag := a.showOnboardingDiag
-					busy := a.busy
-					nearbyLoading := a.nearbyLoading
-					nearbyReason := a.nearbyReason
-					candidates := append([]service.NearbyServer(nil), a.nearbyCandidates...)
-					selectedID := a.selectedNearbyID
-					var failCopy *onboardingFailure
-					if a.failure != nil {
-						cp := *a.failure
-						failCopy = &cp
-					}
-					fields := append([]enrollclient.FieldDefinition(nil), a.profileFields...)
-					var locations []enrollclient.EnrollmentLocation
-					if a.schema != nil {
-						locations = append(locations, a.schema.Locations...)
-					}
+					a.showOnboardingDiag = false
 					a.mu.Unlock()
+				}
+			}
+		})
 
-					if !svcOnline {
-						a.renderServiceOfflineCard(svcErr)
-					}
-					if showOnbDiag {
-						a.renderDiagnosticsPage(st, diag, busy)
+		// Centered single-column workspace (no sidebar, no bottom UUID/IPC card, no duplicate logo)
+		ui.Scroll(c).FillWidth().Grow(1).MinHeight(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+			ui.Column(c).FillWidth().MaxWidth(500).Padding(28, 24).Gap(16).AlignItems(ui.Stretch).Justify(ui.Center).Children(func() {
+				if !svcOnline {
+					a.renderServiceOfflineCard(c, t, svcErr)
+				}
+				if showOnbDiag {
+					a.renderDiagnosticsPage(c, t, st, diag, busy)
+					return
+				}
+
+				ui.Column(c).FillWidth().Padding(30, 32).Gap(18).Radius(14).
+					Background(t.Surface).Border(1, t.Border).AlignItems(ui.Stretch).Children(func() {
+					// Step bar with generous breathing room, unified left baseline
+					a.renderStepBar(c, t, step)
+
+					if failure != nil && step == 1 {
+						a.renderFailureScreen(c, t, failure, mode)
 						return
 					}
 
-					ui.Column().Style(
-						s.Width(s.Fill),
-						s.Padding(30, 32),
-						s.Gap(18),
-						s.Radius(14),
-						s.Background(s.Palette.Surface),
-						s.BorderWidth(1),
-						s.BorderColor(s.Palette.Border),
-						s.Align(s.Stretch),
-					).Children(func() {
-						a.renderStepBar(step)
-
-						if failCopy != nil && step == 1 {
-							a.renderFailureScreen(failCopy, mode)
-							return
+					if step == 1 {
+						switch mode {
+						case "manual":
+							a.renderManualConnectView(c, t, showAdv, busy)
+						case "token":
+							a.renderSelectedServerTokenView(c, t, showAdv, busy)
+						default:
+							a.renderNearbyAirDropView(c, t, nearbyLoading, nearbyReason, candidates, selectedID)
 						}
+					} else if step == 2 {
+						ui.Column(c).FillWidth().Gap(4).Children(func() {
+							ui.Text(c, "填写设备资料").FontSize(18).Bold().TextColor(t.Text)
+							ui.Text(c, "完成本机标识与设备密码设置后提交登记。").FontSize(12).TextColor(t.TextMuted)
+						})
+						a.inputField(c, t, "设备名称（必填）", "例如：研发楼-终端-01", &a.deviceNameInput, false)
+						a.renderEnrollmentLocation(c, t, locations, busy)
+						a.renderDynamicFields(c, t, fields)
+						a.inputField(c, t, "设置设备密码（至少 6 位，仅用于本机编辑资料）", "请输入设备密码", &a.passwordInput, true)
+						a.inputField(c, t, "确认设备密码", "请再次输入设备密码", &a.passwordConfirm, true)
 
-						if step == 1 {
-							switch mode {
-							case "manual":
-								a.renderManualConnectView(showAdv, busy)
-							case "token":
-								a.renderSelectedServerTokenView(showAdv, busy)
-							default:
-								a.renderNearbyAirDropView(nearbyLoading, nearbyReason, candidates, selectedID)
+						ui.Row(c).FillWidth().Gap(10).Children(func() {
+							if cryButton.Outline(c.Key("btn-step2-back"), "上一步").Height(38).Padding(0, 16).Clicked() {
+								a.mu.Lock()
+								a.wizardStep = 1
+								a.locationMenuOpen = false
+								a.mu.Unlock()
 							}
-						} else if step == 2 {
-							ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
-								ui.Text("填写设备资料").Style(s.FontSize(18), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
-								ui.Text("完成本机标识与设备密码设置后提交登记。").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+							submitLabel := "提交登记"
+							if busy {
+								submitLabel = "正在提交…"
+							}
+							if cryButton.Solid(c.Key("btn-step2-submit"), submitLabel).Grow(1).Height(38).Clicked() && !busy {
+								a.submitEnrollment()
+							}
+						})
+					} else {
+						ui.Column(c).FillWidth().Gap(10).AlignItems(ui.Start).Children(func() {
+							ui.Box(c).Size(44, 44).Radius(999).Center().Background(ui.Hex("#16a34a").Alpha(0.12)).Children(func() {
+								ui.Icon(c, cryIcon.Must("check")).Size(22, 22).TextColor(ui.Hex("#16a34a"))
 							})
-							a.inputField("设备名称（必填）", "例如：研发楼-终端-01", a.deviceNameSig, false)
-							a.renderEnrollmentLocation(locations, busy)
-							a.renderDynamicFields(fields)
-							a.inputField("设置设备密码（至少 6 位，仅用于本机编辑资料）", "请输入设备密码", a.passwordSig, true)
-							a.inputField("确认设备密码", "请再次输入设备密码", a.passwordConfirmSig, true)
-
-							ui.Row().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
-								cryButton.Outline("上一步").Style(s.Height(38), s.Padding(0, 16)).OnClick(func() {
-									a.mu.Lock()
-									a.wizardStep = 1
-									a.mu.Unlock()
-									a.locMenuOpenSig.Set(false)
-									a.bumpOnUI()
-								})
-								submitLabel := "提交登记"
-								if busy {
-									submitLabel = "正在提交…"
-								}
-								cryButton.Solid(submitLabel).Disabled(busy).Style(s.Grow(1), s.Height(38)).OnClick(func() {
-									if !busy {
-										a.submitEnrollment()
-									}
-								})
-							})
-						} else {
-							ui.Column().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Start)).Children(func() {
-								ui.Box().Style(
-									s.Width(44),
-									s.Height(44),
-									s.Radius(999),
-									s.Align(s.Center),
-									s.Justify(s.Center),
-									s.Background(s.Hex("#16a34a").Alpha(0.12)),
-								).Children(func() {
-									ui.Icon(cryIcon.Must("check")).Style(s.Width(22), s.Height(22), s.TextColor(s.Hex("#16a34a")))
-								})
-								ui.Text("设备已完成登记").Style(s.FontSize(18), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
-								ui.Text("设备已成功接入服务端，正在自动建立远程运维连接。").Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
-							})
-						}
-					})
+							ui.Text(c, "设备已完成登记").FontSize(18).Bold().TextColor(t.Text)
+							ui.Text(c, "设备已成功接入服务端，正在自动建立远程运维连接。").FontSize(13).TextColor(t.TextMuted)
+						})
+					}
 				})
 			})
 		})
 	})
 }
 
-func (a *auroraApp) renderStepBar(step int) {
+func (a *auroraApp) renderStepBar(c *ui.Context, t *ui.Theme, step int) {
 	items := []struct {
 		num   int
 		label string
@@ -1945,151 +1465,121 @@ func (a *auroraApp) renderStepBar(step int) {
 		{2, "2 设备资料"},
 		{3, "3 完成"},
 	}
-	ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Padding(0, 0, 4, 0), s.Align(s.Center), s.Justify(s.Start)).Children(func() {
+	ui.Row(c).FillWidth().Gap(12).Padding(0, 0, 4, 0).AlignItems(ui.Center).Justify(ui.Start).Children(func() {
 		for i, item := range items {
-			fg := s.Palette.TextMuted
-			weight := s.Regular
+			fg := t.TextMuted
 			if step == item.num {
-				fg = s.Palette.Accent
-				weight = s.Bold
+				fg = t.Accent
 			} else if step > item.num {
-				fg = s.Palette.Text
+				fg = t.Text
 			}
-			ui.Text(item.label).Style(s.FontSize(12), s.TextColor(fg), s.FontWeight(weight))
+			txt := ui.Text(c, item.label).FontSize(12).TextColor(fg)
+			if step == item.num {
+				txt.Bold()
+			}
 			if i < len(items)-1 {
-				ui.Text("/").Style(s.FontSize(12), s.TextColor(s.Palette.Border))
+				ui.Text(c, "/").FontSize(12).TextColor(t.Border)
 			}
 		}
 	})
 }
 
-func (a *auroraApp) renderNearbyAirDropView(loading bool, reason string, candidates []service.NearbyServer, selectedID string) {
-	ui.Column().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Stretch)).Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
-			ui.Text("附近的服务端").Style(s.FontSize(18), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text), s.Grow(1))
+// renderNearbyAirDropView renders the AirDrop-inspired nearby server picker:
+// circular icons + names side-by-side (never a table), or a dedicated empty state.
+func (a *auroraApp) renderNearbyAirDropView(
+	c *ui.Context,
+	t *ui.Theme,
+	loading bool,
+	reason string,
+	candidates []service.NearbyServer,
+	selectedID string,
+) {
+	ui.Column(c).FillWidth().Gap(6).AlignItems(ui.Stretch).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+			ui.Text(c, "附近的服务端").FontSize(18).Bold().TextColor(t.Text).Grow(1)
 			statusHint := "局域网查找"
 			if loading {
 				statusHint = "正在查找…"
 			} else if len(candidates) > 0 {
 				statusHint = fmt.Sprintf("已发现 %d 个可信服务端", len(candidates))
 			}
-			ui.Text(statusHint).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+			ui.Text(c, statusHint).FontSize(12).TextColor(t.TextMuted)
 		})
-		ui.Text("选择附近的服务端，点击「连接」继续完成设备注册。").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+		ui.Text(c, "选择附近的服务端，点击「连接」继续完成设备注册。").
+			FontSize(12).TextColor(t.TextMuted)
 	})
 
 	if len(candidates) == 0 {
-		ui.Column().Style(
-			s.Width(s.Fill),
-			s.Padding(22, 16),
-			s.Gap(10),
-			s.Radius(12),
-			s.Background(s.Palette.Background),
-			s.BorderWidth(1),
-			s.BorderColor(s.Palette.Border),
-			s.Align(s.Center),
-		).Children(func() {
-			ui.Box().Style(
-				s.Width(52),
-				s.Height(52),
-				s.Radius(999),
-				s.Align(s.Center),
-				s.Justify(s.Center),
-				s.Background(s.Palette.Accent.Alpha(0.10)),
-			).Children(func() {
-				ui.Icon(cryIcon.Must("radar")).Style(s.Width(24), s.Height(24), s.TextColor(s.Palette.Accent))
+		// Dedicated Empty State (never fakes discovery candidates)
+		ui.Column(c).FillWidth().Padding(22, 16).Gap(10).Radius(12).
+			Background(t.Background).Border(1, t.Border).AlignItems(ui.Center).Children(func() {
+			ui.Box(c).Size(52, 52).Radius(999).Center().Background(t.Accent.Alpha(0.10)).Children(func() {
+				ui.Icon(c, cryIcon.Must("radar")).Size(24, 24).TextColor(t.Accent)
 			})
-			ui.Text("未找到附近的服务端").Style(s.FontSize(14), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
+			ui.Text(c, "未找到附近的服务端").FontSize(14).Bold().TextColor(t.Text)
 			desc := nonEmpty(reason, "未在当前局域网发现 AuroraOps 服务端，请确认同网段服务端已运行，或点击「手动输入地址」。")
-			ui.Text(desc).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.TextAlign(s.Center))
-			ui.Row().Style(s.Gap(10), s.Padding(6, 0, 0, 0), s.Align(s.Center)).Children(func() {
-				cryButton.Outline("重新查找").Style(s.Height(36), s.Padding(0, 16)).OnClick(func() {
+			ui.Text(c, desc).FontSize(12).TextColor(t.TextMuted).TextAlign(ui.Center)
+			ui.Row(c).Gap(10).Padding(6, 0, 0, 0).AlignItems(ui.Center).Children(func() {
+				if cryButton.Outline(c.Key("empty-rescan"), "重新查找").Height(36).Padding(0, 16).Clicked() {
 					go a.refreshNearbyServers()
-				})
-				cryButton.Solid("手动输入地址").Style(s.Height(36), s.Padding(0, 18)).OnClick(func() {
+				}
+				if cryButton.Solid(c.Key("empty-manual"), "手动输入地址").Height(36).Padding(0, 18).Clicked() {
 					a.mu.Lock()
 					a.onboardingMode = "manual"
 					a.failure = nil
 					a.mu.Unlock()
-					a.bumpOnUI()
-				})
+				}
 			})
 		})
 	} else {
-		ui.Row().Style(
-			s.Width(s.Fill),
-			s.Padding(18, 12),
-			s.Gap(18),
-			s.Radius(12),
-			s.Background(s.Palette.Background),
-			s.BorderWidth(1),
-			s.BorderColor(s.Palette.Border),
-			s.Align(s.Start),
-			s.Justify(s.Center),
-			s.Wrap(true),
-		).Children(func() {
+		// AirDrop-style horizontal row of circular server icons + names (no table)
+		ui.Row(c).FillWidth().Padding(18, 12).Gap(18).Radius(12).
+			Background(t.Background).Border(1, t.Border).AlignItems(ui.Start).Justify(ui.Center).Children(func() {
 			for _, cand := range candidates {
-				candCopy := cand
-				isSel := candCopy.ID == selectedID
-				ringBorder := s.Palette.Border
-				discBg := s.Palette.Surface
-				iconColor := s.Palette.TextMuted
-				bw := float32(1)
+				isSel := cand.ID == selectedID
+				ringBorder := t.Border
+				discBg := t.Surface
+				iconColor := t.TextMuted
 				if isSel {
-					ringBorder = s.Palette.Accent
-					discBg = s.Palette.Accent.Alpha(0.12)
-					iconColor = s.Palette.Accent
-					bw = 2
+					ringBorder = t.Accent
+					discBg = t.Accent.Alpha(0.12)
+					iconColor = t.Accent
 				}
-				ui.ButtonBase().Label(candCopy.Name).Style(
-					s.Width(112),
-					s.Padding(8, 6),
-					s.Radius(10),
-					s.Background(s.Transparent),
-					s.Hover(s.Background(s.Palette.SurfaceHover)),
-					s.Cursor(s.CursorPointer),
-				).OnClick(func() {
-					a.mu.Lock()
-					a.selectedNearbyID = candCopy.ID
-					a.mu.Unlock()
-					a.bumpOnUI()
-				}).Children(func() {
-					ui.Column().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
-						ui.Box().Style(
-							s.Width(58),
-							s.Height(58),
-							s.Radius(999),
-							s.Align(s.Center),
-							s.Justify(s.Center),
-							s.Background(discBg),
-							s.BorderWidth(bw),
-							s.BorderColor(ringBorder),
-						).Children(func() {
-							ui.Icon(cryIcon.Must("server")).Style(s.Width(24), s.Height(24), s.TextColor(iconColor))
+				item := ui.ButtonBase(c.Key("nearby-cand-"+cand.ID)).Label(cand.Name).
+					Width(112).Padding(8, 6).Radius(10).
+					Children(func() {
+						ui.Column(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+							bw := float32(1)
+							if isSel {
+								bw = 2
+							}
+							ui.Box(c).Size(58, 58).Radius(999).Center().
+								Background(discBg).Border(bw, ringBorder).Children(func() {
+								ui.Icon(c, cryIcon.Must("server")).Size(24, 24).TextColor(iconColor)
+							})
+							nameTxt := ui.Text(c, cand.Name).FontSize(12).TextColor(t.Text).TextAlign(ui.Center)
+							if isSel {
+								nameTxt.Bold().TextColor(t.Accent)
+							}
+							if cand.OrgName != "" {
+								ui.Text(c, cand.OrgName).FontSize(10).TextColor(t.TextMuted).TextAlign(ui.Center)
+							}
 						})
-						nameColor := s.Palette.Text
-						nameWeight := s.Regular
-						if isSel {
-							nameColor = s.Palette.Accent
-							nameWeight = s.Bold
-						}
-						ui.Text(candCopy.Name).Style(s.FontSize(12), s.TextColor(nameColor), s.FontWeight(nameWeight), s.TextAlign(s.Center))
-						if candCopy.OrgName != "" {
-							ui.Text(candCopy.OrgName).Style(s.FontSize(10), s.TextColor(s.Palette.TextMuted), s.TextAlign(s.Center))
-						}
 					})
-				})
+				if item.Clicked() {
+					a.mu.Lock()
+					a.selectedNearbyID = cand.ID
+					a.mu.Unlock()
+				}
 			}
 		})
 
+		// Primary action: Connect selected candidate -> proceed to enrollment code (no auto-connect!)
 		connectLabel := "连接"
-		a.mu.Lock()
 		if sel := a.selectedNearby(); sel != nil {
 			connectLabel = "连接到 " + sel.Name
 		}
-		a.mu.Unlock()
-
-		cryButton.Solid(connectLabel).Style(s.Width(s.Fill), s.Height(40)).OnClick(func() {
+		if cryButton.Solid(c.Key("nearby-connect"), connectLabel).FillWidth().Height(40).Clicked() {
 			a.mu.Lock()
 			sel := a.selectedNearby()
 			if sel != nil {
@@ -2100,188 +1590,171 @@ func (a *auroraApp) renderNearbyAirDropView(loading bool, reason string, candida
 			a.mu.Unlock()
 			if sel == nil {
 				a.toast("请先点选一台附近的服务端")
-				return
 			}
-			a.bumpOnUI()
-		})
+		}
 	}
 
-	ui.Row().Style(s.Width(s.Fill), s.Gap(16), s.Align(s.Center), s.Justify(s.Start)).Children(func() {
+	// Quiet borderless secondary text links aligned to unified left baseline
+	ui.Row(c).FillWidth().Gap(16).AlignItems(ui.Center).Justify(ui.Start).Children(func() {
 		if len(candidates) > 0 {
-			cryButton.TextButton("手动输入地址").Style(mutedLinkStyle).OnClick(func() {
+			if cryButton.TextButton(c.Key("link-manual-from-nearby"), "手动输入地址").FontSize(12).TextColor(t.TextMuted).Clicked() {
 				a.mu.Lock()
 				a.onboardingMode = "manual"
 				a.failure = nil
 				a.mu.Unlock()
-				a.bumpOnUI()
-			})
-			cryButton.TextButton("重新查找").Style(mutedLinkStyle).OnClick(func() {
+			}
+			if cryButton.TextButton(c.Key("link-rescan-nearby"), "重新查找").FontSize(12).TextColor(t.TextMuted).Clicked() {
 				go a.refreshNearbyServers()
-			})
+			}
 		}
-		cryButton.TextButton("诊断信息").Style(mutedLinkStyle).OnClick(func() {
+		if cryButton.TextButton(c.Key("link-diag-nearby"), "诊断信息").FontSize(12).TextColor(t.TextMuted).Clicked() {
 			a.mu.Lock()
 			a.showOnboardingDiag = true
 			a.mu.Unlock()
-			a.bumpOnUI()
-		})
+		}
 	})
 }
 
-func (a *auroraApp) renderSelectedServerTokenView(showAdv, busy bool) {
-	a.mu.Lock()
+func (a *auroraApp) renderSelectedServerTokenView(c *ui.Context, t *ui.Theme, showAdv, busy bool) {
 	serverName := a.serverInput
 	if sel := a.selectedNearby(); sel != nil && sel.Name != "" {
 		serverName = sel.Name + " (" + sel.ServerURL + ")"
 	}
-	a.mu.Unlock()
-
-	ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
-		ui.Text("输入接入密码").Style(s.FontSize(18), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
-		ui.Text("目标服务端："+serverName).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+	ui.Column(c).FillWidth().Gap(4).Children(func() {
+		ui.Text(c, "输入接入密码").FontSize(18).Bold().TextColor(t.Text)
+		ui.Text(c, "目标服务端："+serverName).FontSize(12).TextColor(t.TextMuted)
 	})
 
-	a.inputField("接入密码（关闭密码时可留空）", "若服务端开启了接入密码，请输入 6–20 位密码", a.tokenSig, true)
+	a.inputField(c, t, "接入密码（关闭密码时可留空）", "若服务端开启了接入密码，请输入 6–20 位密码", &a.tokenInput, true)
 
 	btnLabel := "连接"
 	if busy {
 		btnLabel = "正在校验连接…"
 	}
-	cryButton.Solid(btnLabel).Disabled(busy).Style(s.Width(s.Fill), s.Height(40)).OnClick(func() {
-		if !busy {
-			a.probeAndFetchSchema()
-		}
-	})
+	if cryButton.Solid(c.Key("btn-token-connect"), btnLabel).FillWidth().Height(40).Clicked() && !busy {
+		a.probeAndFetchSchema()
+	}
 
-	a.renderOnboardingSecondaryLinks(showAdv, true)
+	a.renderOnboardingSecondaryLinks(c, t, showAdv, true)
 	if showAdv {
-		a.renderAdvancedCABox()
+		a.renderAdvancedCABox(c, t)
 	}
 }
 
-func (a *auroraApp) renderManualConnectView(showAdv, busy bool) {
-	ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
-		ui.Text("手动连接服务端").Style(s.FontSize(18), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
-		ui.Text("填写服务端地址（若服务端开启接入密码请一并填写）完成连接。").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+func (a *auroraApp) renderManualConnectView(c *ui.Context, t *ui.Theme, showAdv, busy bool) {
+	ui.Column(c).FillWidth().Gap(4).Children(func() {
+		ui.Text(c, "手动连接服务端").FontSize(18).Bold().TextColor(t.Text)
+		ui.Text(c, "填写服务端地址（若服务端开启接入密码请一并填写）完成连接。").FontSize(12).TextColor(t.TextMuted)
 	})
 
-	a.inputField("服务端地址", "http:// 或 https:// 服务端地址", a.serverSig, false)
-	a.inputField("接入密码（关闭密码时可留空）", "若服务端开启了接入密码，请输入 6–20 位密码", a.tokenSig, true)
+	a.inputField(c, t, "服务端地址", "http:// 或 https:// 服务端地址", &a.serverInput, false)
+	a.inputField(c, t, "接入密码（关闭密码时可留空）", "若服务端开启了接入密码，请输入 6–20 位密码", &a.tokenInput, true)
 
 	btnLabel := "连接"
 	if busy {
 		btnLabel = "正在校验连接…"
 	}
-	cryButton.Solid(btnLabel).Disabled(busy).Style(s.Width(s.Fill), s.Height(40)).OnClick(func() {
-		if !busy {
-			a.probeAndFetchSchema()
-		}
-	})
+	if cryButton.Solid(c.Key("btn-manual-connect"), btnLabel).FillWidth().Height(40).Clicked() && !busy {
+		a.probeAndFetchSchema()
+	}
 
-	a.renderOnboardingSecondaryLinks(showAdv, true)
+	a.renderOnboardingSecondaryLinks(c, t, showAdv, true)
 	if showAdv {
-		a.renderAdvancedCABox()
+		a.renderAdvancedCABox(c, t)
 	}
 }
 
-func (a *auroraApp) renderOnboardingSecondaryLinks(showAdv, showBackNearby bool) {
+func (a *auroraApp) renderOnboardingSecondaryLinks(c *ui.Context, t *ui.Theme, showAdv, showBackNearby bool) {
 	advLabel := "高级设置"
 	if showAdv {
 		advLabel = "收起高级设置"
 	}
-	ui.Row().Style(s.Width(s.Fill), s.Gap(16), s.Align(s.Center), s.Justify(s.Start)).Children(func() {
+	ui.Row(c).FillWidth().Gap(16).AlignItems(ui.Center).Justify(ui.Start).Children(func() {
 		if showBackNearby {
-			cryButton.TextButton("附近的服务端").Style(mutedLinkStyle).OnClick(func() {
+			if cryButton.TextButton(c.Key("link-back-nearby"), "附近的服务端").FontSize(12).TextColor(t.TextMuted).Clicked() {
 				a.mu.Lock()
 				a.onboardingMode = "nearby"
 				a.failure = nil
 				a.mu.Unlock()
-				a.bumpOnUI()
-			})
+			}
 		}
-		cryButton.TextButton(advLabel).Style(mutedLinkStyle).OnClick(func() {
+		if cryButton.TextButton(c.Key("link-adv"), advLabel).FontSize(12).TextColor(t.TextMuted).Clicked() {
 			a.mu.Lock()
 			a.showAdvanced = !a.showAdvanced
 			a.mu.Unlock()
-			a.bumpOnUI()
-		})
-		cryButton.TextButton("诊断信息").Style(mutedLinkStyle).OnClick(func() {
+		}
+		if cryButton.TextButton(c.Key("link-diag"), "诊断信息").FontSize(12).TextColor(t.TextMuted).Clicked() {
 			a.mu.Lock()
 			a.showOnboardingDiag = true
 			a.mu.Unlock()
-			a.bumpOnUI()
-		})
+		}
 	})
 }
 
-func (a *auroraApp) renderAdvancedCABox() {
-	ui.Column().Style(subBoxStyle).Children(func() {
-		a.inputField("组织 CA 证书路径（可选，不关闭证书校验）", "/etc/auroraops/ca.pem", a.caCertSig, false)
-		ui.Text("支持内网 HTTP 及 HTTPS（HTTPS 将强制校验证书链，私有 CA 可配置根证书）。").
-			Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+func (a *auroraApp) renderAdvancedCABox(c *ui.Context, t *ui.Theme) {
+	ui.Column(c).FillWidth().Padding(14, 16).Gap(8).Radius(10).
+		Background(t.Background).Border(1, t.Border).Children(func() {
+		a.inputField(c, t, "组织 CA 证书路径（可选，不关闭证书校验）", "/etc/auroraops/ca.pem", &a.caCertInput, false)
+		ui.Text(c, "支持内网 HTTP 及 HTTPS（HTTPS 将强制校验证书链，私有 CA 可配置根证书）。").
+			FontSize(11).TextColor(t.TextMuted)
 	})
 }
 
-func (a *auroraApp) renderFailureScreen(f *onboardingFailure, prevMode string) {
+// renderFailureScreen renders dedicated actionable failure views for discovery
+// error, untrusted TLS certificate, connection failure, and invalid enrollment token.
+func (a *auroraApp) renderFailureScreen(c *ui.Context, t *ui.Theme, f *onboardingFailure, prevMode string) {
 	iconName := "alert-triangle"
-	tint := s.Hex("#dc2626")
+	tint := ui.Hex("#dc2626")
 	switch f.Kind {
 	case "cert_untrusted":
 		iconName = "shield-alert"
-		tint = s.Hex("#d97706")
+		tint = ui.Hex("#d97706")
 	case "token_invalid":
 		iconName = "key-round"
-		tint = s.Hex("#d97706")
+		tint = ui.Hex("#d97706")
 	case "connect_failed":
 		iconName = "wifi-off"
-		tint = s.Hex("#dc2626")
+		tint = ui.Hex("#dc2626")
 	case "discovery_error":
 		iconName = "radar"
-		tint = s.Hex("#d97706")
+		tint = ui.Hex("#d97706")
 	}
 
-	ui.Column().Style(s.Width(s.Fill), s.Gap(14), s.Align(s.Start)).Children(func() {
-		ui.Box().Style(
-			s.Width(46),
-			s.Height(46),
-			s.Radius(999),
-			s.Align(s.Center),
-			s.Justify(s.Center),
-			s.Background(tint.Alpha(0.12)),
-		).Children(func() {
-			ui.Icon(cryIcon.Must(iconName)).Style(s.Width(22), s.Height(22), s.TextColor(tint))
+	ui.Column(c).FillWidth().Gap(14).AlignItems(ui.Start).Children(func() {
+		ui.Box(c).Size(46, 46).Radius(999).Center().Background(tint.Alpha(0.12)).Children(func() {
+			ui.Icon(c, cryIcon.Must(iconName)).Size(22, 22).TextColor(tint)
 		})
-		ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
-			ui.Text(f.Title).Style(s.FontSize(17), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
-			ui.Text(f.Summary).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
+		ui.Column(c).FillWidth().Gap(6).Children(func() {
+			ui.Text(c, f.Title).FontSize(17).Bold().TextColor(t.Text)
+			ui.Text(c, f.Summary).FontSize(13).TextColor(t.TextMuted)
 		})
 		if f.TargetURL != "" {
-			ui.Column().Style(subBoxStyle).Children(func() {
-				ui.Text("已保留目标服务端").Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
-				ui.Text(f.TargetURL).Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
+			ui.Column(c).FillWidth().Padding(10, 12).Gap(4).Radius(8).
+				Background(t.Background).Border(1, t.Border).Children(func() {
+				ui.Text(c, "已保留目标服务端").FontSize(11).TextColor(t.TextMuted)
+				ui.Text(c, f.TargetURL).FontSize(12).Bold().TextColor(t.Text)
 			})
 		}
 
-		ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {
+		// Action buttons tailored to each failure kind
+		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
 			switch f.Kind {
 			case "discovery_error":
-				cryButton.Solid("重新查找").Style(s.Height(38), s.Padding(0, 18)).OnClick(func() {
+				if cryButton.Solid(c.Key("fail-disc-retry"), "重新查找").Height(38).Padding(0, 18).Clicked() {
 					a.mu.Lock()
 					a.failure = nil
 					a.mu.Unlock()
-					a.bumpOnUI()
 					go a.refreshNearbyServers()
-				})
-				cryButton.Outline("手动输入地址").Style(s.Height(38), s.Padding(0, 16)).OnClick(func() {
+				}
+				if cryButton.Outline(c.Key("fail-disc-manual"), "手动输入地址").Height(38).Padding(0, 16).Clicked() {
 					a.mu.Lock()
 					a.failure = nil
 					a.onboardingMode = "manual"
 					a.mu.Unlock()
-					a.bumpOnUI()
-				})
+				}
 
 			case "cert_untrusted":
-				cryButton.Solid("配置组织 CA 证书").Style(s.Height(38), s.Padding(0, 18)).OnClick(func() {
+				if cryButton.Solid(c.Key("fail-cert-ca"), "配置组织 CA 证书").Height(38).Padding(0, 18).Clicked() {
 					a.mu.Lock()
 					a.failure = nil
 					a.showAdvanced = true
@@ -2289,14 +1762,13 @@ func (a *auroraApp) renderFailureScreen(f *onboardingFailure, prevMode string) {
 						a.onboardingMode = "manual"
 					}
 					a.mu.Unlock()
-					a.bumpOnUI()
-				})
-				cryButton.Outline("重试连接").Style(s.Height(38), s.Padding(0, 16)).OnClick(func() {
+				}
+				if cryButton.Outline(c.Key("fail-cert-retry"), "重试连接").Height(38).Padding(0, 16).Clicked() {
 					a.probeAndFetchSchema()
-				})
+				}
 
 			case "token_invalid":
-				cryButton.Solid("重新输入密码").Style(s.Height(38), s.Padding(0, 18)).OnClick(func() {
+				if cryButton.Solid(c.Key("fail-tok-reenter"), "重新输入密码").Height(38).Padding(0, 18).Clicked() {
 					a.mu.Lock()
 					a.failure = nil
 					a.tokenInput = ""
@@ -2304,273 +1776,222 @@ func (a *auroraApp) renderFailureScreen(f *onboardingFailure, prevMode string) {
 						a.onboardingMode = "token"
 					}
 					a.mu.Unlock()
-					a.bumpOnUI()
-				})
-				cryButton.Outline("返回选择").Style(s.Height(38), s.Padding(0, 16)).OnClick(func() {
+				}
+				if cryButton.Outline(c.Key("fail-tok-back"), "返回选择").Height(38).Padding(0, 16).Clicked() {
 					a.mu.Lock()
 					a.failure = nil
 					a.onboardingMode = "nearby"
 					a.mu.Unlock()
-					a.bumpOnUI()
-				})
+				}
 
-			default:
-				cryButton.Solid("重试连接").Style(s.Height(38), s.Padding(0, 18)).OnClick(func() {
+			default: // connect_failed
+				if cryButton.Solid(c.Key("fail-conn-retry"), "重试连接").Height(38).Padding(0, 18).Clicked() {
 					a.probeAndFetchSchema()
-				})
-				cryButton.Outline("修改地址").Style(s.Height(38), s.Padding(0, 16)).OnClick(func() {
+				}
+				if cryButton.Outline(c.Key("fail-conn-edit"), "修改地址").Height(38).Padding(0, 16).Clicked() {
 					a.mu.Lock()
 					a.failure = nil
 					a.onboardingMode = "manual"
 					a.mu.Unlock()
-					a.bumpOnUI()
-				})
+				}
 			}
 		})
 
-		ui.Row().Style(s.Width(s.Fill), s.Gap(16), s.Align(s.Center)).Children(func() {
-			cryButton.TextButton("返回选择服务端").Style(mutedLinkStyle).OnClick(func() {
+		ui.Row(c).FillWidth().Gap(16).AlignItems(ui.Center).Children(func() {
+			if cryButton.TextButton(c.Key("fail-back-nearby"), "返回选择服务端").FontSize(12).TextColor(t.TextMuted).Clicked() {
 				a.mu.Lock()
 				a.failure = nil
 				a.onboardingMode = "nearby"
 				a.mu.Unlock()
-				a.bumpOnUI()
-			})
-			cryButton.TextButton("查看诊断信息").Style(mutedLinkStyle).OnClick(func() {
+			}
+			if cryButton.TextButton(c.Key("fail-open-diag"), "查看诊断信息").FontSize(12).TextColor(t.TextMuted).Clicked() {
 				a.mu.Lock()
 				a.showOnboardingDiag = true
 				a.mu.Unlock()
-				a.bumpOnUI()
+			}
+		})
+	})
+}
+
+func (a *auroraApp) renderRegisteredHeader(c *ui.Context, t *ui.Theme, svcOnline bool, st state.PublicStatus) {
+	a.renderWindowHeader(c, t, func() {
+		statusText := "已登记 · 等待连接"
+		dotColor := t.Warning
+		if !svcOnline {
+			statusText = "后台服务未连接"
+			dotColor = t.Danger
+		} else if st.Online {
+			statusText = "已连接"
+			if st.Transport != "" {
+				statusText = fmt.Sprintf("已连接（%s）", strings.ToUpper(st.Transport))
+			}
+			dotColor = t.Success
+		}
+		ui.Box(c).Size(28, 28).Shrink(0).Center().Role(ui.RoleStatus).Label(statusText).Tooltip(statusText).Children(func() {
+			ui.Box(c).Size(14, 14).Radius(999).Background(dotColor.Alpha(0.18)).Center().Children(func() {
+				ui.Box(c).Size(8, 8).Radius(999).Background(dotColor)
 			})
 		})
 	})
 }
 
-func (a *auroraApp) renderSidebar() {
-	ui.Column().Style(
-		s.Width(196),
-		s.Height(s.Fill),
-		s.Shrink(0),
-		s.Padding(14, 10),
-		s.Gap(4),
-		s.Background(s.Palette.Surface),
-		s.BorderWidth(0, 1, 0, 0),
-		s.BorderColor(s.Palette.Border),
-		s.Align(s.Stretch),
-	).Children(func() {
-		ui.Dynamic(func() {
-			_ = a.revSig.Get()
-			a.mu.Lock()
-			page := a.page
-			pendingDiag := a.diag.PendingCount
-			chatUnread := a.chatUnread
-			a.mu.Unlock()
-
-			a.navItem("home", "home", "首页", "", page == "home")
-			chatBadge := ""
-			if chatUnread > 0 {
-				chatBadge = fmt.Sprintf("%d", chatUnread)
-			}
-			a.navItem("chat", "bell", "协助与消息", chatBadge, page == "chat")
-			a.navItem("profile", "settings", "设备资料", "", page == "profile")
-			badge := ""
-			if pendingDiag > 0 {
-				badge = fmt.Sprintf("%d", pendingDiag)
-			}
-			a.navItem("diagnostics", "terminal", "诊断日志", badge, page == "diagnostics")
-			ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(s.Palette.Border))
-			a.navItem("about", "info", "关于", "", page == "about")
-		})
+func (a *auroraApp) renderSidebar(c *ui.Context, t *ui.Theme, pendingDiag int, page string, chatUnread int) {
+	ui.Column(c).Width(196).FillHeight().Shrink(0).Padding(14, 10).Gap(4).
+		Background(t.Surface).BorderWidth(0, 1, 0, 0).BorderColor(t.Border).AlignItems(ui.Stretch).Children(func() {
+		a.navItem(c, t, "home", "home", "首页", "", page == "home")
+		badge := ""
+		if chatUnread > 0 {
+			badge = strconv.Itoa(chatUnread)
+		}
+		a.navItem(c, t, "chat", "bell", "协助与消息", badge, page == "chat")
+		a.navItem(c, t, "profile", "settings", "设备资料", "", page == "profile")
+		badge = ""
+		if pendingDiag > 0 {
+			badge = fmt.Sprintf("%d", pendingDiag)
+		}
+		a.navItem(c, t, "diagnostics", "terminal", "诊断日志", badge, page == "diagnostics")
+		ui.Box(c).FillWidth().Height(1).Background(t.Border)
+		a.navItem(c, t, "about", "info", "关于", "", page == "about")
 	})
 }
 
-func (a *auroraApp) renderTopNav() {
-	ui.Row().Style(
-		s.Width(s.Fill),
-		s.Padding(8, 12),
-		s.Gap(6),
-		s.Background(s.Palette.Surface),
-		s.BorderWidth(0, 0, 1, 0),
-		s.BorderColor(s.Palette.Border),
-	).Children(func() {
-		ui.Dynamic(func() {
-			_ = a.revSig.Get()
-			a.mu.Lock()
-			page := a.page
-			a.mu.Unlock()
-
-			a.navItem("home", "home", "首页", "", page == "home")
-			a.navItem("chat", "bell", "协助与消息", "", page == "chat")
-			a.navItem("profile", "settings", "设备资料", "", page == "profile")
-			a.navItem("diagnostics", "terminal", "诊断日志", "", page == "diagnostics")
-			a.navItem("about", "info", "关于", "", page == "about")
-		})
+func (a *auroraApp) renderTopNav(c *ui.Context, t *ui.Theme, page string, chatUnread int) {
+	ui.Row(c).FillWidth().Padding(8, 12).Gap(6).Background(t.Surface).BorderWidth(0, 0, 1, 0).BorderColor(t.Border).Children(func() {
+		a.navItem(c, t, "home", "home", "首页", "", page == "home")
+		badge := ""
+		if chatUnread > 0 {
+			badge = strconv.Itoa(chatUnread)
+		}
+		a.navItem(c, t, "chat", "bell", "协助与消息", badge, page == "chat")
+		a.navItem(c, t, "profile", "settings", "设备资料", "", page == "profile")
+		a.navItem(c, t, "diagnostics", "terminal", "诊断日志", "", page == "diagnostics")
+		a.navItem(c, t, "about", "info", "关于", "", page == "about")
 	})
 }
 
-func (a *auroraApp) navItem(id, iconName, label, badge string, active bool) {
-	bg := s.Transparent
-	fg := s.Palette.TextMuted
-	ind := s.Transparent
-	weight := s.Regular
+func (a *auroraApp) navItem(c *ui.Context, t *ui.Theme, id, iconName, label, badge string, active bool) {
+	bg := ui.Color{}
+	fg := t.TextMuted
 	if active {
-		bg = s.Palette.Accent.Alpha(0.12)
-		fg = s.Palette.Text
-		ind = s.Palette.Accent
-		weight = s.Bold
+		bg = t.Accent.Alpha(0.12)
+		fg = t.Text
 	}
-	ui.ButtonBase().Label(label).Style(
-		s.Width(s.Fill),
-		s.Padding(8, 10),
-		s.Gap(9),
-		s.Radius(8),
-		s.Align(s.Center),
-		s.Background(bg),
-		s.Hover(s.Background(s.Palette.SurfaceHover)),
-		s.Cursor(s.CursorPointer),
-	).OnClick(func() {
+	row := ui.Row(c.Key("nav-"+id)).FillWidth().Padding(8, 10).Gap(9).Radius(8).AlignItems(ui.Center).Background(bg)
+	row.Children(func() {
+		ind := ui.Color{}
+		if active {
+			ind = t.Accent
+		}
+		ui.Box(c).Size(3, 14).Radius(2).Background(ind)
+		cryDisplay.IconView(c, iconName, cryDisplay.IconViewOptions{Size: 15})
+		txt := ui.Text(c, label).FontSize(13).TextColor(fg).Grow(1)
+		if active {
+			txt.Bold()
+		}
+		if badge != "" {
+			cryDisplay.Badge(c, badge, cryDisplay.BadgeOptions{Variant: cryDisplay.BadgeNeutral})
+		}
+	})
+	if row.Clicked() {
 		a.mu.Lock()
 		a.page = id
 		a.mu.Unlock()
-		a.bumpOnUI()
 		if id == "profile" {
 			a.loadServerProfile()
 		}
-	}).Children(func() {
-		ui.Box().Style(s.Width(3), s.Height(14), s.Radius(2), s.Background(ind))
-		cryDisplay.IconView(iconName, cryDisplay.IconViewOptions{Size: 15}).Style(s.TextColor(fg))
-		ui.Text(label).Style(s.FontSize(13), s.TextColor(fg), s.FontWeight(weight), s.Grow(1), s.SingleLine(true))
-		if badge != "" {
-			cryDisplay.Badge(badge, cryDisplay.BadgeOptions{Variant: cryDisplay.BadgeNeutral})
+	}
+}
+
+func (a *auroraApp) renderServiceOfflineCard(c *ui.Context, t *ui.Theme, svcErr string) {
+	ui.Column(c).FillWidth().Padding(14, 16).Gap(6).Radius(12).
+		Background(t.Surface).Border(1, ui.Hex("#ef4444")).Children(func() {
+		ui.Text(c, "后台守护服务未连接，请确认 auroraops-client 服务正在运行").FontSize(13).Bold().TextColor(ui.Hex("#ef4444"))
+		ui.Text(c, svcErr).FontSize(12).TextColor(t.TextMuted)
+		if cryButton.Outline(c.Key("retry-ipc"), "重新检测服务").Height(32).Padding(0, 12).Clicked() {
+			go a.refreshFromService()
 		}
 	})
 }
 
-func (a *auroraApp) renderServiceOfflineCard(svcErr string) {
-	ui.Column().Style(
-		s.Width(s.Fill),
-		s.Padding(14, 16),
-		s.Gap(6),
-		s.Radius(12),
-		s.Background(s.Palette.Surface),
-		s.BorderWidth(1),
-		s.BorderColor(s.Hex("#ef4444")),
-	).Children(func() {
-		ui.Text("后台守护服务未连接，请确认 auroraops-client 服务正在运行").Style(
-			s.FontSize(13),
-			s.FontWeight(s.Bold),
-			s.TextColor(s.Hex("#ef4444")),
-		)
-		ui.Text(svcErr).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
-		cryButton.Outline("重新检测服务").Style(s.Height(32), s.Padding(0, 12), s.AlignSelf(s.Start)).OnClick(func() {
-			go a.refreshFromService()
-		})
-	})
-}
-
-func (a *auroraApp) renderEnrolledHome(st state.PublicStatus, diag service.DiagnosticsSnapshot) {
+func (a *auroraApp) renderEnrolledHome(c *ui.Context, t *ui.Theme, st state.PublicStatus, diag service.DiagnosticsSnapshot) {
 	a.mu.Lock()
 	chatUnread := a.chatUnread
 	chatCount := len(a.chatMessages)
+	curStyle := a.trayStyle
 	a.mu.Unlock()
 
 	statusLabel := "待连接"
-	statusBg := "#FEF3C7"
-	statusFg := "#92400E"
+	statusBg, statusFg := ui.Hex("#FEF3C7"), ui.Hex("#92400E")
 	if st.ManagementConnected {
+		statusLabel = "在线 · 通道已建立"
 		if st.Transport != "" {
-			statusLabel = "在线 · 通道已建立（" + strings.ToUpper(st.Transport) + "）"
-		} else {
-			statusLabel = "在线 · 通道已建立"
+			statusLabel += "（" + strings.ToUpper(st.Transport) + "）"
 		}
-		statusBg = "#DCFCE7"
-		statusFg = "#166534"
+		statusBg, statusFg = ui.Hex("#DCFCE7"), ui.Hex("#166534")
 	} else if st.Online {
 		statusLabel = "在线 · 重连中"
 	}
 
-	// 1. 状态主卡
-	ui.Column().Style(cardStyle).Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-			ui.Text(fmt.Sprintf("%s (设备 #%d)", nonEmpty(st.DeviceName, "已登记设备"), st.DeviceID)).
-				Style(s.FontSize(16), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
-			ui.Box().Style(s.Padding(2, 8), s.Radius(999), s.Background(s.Hex(statusBg))).Children(func() {
-				ui.Text(statusLabel).Style(s.FontSize(11), s.TextColor(s.Hex(statusFg)))
+	ui.Column(c).FillWidth().Padding(14, 16).Gap(8).Radius(12).Background(t.Surface).Border(1, t.Border).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+			ui.Text(c, fmt.Sprintf("%s (设备 #%d)", nonEmpty(st.DeviceName, "已登记设备"), st.DeviceID)).FontSize(16).Bold().TextColor(t.Text)
+			ui.Box(c).Padding(2, 8).Radius(999).Background(statusBg).Children(func() {
+				ui.Text(c, statusLabel).FontSize(11).TextColor(statusFg)
 			})
-			ui.Box().Style(s.Grow(1))
-			ui.Text("v"+a.opts.Version).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+			ui.Box(c).Grow(1)
+			ui.Text(c, "v"+a.opts.Version).FontSize(11).TextColor(t.TextMuted)
 		})
-
-		ui.Text("服务端："+st.ServerURL).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
-
+		ui.Text(c, "服务端："+st.ServerURL).FontSize(12).TextColor(t.TextMuted)
 		if !st.ManagementConnected && strings.TrimSpace(st.LastError) != "" {
-			ui.Box().Style(s.Width(s.Fill), s.Padding(6, 10), s.Radius(8), s.Background(s.Hex("#FEE2E2"))).Children(func() {
-				ui.Text("最近异常："+st.LastError).Style(s.FontSize(11), s.TextColor(s.Hex("#B91C1C")))
+			ui.Box(c).FillWidth().Padding(6, 10).Radius(8).Background(ui.Hex("#FEE2E2")).Children(func() {
+				ui.Text(c, "最近异常："+st.LastError).FontSize(11).TextColor(ui.Hex("#B91C1C"))
 			})
 		}
-
-		ui.Row().Style(s.Gap(8), s.Padding(4, 0, 0, 0)).Children(func() {
-			cryButton.Solid("申请远程协助").Style(s.Height(34), s.Padding(0, 16)).OnClick(func() {
+		ui.Row(c).FillWidth().Wrap().Gap(8).Padding(4, 0, 0, 0).Children(func() {
+			if cryButton.Solid(c.Key("home-support"), "申请远程协助").Height(34).Padding(0, 16).Clicked() {
 				a.mu.Lock()
-				a.page = "chat"
 				a.showSupportBar = true
 				a.mu.Unlock()
-				a.bumpOnUI()
-				go a.refreshChat()
-			})
-			chatBtnLabel := "协助与消息"
-			if chatUnread > 0 {
-				chatBtnLabel = fmt.Sprintf("协助与消息 (%d)", chatUnread)
+				a.openChat()
 			}
-			cryButton.Outline(chatBtnLabel).Style(s.Height(34), s.Padding(0, 14)).OnClick(func() {
-				a.mu.Lock()
-				a.page = "chat"
-				a.mu.Unlock()
-				a.bumpOnUI()
-				go a.refreshChat()
-			})
-			cryButton.Outline("设备资料").Style(s.Height(34), s.Padding(0, 14)).OnClick(func() {
+			chatLabel := "协助与消息"
+			if chatUnread > 0 {
+				chatLabel += fmt.Sprintf(" (%d)", chatUnread)
+			}
+			if cryButton.Outline(c.Key("home-chat"), chatLabel).Height(34).Padding(0, 14).Clicked() {
+				a.openChat()
+			}
+			if cryButton.Outline(c.Key("home-open-profile"), "设备资料").Height(34).Padding(0, 14).Clicked() {
 				a.mu.Lock()
 				a.page = "profile"
 				a.mu.Unlock()
-				a.bumpOnUI()
 				a.loadServerProfile()
-			})
-			cryButton.Outline(fmt.Sprintf("诊断日志（待上报 %d）", diag.PendingCount)).Style(s.Height(34), s.Padding(0, 12)).OnClick(func() {
+			}
+			if cryButton.Outline(c.Key("home-open-diag"), fmt.Sprintf("诊断日志（待上报 %d）", diag.PendingCount)).Height(34).Padding(0, 12).Clicked() {
 				a.mu.Lock()
 				a.page = "diagnostics"
 				a.mu.Unlock()
-				a.bumpOnUI()
-			})
+				a.notifyUI()
+			}
 		})
 	})
 
-	// 2. 运行与资产摘要卡
-	ui.Column().Style(cardStyle).Children(func() {
-		ui.Text("运行与资产摘要").Style(s.FontSize(13), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
+	ui.Column(c).FillWidth().Padding(14, 16).Gap(8).Radius(12).Background(t.Surface).Border(1, t.Border).Children(func() {
+		ui.Text(c, "运行与资产摘要").FontSize(13).Bold().TextColor(t.Text)
 		locText := nonEmpty(strings.TrimSpace(st.Location), "未分配位置")
 		uuidShort := st.DeviceUUID
 		if len(uuidShort) > 12 {
 			uuidShort = uuidShort[:12] + "…"
 		}
-		ui.Text(fmt.Sprintf("位置：%s · 资料版本：v%d · 设备标识：%s", locText, st.ProfileVersion, uuidShort)).
-			Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
-		udpText := "未启用"
-		if st.UDPAvailable {
-			udpText = "可用"
-		}
-		ui.Text(fmt.Sprintf("局域网发现：%s · 待上报日志：%d 条 · 会话消息：%d 条", udpText, diag.PendingCount, chatCount)).
-			Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+		ui.Text(c, fmt.Sprintf("位置：%s · 资料版本：v%d · 设备标识：%s", locText, st.ProfileVersion, uuidShort)).FontSize(12).TextColor(t.TextMuted)
+		ui.Text(c, fmt.Sprintf("局域网发现：%s · 待上报日志：%d 条 · 会话消息：%d 条",
+			boolLabel(st.UDPAvailable, "可用", "未启用"), diag.PendingCount, chatCount)).FontSize(11).TextColor(t.TextMuted)
 	})
 
-	// 3. 托盘图标与后台常驻卡
-	ui.Column().Style(cardStyle).Children(func() {
-		ui.Text("托盘图标与后台常驻").Style(s.FontSize(13), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
-		ui.Text("关闭窗口后后台服务与远程协助通道继续运行").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
-		ui.Row().Style(s.Gap(8)).Children(func() {
-			a.mu.Lock()
-			curStyle := a.trayStyle
-			a.mu.Unlock()
+	ui.Column(c).FillWidth().Padding(14, 16).Gap(8).Radius(12).Background(t.Surface).Border(1, t.Border).Children(func() {
+		ui.Text(c, "托盘图标与后台常驻").FontSize(13).Bold().TextColor(t.Text)
+		ui.Text(c, "关闭窗口后后台服务与远程协助通道继续运行").FontSize(12).TextColor(t.TextMuted)
+		ui.Row(c).Gap(8).Children(func() {
 			for _, opt := range []struct {
 				style TrayIconStyle
 				label string
@@ -2579,22 +2000,19 @@ func (a *auroraApp) renderEnrolledHome(st state.PublicStatus, diag service.Diagn
 				{TrayStyleMono, "黑白"},
 				{TrayStyleSystem, "跟随系统"},
 			} {
-				stOpt := opt.style
-				if curStyle == stOpt {
-					cryButton.Solid(opt.label).Style(s.Height(32), s.Padding(0, 14)).OnClick(func() {
-						a.setTrayStyle(stOpt)
-					})
-				} else {
-					cryButton.Outline(opt.label).Style(s.Height(32), s.Padding(0, 14)).OnClick(func() {
-						a.setTrayStyle(stOpt)
-					})
+				appearance := cryButton.Outline
+				if curStyle == opt.style {
+					appearance = cryButton.Solid
+				}
+				if appearance(c.Key("tray-ui-"+string(opt.style)), opt.label).Height(32).Padding(0, 14).Clicked() {
+					a.setTrayStyle(opt.style)
 				}
 			}
 		})
 	})
 }
 
-func (a *auroraApp) renderProfileLocationTree(busy bool) {
+func (a *auroraApp) renderProfileLocationTree(c *ui.Context, t *ui.Theme, busy bool) {
 	a.mu.Lock()
 	nodes := append([]enrollclient.ClientLocationNode(nil), a.profileLocations...)
 	selectedID := a.profileLocationID
@@ -2602,7 +2020,7 @@ func (a *auroraApp) renderProfileLocationTree(busy bool) {
 	a.mu.Unlock()
 
 	if len(nodes) == 0 {
-		a.inputField("所属位置（可选）", "暂未配置位置目录，可留空或填写备注", a.locationSig, false)
+		a.inputField(c, t, "所属位置（可选）", "暂未配置位置目录，可留空或填写备注", &a.locationInput, false)
 		return
 	}
 
@@ -2618,39 +2036,27 @@ func (a *auroraApp) renderProfileLocationTree(busy bool) {
 		}
 	}
 
-	ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
-		ui.Text("所属位置").Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
-		txtColor := s.Palette.Text
-		if selectedID == 0 {
-			txtColor = s.Palette.TextMuted
-		}
-		chevron := "▸"
-		if open {
-			chevron = "▾"
-		}
-		ui.ButtonBase().Label("所属位置：" + selectedLabel).Disabled(busy).Style(
-			s.Width(s.Fill),
-			s.Height(36),
-			s.Padding(0, 12),
-			s.Radius(8),
-			s.Background(s.Palette.Background),
-			s.BorderWidth(1),
-			s.BorderColor(s.Palette.Border),
-			s.Align(s.Center),
-			s.Gap(8),
-			s.Cursor(s.CursorPointer),
-		).OnClick(func() {
-			if busy {
-				return
+	ui.Column(c).FillWidth().Gap(6).Children(func() {
+		ui.Text(c, "所属位置").FontSize(12).Bold().TextColor(t.Text)
+		trigger := ui.Row(c.Key("profile-loc-trigger")).FillWidth().Height(36).Padding(0, 12).
+			Radius(8).Background(t.Background).Border(1, t.Border).AlignItems(ui.Center).Gap(8)
+		trigger.Children(func() {
+			txtColor := t.Text
+			if selectedID == 0 {
+				txtColor = t.TextMuted
 			}
+			ui.Text(c, selectedLabel).FontSize(13).TextColor(txtColor).Grow(1)
+			chevron := "▸"
+			if open {
+				chevron = "▾"
+			}
+			ui.Text(c, chevron).FontSize(12).TextColor(t.TextMuted)
+		})
+		if trigger.Clicked() && !busy {
 			a.mu.Lock()
 			a.profileLocTreeOpen = !a.profileLocTreeOpen
 			a.mu.Unlock()
-			a.bumpOnUI()
-		}).Children(func() {
-			ui.Text(selectedLabel).Style(s.FontSize(13), s.TextColor(txtColor), s.Grow(1), s.SingleLine(true))
-			ui.Text(chevron).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
-		})
+		}
 
 		if open {
 			byParent := make(map[uint64][]enrollclient.ClientLocationNode)
@@ -2666,37 +2072,23 @@ func (a *auroraApp) renderProfileLocationTree(busy bool) {
 				byParent[pid] = append(byParent[pid], n)
 			}
 
-			ui.Column().Style(
-				s.Width(s.Fill),
-				s.Padding(6),
-				s.Gap(2),
-				s.Radius(8),
-				s.Background(s.Palette.Background),
-				s.BorderWidth(1),
-				s.BorderColor(s.Palette.Border),
-			).Children(func() {
-				noneBg := s.Transparent
+			ui.Column(c).FillWidth().Padding(6).Gap(2).Radius(8).
+				Background(t.Background).Border(1, t.Border).Children(func() {
+				// Unbind option
+				noneRow := ui.Row(c.Key("loc-tree-none")).FillWidth().Padding(6, 10).Radius(6).AlignItems(ui.Center)
 				if selectedID == 0 {
-					noneBg = s.Palette.Accent.Alpha(0.14)
+					noneRow.Background(t.Accent.Alpha(0.14))
 				}
-				ui.ButtonBase().Label("不绑定位置").Style(
-					s.Width(s.Fill),
-					s.Padding(6, 10),
-					s.Radius(6),
-					s.Align(s.Center),
-					s.Background(noneBg),
-					s.Hover(s.Background(s.Palette.SurfaceHover)),
-					s.Cursor(s.CursorPointer),
-				).OnClick(func() {
+				noneRow.Children(func() {
+					ui.Text(c, "不绑定位置").FontSize(12).TextColor(t.TextMuted)
+				})
+				if noneRow.Clicked() {
 					a.mu.Lock()
 					a.profileLocationID = 0
 					a.locationInput = ""
 					a.profileLocTreeOpen = false
 					a.mu.Unlock()
-					a.bumpOnUI()
-				}).Children(func() {
-					ui.Text("不绑定位置").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
-				})
+				}
 
 				var walk func(pid uint64, depth int)
 				walk = func(pid uint64, depth int) {
@@ -2704,77 +2096,52 @@ func (a *auroraApp) renderProfileLocationTree(busy bool) {
 						return
 					}
 					for _, node := range byParent[pid] {
-						n := node
-						children := byParent[n.ID]
+						children := byParent[node.ID]
 						hasChildren := len(children) > 0
 						a.mu.Lock()
-						collapsed := a.profileLocCollapsed[n.ID]
+						collapsed := a.profileLocCollapsed[node.ID]
 						a.mu.Unlock()
-						isSel := n.ID == selectedID
+						isSel := node.ID == selectedID
 
-						rowBg := s.Transparent
+						row := ui.Row(c.Key(fmt.Sprintf("loc-node-%d", node.ID))).FillWidth().
+							Padding(5, 8, 5, float32(8+depth*16)).Gap(6).Radius(6).AlignItems(ui.Center)
 						if isSel {
-							rowBg = s.Palette.Accent.Alpha(0.16)
+							row.Background(t.Accent.Alpha(0.16))
 						}
-						ui.Row().Style(
-							s.Width(s.Fill),
-							s.Padding(5, 8, 5, float32(8+depth*16)),
-							s.Gap(6),
-							s.Radius(6),
-							s.Align(s.Center),
-							s.Background(rowBg),
-							s.Hover(s.Background(s.Palette.SurfaceHover)),
-						).Children(func() {
+						row.Children(func() {
 							if hasChildren {
 								mark := "▾"
 								if collapsed {
 									mark = "▸"
 								}
-								ui.ButtonBase().Label("展开或折叠 " + n.Name).Style(
-									s.Width(18),
-									s.Height(18),
-									s.Radius(4),
-									s.Align(s.Center),
-									s.Justify(s.Center),
-									s.Background(s.Transparent),
-									s.Cursor(s.CursorPointer),
-								).OnClick(func() {
-									a.mu.Lock()
-									a.profileLocCollapsed[n.ID] = !collapsed
-									a.mu.Unlock()
-									a.bumpOnUI()
-								}).Children(func() {
-									ui.Text(mark).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+								tog := ui.Box(c.Key(fmt.Sprintf("loc-tog-%d", node.ID))).Size(18, 18).Center().Radius(4)
+								tog.Children(func() {
+									ui.Text(c, mark).FontSize(11).TextColor(t.TextMuted)
 								})
+								if tog.Clicked() {
+									a.mu.Lock()
+									a.profileLocCollapsed[node.ID] = !collapsed
+									a.mu.Unlock()
+								}
 							} else {
-								ui.Box().Style(s.Width(18), s.Height(18))
+								ui.Box(c).Size(18, 18)
 							}
-
-							lblColor := s.Palette.Text
-							lblWeight := s.Regular
+							lbl := ui.Text(c, node.Name).FontSize(12).Grow(1)
 							if isSel {
-								lblColor = s.Palette.Accent
-								lblWeight = s.Bold
+								lbl.Bold().TextColor(t.Accent)
+							} else {
+								lbl.TextColor(t.Text)
 							}
-							ui.ButtonBase().Label(n.Name).Style(
-								s.Grow(1),
-								s.Align(s.Center),
-								s.Justify(s.Start),
-								s.Background(s.Transparent),
-								s.Cursor(s.CursorPointer),
-							).OnClick(func() {
-								a.mu.Lock()
-								a.profileLocationID = n.ID
-								a.locationInput = n.Path
-								a.profileLocTreeOpen = false
-								a.mu.Unlock()
-								a.bumpOnUI()
-							}).Children(func() {
-								ui.Text(n.Name).Style(s.FontSize(12), s.TextColor(lblColor), s.FontWeight(lblWeight))
-							})
 						})
+						if row.Clicked() {
+							a.mu.Lock()
+							a.profileLocationID = node.ID
+							a.locationInput = node.Path
+							a.profileLocTreeOpen = false
+							a.mu.Unlock()
+						}
 						if hasChildren && !collapsed {
-							walk(n.ID, depth+1)
+							walk(node.ID, depth+1)
 						}
 					}
 				}
@@ -2784,118 +2151,120 @@ func (a *auroraApp) renderProfileLocationTree(busy bool) {
 	})
 }
 
-func (a *auroraApp) renderPasswordConfirmModal() {
-	cryOverlay.Modal(
-		func() string {
-			if a.pwdModalModeSig.Get() == "unregister" {
-				return "确认取消注册"
-			}
-			return "验证设备密码"
-		},
-		a.pwdModalOpenSig,
-		cryOverlay.ModalOptions{Close: "取消"},
-		func() {
-			ui.Column().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
-				ui.Text(func() string {
-					if a.pwdModalModeSig.Get() == "unregister" {
-						return "取消注册后，本机将与当前管理端解除绑定并停止远程运维连接，可随时重新接入其他服务端。"
+func (a *auroraApp) renderPasswordConfirmModal(c *ui.Context, t *ui.Theme, busy bool) {
+	a.mu.Lock()
+	open := a.passwordModalOpen
+	mode := a.passwordModalMode
+	a.mu.Unlock()
+	if !open {
+		return
+	}
+
+	title := "验证设备密码"
+	desc := "请输入当前本机设备密码以保存设备资料更改。"
+	confirmLabel := "确认保存"
+	isDanger := false
+	if mode == "unregister" {
+		title = "确认取消注册"
+		desc = "取消注册后，本机将与当前管理端解除绑定并停止远程运维连接，可随时重新接入其他服务端。"
+		confirmLabel = "确认取消注册"
+		isDanger = true
+	}
+
+	openFlag := open
+	cryOverlay.Modal(c.Key("device-pwd-modal"), title, &openFlag, cryOverlay.ModalOptions{Close: "取消"}, func() {
+		ui.Column(c).FillWidth().Gap(12).Children(func() {
+			ui.Text(c, desc).FontSize(12).TextColor(t.TextMuted)
+			a.inputField(c, t, "本机设备密码", "请输入当前设备密码", &a.editPassword, true)
+			ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Padding(4, 0, 0, 0).Children(func() {
+				if cryButton.Outline(c.Key("pwd-modal-cancel"), "取消").Height(34).Padding(0, 14).Clicked() {
+					openFlag = false
+				}
+				if isDanger {
+					if cryButton.Solid(c.Key("pwd-modal-confirm"), confirmLabel).Height(34).Padding(0, 16).Clicked() && !busy {
+						a.unregisterDevice()
 					}
-					return "请输入当前本机设备密码以保存设备资料更改。"
-				}).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
-
-				a.inputField("本机设备密码", "请输入当前设备密码", a.editPasswordSig, true)
-
-				ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Justify(s.End), s.Padding(4, 0, 0, 0)).Children(func() {
-					cryButton.Outline("取消").Style(s.Height(34), s.Padding(0, 14)).OnClick(func() {
-						a.pwdModalOpenSig.Set(false)
-						a.editPasswordSig.Set("")
-					})
-					cryButton.Solid(func() string {
-						if a.pwdModalModeSig.Get() == "unregister" {
-							return "确认取消注册"
-						}
-						return "确认保存"
-					}).Style(s.Height(34), s.Padding(0, 16)).OnClick(func() {
-						if a.pwdModalModeSig.Peek() == "unregister" {
-							a.unregisterDevice()
-						} else {
-							a.saveProfileChanges()
-						}
-					})
-				})
+				} else {
+					if cryButton.Solid(c.Key("pwd-modal-confirm"), confirmLabel).Height(34).Padding(0, 16).Clicked() && !busy {
+						a.saveProfileChanges()
+					}
+				}
 			})
-		},
-	)
+		})
+	})
+	if !openFlag {
+		a.mu.Lock()
+		a.passwordModalOpen = false
+		a.editPassword = ""
+		a.mu.Unlock()
+	}
 }
 
-func (a *auroraApp) renderProfilePage(st state.PublicStatus, fields []enrollclient.FieldDefinition, busy bool) {
-	_ = st
-	ui.Column().Style(cardStyle).Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
-			ui.Text("设备资料").Style(s.FontSize(15), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text), s.Grow(1))
-			cryButton.Outline("刷新").Style(s.Height(32), s.Padding(0, 14)).OnClick(func() {
+func (a *auroraApp) renderProfilePage(c *ui.Context, t *ui.Theme, st state.PublicStatus, fields []enrollclient.FieldDefinition, busy bool) {
+	ui.Column(c).FillWidth().Padding(22, 24).Gap(14).Radius(12).
+		Background(t.Surface).Border(1, t.Border).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+			ui.Text(c, "设备资料").FontSize(15).Bold().Grow(1)
+			if cryButton.Outline(c.Key("btn-reload-profile"), "刷新").Height(32).Padding(0, 14).Clicked() {
 				a.loadServerProfile()
-			})
+			}
 		})
-		a.inputField("设备名称", "设备名称", a.deviceNameSig, false)
-		a.renderProfileLocationTree(busy)
-		a.renderDynamicFields(fields)
+		a.inputField(c, t, "设备名称", "设备名称", &a.deviceNameInput, false)
+		a.renderProfileLocationTree(c, t, busy)
+		a.renderDynamicFields(c, t, fields)
 
-		ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Padding(4, 0, 0, 0)).Children(func() {
-			cryButton.Solid("保存资料").Disabled(busy).Style(s.Height(36), s.Padding(0, 18)).OnClick(func() {
-				if !busy {
-					a.openPasswordModal("save_profile")
-				}
-			})
-		})
-	})
-
-	ui.Column().Style(cardStyle).Children(func() {
-		ui.Text("修改设备密码").Style(s.FontSize(15), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
-		ui.Text("设备密码用于保护本机资料修改与取消注册操作。").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
-		a.inputField("当前设备密码", "请输入当前设备密码", a.oldPwdSig, true)
-		a.inputField("新设备密码（至少 6 位）", "请输入新设备密码", a.newPwdSig, true)
-		a.inputField("确认新设备密码", "请再次输入新设备密码", a.confirmNewPwdSig, true)
-
-		cryButton.Outline("更新密码").Disabled(busy).Style(s.Height(36), s.Padding(0, 18), s.AlignSelf(s.Start)).OnClick(func() {
-			if !busy {
-				a.changeDevicePassword()
+		ui.Row(c).FillWidth().Gap(10).Padding(4, 0, 0, 0).Children(func() {
+			if cryButton.Solid(c.Key("btn-save-profile"), "保存资料").Height(36).Padding(0, 18).Clicked() && !busy {
+				a.openPasswordModal("save_profile")
 			}
 		})
 	})
 
-	ui.Column().Style(cardStyle).Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
-			ui.Column().Style(s.Grow(1), s.Gap(4)).Children(func() {
-				ui.Text("取消注册").Style(s.FontSize(15), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
-				ui.Text("解除当前设备与管理服务端的绑定关系，解绑后可重新接入其他组织。").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+	ui.Column(c).FillWidth().Padding(22, 24).Gap(12).Radius(12).
+		Background(t.Surface).Border(1, t.Border).Children(func() {
+		ui.Text(c, "修改设备密码").FontSize(15).Bold().TextColor(t.Text)
+		ui.Text(c, "设备密码用于保护本机资料修改与取消注册操作。").
+			FontSize(12).TextColor(t.TextMuted)
+		a.inputField(c, t, "当前设备密码", "请输入当前设备密码", &a.oldPwdInput, true)
+		a.inputField(c, t, "新设备密码（至少 6 位）", "请输入新设备密码", &a.newPwdInput, true)
+		a.inputField(c, t, "确认新设备密码", "请再次输入新设备密码", &a.confirmNewPwd, true)
+
+		if cryButton.Outline(c.Key("btn-change-device-pwd"), "更新密码").Height(36).Padding(0, 18).Clicked() && !busy {
+			a.changeDevicePassword()
+		}
+	})
+
+	ui.Column(c).FillWidth().Padding(22, 24).Gap(10).Radius(12).
+		Background(t.Surface).Border(1, t.Border).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
+			ui.Column(c).Grow(1).Gap(4).Children(func() {
+				ui.Text(c, "取消注册").FontSize(15).Bold().TextColor(t.Text)
+				ui.Text(c, "解除当前设备与管理服务端的绑定关系，解绑后可重新接入其他组织。").
+					FontSize(12).TextColor(t.TextMuted)
 			})
-			cryButton.Outline("取消注册").Disabled(busy).Style(s.Height(36), s.Padding(0, 16)).OnClick(func() {
-				if !busy {
-					a.openPasswordModal("unregister")
-				}
-			})
+			if cryButton.Outline(c.Key("btn-unregister-device"), "取消注册").Height(36).Padding(0, 16).Clicked() && !busy {
+				a.openPasswordModal("unregister")
+			}
 		})
 	})
 }
 
-func (a *auroraApp) renderDiagnosticsPage(st state.PublicStatus, diag service.DiagnosticsSnapshot, busy bool) {
-	ui.Column().Style(cardStyle).Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
-			ui.Text("诊断日志").Style(s.FontSize(15), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text), s.Grow(1))
+func (a *auroraApp) renderDiagnosticsPage(c *ui.Context, t *ui.Theme, st state.PublicStatus, diag service.DiagnosticsSnapshot, busy bool) {
+	ui.Column(c).FillWidth().Padding(22, 24).Gap(12).Radius(12).
+		Background(t.Surface).Border(1, t.Border).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+			ui.Text(c, "诊断日志").FontSize(15).Bold().Grow(1)
 			if st.Enrolled {
-				cryButton.Solid("立即上报").Disabled(busy).Style(s.Height(32), s.Padding(0, 14)).OnClick(func() {
-					if !busy {
-						a.flushDiagnostics()
-					}
-				})
+				if cryButton.Solid(c.Key("btn-flush-diag"), "立即上报").Height(32).Padding(0, 14).Clicked() && !busy {
+					a.flushDiagnostics()
+				}
 			}
 		})
-		ui.Text("设备标识："+nonEmpty(st.DeviceUUID, "等待服务")).Style(s.FontSize(12), s.TextColor(s.Palette.Text))
-		ui.Text(fmt.Sprintf("服务版本：%s  ·  待上报 %d 条  ·  上次上报：%s", a.opts.Version, diag.PendingCount, nonEmpty(diag.LastDiagUploadAt, "尚未上报"))).
-			Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+		ui.Text(c, "设备标识："+nonEmpty(st.DeviceUUID, "等待服务")).FontSize(12).TextColor(t.Text)
+		ui.Text(c, fmt.Sprintf("服务版本：%s  ·  待上报 %d 条  ·  上次上报：%s", a.opts.Version, diag.PendingCount, nonEmpty(diag.LastDiagUploadAt, "尚未上报"))).
+			FontSize(12).TextColor(t.TextMuted)
 		if diag.LastError != "" {
-			ui.Text("最近错误："+diag.LastError).Style(s.FontSize(12), s.TextColor(s.Hex("#ef4444")))
+			ui.Text(c, "最近错误："+diag.LastError).FontSize(12).TextColor(ui.Hex("#ef4444"))
 		}
 
 		entries := a.logs.Snapshot()
@@ -2909,77 +2278,62 @@ func (a *auroraApp) renderDiagnosticsPage(st state.PublicStatus, diag service.Di
 		if len(lines) == 0 {
 			lines = []string{"暂无诊断事件"}
 		}
-		cryCode.Terminal("auroraops · diagnostics", lines, cryCode.TerminalOptions{
+		cryCode.Terminal(c.Key("diag-terminal"), "auroraops · diagnostics", lines, cryCode.TerminalOptions{
 			Height: 210,
 			Prompt: "diag>",
-		})
+		}).FillWidth()
 	})
 }
 
-func (a *auroraApp) renderAboutPage() {
-	ui.Column().Style(cardStyle, s.Align(s.Start)).Children(func() {
-		ui.Text("关于 AuroraOps").Style(s.FontSize(16), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
-		ui.Text(fmt.Sprintf("版本：%s %s", productEditionLabel, a.opts.Version)).Style(s.FontSize(13), s.TextColor(s.Palette.Text))
-		ui.Text("客户端采用后台服务与桌面界面进程隔离设计，关闭界面不会影响已纳管设备的后台运行。").
-			Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+func (a *auroraApp) renderAboutPage(c *ui.Context, t *ui.Theme) {
+	ui.Column(c).FillWidth().Padding(24, 26).Gap(12).Radius(12).
+		Background(t.Surface).Border(1, t.Border).AlignItems(ui.Start).Children(func() {
+		ui.Text(c, "关于 AuroraOps").FontSize(16).Bold().TextColor(t.Text)
+		ui.Text(c, fmt.Sprintf("版本：%s %s", productEditionLabel, a.opts.Version)).FontSize(13).TextColor(t.Text)
+		ui.Text(c, "客户端采用后台服务与桌面界面进程隔离设计，关闭界面不会影响已纳管设备的后台运行。").
+			FontSize(12).TextColor(t.TextMuted)
 	})
 }
 
-func (a *auroraApp) renderEnrollmentLocation(locations []enrollclient.EnrollmentLocation, busy bool) {
+func (a *auroraApp) renderEnrollmentLocation(c *ui.Context, t *ui.Theme, locations []enrollclient.EnrollmentLocation, busy bool) {
 	options, index := enrollmentLocationChoices(locations)
 	if len(options) == 1 {
-		a.inputField("设备位置备注（可选）", "可留空", a.locationSig, false)
+		a.inputField(c, t, "设备位置备注（可选）", "可留空", &a.locationInput, false)
 		return
 	}
 
 	a.mu.Lock()
-	currentID := a.locationChoice
+	currentID, open := a.locationChoice, a.locationMenuOpen
 	a.mu.Unlock()
-	chosenIdx := 0
+	chosen := 0
 	for i, id := range index {
 		if id == currentID {
-			chosenIdx = i
+			chosen = i
 			break
 		}
 	}
-	a.locChoiceIdxSig.Set(chosenIdx)
-
-	ui.Watch(a.locChoiceIdxSig.Get, func(idx, _ int) {
-		if idx >= 0 && idx < len(index) {
-			a.mu.Lock()
-			a.locationChoice = index[idx]
-			a.mu.Unlock()
-		}
-	})
-
-	ui.Column().Style(s.Width(s.Fill), s.Gap(5)).Children(func() {
-		ui.Text("设备位置（可选）").Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
+	ui.Column(c).FillWidth().Gap(5).Children(func() {
+		ui.Text(c, "设备位置（可选）").FontSize(12).Bold().TextColor(t.Text)
 		if busy {
-			ui.Text(options[chosenIdx]).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+			ui.Text(c, options[chosen]).FontSize(12).TextColor(t.TextMuted)
 			return
 		}
-		cryOverlay.SelectMenu("设备位置", options, a.locChoiceIdxSig, a.locMenuOpenSig, cryOverlay.SelectMenuOptions{
+		cryOverlay.SelectMenu(c.Key("enrollment-location"), "设备位置", options, &chosen, &open, cryOverlay.SelectMenuOptions{
 			Search: "搜索可用位置", Empty: "没有匹配的位置",
 		})
 	})
-
-	ui.Show(
-		func() bool {
-			idx := a.locChoiceIdxSig.Get()
-			return idx < 0 || idx >= len(index) || index[idx] == 0
-		},
-		func() {
-			a.inputField("设备位置备注（可选）", "可留空", a.locationSig, false)
-		},
-		func() {
-			ui.Text("登记成功后会绑定组织位置；此处不修改位置备注。").Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
-		},
-	)
+	a.mu.Lock()
+	a.locationChoice, a.locationMenuOpen = index[chosen], open
+	a.mu.Unlock()
+	if index[chosen] == 0 {
+		a.inputField(c, t, "设备位置备注（可选）", "可留空", &a.locationInput, false)
+	} else {
+		ui.Text(c, "登记成功后会绑定组织位置；此处不修改位置备注。").FontSize(11).TextColor(t.TextMuted)
+	}
 }
 
-func (a *auroraApp) renderDynamicFields(fields []enrollclient.FieldDefinition) {
-	for _, field := range fields {
-		f := field
+func (a *auroraApp) renderDynamicFields(c *ui.Context, t *ui.Theme, fields []enrollclient.FieldDefinition) {
+	for _, f := range fields {
 		var cfg fieldConfig
 		if f.ConfigJSON != "" {
 			_ = json.Unmarshal([]byte(f.ConfigJSON), &cfg)
@@ -2991,22 +2345,25 @@ func (a *auroraApp) renderDynamicFields(fields []enrollclient.FieldDefinition) {
 		label := f.Label + reqMark
 		switch f.FieldType {
 		case "single_select":
-			sig := a.getTextFieldSignal(f.FieldKey)
-			ui.Text(label).Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
-			ui.Row().Style(s.Gap(8), s.Wrap(true)).Children(func() {
-				cur := sig.Peek()
+			a.mu.Lock()
+			ptr := a.textFieldInputs[f.FieldKey]
+			if ptr == nil {
+				s := ""
+				ptr = &s
+				a.textFieldInputs[f.FieldKey] = ptr
+			}
+			a.mu.Unlock()
+			ui.Text(c, label).FontSize(12).Bold()
+			ui.Row(c).Gap(8).Children(func() {
 				for _, opt := range cfg.Options {
-					o := opt
-					if cur == o.Value {
-						cryButton.Solid(o.Label).Style(s.Height(32), s.Padding(0, 12)).OnClick(func() {
-							sig.Set(o.Value)
-							a.bumpOnUI()
-						})
+					if *ptr == opt.Value {
+						if cryButton.Solid(c.Key("sel-"+f.FieldKey+"-"+opt.Value), opt.Label).Height(32).Padding(0, 12).Clicked() {
+							*ptr = opt.Value
+						}
 					} else {
-						cryButton.Outline(o.Label).Style(s.Height(32), s.Padding(0, 12)).OnClick(func() {
-							sig.Set(o.Value)
-							a.bumpOnUI()
-						})
+						if cryButton.Outline(c.Key("sel-"+f.FieldKey+"-"+opt.Value), opt.Label).Height(32).Padding(0, 12).Clicked() {
+							*ptr = opt.Value
+						}
 					}
 				}
 			})
@@ -3018,82 +2375,76 @@ func (a *auroraApp) renderDynamicFields(fields []enrollclient.FieldDefinition) {
 				m = map[string]bool{}
 				a.multiFieldInputs[f.FieldKey] = m
 			}
-			snapshot := make(map[string]bool, len(m))
-			for k, v := range m {
-				snapshot[k] = v
-			}
 			a.mu.Unlock()
-			ui.Text(label+"（可多选）").Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
-			ui.Row().Style(s.Gap(8), s.Wrap(true)).Children(func() {
+			ui.Text(c, label+"（可多选）").FontSize(12).Bold()
+			ui.Row(c).Gap(8).Children(func() {
 				for _, opt := range cfg.Options {
-					o := opt
-					if snapshot[o.Value] {
-						cryButton.Solid(o.Label).Style(s.Height(32), s.Padding(0, 12)).OnClick(func() {
-							a.mu.Lock()
-							a.multiFieldInputs[f.FieldKey][o.Value] = false
-							a.mu.Unlock()
-							a.bumpOnUI()
-						})
+					if m[opt.Value] {
+						if cryButton.Solid(c.Key("msel-"+f.FieldKey+"-"+opt.Value), opt.Label).Height(32).Padding(0, 12).Clicked() {
+							m[opt.Value] = false
+						}
 					} else {
-						cryButton.Outline(o.Label).Style(s.Height(32), s.Padding(0, 12)).OnClick(func() {
-							a.mu.Lock()
-							a.multiFieldInputs[f.FieldKey][o.Value] = true
-							a.mu.Unlock()
-							a.bumpOnUI()
-						})
+						if cryButton.Outline(c.Key("msel-"+f.FieldKey+"-"+opt.Value), opt.Label).Height(32).Padding(0, 12).Clicked() {
+							m[opt.Value] = true
+						}
 					}
 				}
 			})
 
 		case "region":
-			rs := a.getRegionSignals(f.FieldKey)
-			ui.Text(label+"（省 / 市代码与名称）").Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
-			ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-				inputStyle := s.Of(s.Grow(1), s.Height(36), s.Padding(0, 10), s.Radius(8), s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
-				ui.TextInput(rs.ProvinceCode).Placeholder("省代码").Style(inputStyle)
-				ui.TextInput(rs.ProvinceName).Placeholder("省名称").Style(inputStyle)
-				ui.TextInput(rs.CityCode).Placeholder("市代码").Style(inputStyle)
-				ui.TextInput(rs.CityName).Placeholder("市名称").Style(inputStyle)
+			a.mu.Lock()
+			ri := a.regionInputs[f.FieldKey]
+			if ri == nil {
+				ri = &regionInput{}
+				a.regionInputs[f.FieldKey] = ri
+			}
+			a.mu.Unlock()
+			ui.Text(c, label+"（省 / 市代码与名称）").FontSize(12).Bold()
+			ui.Row(c).FillWidth().Gap(8).Children(func() {
+				ui.TextInput(c.Key("rpcode-"+f.FieldKey), &ri.ProvinceCode).Grow(1).Height(36).Placeholder("省代码").Padding(0, 10).Radius(8).Background(t.Background).Border(1, t.Border)
+				ui.TextInput(c.Key("rpname-"+f.FieldKey), &ri.ProvinceName).Grow(1).Height(36).Placeholder("省名称").Padding(0, 10).Radius(8).Background(t.Background).Border(1, t.Border)
+				ui.TextInput(c.Key("rccode-"+f.FieldKey), &ri.CityCode).Grow(1).Height(36).Placeholder("市代码").Padding(0, 10).Radius(8).Background(t.Background).Border(1, t.Border)
+				ui.TextInput(c.Key("rcname-"+f.FieldKey), &ri.CityName).Grow(1).Height(36).Placeholder("市名称").Padding(0, 10).Radius(8).Background(t.Background).Border(1, t.Border)
 			})
 
 		case "image":
 			a.mu.Lock()
 			ids := append([]string(nil), a.imageFieldIDs[f.FieldKey]...)
 			a.mu.Unlock()
-			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
-				ui.Text(fmt.Sprintf("%s（已上传 %d 张）", label, len(ids))).Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text), s.Grow(1))
-				cryButton.Outline("选择并上传图片").Style(s.Height(32), s.Padding(0, 12)).OnClick(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
+				ui.Text(c, fmt.Sprintf("%s（已上传 %d 张）", label, len(ids))).FontSize(12).Bold().Grow(1)
+				if cryButton.Outline(c.Key("img-pick-"+f.FieldKey), "选择并上传图片").Height(32).Padding(0, 12).Clicked() {
 					a.pickAndStageImage(f.FieldKey, cfg.AllowMultiple || cfg.MaxImages > 1)
-				})
+				}
 			})
 
 		default:
-			sig := a.getTextFieldSignal(f.FieldKey)
+			a.mu.Lock()
+			ptr := a.textFieldInputs[f.FieldKey]
+			if ptr == nil {
+				s := ""
+				ptr = &s
+				a.textFieldInputs[f.FieldKey] = ptr
+			}
+			a.mu.Unlock()
 			placeholder := f.Description
 			if placeholder == "" {
 				placeholder = "请输入 " + f.Label
 			}
-			a.inputField(label, placeholder, sig, false)
+			a.inputField(c, t, label, placeholder, ptr, false)
 		}
 	}
 }
 
-func (a *auroraApp) inputField(label, placeholder string, val *ui.Signal[string], password bool) {
-	ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
-		ui.Text(label).Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
-		inp := ui.TextInput(val).Placeholder(placeholder)
+func (a *auroraApp) inputField(c *ui.Context, t *ui.Theme, label, placeholder string, val *string, password bool) {
+	ui.Column(c).FillWidth().Gap(6).Children(func() {
+		ui.Text(c, label).FontSize(12).Bold().TextColor(t.Text)
+		inp := ui.TextInput(c.Key("in-"+label), val).FillWidth().Height(38).
+			Placeholder(placeholder).Padding(0, 12).Radius(8).
+			Background(t.Background).Border(1, t.Border)
 		if password {
-			inp.Password(true)
+			inp.Password()
 		}
-		inp.Label(label).Style(
-			s.Width(s.Fill),
-			s.Height(38),
-			s.Padding(0, 12),
-			s.Radius(8),
-			s.Background(s.Palette.Background),
-			s.BorderWidth(1),
-			s.BorderColor(s.Palette.Border),
-		)
 	})
 }
 

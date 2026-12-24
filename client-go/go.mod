@@ -4,16 +4,16 @@ go 1.27.3
 
 require (
 	github.com/BurntSushi/xgb v0.0.0-20210121224620-deaf085860bc
+	github.com/ELY-Open-Source/CrychicUI v0.0.0-20261110123803-1c55e6a884bb
 	github.com/Microsoft/go-winio v0.6.4
 	github.com/aymanbagabas/go-pty v0.2.3
 	github.com/ebitengine/purego v0.11.3
-	github.com/egoist/mygo v1.0.0-beta.14
+	github.com/egoist/mygo v0.11.1
 	github.com/godbus/dbus/v5 v5.2.4
 	github.com/gofrs/flock v0.13.2
 	github.com/google/uuid v1.6.0
 	github.com/gorilla/websocket v1.5.3
 	github.com/iamacarpet/go-winpty v1.0.4
-	github.com/icepie/CrychicUI v0.1.0-mygo1
 	github.com/oops1/go.264 v1.14.0
 	github.com/shirou/gopsutil/v4 v4.26.11
 	github.com/xtaci/kcp-go/v5 v5.7.12
@@ -24,7 +24,6 @@ require (
 )
 
 require (
-	github.com/cloudflare/circl v1.6.3 // indirect
 	github.com/creack/pty v1.1.24 // indirect
 	github.com/emmansun/gmsm v0.45.5 // indirect
 	github.com/go-ole/go-ole v1.3.0 // indirect

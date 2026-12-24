@@ -11,17 +11,17 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
 	"auroraops-client/internal/enrollclient"
 	"auroraops-client/internal/ipc"
 	"auroraops-client/internal/state"
+	cryButton "github.com/ELY-Open-Source/CrychicUI/button"
 	"github.com/egoist/mygo"
-	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
-	cryButton "github.com/icepie/CrychicUI/button"
 )
 
 func (a *auroraApp) openChat() {
@@ -33,15 +33,10 @@ func (a *auroraApp) openChat() {
 }
 
 func (a *auroraApp) sendNativeNotification(parent context.Context, m state.ChatMessage, title, body string) error {
-	level := mygo.NotificationActive
-	if m.Level == "urgent" {
-		level = mygo.NotificationTimeSensitive
-	}
 	notification := mygo.NewNotification(mygo.NotificationOptions{
 		ID:    fmt.Sprintf("aurora-msg-%d", m.ID),
 		Title: title,
 		Body:  body,
-		Level: level,
 		Group: "auroraops-chat",
 	})
 	notification.OnClick(a.openChat)
@@ -253,13 +248,11 @@ func (a *auroraApp) pickFileForChat() {
 	}()
 }
 
-func (a *auroraApp) pasteClipboardForChat() {
-	if a.uiCtx == nil {
-		return
-	}
-	cb := a.uiCtx.Clipboard()
-	data := cb.Data(transfer.Format("image/png"))
-	if b, err := data.Read(transfer.Format("image/png")); err == nil && len(b) > 0 {
+func (a *auroraApp) pasteClipboardForChat(c *ui.Context) {
+	clipboard := c.Services()
+	const png = transfer.Format("image/png")
+	data := clipboard.ReadClipboardData(png)
+	if b, err := data.Read(png); err == nil && len(b) > 0 {
 		thumb, _ := ui.DecodeBitmap(b)
 		a.mu.Lock()
 		a.chatStagedBytes = b
@@ -271,14 +264,12 @@ func (a *auroraApp) pasteClipboardForChat() {
 		a.notifyUI()
 		return
 	}
-	if files, err := cb.Data().Files(); err == nil && len(files) > 0 {
+	if files, err := clipboard.ReadClipboardData().Files(); err == nil && len(files) > 0 {
 		a.handleDroppedFiles(files)
 		return
 	}
-	if txt := cb.Text(); txt != "" {
-		if a.chatDraftSig != nil {
-			a.chatDraftSig.Set(a.chatDraftSig.Peek() + txt)
-		}
+	if txt := clipboard.ReadClipboard(); txt != "" {
+		a.chatDraft += txt
 		a.enqueueToast("info", "已粘贴剪贴板文本")
 		a.notifyUI()
 		return
@@ -288,10 +279,8 @@ func (a *auroraApp) pasteClipboardForChat() {
 }
 
 func (a *auroraApp) sendChatMessage() {
-	draft := ""
-	if a.chatDraftSig != nil {
-		draft = strings.TrimSpace(a.chatDraftSig.Peek())
-	}
+	draftBeforeSend := a.chatDraft
+	draft := strings.TrimSpace(draftBeforeSend)
 	a.mu.Lock()
 	stagedPath := strings.TrimSpace(a.chatStagedPath)
 	stagedBytes := a.chatStagedBytes
@@ -363,8 +352,8 @@ func (a *auroraApp) sendChatMessage() {
 		a.mu.Unlock()
 		if a.window != nil {
 			a.window.Update(func() {
-				if a.chatDraftSig != nil {
-					a.chatDraftSig.Set("")
+				if a.chatDraft == draftBeforeSend {
+					a.chatDraft = ""
 				}
 			})
 		}
@@ -375,10 +364,8 @@ func (a *auroraApp) sendChatMessage() {
 }
 
 func (a *auroraApp) requestSupport() {
-	note := ""
-	if a.supportNoteSig != nil {
-		note = strings.TrimSpace(a.supportNoteSig.Peek())
-	}
+	noteBeforeSend := a.supportNote
+	note := strings.TrimSpace(noteBeforeSend)
 	a.mu.Lock()
 	kind := a.supportKind
 	urgency := a.supportUrgency
@@ -405,8 +392,8 @@ func (a *auroraApp) requestSupport() {
 		}
 		if a.window != nil {
 			a.window.Update(func() {
-				if a.supportNoteSig != nil {
-					a.supportNoteSig.Set("")
+				if a.supportNote == noteBeforeSend {
+					a.supportNote = ""
 				}
 			})
 		}
@@ -501,7 +488,7 @@ func (a *auroraApp) clearLocalChat() {
 	}()
 }
 
-func (a *auroraApp) renderChatPage() {
+func (a *auroraApp) renderChatPage(c *ui.Context, t *ui.Theme) {
 	a.mu.Lock()
 	msgs := append([]state.ChatMessage(nil), a.chatMessages...)
 	kind := a.supportKind
@@ -527,113 +514,94 @@ func (a *auroraApp) renderChatPage() {
 	}
 	a.mu.Unlock()
 
-	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).Children(func() {
-		// 1. Compact Chat Header
-		ui.Row().Style(
-			s.Width(s.Fill), s.Padding(12, 18), s.Align(s.Center),
-			s.Background(s.Palette.Surface), s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border),
-		).Children(func() {
-			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-				ui.Text("协助与消息").Style(s.FontSize(15), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
-				ui.Text("1 对 1 实时会话 · 支持拖拽与剪贴板").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+	ui.Column(c).FillWidth().Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
+		// Chat actions
+		ui.Row(c).FillWidth().Padding(12, 18).Gap(8).Wrap().AlignItems(ui.Center).Background(t.Surface).BorderWidth(0, 0, 1, 0).BorderColor(t.Border).Children(func() {
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, "协助与消息").FontSize(15).Bold().TextColor(t.Text)
+				width, _ := c.Size()
+				if width >= 850 {
+					ui.Text(c, "1 对 1 实时会话 · 支持拖拽与剪贴板").FontSize(12).TextColor(t.TextMuted)
+				}
 			})
-			ui.Spacer()
-			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.Box(c).Grow(1)
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				supLabel := "申请远程协助"
 				if showSupport {
 					supLabel = "收起协助"
 				}
-				cryButton.Outline(supLabel).Style(s.Height(28), s.Padding(0, 12)).OnClick(func() {
-					a.mu.Lock(); a.showSupportBar = !a.showSupportBar; a.mu.Unlock(); a.bumpOnUI()
-				})
-				cryButton.Outline("刷新").Style(s.Height(28), s.Padding(0, 10)).OnClick(func() {
+				if cryButton.Outline(c, supLabel).Height(28).Padding(0, 12).Clicked() {
+					a.mu.Lock()
+					a.showSupportBar = !a.showSupportBar
+					a.mu.Unlock()
+					a.notifyUI()
+				}
+				if cryButton.Outline(c, "刷新").Height(28).Padding(0, 10).Clicked() {
 					go func() { a.refreshChat(); a.notifyUI() }()
-				})
-				cryButton.Outline("清空").Style(s.Height(28), s.Padding(0, 10)).OnClick(func() {
+				}
+				if cryButton.Outline(c, "清空").Height(28).Padding(0, 10).Clicked() {
 					a.clearLocalChat()
-				})
+				}
 			})
 		})
 
-		// Optional collapsible quick support request bar
+		// Remote assistance request
 		if showSupport {
-			ui.Row().Style(
-				s.Width(s.Fill), s.Padding(10, 18), s.Gap(8), s.Align(s.Center),
-				s.Background(s.Palette.Background), s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border),
-			).Children(func() {
-				if kind == "desktop" {
-					cryButton.Solid("● 远程桌面").Style(s.Height(28), s.Padding(0, 10)).OnClick(func() {
-						a.mu.Lock(); a.supportKind = "desktop"; a.mu.Unlock(); a.bumpOnUI()
-					})
-				} else {
-					cryButton.Outline("远程桌面").Style(s.Height(28), s.Padding(0, 10)).OnClick(func() {
-						a.mu.Lock(); a.supportKind = "desktop"; a.mu.Unlock(); a.bumpOnUI()
-					})
+			ui.Row(c).FillWidth().Padding(10, 18).Gap(8).Wrap().AlignItems(ui.Center).Background(t.Background).BorderWidth(0, 0, 1, 0).BorderColor(t.Border).Children(func() {
+				for _, option := range []struct {
+					key, label, current string
+					value               *string
+				}{
+					{"desktop", "远程桌面", kind, &a.supportKind},
+					{"terminal", "远程终端", kind, &a.supportKind},
+					{"normal", "普通", urgency, &a.supportUrgency},
+					{"urgent", "紧急", urgency, &a.supportUrgency},
+				} {
+					appearance := cryButton.Outline
+					label := option.label
+					if option.current == option.key {
+						appearance = cryButton.Solid
+						label = "● " + label
+					}
+					if appearance(c.Key("support-"+option.key), label).Height(28).Padding(0, 10).Clicked() {
+						a.mu.Lock()
+						*option.value = option.key
+						a.mu.Unlock()
+						a.notifyUI()
+					}
 				}
-				if kind == "terminal" {
-					cryButton.Solid("● 远程终端").Style(s.Height(28), s.Padding(0, 10)).OnClick(func() {
-						a.mu.Lock(); a.supportKind = "terminal"; a.mu.Unlock(); a.bumpOnUI()
-					})
-				} else {
-					cryButton.Outline("远程终端").Style(s.Height(28), s.Padding(0, 10)).OnClick(func() {
-						a.mu.Lock(); a.supportKind = "terminal"; a.mu.Unlock(); a.bumpOnUI()
-					})
-				}
-				if urgency == "normal" {
-					cryButton.Solid("● 普通").Style(s.Height(28), s.Padding(0, 10)).OnClick(func() {
-						a.mu.Lock(); a.supportUrgency = "normal"; a.mu.Unlock(); a.bumpOnUI()
-					})
-				} else {
-					cryButton.Outline("普通").Style(s.Height(28), s.Padding(0, 10)).OnClick(func() {
-						a.mu.Lock(); a.supportUrgency = "normal"; a.mu.Unlock(); a.bumpOnUI()
-					})
-				}
-				if urgency == "urgent" {
-					cryButton.Solid("● 紧急").Style(s.Height(28), s.Padding(0, 10)).OnClick(func() {
-						a.mu.Lock(); a.supportUrgency = "urgent"; a.mu.Unlock(); a.bumpOnUI()
-					})
-				} else {
-					cryButton.Outline("紧急").Style(s.Height(28), s.Padding(0, 10)).OnClick(func() {
-						a.mu.Lock(); a.supportUrgency = "urgent"; a.mu.Unlock(); a.bumpOnUI()
-					})
-				}
-				if a.supportNoteSig != nil {
-					ui.TextInput(a.supportNoteSig).Placeholder("简要描述问题（可选）...").Style(
-						s.Grow(1), s.Height(30), s.Padding(0, 10), s.Radius(8),
-						s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
-					)
-				}
-				cryButton.Solid("发送申请").Style(s.Height(30), s.Padding(0, 12)).OnClick(func() {
+				ui.TextInput(c, &a.supportNote).Placeholder("简要描述问题（可选）...").MinWidth(120).Grow(1).Height(30).Padding(0, 10).Radius(8).Background(t.Surface).BorderWidth(1).BorderColor(t.Border)
+				if cryButton.Solid(c, "发送申请").Height(30).Padding(0, 12).Clicked() {
 					a.requestSupport()
-					a.mu.Lock(); a.showSupportBar = false; a.mu.Unlock(); a.bumpOnUI()
-				})
+					a.mu.Lock()
+					a.showSupportBar = false
+					a.mu.Unlock()
+					a.notifyUI()
+				}
 			})
 		}
 
-		// 2. Scrollable Chat Stream (Left/Right Bubbles)
-		ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Align(s.Stretch)).Children(func() {
-			ui.Column().Style(s.Width(s.Fill), s.Padding(18, 20), s.Gap(12), s.Align(s.Stretch)).Children(func() {
+		// Conversation
+		ui.Scroll(c).FillWidth().Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
+			ui.Column(c).FillWidth().Padding(18, 20).Gap(12).AlignItems(ui.Stretch).Children(func() {
 				if len(msgs) == 0 {
-					ui.Column().Style(s.Width(s.Fill), s.Padding(36, 16), s.Gap(6), s.Align(s.Center)).Children(func() {
-						ui.Text("暂无会话记录").Style(s.FontSize(14), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
-						ui.Text("在下方输入消息、拖拽文件到窗口或点击粘贴剪贴板，也可以点击右上角「申请远程协助」。").
-							Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+					ui.Column(c).FillWidth().Padding(36, 16).Gap(6).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, "暂无会话记录").FontSize(14).Bold().TextColor(t.Text)
+						ui.Text(c, "在下方输入消息、拖拽文件到窗口或点击粘贴剪贴板，也可以点击右上角「申请远程协助」。").
+							FontSize(12).TextColor(t.TextMuted)
 					})
 				} else {
-					for _, m := range msgs {
-						msg := m
+					for _, msg := range msgs {
+						message := c.Key(strconv.FormatUint(msg.ID, 10))
 						isClient := msg.Direction == "c2s"
-						align := s.Start
-						bg := s.Palette.Surface
+						align := ui.Start
+						bg := t.Surface
 						if isClient {
-							align = s.End
-							bg = s.Palette.Accent.Alpha(0.12)
+							align = ui.End
+							bg = t.Accent.Alpha(0.12)
 						}
-						ui.Column().Style(s.Width(s.Fill), s.Gap(3), s.Align(align)).Children(func() {
-							ui.Column().Style(
-								s.MaxWidth(540), s.Padding(10, 14), s.Gap(5), s.Radius(14),
-								s.Background(bg), s.Align(s.Start),
-							).Children(func() {
+						ui.Column(message).FillWidth().Gap(3).AlignItems(align).Children(func() {
+							ui.Column(c).MaxWidth(540).Padding(10, 14).Gap(5).Radius(14).Background(bg).AlignItems(ui.Start).Children(func() {
 								if msg.MsgType == "support_request" {
 									kindLabel := "远程桌面"
 									if msg.SupportKind == "terminal" {
@@ -652,53 +620,53 @@ func (a *auroraApp) renderChatPage() {
 									case "cancelled":
 										stLabel = "已取消"
 									}
-									ui.Text(fmt.Sprintf("远程协助（%s）· %s", kindLabel, stLabel)).
-										Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(s.Palette.Accent))
+									ui.Text(c, fmt.Sprintf("远程协助（%s）· %s", kindLabel, stLabel)).
+										FontSize(12).Bold().TextColor(t.Accent)
 									if msg.HandlerName != "" {
-										ui.Text("处理人: " + msg.HandlerName).Style(s.FontSize(12), s.TextColor(s.Palette.Text))
+										ui.Text(c, "处理人: "+msg.HandlerName).FontSize(12).TextColor(t.Text)
 									}
 									if msg.RejectReason != "" {
-										ui.Text("说明: " + msg.RejectReason).Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
+										ui.Text(c, "说明: "+msg.RejectReason).FontSize(12).TextColor(t.Danger)
 									}
 									if msg.SupportStatus == "pending" && msg.ID > 0 {
 										id := msg.ID
-										cryButton.Outline("撤销申请").Style(s.Height(26), s.Padding(0, 10)).OnClick(func() {
+										if cryButton.Outline(c, "撤销申请").Height(26).Padding(0, 10).Clicked() {
 											a.cancelSupport(id)
-										})
+										}
 									}
 								}
 
 								if strings.TrimSpace(msg.Content) != "" {
-									ui.Text(msg.Content).Style(s.FontSize(13), s.TextColor(s.Palette.Text))
+									ui.Text(c, msg.Content).FontSize(13).TextColor(t.Text)
 								}
 
 								if msg.Attachment != nil {
 									att := *msg.Attachment
 									if bmp, ok := thumbs[att.ID]; ok && bmp != nil {
-										ui.Image(bmp).Style(s.Width(196), s.Height(124), s.Radius(8))
+										ui.Image(c, bmp).Width(196).Height(124).Radius(8)
 									}
-									ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-										ui.Text(fmt.Sprintf("📎 %s (%.1f KB)", att.FileName, float64(att.SizeBytes)/1024.0)).
-											Style(s.FontSize(12), s.TextColor(s.Palette.Text))
+									ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+										ui.Text(c, fmt.Sprintf("📎 %s (%.1f KB)", att.FileName, float64(att.SizeBytes)/1024.0)).
+											FontSize(12).TextColor(t.Text)
 										if saved, ok := downloaded[att.ID]; ok && saved != "" {
 											p := saved
-											cryButton.Outline("打开").Style(s.Height(24), s.Padding(0, 10)).OnClick(func() {
+											if cryButton.Outline(c, "打开").Height(24).Padding(0, 10).Clicked() {
 												openPathInOS(p)
-											})
+											}
 										} else {
 											aid, fname := att.ID, att.FileName
-											cryButton.Outline("下载并打开").Style(s.Height(24), s.Padding(0, 10)).OnClick(func() {
+											if cryButton.Outline(c, "下载并打开").Height(24).Padding(0, 10).Clicked() {
 												a.downloadChatAttachment(aid, fname)
-											})
+											}
 										}
 									})
 								}
 
 								if msg.Direction == "s2c" && msg.RequireAck && msg.DeliveryState != "acked" && msg.ID > 0 {
 									id := msg.ID
-									cryButton.Solid("确认收到").Style(s.Height(26), s.Padding(0, 12)).OnClick(func() {
+									if cryButton.Solid(c, "确认收到").Height(26).Padding(0, 12).Clicked() {
 										a.ackChatMessage(id)
-									})
+									}
 								}
 							})
 
@@ -716,60 +684,61 @@ func (a *auroraApp) renderChatPage() {
 							} else if msg.Level == "warn" {
 								tag = " · 提醒"
 							}
-							ui.Text(fmt.Sprintf("%s%s · %s", who, tag, formatChatTime(msg.CreatedAt))).
-								Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+							ui.Text(c, fmt.Sprintf("%s%s · %s", who, tag, formatChatTime(msg.CreatedAt))).
+								FontSize(11).TextColor(t.TextMuted)
 						})
 					}
 				}
 			})
 		})
 
-		// 3. Pinned Floating Rounded Composer
-		ui.Column().Style(s.Width(s.Fill), s.Padding(10, 16, 14, 16), s.Align(s.Stretch)).Children(func() {
-			ui.Column().Style(
-				s.Width(s.Fill), s.Padding(12, 14), s.Gap(8), s.Radius(16),
-				s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Align(s.Stretch),
-			).Children(func() {
+		// Composer
+		ui.Column(c).FillWidth().Padding(10, 16, 14, 16).AlignItems(ui.Stretch).Children(func() {
+			ui.Column(c).FillWidth().Padding(12, 14).Gap(8).Radius(16).Background(t.Surface).BorderWidth(1).BorderColor(t.Border).AlignItems(ui.Stretch).Children(func() {
 				if stagedBytesLen > 0 {
-					ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 						if stagedThumb != nil {
-							ui.Image(stagedThumb).Style(s.Width(44), s.Height(32), s.Radius(6))
+							ui.Image(c, stagedThumb).Width(44).Height(32).Radius(6)
 						}
-						ui.Text(fmt.Sprintf("📎 %s (%.1f KB)", stagedName, float64(stagedBytesLen)/1024.0)).
-							Style(s.FontSize(12), s.TextColor(s.Palette.Accent))
-						cryButton.Outline("移除").Style(s.Height(24), s.Padding(0, 8)).OnClick(func() {
-							a.mu.Lock(); a.chatStagedBytes = nil; a.chatStagedName = ""; a.chatStagedThumb = nil; a.mu.Unlock(); a.bumpOnUI()
-						})
+						ui.Text(c, fmt.Sprintf("📎 %s (%.1f KB)", stagedName, float64(stagedBytesLen)/1024.0)).
+							FontSize(12).TextColor(t.Accent)
+						if cryButton.Outline(c, "移除").Height(24).Padding(0, 8).Clicked() {
+							a.mu.Lock()
+							a.chatStagedBytes = nil
+							a.chatStagedName = ""
+							a.chatStagedThumb = nil
+							a.mu.Unlock()
+							a.notifyUI()
+						}
 					})
 				} else if stagedPath != "" {
-					ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 						if stagedThumb != nil {
-							ui.Image(stagedThumb).Style(s.Width(44), s.Height(32), s.Radius(6))
+							ui.Image(c, stagedThumb).Width(44).Height(32).Radius(6)
 						}
-						ui.Text("📎 " + stagedPath).Style(s.FontSize(12), s.TextColor(s.Palette.Accent))
-						cryButton.Outline("移除").Style(s.Height(24), s.Padding(0, 8)).OnClick(func() {
-							a.mu.Lock(); a.chatStagedPath = ""; a.chatStagedThumb = nil; a.mu.Unlock(); a.bumpOnUI()
-						})
+						ui.Text(c, "📎 "+stagedPath).FontSize(12).TextColor(t.Accent)
+						if cryButton.Outline(c, "移除").Height(24).Padding(0, 8).Clicked() {
+							a.mu.Lock()
+							a.chatStagedPath = ""
+							a.chatStagedThumb = nil
+							a.mu.Unlock()
+							a.notifyUI()
+						}
 					})
 				}
 
-				if a.chatDraftSig != nil {
-					ui.TextInput(a.chatDraftSig).Placeholder("输入消息，支持选择文件、拖拽文件或粘贴剪贴板...").Style(
-						s.Width(s.Fill), s.Height(36), s.Padding(0, 6), s.Radius(8),
-						s.Background(s.Transparent), s.BorderWidth(0),
-					)
-				}
-				ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
-					cryButton.Outline("+ 选择文件").Style(s.Height(30), s.Padding(0, 12)).OnClick(func() {
+				ui.TextInput(c, &a.chatDraft).Placeholder("输入消息，支持选择文件、拖拽文件或粘贴剪贴板...").FillWidth().Height(36).Padding(0, 6).Radius(8).Background(ui.Color{}).BorderWidth(0)
+				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+					if cryButton.Outline(c, "+ 选择文件").Height(30).Padding(0, 12).Clicked() {
 						a.pickFileForChat()
-					})
-					cryButton.Outline("粘贴剪贴板").Style(s.Height(30), s.Padding(0, 12)).OnClick(func() {
-						a.pasteClipboardForChat()
-					})
-					ui.Spacer()
-					cryButton.Solid("发送").Style(s.Height(30), s.Padding(0, 16)).OnClick(func() {
+					}
+					if cryButton.Outline(c, "粘贴剪贴板").Height(30).Padding(0, 12).Clicked() {
+						a.pasteClipboardForChat(c)
+					}
+					ui.Box(c).Grow(1)
+					if cryButton.Solid(c, "发送").Height(30).Padding(0, 16).Clicked() {
 						a.sendChatMessage()
-					})
+					}
 				})
 			})
 		})
