@@ -2102,6 +2102,7 @@ mod macos_cg {
             virtual_key: u16,
             key_down: bool,
         ) -> *mut c_void;
+        fn CGEventSetIntegerValueField(event: *mut c_void, field: u32, value: i64);
         fn CGEventPost(tap: u32, event: *mut c_void);
     }
     #[link(name = "CoreFoundation", kind = "framework")]
@@ -2171,6 +2172,98 @@ mod macos_cg {
         }
     }
 
+    const CG_EVENT_LEFT_MOUSE_DOWN: u32 = 1;
+    const CG_EVENT_LEFT_MOUSE_UP: u32 = 2;
+    const CG_EVENT_RIGHT_MOUSE_DOWN: u32 = 3;
+    const CG_EVENT_RIGHT_MOUSE_UP: u32 = 4;
+    const CG_EVENT_MOUSE_MOVED: u32 = 5;
+    const CG_EVENT_LEFT_MOUSE_DRAGGED: u32 = 6;
+    const CG_EVENT_RIGHT_MOUSE_DRAGGED: u32 = 7;
+    const CG_EVENT_OTHER_MOUSE_DOWN: u32 = 25;
+    const CG_EVENT_OTHER_MOUSE_UP: u32 = 26;
+    const CG_EVENT_OTHER_MOUSE_DRAGGED: u32 = 27;
+
+    const CG_MOUSE_EVENT_CLICK_STATE: u32 = 1;
+    const CG_MOUSE_EVENT_DELTA_X: u32 = 4;
+    const CG_MOUSE_EVENT_DELTA_Y: u32 = 5;
+    const MULTI_CLICK_MS: u128 = 500;
+    const MULTI_CLICK_SLOP: f64 = 4.0;
+
+    #[derive(Default)]
+    struct MacMouseState {
+        /// Bitmask of currently held buttons: bit 0 = left, bit 1 = middle, bit 2 = right.
+        held_buttons: u8,
+        last_pos: Option<(f64, f64)>,
+        last_click_button: u32,
+        last_click_at: Option<std::time::Instant>,
+        last_click_pos: (f64, f64),
+        click_count: i64,
+    }
+
+    impl MacMouseState {
+        fn button_bit(button: i32) -> u8 {
+            match button {
+                2 => 1 << 2, // right
+                1 => 1 << 1, // middle
+                _ => 1 << 0, // left
+            }
+        }
+
+        fn on_down(&mut self, button: i32, pt: CGPoint) -> i64 {
+            self.held_buttons |= Self::button_bit(button);
+            self.last_pos = Some((pt.x, pt.y));
+            let btn_id = button.max(0) as u32;
+            let now = std::time::Instant::now();
+            let same_click = self.last_click_button == btn_id
+                && self
+                    .last_click_at
+                    .is_some_and(|t| t.elapsed().as_millis() <= MULTI_CLICK_MS)
+                && (pt.x - self.last_click_pos.0).abs() <= MULTI_CLICK_SLOP
+                && (pt.y - self.last_click_pos.1).abs() <= MULTI_CLICK_SLOP;
+            self.click_count = if same_click { self.click_count + 1 } else { 1 };
+            self.last_click_button = btn_id;
+            self.last_click_at = Some(now);
+            self.last_click_pos = (pt.x, pt.y);
+            self.click_count
+        }
+
+        fn on_up(&mut self, button: i32, pt: CGPoint) -> i64 {
+            self.held_buttons &= !Self::button_bit(button);
+            self.last_pos = Some((pt.x, pt.y));
+            self.click_count.max(1)
+        }
+
+        fn on_move(&mut self, pt: CGPoint) -> (u32, u32, i64, i64, i64) {
+            let (dx, dy) = match self.last_pos {
+                Some((lx, ly)) => ((pt.x - lx).round() as i64, (pt.y - ly).round() as i64),
+                None => (0, 0),
+            };
+            self.last_pos = Some((pt.x, pt.y));
+            // Align with official sqlpxc/airhand macOS input: held button moves MUST post *MouseDragged.
+            let (ev_type, cg_btn) = if (self.held_buttons & (1 << 0)) != 0 {
+                (CG_EVENT_LEFT_MOUSE_DRAGGED, 0)
+            } else if (self.held_buttons & (1 << 2)) != 0 {
+                (CG_EVENT_RIGHT_MOUSE_DRAGGED, 1)
+            } else if (self.held_buttons & (1 << 1)) != 0 {
+                (CG_EVENT_OTHER_MOUSE_DRAGGED, 2)
+            } else {
+                (CG_EVENT_MOUSE_MOVED, 0)
+            };
+            let click_count = if self.held_buttons != 0 {
+                self.click_count.max(1)
+            } else {
+                0
+            };
+            (ev_type, cg_btn, dx, dy, click_count)
+        }
+    }
+
+    fn mouse_state() -> &'static std::sync::Mutex<MacMouseState> {
+        static STATE: std::sync::OnceLock<std::sync::Mutex<MacMouseState>> =
+            std::sync::OnceLock::new();
+        STATE.get_or_init(|| std::sync::Mutex::new(MacMouseState::default()))
+    }
+
     fn apply_mac_input(bounds: CGRect, src_w: u32, src_h: u32, ev: &DesktopInputEvent) {
         let sx = if src_w > 0 { bounds.size.width / src_w as f64 } else { 1.0 };
         let sy = if src_h > 0 { bounds.size.height / src_h as f64 } else { 1.0 };
@@ -2181,32 +2274,51 @@ mod macos_cg {
         unsafe {
             match ev.ev_type.as_str() {
                 "mouse_move" => {
-                    let e = CGEventCreateMouseEvent(std::ptr::null_mut(), 5, pt, 0);
+                    let (t, b, dx, dy, click_count) = mouse_state()
+                        .lock()
+                        .map(|mut s| s.on_move(pt))
+                        .unwrap_or((CG_EVENT_MOUSE_MOVED, 0, 0, 0, 0));
+                    let e = CGEventCreateMouseEvent(std::ptr::null_mut(), t, pt, b);
                     if !e.is_null() {
+                        CGEventSetIntegerValueField(e, CG_MOUSE_EVENT_DELTA_X, dx);
+                        CGEventSetIntegerValueField(e, CG_MOUSE_EVENT_DELTA_Y, dy);
+                        if click_count > 0 {
+                            CGEventSetIntegerValueField(e, CG_MOUSE_EVENT_CLICK_STATE, click_count);
+                        }
                         CGEventPost(0, e);
                         CFRelease(e);
                     }
                 }
                 "mouse_down" => {
+                    let click_count = mouse_state()
+                        .lock()
+                        .map(|mut s| s.on_down(ev.button, pt))
+                        .unwrap_or(1);
                     let (t, b) = match ev.button {
-                        2 => (3, 1),
-                        1 => (25, 2),
-                        _ => (1, 0),
+                        2 => (CG_EVENT_RIGHT_MOUSE_DOWN, 1),
+                        1 => (CG_EVENT_OTHER_MOUSE_DOWN, 2),
+                        _ => (CG_EVENT_LEFT_MOUSE_DOWN, 0),
                     };
                     let e = CGEventCreateMouseEvent(std::ptr::null_mut(), t, pt, b);
                     if !e.is_null() {
+                        CGEventSetIntegerValueField(e, CG_MOUSE_EVENT_CLICK_STATE, click_count);
                         CGEventPost(0, e);
                         CFRelease(e);
                     }
                 }
                 "mouse_up" => {
+                    let click_count = mouse_state()
+                        .lock()
+                        .map(|mut s| s.on_up(ev.button, pt))
+                        .unwrap_or(1);
                     let (t, b) = match ev.button {
-                        2 => (4, 1),
-                        1 => (26, 2),
-                        _ => (2, 0),
+                        2 => (CG_EVENT_RIGHT_MOUSE_UP, 1),
+                        1 => (CG_EVENT_OTHER_MOUSE_UP, 2),
+                        _ => (CG_EVENT_LEFT_MOUSE_UP, 0),
                     };
                     let e = CGEventCreateMouseEvent(std::ptr::null_mut(), t, pt, b);
                     if !e.is_null() {
+                        CGEventSetIntegerValueField(e, CG_MOUSE_EVENT_CLICK_STATE, click_count);
                         CGEventPost(0, e);
                         CFRelease(e);
                     }
@@ -2566,7 +2678,7 @@ impl RawDesktopBackend {
     }
 
     pub(crate) fn capture_rgb(&self, _source: &str) -> anyhow::Result<(RgbImage, (i32, i32, i32, i32))> {
-        let (img, bounds) = macos::capture_main_display_pub()?;
+        let (img, bounds) = macos_cg::capture_main_display_pub()?;
         Ok((
             img,
             (
@@ -2581,12 +2693,12 @@ impl RawDesktopBackend {
     pub(crate) fn inject_input(&mut self, bounds: (i32, i32, i32, i32), ev: &DesktopInputEvent) {
         if ev.ev_type == "release_all" {
             for rel in self.held.drain_release_events() {
-                macos::apply_mac_input_pub(bounds, &rel);
+                macos_cg::apply_mac_input_pub(bounds, &rel);
             }
             return;
         }
         self.held.record(ev);
-        macos::apply_mac_input_pub(bounds, ev);
+        macos_cg::apply_mac_input_pub(bounds, ev);
     }
 
     pub(crate) fn release_all(&mut self, bounds: (i32, i32, i32, i32)) {
