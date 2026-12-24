@@ -9,7 +9,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { Card, CardContent, CardHeader, CardTitle, cn } from '../../components/ui';
+import { Card, CardContent, CardHeader, CardTitle, Skeleton, cn } from '../../components/ui';
 
 export type MeterTone = 'good' | 'warn' | 'crit';
 
@@ -268,8 +268,8 @@ export function MetricChartCard({
       </CardHeader>
       <CardContent className="flex flex-1 flex-col pt-1">
         {loading && data.length === 0 ? (
-          <div
-            className="animate-pulse rounded-md bg-surface-recessed motion-reduce:animate-none"
+          <Skeleton
+            className="w-full rounded-md"
             style={{ height }}
             role="status"
             aria-label={emptyLabel}

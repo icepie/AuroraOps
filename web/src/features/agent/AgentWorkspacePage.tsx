@@ -1,6 +1,6 @@
 import { Fragment, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   answerAgentAsk,
   approveAgentTool,
@@ -46,6 +46,7 @@ import {
   Icon,
   type IconName,
   Input,
+  PanelLoadingSkeleton,
   PendingRows,
   Select,
   SelectContent,
@@ -103,7 +104,7 @@ const PERM_MODES: Array<{
   hint: string;
   icon: IconName;
 }> = [
-  { mode: 'auto', label: '完全访问', hint: '后续执行时所有工具调用自动批准', icon: 'unlock' },
+  { mode: 'auto', label: '完全访问', hint: '本轮及后续执行的工具调用自动批准', icon: 'unlock' },
   { mode: 'ask', label: '写操作需批准', hint: '危险工具执行前询问', icon: 'folderEdit' },
   { mode: 'ask_all', label: '始终询问', hint: '每次工具调用都询问', icon: 'securityCheck' },
 ];
@@ -245,6 +246,7 @@ export function AgentWorkspacePage() {
     queryKey: ['ops-agent-threads'],
     enabled: Boolean(token && statusQuery.data?.enabled),
     queryFn: ({ signal }) => listAgentThreads(token, signal),
+    refetchInterval: 5000,
   });
 
   const devicesQuery = useQuery({
@@ -293,7 +295,17 @@ export function AgentWorkspacePage() {
   const [sidebarSearchOpen, setSidebarSearchOpen] = useState(false);
   const [threadSearch, setThreadSearch] = useState('');
   const [collapsedGroups, setCollapsedGroups] = useState<string[]>([]);
-  const [activeThreadId, setActiveThreadId] = useState<number | null>(null);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const parsedThreadId = Number(searchParams.get('thread'));
+  const activeThreadId = Number.isSafeInteger(parsedThreadId) && parsedThreadId > 0 ? parsedThreadId : null;
+  const setActiveThreadId = useCallback((id: number | null, replace = false) => {
+    setSearchParams((current) => {
+      const next = new URLSearchParams(current);
+      if (id) next.set('thread', String(id));
+      else next.delete('thread');
+      return next;
+    }, { replace });
+  }, [setSearchParams]);
   const [renamingId, setRenamingId] = useState<number | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<{ id: number; title: string } | null>(null);
   const [renameTarget, setRenameTarget] = useState<{ id: number; title: string } | null>(null);
@@ -378,6 +390,12 @@ export function AgentWorkspacePage() {
   const [images, setImages] = useState<AgentImageAttachment[]>([]);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [streaming, setStreaming] = useState(false);
+  const [reconnecting, setReconnecting] = useState(false);
+  const [scopeSaving, setScopeSaving] = useState(false);
+  const scopeSavingRef = useRef(false);
+  const creatingForSendRef = useRef(false);
+  const draftsRef = useRef(new Map<number | null, { input: string; images: AgentImageAttachment[] }>());
+  const draftThreadRef = useRef(activeThreadId);
   const [compacting, setCompacting] = useState(false);
   const [liveUserMsg, setLiveUserMsg] = useState<string | null>(null);
   const [liveTurn, setLiveTurn] = useState<TurnItem | null>(null);
@@ -457,7 +475,7 @@ export function AgentWorkspacePage() {
 
   useEffect(() => {
     if (activeThreadId === null && threads.length > 0) {
-      setActiveThreadId(threads[0].id);
+      setActiveThreadId(threads[0].id, true);
       const ids = threads[0].deviceIds?.length
         ? threads[0].deviceIds
         : threads[0].deviceId
@@ -465,7 +483,7 @@ export function AgentWorkspacePage() {
           : [];
       setSelectedDeviceIds(ids);
     }
-  }, [activeThreadId, threads]);
+  }, [activeThreadId, threads, setActiveThreadId]);
 
   const threadDetailQuery = useQuery({
     queryKey: ['ops-agent-thread', activeThreadId],
@@ -475,10 +493,10 @@ export function AgentWorkspacePage() {
 
   useEffect(() => {
     const th = threadDetailQuery.data?.thread;
-    if (!th) return;
+    if (!th || th.id !== activeThreadId || scopeSavingRef.current) return;
     const ids = th.deviceIds?.length ? th.deviceIds : th.deviceId ? [th.deviceId] : [];
     setSelectedDeviceIds(ids);
-  }, [threadDetailQuery.data?.thread]);
+  }, [threadDetailQuery.data?.thread, activeThreadId]);
 
   // Switching threads only detaches the local SSE listener; the server-owned
   // run keeps executing in the background.
@@ -489,6 +507,7 @@ export function AgentWorkspacePage() {
       abortRef.current = null;
       liveAttachedRef.current = null;
       setStreaming(false);
+      setReconnecting(false);
       setLiveUserMsg(null);
       setLiveTurn(null);
       setTodos([]);
@@ -497,6 +516,55 @@ export function AgentWorkspacePage() {
     }
     streamThreadRef.current = activeThreadId;
   }, [activeThreadId]);
+
+  useEffect(() => {
+    if (draftThreadRef.current !== activeThreadId) {
+      draftsRef.current.set(draftThreadRef.current, { input, images });
+      const draft = draftsRef.current.get(activeThreadId);
+      setInput(draft?.input ?? '');
+      setImages(draft?.images ?? []);
+      setComposerError('');
+      draftThreadRef.current = activeThreadId;
+    }
+  }, [activeThreadId, input, images]);
+
+  useEffect(() => () => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+  }, []);
+
+  const settleStream = useCallback(async (tid: number, controller: AbortController) => {
+    const isCurrent = () => !controller.signal.aborted && abortRef.current === controller && streamThreadRef.current === tid;
+    let delay = 1000;
+    while (isCurrent()) {
+      try {
+        const detail = await getAgentThread(token, tid, controller.signal);
+        if (!isCurrent()) return;
+        qc.setQueryData(['ops-agent-thread', tid], detail);
+        if (detail.running) {
+          setReconnecting(true);
+          await new Promise((resolve) => window.setTimeout(resolve, delay));
+          if (!isCurrent()) return;
+        } else {
+          setReconnecting(false);
+          setLiveUserMsg(null);
+          setLiveTurn(null);
+          setApprovals([]);
+          setAsks([]);
+        }
+        abortRef.current = null;
+        liveAttachedRef.current = null;
+        setStreaming(false);
+        void qc.invalidateQueries({ queryKey: ['ops-agent-threads'] });
+        return;
+      } catch {
+        if (!isCurrent()) return;
+        setReconnecting(true);
+        await new Promise((resolve) => window.setTimeout(resolve, delay));
+        delay = Math.min(delay * 2, 30000);
+      }
+    }
+  }, [qc, token]);
 
   // A permission choice must not carry over to another conversation.
   useEffect(() => {
@@ -544,27 +612,21 @@ export function AgentWorkspacePage() {
 
     void (async () => {
       try {
-        await streamAgentLive(token, tid, (ev) => applyAgentEventRef.current(ev), controller.signal);
-      } catch (err) {
-        if (!controller.signal.aborted) {
-          appToast.error(err instanceof Error ? err.message : '恢复执行流失败');
-        }
+        await streamAgentLive(token, tid, (ev) => {
+          if (abortRef.current === controller && !controller.signal.aborted) {
+            setReconnecting(false);
+            applyAgentEventRef.current(ev);
+          }
+        }, controller.signal);
+      } catch {
+        if (abortRef.current === controller && !controller.signal.aborted) setReconnecting(true);
       } finally {
-        if (abortRef.current === controller) abortRef.current = null;
-        if (!controller.signal.aborted && streamThreadRef.current === tid) {
-          setStreaming(false);
-          setLiveUserMsg(null);
-          setLiveTurn(null);
-          setApprovals([]);
-          setAsks([]);
-          void qc.invalidateQueries({ queryKey: ['ops-agent-thread', tid] });
-          void qc.invalidateQueries({ queryKey: ['ops-agent-threads'] });
-        }
+        await settleStream(tid, controller);
       }
     })();
   }, [
     activeThreadId,
-    qc,
+    settleStream,
     streaming,
     threadDetailQuery.data?.running,
     threadDetailQuery.data?.thread?.id,
@@ -572,7 +634,7 @@ export function AgentWorkspacePage() {
   ]);
 
   const effectivePanelDeviceId = useMemo(() => {
-    if (panelDeviceId && devices.some((d) => d.id === panelDeviceId)) return panelDeviceId;
+    if (panelDeviceId && devices.some((d) => d.id === panelDeviceId) && (selectedDeviceIds.length === 0 || selectedDeviceIds.includes(panelDeviceId))) return panelDeviceId;
     if (selectedDeviceIds.length > 0) return selectedDeviceIds[0];
     const onlineFirst = devices.find((d) => d.online);
     return onlineFirst?.id ?? devices[0]?.id ?? 0;
@@ -621,7 +683,7 @@ export function AgentWorkspacePage() {
     onSuccess: (_, id) => {
       void qc.invalidateQueries({ queryKey: ['ops-agent-threads'] });
       if (activeThreadId === id) {
-        setActiveThreadId(null);
+        setActiveThreadId(threads.find((thread) => thread.id !== id)?.id ?? null, true);
       }
       setDeleteTarget(null);
       appToast.success('已删除对话');
@@ -632,18 +694,30 @@ export function AgentWorkspacePage() {
   });
 
   const persistSelectedDevices = async (nextIds: number[]) => {
-    setSelectedDeviceIds(nextIds);
-    if (nextIds.length > 0 && !nextIds.includes(panelDeviceId)) {
-      setPanelDeviceId(nextIds[0]);
+    if (streaming || scopeSavingRef.current) {
+      appToast.error('请等待当前执行或设备范围更新完成');
+      return false;
     }
-    if (activeThreadId) {
+    const tid = activeThreadId;
+    if (tid) {
+      scopeSavingRef.current = true;
+      setScopeSaving(true);
       try {
-        await updateAgentThread(token, activeThreadId, { deviceIds: nextIds });
+        const updated = await updateAgentThread(token, tid, { deviceIds: nextIds });
+        qc.setQueryData(['ops-agent-thread', tid], (old: Awaited<ReturnType<typeof getAgentThread>> | undefined) => old ? { ...old, thread: updated } : old);
         void qc.invalidateQueries({ queryKey: ['ops-agent-threads'] });
-      } catch {
-        /* ignore */
+      } catch (err) {
+        appToast.error(err instanceof Error ? err.message : '更新设备范围失败');
+        return false;
+      } finally {
+        scopeSavingRef.current = false;
+        setScopeSaving(false);
       }
+      if (streamThreadRef.current !== tid) return false;
     }
+    setSelectedDeviceIds(nextIds);
+    if (nextIds.length > 0 && !nextIds.includes(panelDeviceId)) setPanelDeviceId(nextIds[0]);
+    return true;
   };
 
   const toggleDeviceId = (id: number) => {
@@ -678,11 +752,10 @@ export function AgentWorkspacePage() {
 
   const handleStop = () => {
     if (activeThreadId && token) {
-      void stopAgentThread(token, activeThreadId).catch(() => {});
+      void stopAgentThread(token, activeThreadId).catch((err) => {
+        appToast.error(err instanceof Error ? err.message : '停止执行失败');
+      });
     }
-    abortRef.current?.abort();
-    abortRef.current = null;
-    setStreaming(false);
   };
 
   const handleCompact = async (instructions = '') => {
@@ -765,8 +838,7 @@ export function AgentWorkspacePage() {
         desc: '将作用范围切换为全部设备',
         icon: 'device',
         run: () => {
-          void persistSelectedDevices([]);
-          appToast.success('已切换为「全部设备」模式');
+          void persistSelectedDevices([]).then((ok) => { if (ok) appToast.success('已切换为「全部设备」模式'); });
           return true;
         },
       },
@@ -777,8 +849,11 @@ export function AgentWorkspacePage() {
         icon: 'signal',
         run: () => {
           const onlineIds = devices.filter((d) => d.online).map((d) => d.id);
-          void persistSelectedDevices(onlineIds);
-          appToast.success(`已选中全部 ${onlineIds.length} 台在线设备`);
+          if (onlineIds.length === 0) {
+            appToast.error('当前没有在线设备');
+            return false;
+          }
+          void persistSelectedDevices(onlineIds).then((ok) => { if (ok) appToast.success(`已选中全部 ${onlineIds.length} 台在线设备`); });
           return true;
         },
       },
@@ -959,7 +1034,15 @@ export function AgentWorkspacePage() {
 
   const handleSend = async (overrideText?: string) => {
     const text = (overrideText ?? input).trim();
-    if ((!text && images.length === 0) || !token) return;
+    if ((!text && images.length === 0) || !token || scopeSaving || creatingForSendRef.current) return;
+    if (activeThreadId && threadDetailQuery.data?.thread?.id !== activeThreadId) {
+      setComposerError('请等待会话加载完成');
+      return;
+    }
+    if (reconnecting) {
+      setComposerError('正在恢复执行连接，请稍候');
+      return;
+    }
     setComposerError('');
 
     if (
@@ -1003,6 +1086,7 @@ export function AgentWorkspacePage() {
 
     let tid = activeThreadId;
     if (!tid) {
+      creatingForSendRef.current = true;
       try {
         const created = await createAgentThread(token, { title: '新对话', deviceIds: selectedDeviceIds });
         tid = created.id;
@@ -1011,6 +1095,8 @@ export function AgentWorkspacePage() {
       } catch (err) {
         appToast.error(err instanceof Error ? err.message : '创建会话失败');
         return;
+      } finally {
+        creatingForSendRef.current = false;
       }
     }
 
@@ -1052,7 +1138,9 @@ export function AgentWorkspacePage() {
           permMode,
           images: attachedImages.length > 0 ? attachedImages : undefined,
         },
-        applyAgentEvent,
+        (ev) => {
+          if (abortRef.current === controller && !controller.signal.aborted) applyAgentEventRef.current(ev);
+        },
         controller.signal,
       );
     } catch (err) {
@@ -1060,16 +1148,7 @@ export function AgentWorkspacePage() {
         appToast.error(err instanceof Error ? err.message : '智能体请求失败');
       }
     } finally {
-      if (abortRef.current === controller) abortRef.current = null;
-      if (streamThreadRef.current === tid) {
-        setStreaming(false);
-        setLiveUserMsg(null);
-        setLiveTurn(null);
-        setApprovals([]);
-        setAsks([]);
-        void qc.invalidateQueries({ queryKey: ['ops-agent-thread', tid] });
-        void qc.invalidateQueries({ queryKey: ['ops-agent-threads'] });
-      }
+      await settleStream(tid, controller);
     }
   };
 
@@ -1327,7 +1406,7 @@ export function AgentWorkspacePage() {
                                 : ids.length === 1
                                   ? `#${ids[0]}`
                                   : `${ids.length} 台设备`;
-                            const running = active && streaming;
+                            const running = (active && streaming) || thread.running;
                             return (
                               <div
                                 key={thread.id}
@@ -1357,7 +1436,9 @@ export function AgentWorkspacePage() {
                                     {thread.title || '新对话'}
                                   </button>
                                 )}
-                                {running && (
+                                {thread.waiting ? (
+                                  <span title="等待审批或回复" className="size-2 shrink-0 rounded-full bg-attention" />
+                                ) : running && (
                                   <span
                                     className="size-3.5 shrink-0 animate-spin rounded-full border-2 border-timeline-accent border-r-transparent"
                                     aria-label="执行中"
@@ -1539,7 +1620,7 @@ export function AgentWorkspacePage() {
                 st.enabled ? 'bg-success' : 'bg-destructive'
               }`}
             />
-            {streaming && <span className="shrink-0">执行中</span>}
+            {streaming && <span className="shrink-0">{reconnecting ? "正在恢复连接" : "执行中"}</span>}
             <span
               title={activeThread?.title || '新对话'}
               className="min-w-0 flex-1 truncate text-sm text-foreground"
@@ -1696,6 +1777,11 @@ export function AgentWorkspacePage() {
                     active
                     onAddToChat={handleAddToChat}
                   />
+                </div>
+              )}
+              {streaming && approvals.length === 0 && asks.length === 0 && !liveTurn?.tools.some((tool) => !tool.done) && (
+                <div className="text-xs text-muted-foreground" role="status">
+                  {reconnecting ? '正在恢复执行连接' : '正在执行'}
                 </div>
               )}
 
@@ -2011,7 +2097,7 @@ export function AgentWorkspacePage() {
                       <button
                         type="button"
                         aria-label="下次执行权限模式"
-                        title="下次执行的工具审批策略"
+                        title="新执行轮次的工具审批策略"
                         className={`flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1 text-xs transition-colors ${
                           permMode === 'auto'
                             ? 'text-warning-text hover:text-warning-text data-[state=open]:text-warning-text'
@@ -2176,9 +2262,11 @@ export function AgentWorkspacePage() {
             {!effectivePanelDeviceId ? (
               <Feedback title="暂无可用设备">请先接入至少一台设备。</Feedback>
             ) : panelDeviceDetailQuery.isPending ? (
-              <PendingRows label="正在加载设备工作区..." />
+              <PanelLoadingSkeleton variant={rightTab} compact label="正在加载设备工作区…" />
             ) : panelDeviceDetailQuery.data ? (
-              <Suspense fallback={<PendingRows label="正在加载模块..." />}>
+              <Suspense
+                fallback={<PanelLoadingSkeleton variant={rightTab} compact label="正在加载模块…" />}
+              >
                 {rightTab === 'desktop' ? (
                   <DesktopWorkspace
                     device={panelDeviceDetailQuery.data}

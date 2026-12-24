@@ -155,9 +155,9 @@
   --sidebar-accent-foreground: var(--ink);
   --sidebar-border: #e7e7e7;
   --sidebar-ring: var(--primary);
-  --skeleton-base: rgb(18 18 18 / 7%);
-  --skeleton-highlight: rgb(18 18 18 / 14%);
-  --skeleton-duration: 1.5s;
+  --skeleton-base: rgb(20 20 20 / 8%);
+  --skeleton-highlight: rgb(255 255 255 / 76%);
+  --skeleton-duration: 1.35s;
 
   --radius: 0.5rem;
   --bb-app-chrome-row-height: 3rem;
@@ -271,9 +271,9 @@
   --sidebar-accent-foreground: var(--ink);
   --sidebar-border: #282828;
   --sidebar-ring: var(--primary);
-  --skeleton-base: rgb(250 250 250 / 7%);
-  --skeleton-highlight: rgb(250 250 250 / 14%);
-  --skeleton-duration: 1.5s;
+  --skeleton-base: rgb(255 255 255 / 7.5%);
+  --skeleton-highlight: rgb(255 255 255 / 20%);
+  --skeleton-duration: 1.35s;
   --bb-shadow-overlay: 0 2px 8px rgba(0, 0, 0, 0.45), 0 14px 32px rgba(0, 0, 0, 0.4);
   --shadow-lift: 0px -4px 12px -4px hsl(0 0% 0% / 0.26);
   --bb-scrim: rgb(0 0 0 / 56%);
@@ -505,27 +505,55 @@
   position: absolute;
   inset: 0;
   background: linear-gradient(
-    90deg,
-    transparent 25%,
-    var(--skeleton-highlight, rgba(128, 128, 128, 0.22)) 50%,
-    transparent 75%
+    100deg,
+    transparent 12%,
+    var(--skeleton-highlight, rgba(255, 255, 255, 0.22)) 50%,
+    transparent 88%
   );
-  transform: translateX(-100%);
-  animation: ao-skeleton-shimmer var(--skeleton-duration, 1.5s) ease-in-out infinite;
+  transform: translateX(-120%);
+  animation: ao-skeleton-shimmer var(--skeleton-duration, 1.35s) cubic-bezier(0.4, 0, 0.2, 1)
+    var(--skeleton-delay, 0ms) infinite;
   will-change: transform;
+  pointer-events: none;
 }
 
 @keyframes ao-skeleton-shimmer {
   0% {
-    transform: translateX(-100%);
+    transform: translateX(-120%);
   }
   100% {
-    transform: translateX(100%);
+    transform: translateX(120%);
+  }
+}
+
+/* NiceClaw-aligned inline shimmer waiting text */
+.ao-shimmer-text {
+  color: var(--muted-foreground);
+  background-image: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--foreground) 48%, transparent) 25%,
+    var(--foreground) 50%,
+    color-mix(in srgb, var(--foreground) 48%, transparent) 75%
+  );
+  background-size: 200% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: ao-text-shimmer 1.4s linear infinite;
+}
+
+@keyframes ao-text-shimmer {
+  from {
+    background-position: 100% 50%;
+  }
+  to {
+    background-position: -100% 50%;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ao-skeleton::after {
+  .ao-skeleton::after,
+  .ao-shimmer-text {
     animation-duration: 0.01ms;
     animation-iteration-count: 1;
   }

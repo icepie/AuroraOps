@@ -12,23 +12,45 @@ export type PanelLoadingSkeletonVariant =
   | 'table'
   | 'cards';
 
-export function Skeleton({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
-  return <div aria-hidden="true" className={cn('ao-skeleton', className)} {...props} />;
+export interface SkeletonProps extends React.HTMLAttributes<HTMLDivElement> {
+  /** Optional stagger delay in milliseconds for wave shimmer motion. */
+  delayMs?: number;
+}
+
+export function Skeleton({ className, delayMs, style, ...props }: SkeletonProps) {
+  const mergedStyle =
+    delayMs !== undefined
+      ? ({ ...style, '--skeleton-delay': `${delayMs}ms` } as React.CSSProperties)
+      : style;
+  return (
+    <div
+      aria-hidden="true"
+      className={cn('ao-skeleton', className)}
+      style={mergedStyle}
+      {...props}
+    />
+  );
 }
 
 function SkeletonRowList({ count = 5 }: { count?: number }) {
   return (
     <div className="grid gap-3">
-      {Array.from({ length: count }, (_, idx) => (
-        <div key={idx} className="flex items-center gap-3">
-          <Skeleton className="size-4.5 shrink-0 rounded-[5px]" />
-          <div className="grid flex-1 gap-1.5">
-            <Skeleton className={cn('h-2.5 rounded', idx % 2 === 0 ? 'w-[84%]' : 'w-[62%]')} />
-            <Skeleton className="h-[7px] w-[28%] rounded" />
+      {Array.from({ length: count }, (_, idx) => {
+        const delay = idx * 70;
+        return (
+          <div key={idx} className="flex items-center gap-3">
+            <Skeleton delayMs={delay} className="size-4.5 shrink-0 rounded-[5px]" />
+            <div className="grid flex-1 gap-1.5">
+              <Skeleton
+                delayMs={delay + 35}
+                className={cn('h-2.5 rounded', idx % 2 === 0 ? 'w-[84%]' : 'w-[62%]')}
+              />
+              <Skeleton delayMs={delay + 70} className="h-[7px] w-[28%] rounded" />
+            </div>
+            <Skeleton delayMs={delay + 105} className="hidden h-2.5 w-16 rounded sm:block" />
           </div>
-          <Skeleton className="hidden h-2.5 w-16 rounded sm:block" />
-        </div>
-      ))}
+        );
+      })}
     </div>
   );
 }
@@ -43,39 +65,45 @@ export function SkeletonTableRows({
   return (
     <div className="divide-y divide-border-seam px-4 py-1" role="status">
       <span className="sr-only">{label}</span>
-      {Array.from({ length: rows }, (_, i) => (
-        <div
-          key={i}
-          aria-hidden="true"
-          className="grid h-12 grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)] items-center gap-4"
-        >
-          <div className="flex items-center gap-2.5">
-            <Skeleton className="size-4 shrink-0 rounded" />
-            <div className="grid flex-1 gap-1.5">
-              <Skeleton className={cn('h-2.5 rounded', i % 2 === 0 ? 'w-3/4' : 'w-3/5')} />
-              <Skeleton className="h-[7px] w-1/3 rounded" />
+      {Array.from({ length: rows }, (_, i) => {
+        const delay = i * 75;
+        return (
+          <div
+            key={i}
+            aria-hidden="true"
+            className="grid h-12 grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)] items-center gap-4"
+          >
+            <div className="flex items-center gap-2.5">
+              <Skeleton delayMs={delay} className="size-4 shrink-0 rounded" />
+              <div className="grid flex-1 gap-1.5">
+                <Skeleton
+                  delayMs={delay + 35}
+                  className={cn('h-2.5 rounded', i % 2 === 0 ? 'w-3/4' : 'w-3/5')}
+                />
+                <Skeleton delayMs={delay + 70} className="h-[7px] w-1/3 rounded" />
+              </div>
             </div>
+            <Skeleton delayMs={delay + 105} className="h-2.5 w-2/3 rounded" />
+            <Skeleton delayMs={delay + 140} className="h-2.5 w-1/2 rounded" />
           </div>
-          <Skeleton className="h-2.5 w-2/3 rounded" />
-          <Skeleton className="h-2.5 w-1/2 rounded" />
-        </div>
-      ))}
+        );
+      })}
     </div>
   );
 }
 
-export function SkeletonMetricCard() {
+export function SkeletonMetricCard({ delayMs = 0 }: { delayMs?: number }) {
   return (
     <div aria-hidden="true" className="rounded-xl border border-border-seam bg-card p-4">
       <div className="flex items-center justify-between">
-        <Skeleton className="h-3 w-16 rounded" />
-        <Skeleton className="size-7 rounded-lg" />
+        <Skeleton delayMs={delayMs} className="h-3 w-16 rounded" />
+        <Skeleton delayMs={delayMs + 40} className="size-7 rounded-lg" />
       </div>
-      <Skeleton className="mt-3 h-7 w-24 rounded" />
-      <Skeleton className="mt-4 h-1.5 w-full rounded-full" />
+      <Skeleton delayMs={delayMs + 80} className="mt-3 h-7 w-24 rounded" />
+      <Skeleton delayMs={delayMs + 120} className="mt-4 h-1.5 w-full rounded-full" />
       <div className="mt-3.5 flex items-center justify-between border-t border-border-seam pt-2.5">
-        <Skeleton className="h-2.5 w-14 rounded" />
-        <Skeleton className="h-2.5 w-16 rounded" />
+        <Skeleton delayMs={delayMs + 160} className="h-2.5 w-14 rounded" />
+        <Skeleton delayMs={delayMs + 200} className="h-2.5 w-16 rounded" />
       </div>
     </div>
   );
@@ -136,11 +164,11 @@ export function PanelLoadingSkeleton({
               compact ? 'min-h-[160px]' : 'min-h-[320px]',
             )}
           >
-            <Skeleton className="h-2.5 w-[44%] rounded-sm" />
-            <Skeleton className="h-2.5 w-[82%] rounded-sm" />
-            <Skeleton className="h-2.5 w-[36%] rounded-sm" />
-            <Skeleton className="h-2.5 w-[74%] rounded-sm" />
-            <Skeleton className="h-2.5 w-[56%] rounded-sm" />
+            <Skeleton delayMs={0} className="h-2.5 w-[44%] rounded-sm" />
+            <Skeleton delayMs={70} className="h-2.5 w-[82%] rounded-sm" />
+            <Skeleton delayMs={140} className="h-2.5 w-[36%] rounded-sm" />
+            <Skeleton delayMs={210} className="h-2.5 w-[74%] rounded-sm" />
+            <Skeleton delayMs={280} className="h-2.5 w-[56%] rounded-sm" />
           </div>
         </div>
       )}
@@ -179,12 +207,12 @@ export function PanelLoadingSkeleton({
       {variant === 'telemetry' && (
         <div aria-hidden="true" className="space-y-4">
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <SkeletonMetricCard />
-            <SkeletonMetricCard />
-            <SkeletonMetricCard />
-            <SkeletonMetricCard />
+            <SkeletonMetricCard delayMs={0} />
+            <SkeletonMetricCard delayMs={70} />
+            <SkeletonMetricCard delayMs={140} />
+            <SkeletonMetricCard delayMs={210} />
           </div>
-          <Skeleton className={cn('w-full rounded-xl', compact ? 'h-36' : 'h-56')} />
+          <Skeleton delayMs={260} className={cn('w-full rounded-xl', compact ? 'h-36' : 'h-56')} />
         </div>
       )}
 
@@ -230,10 +258,10 @@ export function PanelLoadingSkeleton({
             </div>
           </div>
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <SkeletonMetricCard />
-            <SkeletonMetricCard />
-            <SkeletonMetricCard />
-            <SkeletonMetricCard />
+            <SkeletonMetricCard delayMs={0} />
+            <SkeletonMetricCard delayMs={70} />
+            <SkeletonMetricCard delayMs={140} />
+            <SkeletonMetricCard delayMs={210} />
           </div>
           <div className="rounded-xl border border-border-seam bg-card p-4">
             <SkeletonRowList count={5} />

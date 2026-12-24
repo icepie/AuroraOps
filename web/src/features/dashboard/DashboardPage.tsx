@@ -15,6 +15,7 @@ import {
   Icon,
   MetricCard,
   Progress,
+  Skeleton,
   type IconName,
 } from '../../components/ui';
 import { DataTable, PageContent, PageHeader, PageShell, type DataTableColumn } from '../../components/patterns';
@@ -237,13 +238,15 @@ export function DashboardPage() {
               title="已登记设备"
               icon={<Icon name="device" size={14} />}
               value={
-                devices.isPending
-                  ? '加载中…'
-                  : devices.isError
-                    ? '暂不可用'
-                    : typeof totalDevices === 'number'
-                      ? totalDevices.toLocaleString('zh-CN')
-                      : '—'
+                devices.isPending ? (
+                  <Skeleton className="mt-1 h-7 w-20 rounded" />
+                ) : devices.isError ? (
+                  '暂不可用'
+                ) : typeof totalDevices === 'number' ? (
+                  totalDevices.toLocaleString('zh-CN')
+                ) : (
+                  '—'
+                )
               }
               subtitle={
                 deviceList.length > 0
@@ -266,13 +269,15 @@ export function DashboardPage() {
               title="服务 CPU / 内存"
               icon={<Icon name="cpu" size={14} />}
               value={
-                service.isPending
-                  ? '加载中…'
-                  : service.isError
-                    ? '暂不可用'
-                    : svcCpu !== null
-                      ? `${monitor.formatNumber(svcCpu)}%`
-                      : monitor.formatBytes(svc?.memory.processBytes ?? null)
+                service.isPending ? (
+                  <Skeleton delayMs={80} className="mt-1 h-7 w-20 rounded" />
+                ) : service.isError ? (
+                  '暂不可用'
+                ) : svcCpu !== null ? (
+                  `${monitor.formatNumber(svcCpu)}%`
+                ) : (
+                  monitor.formatBytes(svc?.memory.processBytes ?? null)
+                )
               }
               subtitle={
                 svc
@@ -291,11 +296,13 @@ export function DashboardPage() {
               title="应用磁盘空间"
               icon={<Icon name="disk" size={14} />}
               value={
-                service.isPending
-                  ? '加载中…'
-                  : svc?.disk.usedPercent != null
-                    ? `${monitor.formatNumber(svc.disk.usedPercent)}%`
-                    : '—'
+                service.isPending ? (
+                  <Skeleton delayMs={160} className="mt-1 h-7 w-20 rounded" />
+                ) : svc?.disk.usedPercent != null ? (
+                  `${monitor.formatNumber(svc.disk.usedPercent)}%`
+                ) : (
+                  '—'
+                )
               }
               subtitle={
                 svc?.disk.usedBytes != null
@@ -314,11 +321,13 @@ export function DashboardPage() {
               title="在线后台会话"
               icon={<Icon name="users" size={14} />}
               value={
-                online.isPending
-                  ? '加载中…'
-                  : online.isError
-                    ? '暂不可用'
-                    : String(online.data?.totalCount ?? 0)
+                online.isPending ? (
+                  <Skeleton delayMs={240} className="mt-1 h-7 w-16 rounded" />
+                ) : online.isError ? (
+                  '暂不可用'
+                ) : (
+                  String(online.data?.totalCount ?? 0)
+                )
               }
               subtitle="过去 15 分钟内活跃会话"
               footerLabel="会话审计"

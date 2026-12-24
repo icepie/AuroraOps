@@ -1,6 +1,6 @@
 import { useId, useMemo, useState } from 'react';
 import { OsIcon } from '../../components/bb/os-icon';
-import { Button, Icon, Input, cn } from '../../components/ui';
+import { Button, Icon, Input, Skeleton, cn } from '../../components/ui';
 import type { HardwareRecord } from '../admin/data';
 
 type View = 'location' | 'department';
@@ -568,11 +568,11 @@ export function AssetScopeTree({ scopes, rows, page, pageCount, waiting, failed,
               </div>
             ) : scope.loading ? (
               <div role="status" className="space-y-2 px-1 py-2">
-                <p className="text-xs text-muted-foreground">正在加载{meta.noun}目录…</p>
+                <p className="ao-shimmer-text text-xs">正在加载{meta.noun}目录…</p>
                 <div aria-hidden="true" className="space-y-1.5">
-                  <div className="h-6 w-2/5 animate-pulse rounded bg-surface-recessed motion-reduce:animate-none" />
-                  <div className="ml-4 h-6 w-3/5 animate-pulse rounded bg-surface-recessed motion-reduce:animate-none" />
-                  <div className="ml-4 h-6 w-1/2 animate-pulse rounded bg-surface-recessed motion-reduce:animate-none" />
+                  <Skeleton delayMs={0} className="h-6 w-2/5 rounded" />
+                  <Skeleton delayMs={70} className="ml-4 h-6 w-3/5 rounded" />
+                  <Skeleton delayMs={140} className="ml-4 h-6 w-1/2 rounded" />
                 </div>
               </div>
             ) : !hasRawTreeContent ? (
