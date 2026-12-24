@@ -115,7 +115,8 @@ def main():
             f"Package: {package}\nVersion: {args.version}\nArchitecture: {args.arch}\n"
             f"Maintainer: AuroraOps Project\nConflicts: {other}\n"
             "Section: admin\nPriority: optional\nDepends: adduser, init-system-helpers, systemd (>= 235)"
-            + (f", libc6 (>= {version})" if version else ", libc6") +
+            + (f", libc6 (>= {version})" if version else ", libc6")
+            + ("" if stable else ", libpulse0") +
             "\nDescription: AuroraOps endpoint client (QA build)\n"
         )
         timestamp = int(os.environ.get("SOURCE_DATE_EPOCH", "0"))

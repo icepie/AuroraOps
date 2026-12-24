@@ -253,6 +253,12 @@ export function ServerDesktopProtocolPanel({
           checked={config.localCursor}
           onChange={(v) => onChange('localCursor', v)}
         />
+        <ProtocolSwitchRow
+          label="允许远程系统声音"
+          hint="Airhand 会话可主动开启系统输出声音，生效于新连接"
+          checked={config.audioEnabled}
+          onChange={(v) => onChange('audioEnabled', v)}
+        />
       </div>
     </div>
   );

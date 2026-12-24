@@ -129,6 +129,7 @@ func New(deps Dependencies) *gin.Engine {
 		if info, err := os.Stat(dir); err == nil && info.IsDir() {
 			serveAdminAssets(r, "/assets", filepath.Join(dir, "assets"))
 			r.StaticFile("/third-party/get-bb-LICENSE.txt", filepath.Join(dir, "third-party", "get-bb-LICENSE.txt"))
+			r.StaticFile("/third-party/airhand-LICENSE.txt", filepath.Join(dir, "third-party", "airhand-LICENSE.txt"))
 			r.StaticFile("/favicon.ico", filepath.Join(dir, "favicon.ico"))
 			r.StaticFile("/app.config.js", filepath.Join(dir, "app.config.js"))
 			// The packaged web build uses the admin prefix for its static assets.
@@ -229,7 +230,9 @@ func New(deps Dependencies) *gin.Engine {
 			admin.GET("/opsDevice/terminal/ws", deps.Tunnel.HandleWSFirstFrameOrHeader(tunnel.SessionTerminal, deps.JWT.Parse, deps.AuthH.CheckPrincipal))
 			admin.GET("/opsDevice/desktop/ws", deps.Tunnel.HandleWSFirstFrameOrHeader(tunnel.SessionDesktop, deps.JWT.Parse, deps.AuthH.CheckPrincipal))
 			admin.GET("/opsDevice/desktop/gpu-ws", deps.Tunnel.HandleGPUDesktopWS(deps.JWT.Parse, deps.AuthH.CheckPrincipal))
-			admin.GET("/opsDevice/desktop/airhand-ws", deps.Tunnel.HandleAirhandDesktopWS(deps.JWT.Parse, deps.AuthH.CheckPrincipal))
+			admin.GET("/opsDevice/desktop/airhand-ws", deps.Tunnel.HandleAirhandDesktopWS(deps.JWT.Parse, deps.AuthH.CheckPrincipal, func(ctx context.Context) bool {
+				return deps.OpsH != nil && deps.OpsH.LoadDesktopConfig(ctx).AudioEnabled
+			}))
 		}
 		if deps.ChatH != nil && deps.JWT != nil && deps.AuthH != nil {
 			admin.GET("/opsChat/ws", deps.ChatH.WSHandler(
@@ -547,7 +550,7 @@ func New(deps Dependencies) *gin.Engine {
 
 // Vite fingerprints production assets. Only existing fingerprinted files receive
 // a long cache lifetime, so stale entry pages and missing chunks can recover.
-var fingerprintedAsset = regexp.MustCompile(`^.+-[A-Za-z0-9_-]{8}\.(?:js|css|woff2?|png|svg|webp|jpg|jpeg|gif|ico)$`)
+var fingerprintedAsset = regexp.MustCompile(`^.+-[A-Za-z0-9_-]{8}\.(?:js|css|woff2?|png|svg|webp|jpg|jpeg|gif|ico|wasm)$`)
 
 func serveAdminAssets(r *gin.Engine, prefix, dir string) {
 	group := r.Group("", func(c *gin.Context) {

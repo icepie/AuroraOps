@@ -237,7 +237,7 @@ func TestAirhandQUICEndToEndAndProtocolSwitch(t *testing.T) {
 		t.Fatalf("expected global default mjpeg, got %v", d1["desktopProtocol"])
 	}
 
-	saveBody2 := []byte(`{"defaultProtocol":"airhand","allowSessionSwitch":true,"transportMode":"quic"}`)
+	saveBody2 := []byte(`{"defaultProtocol":"airhand","allowSessionSwitch":true,"transportMode":"quic","audioEnabled":true}`)
 	saveReq2, _ := http.NewRequest(http.MethodPost, srv.URL+"/admin/opsDesktop/config", bytes.NewReader(saveBody2))
 	saveReq2.Header.Set("Authorization", "Bearer "+adminToken)
 	saveReq2.Header.Set("Content-Type", "application/json")
@@ -274,7 +274,7 @@ func TestAirhandQUICEndToEndAndProtocolSwitch(t *testing.T) {
 	}
 
 	mt, msgBytes, err := bws.ReadMessage()
-	if err != nil || mt != websocket.TextMessage || !strings.Contains(string(msgBytes), `"mode":"quic"`) {
+	if err != nil || mt != websocket.TextMessage || !strings.Contains(string(msgBytes), `"mode":"quic"`) || !strings.Contains(string(msgBytes), `"audio":true`) {
 		t.Fatalf("expected transport quic event, got mt=%d msg=%s err=%v", mt, string(msgBytes), err)
 	}
 
@@ -305,6 +305,23 @@ func TestAirhandQUICEndToEndAndProtocolSwitch(t *testing.T) {
 	mt, gotMedia, err := bws.ReadMessage()
 	if err != nil || mt != websocket.BinaryMessage || !bytes.Equal(gotMedia, mediaPkt) {
 		t.Fatalf("browser video frame mismatch: mt=%d len=%d err=%v", mt, len(gotMedia), err)
+	}
+
+	// Audio uses the same 24-byte media header in a low-latency datagram.
+	audioPkt := make([]byte, 27)
+	audioPkt[0], audioPkt[1], audioPkt[3] = 3, 1, 24
+	copy(audioPkt[24:], []byte{0xfc, 1, 2})
+	audioDatagram := make([]byte, 9+len(audioPkt))
+	binary.LittleEndian.PutUint64(audioDatagram[:8], openMsg.SessionID)
+	audioDatagram[8] = 0
+	copy(audioDatagram[9:], audioPkt)
+	if err := qConn.SendDatagram(audioDatagram); err != nil {
+		t.Fatalf("send audio datagram: %v", err)
+	}
+	_ = bws.SetReadDeadline(time.Now().Add(5 * time.Second))
+	mt, gotMedia, err = bws.ReadMessage()
+	if err != nil || mt != websocket.BinaryMessage || !bytes.Equal(gotMedia, audioPkt) {
+		t.Fatalf("browser audio packet mismatch: mt=%d len=%d err=%v", mt, len(gotMedia), err)
 	}
 
 	// Browser sends binary Ack -> Host receives it as QUIC Datagram

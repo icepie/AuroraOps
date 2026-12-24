@@ -1,4 +1,5 @@
 /* Remote desktop session and common controls for Airhand, RDev/Weylus and MJPEG. */
+import type { AirhandAudioStatus } from './airhand/AirhandCanvas';
 import { AirhandControls } from './protocols/AirhandControls';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Device } from '../../api/contracts';
@@ -234,6 +235,8 @@ export function DesktopWorkspace({
   const [supportedProtocols, setSupportedProtocols] = useState<DesktopProtocol[]>(['mjpeg']);
   const [allowSessionSwitch, setAllowSessionSwitch] = useState(true);
   const [airhandWsUrl, setAirhandWsUrl] = useState('');
+  const [audioAllowed, setAudioAllowed] = useState(false);
+  const [audioStatus, setAudioStatus] = useState<AirhandAudioStatus>({ available: false, enabled: false, state: 'off' });
   const [airhandStats, setAirhandStats] = useState<AirhandStats | null>(null);
   const [airhandDisplays, setAirhandDisplays] = useState<AirhandDisplayInfo[]>([]);
   const [airhandMaxFps, setAirhandMaxFps] = useState(60);
@@ -1366,6 +1369,7 @@ export function DesktopWorkspace({
         bitrateKbps?: number;
         adaptiveBitrate?: boolean;
         localCursor?: boolean;
+        audioEnabled?: boolean;
       };
     }>('/opsDevice/desktop/create', {
       token,
@@ -1385,6 +1389,7 @@ export function DesktopWorkspace({
         if (typeof created.desktopConfig?.allowSessionSwitch === 'boolean') {
           setAllowSessionSwitch(created.desktopConfig.allowSessionSwitch);
         }
+        setAudioAllowed(created.desktopConfig?.audioEnabled === true);
         if (created.desktopConfig) {
           const maxFps = created.desktopConfig.maxFps || 60;
           setAirhandMaxFps(maxFps);
@@ -2043,6 +2048,15 @@ export function DesktopWorkspace({
               <span>{settings.fit === 'fit' ? '自适应' : '1:1 原画'}</span>
             </Button>
           </Tooltip>
+          {protocol === 'airhand' && (
+            <Button kind={audioStatus.enabled ? 'secondary' : 'quiet'}
+              disabled={state !== 'connected' || !audioAllowed || !audioStatus.available}
+              aria-pressed={audioStatus.enabled}
+              title={!audioAllowed ? '请在远程桌面设置中启用系统声音' : !audioStatus.available ? '当前客户端未提供音频能力' : audioStatus.message || '播放远程设备的系统声音'}
+              onClick={() => airhandApiRef.current?.setAudio(!audioStatus.enabled)}>
+              <span>{audioStatus.enabled ? (audioStatus.state === 'starting' ? '声音连接中…' : audioStatus.state === 'error' ? '声音异常 · 关闭' : '关闭声音') : '开启声音'}</span>
+            </Button>
+          )}
           <span className="session-separator" aria-hidden="true" />
           <Tooltip label="将本地剪贴板文本发送到远程设备">
             <Button
@@ -2628,6 +2642,7 @@ export function DesktopWorkspace({
               if (fallback === 'mjpeg') setForceMjpeg(true);
               setConnectSeq((n) => n + 1);
             }}
+            onAudioStatus={setAudioStatus}
             onDisplays={(displays) => setAirhandDisplays(displays)}
             onStats={(st) => {
               setAirhandStats(st);

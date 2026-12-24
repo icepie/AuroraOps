@@ -5,6 +5,9 @@ export const AIRHAND_HEADER_LEN = 24;
 export const AIRHAND_KIND_VIDEO = 1;
 export const AIRHAND_KIND_CURSOR = 2;
 export const AIRHAND_KIND_AUDIO = 3;
+export const AUDIO_RATE = 48000;
+export const AUDIO_CHANNELS = 2;
+export const AUDIO_FRAME = 960;
 
 export const AIRHAND_ACK_MAGIC = 0xa1;
 export const AIRHAND_ACK_LEN = 14;
@@ -57,6 +60,15 @@ export function parseAirhandVideoHeader(dv: DataView): AirhandVideoHeader | null
     codec,
     width: dv.getUint16(8, true),
     height: dv.getUint16(10, true),
+    captureUs: Number(dv.getBigUint64(16, true)),
+  };
+}
+
+export function parseAirhandAudioHeader(dv: DataView) {
+  if (airhandPacketKind(dv) !== AIRHAND_KIND_AUDIO) return null;
+  return {
+    seq: dv.getUint32(4, true),
+    start: (dv.getUint8(1) & 1) !== 0,
     captureUs: Number(dv.getBigUint64(16, true)),
   };
 }

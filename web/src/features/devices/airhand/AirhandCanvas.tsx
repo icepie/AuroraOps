@@ -1,5 +1,8 @@
 import { useEffect, useRef } from 'react';
+import { AudioStream } from './audio/audio-decoder';
+import { AudioOutput } from './audio/audio';
 import {
+  AIRHAND_KIND_AUDIO,
   AIRHAND_KIND_CURSOR,
   AIRHAND_KIND_VIDEO,
   annexBToAvcc,
@@ -7,6 +10,7 @@ import {
   encodeAirhandAck,
   extractH264CodecString,
   parseAirhandCursorHeader,
+  parseAirhandAudioHeader,
   parseAirhandVideoHeader,
   airhandPacketKind,
   airhandPayload,
@@ -32,6 +36,14 @@ export interface AirhandDisplayInfo {
   primary: boolean;
 }
 
+export type AirhandAudioState = 'off' | 'starting' | 'ready' | 'error';
+export interface AirhandAudioStatus {
+  available: boolean;
+  enabled: boolean;
+  state: AirhandAudioState;
+  message?: string;
+}
+
 export interface AirhandCanvasProps {
   wsUrl: string;
   token: string;
@@ -50,6 +62,7 @@ export interface AirhandCanvasProps {
   onFallbackRequired?: (reason: string) => void;
   onDisplays?: (displays: AirhandDisplayInfo[]) => void;
   onStats?: (stats: AirhandStats) => void;
+  onAudioStatus?: (status: AirhandAudioStatus) => void;
   onClipboard?: (text: string) => void;
   onReadyApi?: (api: AirhandSessionApi | null) => void;
 }
@@ -57,6 +70,7 @@ export interface AirhandCanvasProps {
 export interface AirhandSessionApi {
   canvas: HTMLCanvasElement;
   requestKeyframe: () => void;
+  setAudio: (enabled: boolean) => void;
   sendClipboard: (text: string) => void;
   pullClipboard: () => void;
   sendKeyCombo: (codes: string[]) => void;
@@ -75,6 +89,7 @@ export function AirhandCanvas({
   onFallbackRequired,
   onDisplays,
   onStats,
+  onAudioStatus,
   onClipboard,
   onReadyApi,
 }: AirhandCanvasProps) {
@@ -89,6 +104,7 @@ export function AirhandCanvas({
     onFallbackRequired,
     onDisplays,
     onStats,
+  onAudioStatus,
     onClipboard,
     onReadyApi,
   });
@@ -98,6 +114,7 @@ export function AirhandCanvas({
     onFallbackRequired,
     onDisplays,
     onStats,
+  onAudioStatus,
     onClipboard,
     onReadyApi,
   };
@@ -183,9 +200,31 @@ export function AirhandCanvas({
       }
     };
 
+    let audioAvailable = false;
+    let audioEnabled = false;
+    let lastAudioUs = -1;
+    const audioStream = new AudioStream();
+    const audioOutput = new AudioOutput((port) => audioStream.setPort(port));
+    const publishAudio = (state: AirhandAudioState, message?: string) => {
+      callbacksRef.current.onAudioStatus?.({ available: audioAvailable, enabled: audioEnabled, state, message });
+    };
+    const setAudio = (enabled: boolean) => {
+      if (enabled && (!audioAvailable || closed)) return;
+      audioEnabled = enabled;
+      lastAudioUs = -1;
+      if (enabled) audioOutput.enable();
+      else audioOutput.disable();
+      sendJSON({ type: 'audio', enabled });
+      publishAudio(enabled ? 'starting' : 'off');
+    };
+    audioOutput.onUnsupported = () => {
+      setAudio(false);
+      publishAudio('error', '浏览器无法初始化远程声音播放');
+    };
     const api: AirhandSessionApi = {
       canvas,
       requestKeyframe: () => sendJSON({ type: 'keyframe' }),
+      setAudio,
       sendClipboard: (text: string) => sendJSON({ type: 'clipboard', action: 'set', text }),
       pullClipboard: () => sendJSON({ type: 'clipboard', action: 'get' }),
       sendKeyCombo: (codes: string[]) => {
@@ -293,6 +332,8 @@ export function AirhandCanvas({
           const mtype = String(msg.type || '');
           if (mtype === 'transport') {
             statsState.transport = msg.mode === 'quic' ? 'quic' : 'ws';
+            audioAvailable = msg.audio === true;
+            publishAudio('off');
             callbacksRef.current.onStats?.({ ...statsState });
           } else if (mtype === 'hello') {
             if (Array.isArray(msg.displays)) {
@@ -309,6 +350,11 @@ export function AirhandCanvas({
             if (typeof msg.codec === 'string') statsState.codec = msg.codec;
             if (typeof msg.encoder === 'string') statsState.encoder = msg.encoder;
             callbacksRef.current.onStats?.({ ...statsState });
+          } else if (mtype === 'audio' && audioEnabled) {
+            const state = msg.state;
+            if (state === 'ready' || state === 'starting' || state === 'error') {
+              publishAudio(state, typeof msg.message === 'string' ? msg.message : undefined);
+            }
           } else if (mtype === 'clipboard' && typeof msg.text === 'string') {
             callbacksRef.current.onClipboard?.(msg.text);
           } else if (mtype === 'error' && typeof msg.message === 'string') {
@@ -359,6 +405,12 @@ export function AirhandCanvas({
           } catch {
             waitKeyframe = true;
             sendJSON({ type: 'keyframe' });
+          }
+        } else if (kind === AIRHAND_KIND_AUDIO && audioEnabled) {
+          const header = parseAirhandAudioHeader(dv);
+          if (header && header.captureUs > lastAudioUs) {
+            lastAudioUs = header.captureUs;
+            audioStream.push(header.start, header.captureUs, airhandPayload(pkt, dv));
           }
         } else if (kind === AIRHAND_KIND_CURSOR) {
           const ch = parseAirhandCursorHeader(dv);
@@ -486,6 +538,9 @@ export function AirhandCanvas({
     return () => {
       closed = true;
       stopWaiting();
+      audioOutput.disable();
+      audioStream.setPort(null);
+      callbacksRef.current.onAudioStatus?.({ available: false, enabled: false, state: 'off' });
       callbacksRef.current.onReadyApi?.(null);
       canvas.removeEventListener('mousemove', onMouseMove);
       canvas.removeEventListener('mousedown', onMouseDown);

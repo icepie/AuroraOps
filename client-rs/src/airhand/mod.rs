@@ -5,6 +5,7 @@
 //! 9-byte QUIC datagram headers (`session_id u64 LE | kind u8`),
 //! Ack-based congestion control, and OpenH264 low-latency screen encoding.
 
+pub mod audio;
 pub mod encoder;
 pub mod flow;
 pub mod proto;

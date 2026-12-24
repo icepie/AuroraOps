@@ -155,6 +155,7 @@ async fn handle_session_ws(stream: TcpStream, global_stop: Arc<AtomicBool>) -> R
         writer_stop.store(true, Ordering::SeqCst);
     });
 
+    let mut audio_subscription = None;
     // Reader loop: handle browser control JSON & binary Ack frames
     while let Some(Ok(msg)) = ws_rx.next().await {
         if sess_stop.load(Ordering::Relaxed) || global_stop.load(Ordering::Relaxed) {
@@ -172,6 +173,19 @@ async fn handle_session_ws(stream: TcpStream, global_stop: Arc<AtomicBool>) -> R
                         }
                         AirhandClientMsg::Quality { quality } => {
                             let _ = cmd_tx.try_send(SessionCmd::Quality(quality));
+                        }
+                        AirhandClientMsg::Audio { enabled } => {
+                            if enabled && audio_subscription.is_none() {
+                                match super::audio::subscribe(out_tx.clone()) {
+                                    Ok(subscription) => audio_subscription = Some(subscription),
+                                    Err(e) => {
+                                        let _ = out_tx.try_send(Message::Text(json!({"type": "audio", "state": "error", "message": e.to_string()}).to_string().into()));
+                                    }
+                                }
+                            } else if !enabled {
+                                audio_subscription = None;
+                                let _ = out_tx.try_send(Message::Text(json!({"type": "audio", "state": "off"}).to_string().into()));
+                            }
                         }
                         AirhandClientMsg::Keyframe => {
                             let _ = cmd_tx.try_send(SessionCmd::ForceKeyframe);
@@ -225,6 +239,7 @@ async fn handle_session_ws(stream: TcpStream, global_stop: Arc<AtomicBool>) -> R
     }
 
     sess_stop.store(true, Ordering::SeqCst);
+    drop(audio_subscription);
     drop(out_tx);
     let _ = writer.await;
     Ok(())

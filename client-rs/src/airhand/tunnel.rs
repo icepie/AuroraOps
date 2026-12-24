@@ -20,8 +20,8 @@ use tokio_tungstenite::tungstenite::Message;
 
 use crate::airhand::proto::{
     decode_ws_mux_frame, encode_quic_session_header, encode_ws_mux_frame, AIRHAND_ALPN,
-    DATAGRAM_CONTROL, LANE_CONTROL, LANE_VIDEO_START, QUIC_HEADER_LEN, WS_FRAME_CLOSE,
-    WS_FRAME_CONTROL_TEXT, WS_FRAME_DATAGRAM_CTRL, WS_FRAME_MEDIA_BINARY, WS_FRAME_OPEN,
+    DATAGRAM_AUDIO, DATAGRAM_CONTROL, LANE_CONTROL, LANE_VIDEO_START, MEDIA_KIND_AUDIO, QUIC_HEADER_LEN, WS_FRAME_CLOSE,
+    WS_FRAME_CONTROL_TEXT, WS_FRAME_DATAGRAM_CTRL, WS_FRAME_DATAGRAM_AUD, WS_FRAME_MEDIA_BINARY, WS_FRAME_OPEN,
 };
 use crate::state::StateStore;
 
@@ -221,7 +221,7 @@ async fn connect_quic_once(
         "deviceUuid": device_uuid,
         "credential": device_credential,
         "codecs": ["h264"],
-        "audio": false,
+        "audio": super::audio::supported(),
         "version": env!("CARGO_PKG_VERSION"),
     })
     .to_string();
@@ -375,6 +375,12 @@ async fn bridge_quic_session(
                     break;
                 }
             }
+            Message::Binary(bin) if bin.first() == Some(&MEDIA_KIND_AUDIO) => {
+                let mut datagram = Vec::with_capacity(QUIC_HEADER_LEN + bin.len());
+                datagram.extend_from_slice(&encode_quic_session_header(sid, DATAGRAM_AUDIO));
+                datagram.extend_from_slice(&bin);
+                let _ = conn.send_datagram(datagram.into());
+            }
             Message::Binary(bin) => {
                 let conn_f = conn.clone();
                 tokio::spawn(async move {
@@ -420,7 +426,7 @@ async fn connect_ws_fallback_once(
     req.headers_mut()
         .insert("X-Airhand-Codecs", HeaderValue::from_static("h264"));
     req.headers_mut()
-        .insert("X-Airhand-Audio", HeaderValue::from_static("false"));
+        .insert("X-Airhand-Audio", HeaderValue::from_static(if super::audio::supported() { "true" } else { "false" }));
 
     let connector = crate::channel::build_ws_connector(ca_cert_path)?;
     let (ws_stream, _) = tokio::time::timeout(
@@ -487,7 +493,7 @@ async fn connect_ws_fallback_once(
                                     Message::Binary(b) => {
                                         if out_s
                                             .try_send(Message::Binary(
-                                                encode_ws_mux_frame(WS_FRAME_MEDIA_BINARY, sid, &b)
+                                                encode_ws_mux_frame(if b.first() == Some(&MEDIA_KIND_AUDIO) { WS_FRAME_DATAGRAM_AUD } else { WS_FRAME_MEDIA_BINARY }, sid, &b)
                                                     .into(),
                                             ))
                                             .is_err()

@@ -839,6 +839,7 @@ func (m *Manager) HandleAirhandAgentWS(authDevice func(ctx context.Context, devi
 func (m *Manager) HandleAirhandDesktopWS(
 	parseToken func(string) (*jwtpkg.Claims, error),
 	checkPrincipal func(ctx context.Context, claims *jwtpkg.Claims) (bool, error),
+	allowAudio func(context.Context) bool,
 ) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		sessionID := strings.TrimSpace(c.Query("sessionId"))
@@ -888,12 +889,14 @@ func (m *Manager) HandleAirhandDesktopWS(
 		}
 		defer peer.CloseSession(st.id)
 
+		audioAllowed := peer.AudioSupported() && allowAudio != nil && allowAudio(c.Request.Context())
+
 		// Inform browser immediately of active transport ("quic" vs "ws") and host capabilities.
 		_ = ws.WriteJSON(map[string]any{
 			"type":      "transport",
 			"mode":      peer.TransportName(),
 			"codecs":    peer.Codecs(),
-			"audio":     peer.AudioSupported(),
+			"audio":     audioAllowed,
 			"sessionId": st.id,
 		})
 
@@ -908,6 +911,9 @@ func (m *Manager) HandleAirhandDesktopWS(
 					st.buffered = 0
 				}
 				st.mu.Unlock()
+				if !audioAllowed && msg.msgType == websocket.BinaryMessage && len(msg.data) > 0 && msg.data[0] == 3 {
+					continue
+				}
 				_ = ws.SetWriteDeadline(time.Now().Add(15 * time.Second))
 				if err := ws.WriteMessage(msg.msgType, msg.data); err != nil {
 					return
@@ -924,6 +930,14 @@ func (m *Manager) HandleAirhandDesktopWS(
 			}
 			switch mt {
 			case websocket.TextMessage:
+				if !audioAllowed {
+					var control struct {
+						Type string `json:"type"`
+					}
+					if json.Unmarshal(data, &control) == nil && strings.EqualFold(control.Type, "audio") {
+						continue
+					}
+				}
 				if err := peer.SendControl(st, data); err != nil {
 					return
 				}

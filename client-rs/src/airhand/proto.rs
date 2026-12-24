@@ -76,6 +76,19 @@ pub fn encode_video_packet(hdr: &VideoPacketHeader, bitstream: &[u8]) -> Vec<u8>
     out
 }
 
+pub fn encode_audio_packet(seq: u32, start: bool, capture_us: u64, opus: &[u8]) -> Vec<u8> {
+    let mut header = [0; MEDIA_HEADER_LEN];
+    header[0] = MEDIA_KIND_AUDIO;
+    header[1] = u8::from(start);
+    header[3] = MEDIA_HEADER_LEN as u8;
+    header[4..8].copy_from_slice(&seq.to_le_bytes());
+    header[16..24].copy_from_slice(&capture_us.to_le_bytes());
+    let mut packet = Vec::with_capacity(header.len() + opus.len());
+    packet.extend_from_slice(&header);
+    packet.extend_from_slice(opus);
+    packet
+}
+
 pub fn encode_cursor_packet(
     visible: bool,
     in_frame: bool,
@@ -262,6 +275,7 @@ pub enum AirhandClientMsg {
         quality: QualitySettings,
     },
     Keyframe,
+    Audio { enabled: bool },
     Display {
         #[serde(default)]
         source: String,

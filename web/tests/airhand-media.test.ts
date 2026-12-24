@@ -4,12 +4,14 @@ import {
   AIRHAND_ACK_MAGIC,
   AIRHAND_HEADER_LEN,
   AIRHAND_KIND_CURSOR,
+  AIRHAND_KIND_AUDIO,
   AIRHAND_KIND_VIDEO,
   airhandPacketKind,
   airhandPayload,
   encodeAirhandAck,
   extractH264CodecString,
   parseAirhandCursorHeader,
+  parseAirhandAudioHeader,
   parseAirhandVideoHeader,
 } from '../src/features/devices/airhand/media';
 
@@ -40,6 +42,19 @@ describe('Airhand binary media protocol parity', () => {
       captureUs: 1234567890,
     });
     expect(Array.from(airhandPayload(pkt, dv))).toEqual([0, 0, 0, 1, 0x67]);
+  });
+
+  it('parses an Opus audio packet with sequence, start flag and capture time', () => {
+    const pkt = new Uint8Array(AIRHAND_HEADER_LEN + 3);
+    const dv = new DataView(pkt.buffer);
+    dv.setUint8(0, AIRHAND_KIND_AUDIO);
+    dv.setUint8(1, 1);
+    dv.setUint8(3, AIRHAND_HEADER_LEN);
+    dv.setUint32(4, 72, true);
+    dv.setBigUint64(16, 123456n, true);
+    pkt.set([0xFC, 0x01, 0x02], AIRHAND_HEADER_LEN);
+    expect(parseAirhandAudioHeader(dv)).toEqual({ seq: 72, start: true, captureUs: 123456 });
+    expect(Array.from(airhandPayload(pkt, dv))).toEqual([0xFC, 0x01, 0x02]);
   });
 
   it('parses 24-byte cursor packet with shape & hotspot', () => {
