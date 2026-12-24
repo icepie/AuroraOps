@@ -71,3 +71,21 @@ export {
   type UseDeviceScopeFilterOptions,
 } from './device-filter';
 export { SingleSelect, type SingleSelectOption, type SingleSelectProps } from './SingleSelect';
+export {
+  CompactKpiCard,
+  DeviceQuickActions,
+  DistributionBarCard,
+  DualMeterVisual,
+  EqualizerVisual,
+  FloatingBatchBar,
+  SparklineVisual,
+  WorkspaceContextSwitcher,
+  type CompactKpiCardProps,
+  type DeviceQuickActionsProps,
+  type DistributionBarCardProps,
+  type DistributionSegment,
+  type DualMeterItem,
+  type FloatingBatchBarProps,
+  type WorkspaceContextLink,
+  type WorkspaceContextSwitcherProps,
+} from './console';

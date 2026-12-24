@@ -1994,7 +1994,7 @@ export function DesktopWorkspace({
           />
           {frameLine && (
             <Tooltip label={[streamInfo, frameLine].filter(Boolean).join(' · ')}>
-              <span className="hidden cursor-help items-center rounded-md bg-timeline-accent/10 px-2 py-0.5 font-mono text-2xs text-timeline-accent tabular-nums 2xl:inline-flex">
+              <span className="hidden cursor-help items-center rounded-md bg-timeline-accent/10 px-2 py-0.5 font-mono text-2xs text-timeline-accent tabular-nums xl:inline-flex">
                 {frameLine}
               </span>
             </Tooltip>

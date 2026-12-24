@@ -1,8 +1,8 @@
 import { Suspense, lazy, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import { getDevice, getDevices, getLocationOptions } from '../../api/operations';
-import { PageContent, PageHeader, PageShell } from '../../components/patterns';
+import { PageContent, PageHeader, PageShell, WorkspaceContextSwitcher } from '../../components/patterns';
 import {
   Badge,
   Button,
@@ -192,31 +192,17 @@ export function DeviceContextWorkspacePage({ kind }: { kind: DeviceContextKind }
                 </div>
 
                 {validId && (
-                  <div className="inline-flex items-center gap-0.5 rounded-lg border border-border-seam bg-surface-recessed/70 p-0.5">
-                    {WORKSPACE_LINKS.map((item) => {
-                      const active = item.kind === kind;
-                      return (
-                        <Link
-                          key={item.kind}
-                          to={`${item.path}?deviceId=${validId}`}
-                          className={`inline-flex h-6 items-center gap-1.5 rounded-md px-2 text-xs no-underline transition-colors ${
-                            active
-                              ? 'bg-card font-medium text-foreground shadow-xs'
-                              : 'text-muted-foreground hover:text-foreground'
-                          }`}
-                        >
-                          <Icon name={item.icon} size={12} />
-                          <span>{item.label}</span>
-                        </Link>
-                      );
-                    })}
-                    <Link
-                      to={`/devices/${validId}`}
-                      className="inline-flex h-6 items-center rounded-md px-2 text-xs text-muted-foreground no-underline transition-colors hover:text-foreground"
-                    >
-                      详情
-                    </Link>
-                  </div>
+                  <WorkspaceContextSwitcher
+                    items={WORKSPACE_LINKS.map((item) => ({
+                      key: item.kind,
+                      path: item.path,
+                      label: item.label,
+                      icon: item.icon,
+                    }))}
+                    activeKey={kind}
+                    deviceId={validId}
+                    detailPath={`/devices/${validId}`}
+                  />
                 )}
               </div>
             </div>
