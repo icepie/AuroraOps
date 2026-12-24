@@ -1,6 +1,7 @@
 /* Adapted from rdev/web/ui/components/agent/right-panel.tsx (get-bb/bb SecondaryPanel). */
 import { Suspense, lazy, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import type { Device, DeviceRow } from '../../../api/contracts';
+import { OsIcon } from '../../../components/bb/os-icon';
 import { TabPill } from '../../../components/bb/tab-pill';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../../components/bb/tooltip';
 import {
@@ -9,16 +10,18 @@ import {
   DialogContent,
   DialogHeader,
   DialogTitle,
-  DialogTrigger,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
   Feedback,
   Icon,
   type IconName,
   PanelLoadingSkeleton,
 } from '../../../components/ui';
+import { StatusDot } from '../../devices/monitor-primitives';
 import { cn } from './compat';
 import { AgentFilePreview } from './agent-file-preview';
 import { RemotePathBrowser } from './remote-path-browser';
@@ -207,8 +210,8 @@ export function AgentRightPanel({
         }
       >
         {/* bb SecondaryPanelTabStrip */}
-        <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border-seam bg-sidebar px-3 select-none">
-          <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto no-scrollbar">
+        <div className="flex h-10 shrink-0 items-center justify-between gap-1.5 border-b border-border-seam bg-sidebar px-2.5 select-none">
+          <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto no-scrollbar">
             {PANEL_TABS.map((item) => (
               <TabPill
                 key={item.id}
@@ -259,73 +262,74 @@ export function AgentRightPanel({
             ))}
           </div>
 
-          <div className="flex min-w-0 shrink-0 items-center gap-1">
-            {onDockChange && (
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    kind="quiet"
-                    size="icon"
-                    aria-label="面板停靠位置"
-                    title="面板停靠位置"
-                  >
-                    <ArrangementGlyph side={dock} className="h-4 w-6" />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end">
-                  {(['right', 'left', 'top', 'bottom'] as const).map((side) => (
-                    <DropdownMenuItem key={side} onSelect={() => onDockChange(side)}>
-                      <ArrangementGlyph
-                        side={side}
-                        className={cn(
-                          'h-4 w-6 shrink-0',
-                          dock === side ? 'text-foreground' : 'text-muted-foreground',
-                        )}
-                      />
-                      <span className="flex-1">{DOCK_LABELS[side]}</span>
-                      {dock === side && <Icon name="check" className="size-3.5 shrink-0" />}
-                    </DropdownMenuItem>
-                  ))}
-                </DropdownMenuContent>
-              </DropdownMenu>
-            )}
-            {onOpenPath && (
-              <Dialog open={browserOpen} onOpenChange={setBrowserOpen}>
-                <DialogTrigger asChild>
-                  <Button
-                    kind="quiet"
-                    size="icon"
-                    aria-label="浏览远程文件"
-                    title="浏览远程文件"
-                    disabled={!effectiveDeviceId}
-                  >
-                    <Icon name="folderOpen" size={15} />
-                  </Button>
-                </DialogTrigger>
-                <DialogContent className="max-w-[min(36rem,calc(100vw-2rem))]">
-                  <DialogHeader>
-                    <DialogTitle>浏览远程文件</DialogTitle>
-                  </DialogHeader>
-                  <RemotePathBrowser
-                    deviceId={effectiveDeviceId}
-                    online={Boolean(deviceRow?.online)}
-                    onPickFile={(path) => {
-                      setBrowserOpen(false);
-                      onOpenPath(path);
-                    }}
-                  />
-                </DialogContent>
-              </Dialog>
-            )}
+          <div className="flex min-w-0 shrink-0 items-center gap-0.5">
             <Button
               kind="quiet"
-              className="h-7 max-w-36 gap-1 px-2 text-xs"
+              className="h-7 min-w-0 max-w-44 gap-1.5 px-2 text-xs"
               onClick={onOpenDevicePicker}
               aria-label="切换面板设备"
+              title={
+                deviceRow
+                  ? `切换面板设备：${deviceRow.name}（${deviceRow.online ? '在线' : '离线'}）`
+                  : '选择面板设备'
+              }
             >
+              {deviceRow ? (
+                <OsIcon osName={deviceRow.osName} className="size-3.5 shrink-0" />
+              ) : (
+                <Icon name="device" className="size-3.5 shrink-0" />
+              )}
               <span className="truncate">{deviceRow?.name ?? '选择设备'}</span>
-              <Icon name="down" className="size-3 shrink-0" />
+              {deviceRow && (
+                <StatusDot online={Boolean(deviceRow.online)} className="size-1.5 shrink-0" />
+              )}
+              <Icon name="down" className="size-3 shrink-0 text-muted-foreground" />
             </Button>
+
+            <DropdownMenu modal={false}>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  kind="quiet"
+                  size="icon"
+                  aria-label="面板操作"
+                  title={`面板操作（当前${DOCK_LABELS[dock]}）`}
+                >
+                  <Icon name="more" size={15} />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="min-w-44">
+                {onOpenPath && (
+                  <DropdownMenuItem
+                    disabled={!effectiveDeviceId}
+                    onSelect={() => setBrowserOpen(true)}
+                  >
+                    <Icon name="folderOpen" className="size-4" />
+                    <span>浏览远程文件…</span>
+                  </DropdownMenuItem>
+                )}
+                {onOpenPath && onDockChange && <DropdownMenuSeparator />}
+                {onDockChange && (
+                  <>
+                    <DropdownMenuLabel className="px-2 py-1 text-[11px] font-medium text-subtle-foreground">
+                      面板停靠
+                    </DropdownMenuLabel>
+                    {(['right', 'left', 'top', 'bottom'] as const).map((side) => (
+                      <DropdownMenuItem key={side} onSelect={() => onDockChange(side)}>
+                        <ArrangementGlyph
+                          side={side}
+                          className={cn(
+                            'h-4 w-6 shrink-0',
+                            dock === side ? 'text-foreground' : 'text-muted-foreground',
+                          )}
+                        />
+                        <span className="flex-1">{DOCK_LABELS[side]}</span>
+                        {dock === side && <Icon name="check" className="size-3.5 shrink-0" />}
+                      </DropdownMenuItem>
+                    ))}
+                  </>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
 
             <Tooltip>
               <TooltipTrigger asChild>
@@ -353,6 +357,24 @@ export function AgentRightPanel({
             </Tooltip>
           </div>
         </div>
+
+        {onOpenPath && (
+          <Dialog open={browserOpen} onOpenChange={setBrowserOpen}>
+            <DialogContent className="max-w-[min(36rem,calc(100vw-2rem))]">
+              <DialogHeader>
+                <DialogTitle>浏览远程文件</DialogTitle>
+              </DialogHeader>
+              <RemotePathBrowser
+                deviceId={effectiveDeviceId}
+                online={Boolean(deviceRow?.online)}
+                onPickFile={(path) => {
+                  setBrowserOpen(false);
+                  onOpenPath(path);
+                }}
+              />
+            </DialogContent>
+          </Dialog>
+        )}
 
         {/* Panel content */}
         <div

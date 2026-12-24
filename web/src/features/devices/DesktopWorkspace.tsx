@@ -2773,7 +2773,7 @@ export function DesktopWorkspace({
         {!hasFrame && (isOfflineIdle || state === 'error' || state === 'closed') && (
           <div
             role="status"
-            className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-surface-recessed/95 p-6 text-center"
+            className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-surface-recessed-solid p-6 text-center"
           >
             <div className="flex size-11 items-center justify-center rounded-xl border border-border-seam bg-card text-muted-foreground">
               <Icon name="monitor" size={20} />
