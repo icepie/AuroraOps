@@ -530,8 +530,8 @@ export function WorkspaceShell() {
       role={drawerOpen ? 'dialog' : undefined}
       aria-modal={drawerOpen || undefined}
       aria-label={drawerOpen ? '管理系统导航' : undefined}
-      aria-hidden={!desktop && !drawerOpen ? true : undefined}
-      inert={!desktop && !drawerOpen ? true : undefined}
+      aria-hidden={compact || (!desktop && !drawerOpen) ? true : undefined}
+      inert={compact || (!desktop && !drawerOpen) ? true : undefined}
     >
       {effectiveLayout !== 'mix' && (
         <div className="admin-brand">
@@ -868,6 +868,19 @@ export function WorkspaceShell() {
           <>
             <header className="topbar">
               <div className="admin-top-left">
+                <Tooltip label={compact ? '展开菜单 (⌘B)' : '隐藏菜单 (⌘B)'}>
+                  <Button
+                    className="admin-desktop-sidebar-toggle"
+                    size="icon"
+                    kind="quiet"
+                    aria-label={compact ? '展开侧栏' : '隐藏侧栏'}
+                    aria-controls="admin-sidebar"
+                    aria-expanded={!compact}
+                    onClick={toggleSidebar}
+                  >
+                    <Icon name="menu" size={16} />
+                  </Button>
+                </Tooltip>
                 {topBrandNode}
                 {horizontalNavNode}
               </div>
@@ -914,6 +927,21 @@ export function WorkspaceShell() {
                   >
                     <Icon name="menu" size={18} />
                   </Button>
+                  {effectiveLayout !== 'top' && (
+                    <Tooltip label={compact ? '展开菜单 (⌘B)' : '隐藏菜单 (⌘B)'}>
+                      <Button
+                        className="admin-desktop-sidebar-toggle"
+                        size="icon"
+                        kind="quiet"
+                        aria-label={compact ? '展开侧栏' : '隐藏侧栏'}
+                        aria-controls="admin-sidebar"
+                        aria-expanded={!compact}
+                        onClick={toggleSidebar}
+                      >
+                        <Icon name="menu" size={16} />
+                      </Button>
+                    </Tooltip>
+                  )}
                   {effectiveLayout === 'top' ? (
                     <>
                       {topBrandNode}

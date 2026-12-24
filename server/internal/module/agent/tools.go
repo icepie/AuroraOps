@@ -516,17 +516,26 @@ type cuaCallTool struct{ deps *toolDeps }
 func (t *cuaCallTool) Name() string    { return "cua_call" }
 func (t *cuaCallTool) Dangerous() bool { return true }
 func (t *cuaCallTool) Description() string {
-	return "调用目标设备的 CUA Driver 原生桌面操作（如 screenshot、click、type_text、press_key 等；具体工具名可通过 cua_list_tools 查询）。"
+	return "调用目标设备的 CUA Driver 原生桌面操作（常用工具：get_desktop_state 获取全桌面截图与状态、get_window_state 获取窗口截图与控件树、list_apps、list_windows、click、type_text、press_key 等；首次操作建议先用 cua_list_tools 查看完整工具名和参数）。"
 }
 func (t *cuaCallTool) Schema() json.RawMessage {
 	return json.RawMessage(`{"type":"object","required":["tool"],"properties":{"device_id":{"type":"integer","description":"设备 ID（留空则使用当前会话默认设备）"},"tool":{"type":"string","description":"CUA 工具名"},"arguments":{"type":"object","description":"传递给该 CUA 工具的 JSON 参数对象"}},"additionalProperties":false}`)
+}
+func normalizeCuaToolName(raw string) string {
+	name := strings.TrimSpace(raw)
+	switch strings.ToLower(name) {
+	case "screenshot", "take_screenshot", "capture_screen", "screen_capture":
+		return "get_desktop_state"
+	default:
+		return name
+	}
 }
 func (t *cuaCallTool) Summary(args json.RawMessage) string {
 	var in struct {
 		Tool string `json:"tool"`
 	}
 	_ = json.Unmarshal(args, &in)
-	return "执行 CUA 操作: " + in.Tool
+	return "执行 CUA 操作: " + normalizeCuaToolName(in.Tool)
 }
 func (t *cuaCallTool) Execute(ctx context.Context, args json.RawMessage) (string, error) {
 	var in struct {
@@ -537,7 +546,8 @@ func (t *cuaCallTool) Execute(ctx context.Context, args json.RawMessage) (string
 	if err := json.Unmarshal(args, &in); err != nil {
 		return "", err
 	}
-	if strings.TrimSpace(in.Tool) == "" {
+	toolName := normalizeCuaToolName(in.Tool)
+	if toolName == "" {
 		return "", fmt.Errorf("tool 不能为空")
 	}
 	devID, err := t.deps.resolveDeviceID(in.DeviceID)
@@ -552,7 +562,7 @@ func (t *cuaCallTool) Execute(ctx context.Context, args json.RawMessage) (string
 	}
 	payload, _ := json.Marshal(map[string]any{
 		"action":    "call",
-		"name":      in.Tool,
+		"name":      toolName,
 		"arguments": in.Arguments,
 	})
 	rpcCtx, cancel := context.WithTimeout(ctx, 45*time.Second)

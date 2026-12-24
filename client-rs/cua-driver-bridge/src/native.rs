@@ -97,31 +97,54 @@ impl SessionRuntime {
         arguments: Map<String, Value>,
     ) -> Result<Value> {
         let tools = self.tools().await?;
-        let available = tools
+        let tool_names: Vec<&str> = tools
             .get("tools")
             .and_then(Value::as_array)
-            .is_some_and(|tools| {
-                tools
-                    .iter()
-                    .any(|tool| tool.get("name").and_then(Value::as_str) == Some(name))
-            });
-        if !available {
-            anyhow::bail!("native CUA tool is unavailable: {name}");
-        }
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|tool| tool.get("name").and_then(Value::as_str))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let resolved_name = if tool_names.iter().any(|t| *t == name) {
+            name.to_owned()
+        } else if matches!(
+            name.to_ascii_lowercase().as_str(),
+            "screenshot" | "take_screenshot" | "capture_screen" | "screen_capture"
+        ) {
+            if tool_names.iter().any(|t| *t == "get_desktop_state") {
+                "get_desktop_state".to_owned()
+            } else if tool_names.iter().any(|t| *t == "get_window_state") {
+                "get_window_state".to_owned()
+            } else {
+                anyhow::bail!(
+                    "native CUA tool is unavailable: {name} (available: {})",
+                    tool_names.join(", ")
+                );
+            }
+        } else {
+            anyhow::bail!(
+                "native CUA tool is unavailable: {name} (available: {})",
+                tool_names.join(", ")
+            );
+        };
         let encoded = serde_json::to_string(&arguments)?;
         let result = tokio::time::timeout(
             Duration::from_secs(90),
-            self.session.call_tool(name.to_owned(), encoded),
+            self.session.call_tool(resolved_name.clone(), encoded),
         )
         .await
-        .with_context(|| format!("Cua Driver {name} call timed out"))??;
+        .with_context(|| format!("Cua Driver {resolved_name} call timed out"))??;
         let result: Value = serde_json::from_str(&result.raw_json)
-            .with_context(|| format!("parse Cua Driver {name} result"))?;
+            .with_context(|| format!("parse Cua Driver {resolved_name} result"))?;
         if result.get("isError").and_then(Value::as_bool) == Some(true) {
             return Ok(result);
         }
-        if matches!(name, "set_agent_cursor_enabled" | "set_agent_cursor_motion") {
-            self.wait_for_cursor_state(name, &result).await?;
+        if matches!(
+            resolved_name.as_str(),
+            "set_agent_cursor_enabled" | "set_agent_cursor_motion"
+        ) {
+            self.wait_for_cursor_state(&resolved_name, &result).await?;
         }
         Ok(result)
     }

@@ -1,5 +1,8 @@
-/* Desktop compact navigation keeps the same authorized links. Overlay drawer is separate. */
-.admin-sidebar-foot .admin-collapse-toggle { display: none; }
+/* Desktop collapsible navigation: fully hides the sidebar (0px, no icon-only rail) with a topbar toggle button. */
+.admin-sidebar-foot .admin-collapse-toggle,
+.admin-desktop-sidebar-toggle {
+  display: none;
+}
 .admin-nav-link .admin-nav-label {
   min-width: 0;
   max-width: 16rem;
@@ -21,60 +24,36 @@
 .admin-collapse-chevron { flex: none; transform: rotate(0deg); }
 
 @media (min-width: 851px) {
-  .admin-sidebar-foot .admin-collapse-toggle { display: inline-flex; }
+  .admin-sidebar-foot .admin-collapse-toggle,
+  .admin-desktop-sidebar-toggle {
+    display: inline-flex;
+  }
   .workspace.workspace--compact-nav {
-    grid-template-columns: var(--bb-sidebar-collapsed-width) minmax(0, 1fr);
+    grid-template-columns: 0px minmax(0, 1fr);
   }
-  .workspace--compact-nav .admin-brand { justify-content: center; padding-inline: 0; }
-  .workspace--compact-nav .admin-brand > :is(div, a) { gap: 0; }
-  .workspace--compact-nav .admin-navigation {
-    padding-inline: 6px;
-    gap: 4px;
-    scrollbar-width: none;
-    -ms-overflow-style: none;
+  .workspace.workspace--mix-nav.workspace--compact-nav .workspace-mix-body {
+    grid-template-columns: 0px minmax(0, 1fr);
   }
-  .workspace--compact-nav .admin-navigation::-webkit-scrollbar {
-    display: none;
-  }
-  .workspace--compact-nav .admin-nav-heading,
-  .workspace--compact-nav .admin-nav-external { display: none; }
-  .workspace--compact-nav .admin-nav-label,
-  .workspace--compact-nav .admin-brand span,
-  .workspace--compact-nav .admin-sidebar-foot > span {
+  .workspace--compact-nav .admin-sidebar {
+    width: 0;
+    min-width: 0;
     max-width: 0;
+    overflow: hidden;
+    border-inline-end: 0;
     opacity: 0;
+    visibility: hidden;
     pointer-events: none;
-  }
-  .workspace--compact-nav .admin-nav-section + .admin-nav-section {
-    padding-top: 6px;
-    border-top: 1px solid var(--border-seam);
-  }
-  .workspace--compact-nav .admin-nav-link {
-    width: 34px;
-    height: 34px;
-    min-height: 34px;
-    margin-inline: auto;
-    justify-content: center;
-    gap: 0;
-    padding: 0;
-    border-radius: 8px;
-  }
-  .workspace--compact-nav .admin-sidebar-foot {
-    justify-content: center;
-    gap: 0;
-    padding: 8px 0;
   }
   .workspace--compact-nav .admin-collapse-chevron { transform: rotate(180deg); }
 }
 
 @media (min-width: 851px) and (prefers-reduced-motion: no-preference) {
-  .workspace { transition: grid-template-columns var(--bb-motion-normal) var(--bb-ease-out); }
-  .admin-nav-label,
-  .admin-brand > :is(div, a) span,
-  .admin-sidebar-foot > span {
-    transition:
-      opacity var(--bb-motion-fast) var(--bb-ease-out),
-      max-width var(--bb-motion-normal) var(--bb-ease-out);
+  .workspace,
+  .workspace-mix-body {
+    transition: grid-template-columns var(--bb-motion-normal) var(--bb-ease-out);
+  }
+  .admin-sidebar {
+    transition: opacity var(--bb-motion-fast) var(--bb-ease-out);
   }
   .admin-collapse-chevron { transition: transform var(--bb-motion-normal) var(--bb-ease-out); }
 }
