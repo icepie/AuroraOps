@@ -140,8 +140,13 @@ mod native {
         target_url: String,
     }
 
-    const SERVICE_STATE_CHANGED: u8 = 1;
-    const SERVICE_CHAT_CHANGED: u8 = 2;
+    type ServiceStatus = Result<(PublicStatus, Option<DiagnosticsSnapshot>)>;
+
+    #[derive(Default)]
+    struct ServiceUpdates {
+        status: Option<ServiceStatus>,
+        chat: Option<ChatHistoryResponse>,
+    }
 
     struct AuroraCpuiApp {
         ipc_addr: String,
@@ -193,10 +198,10 @@ mod native {
         dynamic_inputs: HashMap<String, String>,
 
         toast: Option<(String, Instant)>,
-        last_poll: Instant,
-        service_events: std::sync::Arc<std::sync::atomic::AtomicU8>,
+        last_notification_retry: Instant,
+        service_updates: std::sync::Arc<std::sync::Mutex<ServiceUpdates>>,
         event_subscription: Option<tokio::sync::oneshot::Sender<()>>,
-        poll_lifetime: std::sync::Arc<()>,
+        notification_lifetime: std::sync::Arc<()>,
 
         notifications: Option<Notifications>,
         chat_messages: Vec<ChatMessageRecord>,
@@ -280,10 +285,10 @@ mod native {
                 confirm_new_pwd: String::new(),
                 dynamic_inputs: HashMap::new(),
                 toast: None,
-                last_poll: Instant::now(),
-                service_events: Default::default(),
+                last_notification_retry: Instant::now(),
+                service_updates: Default::default(),
                 event_subscription: None,
-                poll_lifetime: std::sync::Arc::new(()),
+                notification_lifetime: std::sync::Arc::new(()),
                 notifications: None,
                 chat_messages: Vec::new(),
                 chat_unread: 0,
@@ -317,9 +322,21 @@ mod native {
             matches!(self.theme_mode, ThemeMode::Dark)
         }
 
+        fn read_service_status(address: &str) -> ServiceStatus {
+            let status = ipc::call_sync::<(), PublicStatus>(address, ipc::METHOD_GET_STATUS, None)?;
+            let diagnostics = ipc::call_sync::<(), DiagnosticsSnapshot>(
+                address, ipc::METHOD_GET_DIAGNOSTICS, None,
+            ).ok();
+            Ok((status, diagnostics))
+        }
+
         fn refresh_from_service(&mut self) {
-            match ipc::call_sync::<(), PublicStatus>(&self.ipc_addr, ipc::METHOD_GET_STATUS, None) {
-                Ok(st) => {
+            self.apply_service_status(Self::read_service_status(&self.ipc_addr));
+        }
+
+        fn apply_service_status(&mut self, result: ServiceStatus) {
+            match result {
+                Ok((st, diagnostics)) => {
                     if self.server_input.is_empty() && !st.server_url.is_empty() {
                         self.server_input = st.server_url.clone();
                     }
@@ -336,12 +353,8 @@ mod native {
                     self.status = Some(st);
                     self.service_online = true;
                     self.service_error.clear();
-                    if let Ok(d) = ipc::call_sync::<(), DiagnosticsSnapshot>(
-                        &self.ipc_addr,
-                        ipc::METHOD_GET_DIAGNOSTICS,
-                        None,
-                    ) {
-                        self.diag = Some(d);
+                    if let Some(diag) = diagnostics {
+                        self.diag = Some(diag);
                     }
                 }
                 Err(e) => {
@@ -352,11 +365,10 @@ mod native {
         }
 
         fn subscribe_events(&mut self, waker: cpui::Waker) {
-            use std::sync::atomic::Ordering;
             let (lifetime, mut closed) = tokio::sync::oneshot::channel();
             self.event_subscription = Some(lifetime);
             let address = self.ipc_addr.clone();
-            let events = self.service_events.clone();
+            let updates = self.service_updates.clone();
             std::thread::spawn(move || {
                 let Ok(runtime) = tokio::runtime::Builder::new_current_thread().enable_all().build() else {
                     return;
@@ -364,22 +376,32 @@ mod native {
                 runtime.block_on(async move {
                     let mut delay = Duration::from_secs(1);
                     loop {
-                        tokio::select! {
+                        let result = tokio::select! {
                             _ = &mut closed => break,
-                            _ = ipc::subscribe_events(&address, |event| {
+                            result = ipc::subscribe_events(&address, |event| {
                                 delay = Duration::from_secs(1);
-                                let pending = match event {
-                                    ipc::ServiceEvent::Snapshot => SERVICE_STATE_CHANGED | SERVICE_CHAT_CHANGED,
-                                    ipc::ServiceEvent::State => SERVICE_STATE_CHANGED,
-                                    ipc::ServiceEvent::Chat => SERVICE_CHAT_CHANGED,
+                                let status = matches!(event, ipc::ServiceEvent::State | ipc::ServiceEvent::Snapshot)
+                                    .then(|| Self::read_service_status(&address));
+                                let chat = if matches!(event, ipc::ServiceEvent::Chat | ipc::ServiceEvent::Snapshot) {
+                                    ipc::call_sync::<(), ChatHistoryResponse>(&address, ipc::METHOD_CHAT_HISTORY, None).ok()
+                                } else {
+                                    None
                                 };
-                                events.fetch_or(pending, Ordering::Release);
+                                {
+                                    let mut pending = updates.lock().unwrap();
+                                    if status.is_some() {
+                                        pending.status = status;
+                                    }
+                                    if chat.is_some() {
+                                        pending.chat = chat;
+                                    }
+                                }
                                 waker.wake();
-                            }) => {
-                                events.fetch_or(SERVICE_STATE_CHANGED, Ordering::Release);
-                                waker.wake();
-                            }
-                        }
+                            }) => result,
+                        };
+                        let error = result.err().unwrap_or_else(|| anyhow::anyhow!("后台服务事件连接已断开"));
+                        updates.lock().unwrap().status = Some(Err(error));
+                        waker.wake();
                         tokio::select! {
                             _ = &mut closed => break,
                             _ = tokio::time::sleep(delay) => {}
@@ -1398,6 +1420,9 @@ mod native {
         }
 
         fn current_tray_tooltip(&self) -> String {
+            if !self.service_online {
+                return "AuroraOps · 服务离线".to_string();
+            }
             match &self.status {
                 Some(st) if st.enrolled && (st.online || st.management_connected) => {
                     format!("AuroraOps · 在线 ({})", st.device_name)
@@ -1431,7 +1456,7 @@ mod native {
                 self.subscribe_events(app.waker());
                 // App::ui is not called while the window is hidden or minimized.
                 let waker = app.waker();
-                let lifetime = std::sync::Arc::downgrade(&self.poll_lifetime);
+                let lifetime = std::sync::Arc::downgrade(&self.notification_lifetime);
                 std::thread::spawn(move || {
                     while lifetime.upgrade().is_some() {
                         std::thread::sleep(Duration::from_secs(3));
@@ -1453,6 +1478,7 @@ mod native {
                         tray.set_menu(
                             &TrayMenu::new()
                                 .item(TrayItem::new("open", "显示主窗口"))
+                                .item(TrayItem::new("chat", "协助与消息"))
                                 .item(TrayItem::new("profile", "设备资料"))
                                 .separator()
                                 .item(TrayItem::new("quit", "退出")),
@@ -1470,8 +1496,8 @@ mod native {
                 }
             }
 
-            if starting || self.last_poll.elapsed() >= Duration::from_secs(3) {
-                self.last_poll = Instant::now();
+            if starting || self.last_notification_retry.elapsed() >= Duration::from_secs(3) {
+                self.last_notification_retry = Instant::now();
                 if self.notifications.is_none() {
                     match Notifications::new("AuroraOps", app.waker()) {
                         Ok(notifs) => self.notifications = Some(notifs),
@@ -1480,12 +1506,14 @@ mod native {
                 }
                 self.notify_chat();
             }
-            let events = self.service_events.swap(0, std::sync::atomic::Ordering::AcqRel);
-            if events & SERVICE_STATE_CHANGED != 0 {
-                self.refresh_from_service();
+            let updates = std::mem::take(&mut *self.service_updates.lock().unwrap());
+            if let Some(status) = updates.status {
+                self.apply_service_status(status);
             }
-            if events & SERVICE_CHAT_CHANGED != 0 {
-                self.refresh_chat();
+            if let Some(chat) = updates.chat {
+                self.chat_messages = chat.messages;
+                self.chat_unread = chat.unread_count;
+                self.notify_chat();
             }
 
             if let Some(tray) = &self.tray {
@@ -1508,6 +1536,10 @@ mod native {
                 match event {
                     TrayEvent::Clicked => self.show_or_open_main(app),
                     TrayEvent::Menu(id) if id == "open" => self.show_or_open_main(app),
+                    TrayEvent::Menu(id) if id == "chat" => {
+                        self.page = Page::Chat;
+                        self.show_or_open_main(app);
+                    }
                     TrayEvent::Menu(id) if id == "profile" => {
                         self.page = Page::Profile;
                         self.show_or_open_main(app);

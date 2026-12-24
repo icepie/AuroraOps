@@ -13,3 +13,8 @@ func HasGUIEnvironment() (bool, string) {
 	}
 	return true, ""
 }
+
+func HasTrayHost() bool {
+	ok, _ := HasGUIEnvironment()
+	return ok
+}

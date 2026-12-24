@@ -207,6 +207,7 @@ type auroraApp struct {
 	chatUnread          int
 	lastNotifiedMsgID   uint64
 	chatRefreshMu       sync.Mutex
+	chatNotify          chan struct{}
 	chatStagedPath      string
 	chatStagedBytes     []byte
 	chatStagedName      string
@@ -469,6 +470,7 @@ func Run(opts Options) error {
 
 	logoBmp, _ := ui.DecodeBitmap(BrandMarkPNG(128))
 	app := &auroraApp{
+		chatNotify:          make(chan struct{}, 1),
 		opts:                opts,
 		ipcClient:           ipc.NewClient(opts.IPCAddr),
 		brandLogo:           logoBmp,
@@ -493,10 +495,11 @@ func Run(opts Options) error {
 		app.showWindow()
 	})
 
-	chatCtx, cancelChat := context.WithCancel(context.Background())
-	defer cancelChat()
+	serviceCtx, cancelService := context.WithCancel(context.Background())
+	defer cancelService()
 	mygo.App.WhenReady(func() {
 		winOpts := mainWindowOptions()
+		winOpts.Hidden = opts.StartHidden
 		winOpts.Content = ui.View(app.view)
 		win := mygo.NewWindow(winOpts)
 		app.window = win
@@ -507,9 +510,8 @@ func Run(opts Options) error {
 			}
 		})
 		app.setupTray()
-		go app.subscribeEvents(chatCtx)
-		if opts.StartHidden && app.tray != nil {
-			win.Hide()
+		if opts.StartHidden && app.tray == nil {
+			win.Show()
 		}
 
 		win.OnClose(func(e *mygo.CloseEvent) {
@@ -526,21 +528,18 @@ func Run(opts Options) error {
 			mygo.App.Quit()
 		})
 
-		go func() {
-			app.refreshFromService()
-			app.mu.Lock()
-			enrolled := app.status.Enrolled
-			app.mu.Unlock()
-			if !enrolled {
-				app.refreshNearbyServers()
-			}
-		}()
+		go app.runChatNotifications(serviceCtx)
+		go app.subscribeEvents(serviceCtx)
 	})
 
 	return mygo.App.Run()
 }
 
 func (a *auroraApp) setupTray() {
+	if !HasTrayHost() {
+		a.logs.Append("INFO", "当前桌面无系统托盘宿主，保留普通窗口入口")
+		return
+	}
 	isDark := mygo.Theme.IsDark()
 	iconBytes, isTmpl := ResolveTrayIcon(a.trayStyle, 32, isDark)
 
@@ -560,6 +559,7 @@ func (a *auroraApp) setupTray() {
 
 	menu := mygo.NewMenu([]*mygo.MenuItem{
 		{ID: "tray-open", Label: "打开", Click: func(_ *mygo.MenuItem, _ *mygo.Window) { a.showWindow() }},
+		{ID: "tray-chat", Label: "协助与消息", Click: func(_ *mygo.MenuItem, _ *mygo.Window) { a.openChat() }},
 		statusItem,
 		{Type: mygo.MenuItemSeparator},
 		{ID: "tray-icon-style", Label: "图标", Type: mygo.MenuItemSubmenu, Submenu: []*mygo.MenuItem{styleColor, styleMono, styleSys}},

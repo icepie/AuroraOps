@@ -24,7 +24,15 @@ import (
 	cryButton "github.com/icepie/CrychicUI/button"
 )
 
-func (a *auroraApp) sendNativeNotification(m state.ChatMessage, title, body string) error {
+func (a *auroraApp) openChat() {
+	a.mu.Lock()
+	a.page = "chat"
+	a.mu.Unlock()
+	a.showWindow()
+	a.notifyUI()
+}
+
+func (a *auroraApp) sendNativeNotification(parent context.Context, m state.ChatMessage, title, body string) error {
 	level := mygo.NotificationActive
 	if m.Level == "urgent" {
 		level = mygo.NotificationTimeSensitive
@@ -36,14 +44,8 @@ func (a *auroraApp) sendNativeNotification(m state.ChatMessage, title, body stri
 		Level: level,
 		Group: "auroraops-chat",
 	})
-	notification.OnClick(func() {
-		a.mu.Lock()
-		a.page = "chat"
-		a.mu.Unlock()
-		a.showWindow()
-		a.notifyUI()
-	})
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	notification.OnClick(a.openChat)
+	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 	defer cancel()
 	return notification.ShowContext(ctx)
 }
@@ -74,11 +76,21 @@ type chatDownloadResult struct {
 
 func (a *auroraApp) subscribeEvents(ctx context.Context) {
 	delay := time.Second
+	initialized := false
 	for ctx.Err() == nil {
 		err := a.ipcClient.SubscribeEvents(ctx, func(event ipc.Event) {
 			delay = time.Second
 			if event == ipc.EventSnapshot || event == ipc.EventState {
 				a.syncServiceStatus(event == ipc.EventSnapshot)
+				if !initialized {
+					initialized = true
+					a.mu.Lock()
+					needsDiscovery := a.serviceOnline && !a.status.Enrolled
+					a.mu.Unlock()
+					if needsDiscovery {
+						go a.refreshNearbyServers()
+					}
+				}
 			}
 			if event == ipc.EventSnapshot || event == ipc.EventChat {
 				a.refreshChat()
@@ -108,7 +120,7 @@ func (a *auroraApp) subscribeEvents(ctx context.Context) {
 	}
 }
 func (a *auroraApp) refreshChat() {
-	// Subscription events and manual refreshes share the delivery cursor.
+	// Serialize history reads so a slower refresh cannot overwrite newer data.
 	a.chatRefreshMu.Lock()
 	defer a.chatRefreshMu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -124,7 +136,35 @@ func (a *auroraApp) refreshChat() {
 	a.chatUnread = hist.UnreadCount
 	a.mu.Unlock()
 
-	pending := append([]state.ChatMessage(nil), hist.Messages...)
+	select {
+	case a.chatNotify <- struct{}{}:
+	default:
+	}
+}
+
+func (a *auroraApp) runChatNotifications(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-a.chatNotify:
+		}
+		for !a.notifyChat(ctx) {
+			timer := time.NewTimer(10 * time.Second)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+		}
+	}
+}
+
+func (a *auroraApp) notifyChat(ctx context.Context) bool {
+	a.mu.Lock()
+	pending := append([]state.ChatMessage(nil), a.chatMessages...)
+	a.mu.Unlock()
 	sort.Slice(pending, func(i, j int) bool { return pending[i].ID < pending[j].ID })
 	for _, m := range pending {
 		if m.Direction != "s2c" || m.ID <= a.lastNotifiedMsgID {
@@ -145,12 +185,13 @@ func (a *auroraApp) refreshChat() {
 		if body == "" {
 			body = "您有一条新的运维通知"
 		}
-		if err := a.sendNativeNotification(m, title, body); err != nil {
+		if err := a.sendNativeNotification(ctx, m, title, body); err != nil {
 			a.logs.Append("WARN", "系统通知发送失败: "+err.Error())
-			break
+			return false
 		}
 		a.lastNotifiedMsgID = m.ID
 	}
+	return true
 }
 
 func formatChatTime(iso string) string {
