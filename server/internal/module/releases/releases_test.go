@@ -168,4 +168,9 @@ func TestPublicNaming(t *testing.T) {
 	if len(list) != 1 {
 		t.Fatalf("legacy flavor not hidden: %+v", list)
 	}
+	setup := release{Version: "0.2.7", Platform: "windows", Arch: "amd64", Filename: "AuroraOps-Setup-0.2.7-windows-amd64.exe"}
+	list = publicFilter([]release{r, setup})
+	if len(list) != 1 || list[0].Filename != setup.Filename {
+		t.Fatalf("raw exe not hidden behind installer: %+v", list)
+	}
 }

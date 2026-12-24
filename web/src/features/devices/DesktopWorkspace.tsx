@@ -2023,11 +2023,18 @@ export function DesktopWorkspace({
     ].join(' · ');
   }, [protocol, videoDims, weylusRuntime, meta, pointerLocked, airhandStats, airhandDisplays.length]);
 
-  const frameLine = state !== 'connected' ? '' : protocol === 'airhand'
-    ? [airhandStats?.width ? `${airhandStats.width}×${airhandStats.height}` : '',
-       airhandStats?.fps ? `${airhandStats.fps} fps` : '',
-       airhandStats?.rttMs ? `${airhandStats.rttMs} ms` : ''].filter(Boolean).join(' · ')
-    : `${fpsDisplay} fps · ${formatRate(bpsDisplay)}`;
+  // Fixed-width segments keep the toolbar from jittering as numbers change.
+  const frameParts: { text: string; ch: number }[] = state !== 'connected' ? [] : protocol === 'airhand'
+    ? [
+        airhandStats?.width ? { text: `${airhandStats.width}×${airhandStats.height}`, ch: 9 } : null,
+        airhandStats?.fps ? { text: `${Math.round(airhandStats.fps)} fps`, ch: 7 } : null,
+        airhandStats?.rttMs ? { text: `${Number(airhandStats.rttMs).toFixed(1)} ms`, ch: 8 } : null,
+      ].filter((x): x is { text: string; ch: number } => Boolean(x))
+    : [
+        { text: `${fpsDisplay} fps`, ch: 7 },
+        { text: formatRate(bpsDisplay), ch: 10 },
+      ];
+  const frameLine = frameParts.map((x) => x.text).join(' · ');
 
   const gpuObjectFit =
     settings.fit === 'actual' ? 'none' : settings.gpuStretch ? 'fill' : 'contain';
@@ -2066,7 +2073,14 @@ export function DesktopWorkspace({
           {frameLine && (
             <Tooltip label={[streamInfo, frameLine].filter(Boolean).join(' · ')}>
               <span className="hidden cursor-help items-center rounded-md bg-timeline-accent/10 px-2 py-0.5 font-mono text-2xs text-timeline-accent tabular-nums xl:inline-flex">
-                {frameLine}
+                {frameParts.map((x, i) => (
+                  <span key={i} className="inline-flex items-center">
+                    {i > 0 && <span className="px-1 opacity-50">·</span>}
+                    <span className="inline-block text-right" style={{ minWidth: `${x.ch}ch` }}>
+                      {x.text}
+                    </span>
+                  </span>
+                ))}
               </span>
             </Tooltip>
           )}

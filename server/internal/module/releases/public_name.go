@@ -44,6 +44,10 @@ func artifactExt(filename string) string {
 	return ""
 }
 
+func isInstaller(r release) bool {
+	return strings.Contains(strings.ToLower(r.Filename), "setup")
+}
+
 func publicFilename(r release) string {
 	ver := strings.TrimPrefix(publicVersion(r.Version), "v")
 	ext := artifactExt(r.Filename)
@@ -61,14 +65,24 @@ func publicFilename(r release) string {
 // the same platform and architecture, so visitors see a single product line.
 func publicFilter(list []release) []release {
 	current := map[string]bool{}
+	installer := map[string]bool{}
 	for _, r := range list {
 		if !isLegacyFlavor(r) {
 			current[r.Platform+"/"+r.Arch] = true
 		}
+		if isInstaller(r) {
+			installer[r.Platform+"/"+r.Arch] = true
+		}
 	}
 	out := list[:0:0]
 	for _, r := range list {
-		if isLegacyFlavor(r) && current[r.Platform+"/"+r.Arch] {
+		key := r.Platform + "/" + r.Arch
+		if isLegacyFlavor(r) && current[key] {
+			continue
+		}
+		// Raw Windows executables stay available for in-place client updates
+		// but are hidden from visitors once a Setup installer exists.
+		if r.Platform == "windows" && installer[key] && !isInstaller(r) {
 			continue
 		}
 		out = append(out, r)
