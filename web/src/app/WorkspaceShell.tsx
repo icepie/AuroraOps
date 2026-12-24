@@ -162,8 +162,8 @@ export function WorkspaceShell() {
   const desktop = useSyncExternalStore(subscribeDesktop, isDesktop, isServerDesktop);
   const compactSidebar = useWorkspace((state) => state.compactSidebar);
   const toggleSidebar = useWorkspace((state) => state.toggleSidebar);
-  const effectiveLayout = desktop ? (isAgentWorkspace ? 'side' : layout) : 'side';
-  const compact = desktop && (isAgentWorkspace || (effectiveLayout !== 'top' && compactSidebar));
+  const effectiveLayout = desktop ? layout : 'side';
+  const compact = desktop && effectiveLayout !== 'top' && compactSidebar;
   const drawerOpen = !desktop && open;
   const [folded, setFolded] = useState<Set<string>>(() => new Set());
 
@@ -825,7 +825,6 @@ export function WorkspaceShell() {
           compact && 'workspace--compact-nav',
           effectiveLayout === 'top' && 'workspace--top-nav',
           effectiveLayout === 'mix' && 'workspace--mix-nav',
-          isAgentWorkspace && 'workspace--agent-workspace',
           isViewportLocked && 'workspace--viewport-lock',
         )}
         inert={locked || undefined}

@@ -65,18 +65,10 @@
     padding: 8px 0;
   }
   .workspace--compact-nav .admin-collapse-chevron { transform: rotate(180deg); }
-
-  /* Agent workspace mirrors rdev's sleek 52px app rail + full-height workspace. */
-  .workspace.workspace--compact-nav.workspace--agent-workspace {
-    grid-template-columns: 3.25rem minmax(0, 1fr);
-  }
-  .workspace--agent-workspace .topbar { display: none; }
-  .workspace--agent-workspace .admin-sidebar-foot { display: none; }
 }
 
 @media (min-width: 851px) and (prefers-reduced-motion: no-preference) {
   .workspace { transition: grid-template-columns var(--bb-motion-normal) var(--bb-ease-out); }
-  .workspace--agent-workspace { transition: none; }
   .admin-nav-label,
   .admin-brand > :is(div, a) span,
   .admin-sidebar-foot > span {
