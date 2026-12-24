@@ -1,14 +1,14 @@
-/* TailRemote-style auto-hiding frosted-glass floating HUD for fullscreen remote desktop. */
+/* TailRemote-style Dynamic-Island morphing frosted-glass HUD for fullscreen remote desktop.
+ * Uses in-tree absolute dropdowns (no document.body Portal) so menus stay visible inside
+ * the browser's native Element.requestFullscreen() top-layer. */
 import { useEffect, useRef, useState } from 'react';
+import { Icon, cn } from '../../../components/ui';
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-  Icon,
-  cn,
-} from '../../../components/ui';
-import { DesktopZoomControl, type DesktopZoom } from './DesktopZoomControl';
+  DESKTOP_ZOOM_STEPS,
+  formatDesktopZoom,
+  stepDesktopZoom,
+  type DesktopZoom,
+} from './DesktopZoomControl';
 
 export interface FullscreenShortcutItem {
   label: string;
@@ -64,7 +64,9 @@ export function DesktopFullscreenBar({
 }: DesktopFullscreenBarProps) {
   const [expanded, setExpanded] = useState(true);
   const [pinned, setPinned] = useState(false);
+  const [openMenu, setOpenMenu] = useState<'zoom' | 'keys' | null>(null);
   const hideTimerRef = useRef<number | null>(null);
+  const barRef = useRef<HTMLDivElement | null>(null);
 
   const clearHideTimer = () => {
     if (hideTimerRef.current !== null) {
@@ -73,9 +75,9 @@ export function DesktopFullscreenBar({
     }
   };
 
-  const scheduleHide = (delay = 2400) => {
+  const scheduleHide = (delay = 2200) => {
     clearHideTimer();
-    if (pinned) return;
+    if (pinned || openMenu !== null) return;
     hideTimerRef.current = window.setTimeout(() => {
       setExpanded(false);
     }, delay);
@@ -84,6 +86,7 @@ export function DesktopFullscreenBar({
   useEffect(() => {
     if (!visible) {
       clearHideTimer();
+      setOpenMenu(null);
       return;
     }
     setExpanded(true);
@@ -91,17 +94,28 @@ export function DesktopFullscreenBar({
     return clearHideTimer;
   }, [visible, pinned]);
 
+  useEffect(() => {
+    if (!openMenu) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (barRef.current && !barRef.current.contains(e.target as Node)) {
+        setOpenMenu(null);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    return () => document.removeEventListener('pointerdown', onPointerDown, true);
+  }, [openMenu]);
+
   if (!visible) return null;
 
   const hudBtn =
-    'inline-flex h-7 cursor-pointer items-center gap-1 rounded-full px-2 text-xs text-zinc-200 transition-colors hover:bg-white/15 hover:text-white disabled:cursor-not-allowed disabled:opacity-40';
+    'inline-flex h-[30px] cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-[13px] text-zinc-100/90 transition-colors hover:bg-white/14 hover:text-white disabled:cursor-not-allowed disabled:opacity-40';
 
   return (
     <div
       data-fullscreen-hud=""
-      className="pointer-events-none fixed inset-x-0 top-0 z-50 flex flex-col items-center select-none"
+      className="pointer-events-none absolute inset-x-0 top-0 z-50 flex flex-col items-center select-none"
     >
-      {/* Top-edge hover reveal zone + subtle pull handle (TailRemote style) */}
+      {/* TailRemote-style top-edge hover reveal strip & pill handle */}
       <div
         onMouseEnter={() => {
           clearHideTimer();
@@ -112,39 +126,46 @@ export function DesktopFullscreenBar({
           setExpanded((v) => !v);
         }}
         title="移至顶部或点击展开控制栏"
-        className="pointer-events-auto flex h-4 w-56 cursor-pointer items-start justify-center pt-1.5"
+        className="pointer-events-auto flex h-5 w-60 cursor-pointer items-start justify-center pt-1.5"
       >
         <span
           className={cn(
-            'h-1.5 rounded-full bg-white/40 transition-all duration-200',
-            expanded ? 'w-10 opacity-0' : 'w-14 opacity-80 hover:w-20 hover:bg-white/75',
+            'h-1.5 rounded-full bg-white/45 shadow-[0_2px_8px_rgba(0,0,0,0.5)] transition-all duration-200',
+            expanded ? 'w-10 opacity-0' : 'w-16 opacity-85 hover:w-24 hover:bg-white/80',
           )}
         />
       </div>
 
-      {/* Floating frosted-glass pill toolbar */}
-      <div
+      {/* TailRemote morphing frosted-glass pill toolbar */}
+      <nav
+        ref={barRef}
+        aria-label="全屏远程桌面控制栏"
         onMouseEnter={clearHideTimer}
         onMouseLeave={() => scheduleHide(1800)}
+        style={{
+          backdropFilter: 'blur(20px) saturate(160%)',
+          WebkitBackdropFilter: 'blur(20px) saturate(160%)',
+          boxShadow: '0 12px 32px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.14)',
+        }}
         className={cn(
-          'pointer-events-auto mx-3 flex max-w-[calc(100vw-24px)] flex-wrap items-center justify-center gap-1.5 rounded-full border border-white/15 bg-zinc-950/88 px-3 py-1.5 text-zinc-100 shadow-2xl backdrop-blur-md transition-all duration-200',
+          'pointer-events-auto relative mx-3 -mt-2 flex max-w-[calc(100vw-24px)] origin-top flex-wrap items-center justify-center gap-1 rounded-full border border-white/15 bg-zinc-900/84 px-2 py-1 text-zinc-100 transition-all',
           expanded
-            ? 'translate-y-0 opacity-100'
-            : 'pointer-events-none -translate-y-12 opacity-0',
+            ? 'scale-100 translate-y-0 opacity-100 duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]'
+            : 'pointer-events-none -translate-y-2 scale-x-[0.16] scale-y-[0.18] opacity-0 duration-200 ease-[cubic-bezier(0.32,0,0.2,1)]',
         )}
       >
         <button
           type="button"
           aria-label={pinned ? '取消固定控制栏' : '固定控制栏'}
           aria-pressed={pinned}
-          title={pinned ? '取消固定（鼠标移开后自动隐藏）' : '固定控制栏'}
+          title={pinned ? '取消固定（鼠标移开自动隐藏）' : '固定控制栏'}
           onClick={() => setPinned((p) => !p)}
-          className={cn(hudBtn, 'px-1.5', pinned && 'bg-white/20 text-white')}
+          className={cn(hudBtn, 'w-[30px] justify-center px-0', pinned && 'bg-white/20 text-white')}
         >
-          <Icon name="pin" size={13} />
+          <Icon name="pin" size={14} />
         </button>
 
-        <span className="max-w-36 truncate text-xs font-medium text-white" title={deviceName}>
+        <span className="max-w-36 truncate px-1 text-xs font-medium text-white" title={deviceName}>
           {deviceName}
         </span>
 
@@ -154,12 +175,15 @@ export function DesktopFullscreenBar({
           </span>
         )}
 
-        <span aria-hidden="true" className="h-3.5 w-px bg-white/15" />
+        <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-white/14" />
 
         <button
           type="button"
           onClick={onToggleControl}
-          className={cn(hudBtn, controlling && 'bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30')}
+          className={cn(
+            hudBtn,
+            controlling && 'bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30',
+          )}
         >
           <span
             aria-hidden="true"
@@ -183,23 +207,110 @@ export function DesktopFullscreenBar({
           </button>
         )}
 
-        <DesktopZoomControl zoom={zoom} onChange={onZoomChange} variant="hud" />
+        {/* In-tree zoom controls (fullscreen-safe, no document.body Portal) */}
+        <div className="relative inline-flex items-center gap-0.5 rounded-full bg-white/10 p-0.5">
+          <button
+            type="button"
+            aria-label="缩小画面"
+            disabled={typeof zoom === 'number' && zoom <= DESKTOP_ZOOM_STEPS[0]}
+            onClick={() => onZoomChange(stepDesktopZoom(zoom, 'out'))}
+            className="inline-flex size-6 cursor-pointer items-center justify-center rounded-full text-sm text-zinc-200 hover:bg-white/15 hover:text-white disabled:opacity-40"
+          >
+            −
+          </button>
+          <button
+            type="button"
+            aria-label="缩放比例"
+            aria-expanded={openMenu === 'zoom'}
+            onClick={() => setOpenMenu((m) => (m === 'zoom' ? null : 'zoom'))}
+            className="inline-flex h-6 min-w-[3.25rem] cursor-pointer items-center justify-center rounded-full px-1.5 font-mono text-[11px] text-zinc-100 tabular-nums hover:bg-white/15"
+          >
+            {formatDesktopZoom(zoom)}
+          </button>
+          <button
+            type="button"
+            aria-label="放大画面"
+            disabled={typeof zoom === 'number' && zoom >= DESKTOP_ZOOM_STEPS[DESKTOP_ZOOM_STEPS.length - 1]}
+            onClick={() => onZoomChange(stepDesktopZoom(zoom, 'in'))}
+            className="inline-flex size-6 cursor-pointer items-center justify-center rounded-full text-sm text-zinc-200 hover:bg-white/15 hover:text-white disabled:opacity-40"
+          >
+            +
+          </button>
+          {openMenu === 'zoom' && (
+            <div
+              role="menu"
+              style={{ backdropFilter: 'blur(20px) saturate(160%)' }}
+              className="absolute top-[calc(100%+10px)] left-1/2 z-50 min-w-36 -translate-x-1/2 rounded-xl border border-white/15 bg-zinc-900/94 p-1 text-xs text-zinc-100 shadow-2xl"
+            >
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  onZoomChange('fit');
+                  setOpenMenu(null);
+                }}
+                className="flex w-full cursor-pointer items-center justify-between rounded-lg px-2.5 py-1.5 text-left hover:bg-white/14"
+              >
+                <span>适配窗口</span>
+                {zoom === 'fit' && <Icon name="check" size={13} />}
+              </button>
+              <div className="my-1 h-px bg-white/12" />
+              {DESKTOP_ZOOM_STEPS.map((step) => (
+                <button
+                  key={step}
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    onZoomChange(step);
+                    setOpenMenu(null);
+                  }}
+                  className="flex w-full cursor-pointer items-center justify-between rounded-lg px-2.5 py-1.5 text-left font-mono tabular-nums hover:bg-white/14"
+                >
+                  <span>
+                    {Math.round(step * 100)}%{step === 1 ? ' (1:1)' : ''}
+                  </span>
+                  {zoom === step && <Icon name="check" size={13} />}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
 
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <button type="button" disabled={!connected} className={hudBtn}>
-              <Icon name="keyboard" size={13} />
-              <span>快捷键</span>
-            </button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="center" sideOffset={8}>
-            {shortcuts.map((item) => (
-              <DropdownMenuItem key={item.label} onSelect={item.onTrigger}>
-                {item.label}
-              </DropdownMenuItem>
-            ))}
-          </DropdownMenuContent>
-        </DropdownMenu>
+        {/* In-tree shortcuts menu (fullscreen-safe) */}
+        <div className="relative">
+          <button
+            type="button"
+            disabled={!connected}
+            aria-expanded={openMenu === 'keys'}
+            onClick={() => setOpenMenu((m) => (m === 'keys' ? null : 'keys'))}
+            className={cn(hudBtn, openMenu === 'keys' && 'bg-white/16 text-white')}
+          >
+            <Icon name="keyboard" size={14} />
+            <span>快捷键</span>
+          </button>
+          {openMenu === 'keys' && (
+            <div
+              role="menu"
+              style={{ backdropFilter: 'blur(20px) saturate(160%)' }}
+              className="absolute top-[calc(100%+10px)] left-1/2 z-50 min-w-40 -translate-x-1/2 rounded-xl border border-white/15 bg-zinc-900/94 p-1 text-xs text-zinc-100 shadow-2xl"
+            >
+              {shortcuts.map((item) => (
+                <button
+                  key={item.label}
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    item.onTrigger();
+                    setOpenMenu(null);
+                  }}
+                  className="flex w-full cursor-pointer items-center rounded-lg px-2.5 py-1.5 text-left font-mono hover:bg-white/14"
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
 
         <button
           type="button"
@@ -207,9 +318,9 @@ export function DesktopFullscreenBar({
           title="发送本地剪贴板到远程"
           aria-label="发送剪贴板"
           onClick={onPushClipboard}
-          className={cn(hudBtn, 'px-1.5')}
+          className={cn(hudBtn, 'w-[30px] justify-center px-0')}
         >
-          <Icon name="export" size={13} />
+          <Icon name="export" size={14} />
         </button>
         <button
           type="button"
@@ -217,9 +328,9 @@ export function DesktopFullscreenBar({
           title="读取远程剪贴板到本地"
           aria-label="读取剪贴板"
           onClick={onPullClipboard}
-          className={cn(hudBtn, 'px-1.5')}
+          className={cn(hudBtn, 'w-[30px] justify-center px-0')}
         >
-          <Icon name="copy" size={13} />
+          <Icon name="copy" size={14} />
         </button>
         <button
           type="button"
@@ -227,9 +338,9 @@ export function DesktopFullscreenBar({
           title="保存截图"
           aria-label="截图"
           onClick={onScreenshot}
-          className={cn(hudBtn, 'px-1.5')}
+          className={cn(hudBtn, 'w-[30px] justify-center px-0')}
         >
-          <Icon name="download" size={13} />
+          <Icon name="download" size={14} />
         </button>
 
         {showKeyframe && onRequestKeyframe && (
@@ -239,27 +350,27 @@ export function DesktopFullscreenBar({
             title="刷新关键帧"
             aria-label="刷新关键帧"
             onClick={onRequestKeyframe}
-            className={cn(hudBtn, 'px-1.5')}
+            className={cn(hudBtn, 'w-[30px] justify-center px-0')}
           >
-            <Icon name="refresh" size={13} />
+            <Icon name="refresh" size={14} />
           </button>
         )}
 
-        <span aria-hidden="true" className="h-3.5 w-px bg-white/15" />
+        <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-white/14" />
 
         <button type="button" onClick={onExitFullscreen} className={hudBtn}>
-          <Icon name="close" size={13} />
+          <Icon name="close" size={14} />
           <span>退出全屏</span>
         </button>
 
         <button
           type="button"
           onClick={onDisconnect}
-          className="inline-flex h-7 cursor-pointer items-center rounded-full px-2.5 text-xs text-rose-300 transition-colors hover:bg-rose-500/20 hover:text-rose-200"
+          className="inline-flex h-[30px] cursor-pointer items-center rounded-full px-2.5 text-[13px] text-rose-300 transition-colors hover:bg-rose-500/20 hover:text-rose-200"
         >
           断开
         </button>
-      </div>
+      </nav>
     </div>
   );
 }

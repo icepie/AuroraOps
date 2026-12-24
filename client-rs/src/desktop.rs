@@ -2084,6 +2084,8 @@ mod macos_cg {
         fn CGImageGetBytesPerRow(image: *mut c_void) -> usize;
         fn CGImageGetDataProvider(image: *mut c_void) -> *mut c_void;
         fn CGDataProviderCopyData(provider: *mut c_void) -> *mut c_void;
+        fn CGEventSourceCreate(state_id: i32) -> *mut c_void;
+        fn CGEventSourceSetLocalEventsSuppressionInterval(source: *mut c_void, seconds: f64);
         fn CGEventCreateMouseEvent(
             source: *mut c_void,
             mouse_type: u32,
@@ -2102,6 +2104,12 @@ mod macos_cg {
             virtual_key: u16,
             key_down: bool,
         ) -> *mut c_void;
+        fn CGEventKeyboardSetUnicodeString(
+            event: *mut c_void,
+            string_length: usize,
+            unicode_string: *const u16,
+        );
+        fn CGEventSetFlags(event: *mut c_void, flags: u64);
         fn CGEventSetIntegerValueField(event: *mut c_void, field: u32, value: i64);
         fn CGEventPost(tap: u32, event: *mut c_void);
     }
@@ -2184,23 +2192,56 @@ mod macos_cg {
     const CG_EVENT_OTHER_MOUSE_DRAGGED: u32 = 27;
 
     const CG_MOUSE_EVENT_CLICK_STATE: u32 = 1;
+    const CG_MOUSE_EVENT_BUTTON_NUMBER: u32 = 3;
     const CG_MOUSE_EVENT_DELTA_X: u32 = 4;
     const CG_MOUSE_EVENT_DELTA_Y: u32 = 5;
+    const CG_KEYBOARD_EVENT_AUTOREPEAT: u32 = 8;
+    const CG_SCROLL_EVENT_UNIT_PIXEL: u32 = 0;
     const MULTI_CLICK_MS: u128 = 500;
     const MULTI_CLICK_SLOP: f64 = 4.0;
+    const TEXT_CHUNK: usize = 20;
+
+    // Device-independent kCGEventFlagMask* + left/right NX_DEVICE*KEYMASK (matching sqlpxc/airhand)
+    const FLAG_CAPS: u64 = 0x0001_0000;
+    const FLAG_SHIFT: u64 = 0x0002_0000;
+    const FLAG_CONTROL: u64 = 0x0004_0000;
+    const FLAG_OPTION: u64 = 0x0008_0000;
+    const FLAG_COMMAND: u64 = 0x0010_0000;
+    const FLAG_FN: u64 = 0x0080_0000;
+
+    fn modifier_flag_for_keycode(kc: u16) -> u64 {
+        match kc {
+            56 => FLAG_SHIFT | 0x02,      // ShiftLeft
+            60 => FLAG_SHIFT | 0x04,      // ShiftRight
+            59 => FLAG_CONTROL | 0x01,    // ControlLeft
+            62 => FLAG_CONTROL | 0x2000,  // ControlRight
+            58 => FLAG_OPTION | 0x20,     // AltLeft / OptionLeft
+            61 => FLAG_OPTION | 0x40,     // AltRight / OptionRight
+            55 => FLAG_COMMAND | 0x08,    // MetaLeft / CommandLeft
+            54 => FLAG_COMMAND | 0x10,    // MetaRight / CommandRight
+            63 => FLAG_FN,                // Fn
+            _ => 0,
+        }
+    }
 
     #[derive(Default)]
-    struct MacMouseState {
+    struct MacInputState {
         /// Bitmask of currently held buttons: bit 0 = left, bit 1 = middle, bit 2 = right.
         held_buttons: u8,
+        /// Currently held virtual keycodes (for modifier flags & autorepeat).
+        held_keys: std::collections::HashSet<u16>,
+        caps_lock: bool,
         last_pos: Option<(f64, f64)>,
         last_click_button: u32,
         last_click_at: Option<std::time::Instant>,
         last_click_pos: (f64, f64),
         click_count: i64,
+        wheel_acc: (f64, f64),
+        /// Cached CGEventSource (CombinedSessionState, suppression interval = 0.0).
+        source_ptr: usize,
     }
 
-    impl MacMouseState {
+    impl MacInputState {
         fn button_bit(button: i32) -> u8 {
             match button {
                 2 => 1 << 2, // right
@@ -2209,7 +2250,31 @@ mod macos_cg {
             }
         }
 
-        fn on_down(&mut self, button: i32, pt: CGPoint) -> i64 {
+        fn event_source(&mut self) -> *mut c_void {
+            if self.source_ptr == 0 {
+                unsafe {
+                    let s = CGEventSourceCreate(0 /* kCGEventSourceStateCombinedSessionState */);
+                    if !s.is_null() {
+                        CGEventSourceSetLocalEventsSuppressionInterval(s, 0.0);
+                        self.source_ptr = s as usize;
+                    }
+                }
+            }
+            self.source_ptr as *mut c_void
+        }
+
+        fn modifier_flags(&self) -> u64 {
+            let mut flags = 0u64;
+            for &kc in &self.held_keys {
+                flags |= modifier_flag_for_keycode(kc);
+            }
+            if self.caps_lock {
+                flags |= FLAG_CAPS;
+            }
+            flags
+        }
+
+        fn on_down(&mut self, button: i32, pt: CGPoint) -> (i64, u64, *mut c_void) {
             self.held_buttons |= Self::button_bit(button);
             self.last_pos = Some((pt.x, pt.y));
             let btn_id = button.max(0) as u32;
@@ -2224,16 +2289,20 @@ mod macos_cg {
             self.last_click_button = btn_id;
             self.last_click_at = Some(now);
             self.last_click_pos = (pt.x, pt.y);
-            self.click_count
+            let flags = self.modifier_flags();
+            let src = self.event_source();
+            (self.click_count, flags, src)
         }
 
-        fn on_up(&mut self, button: i32, pt: CGPoint) -> i64 {
+        fn on_up(&mut self, button: i32, pt: CGPoint) -> (i64, u64, *mut c_void) {
             self.held_buttons &= !Self::button_bit(button);
             self.last_pos = Some((pt.x, pt.y));
-            self.click_count.max(1)
+            let flags = self.modifier_flags();
+            let src = self.event_source();
+            (self.click_count.max(1), flags, src)
         }
 
-        fn on_move(&mut self, pt: CGPoint) -> (u32, u32, i64, i64, i64) {
+        fn on_move(&mut self, pt: CGPoint) -> (u32, u32, i64, i64, i64, u64, *mut c_void) {
             let (dx, dy) = match self.last_pos {
                 Some((lx, ly)) => ((pt.x - lx).round() as i64, (pt.y - ly).round() as i64),
                 None => (0, 0),
@@ -2254,14 +2323,74 @@ mod macos_cg {
             } else {
                 0
             };
-            (ev_type, cg_btn, dx, dy, click_count)
+            let flags = self.modifier_flags();
+            let src = self.event_source();
+            (ev_type, cg_btn, dx, dy, click_count, flags, src)
+        }
+
+        fn on_wheel(&mut self, dx: f64, dy: f64) -> Option<(i32, i32, u64, *mut c_void)> {
+            let acc = |a: f64, d: f64| if a * d < 0.0 { d } else { a + d };
+            self.wheel_acc.0 = acc(self.wheel_acc.0, dx);
+            self.wheel_acc.1 = acc(self.wheel_acc.1, dy);
+            let px = self.wheel_acc.0.trunc();
+            let py = self.wheel_acc.1.trunc();
+            if px == 0.0 && py == 0.0 {
+                return None;
+            }
+            self.wheel_acc.0 -= px;
+            self.wheel_acc.1 -= py;
+            let flags = self.modifier_flags();
+            let src = self.event_source();
+            // macOS pixel wheel: positive wheel1 = up (invert browser deltaY), positive wheel2 = left (invert deltaX)
+            Some(((-py) as i32, (-px) as i32, flags, src))
+        }
+
+        fn on_key(&mut self, kc: u16, down: bool) -> (bool, u64, *mut c_void) {
+            let repeat = if down {
+                !self.held_keys.insert(kc)
+            } else {
+                self.held_keys.remove(&kc);
+                false
+            };
+            if kc == 57 && down && !repeat {
+                self.caps_lock = !self.caps_lock;
+            }
+            let flags = self.modifier_flags();
+            let src = self.event_source();
+            (repeat, flags, src)
         }
     }
 
-    fn mouse_state() -> &'static std::sync::Mutex<MacMouseState> {
-        static STATE: std::sync::OnceLock<std::sync::Mutex<MacMouseState>> =
+    fn input_state() -> &'static std::sync::Mutex<MacInputState> {
+        static STATE: std::sync::OnceLock<std::sync::Mutex<MacInputState>> =
             std::sync::OnceLock::new();
-        STATE.get_or_init(|| std::sync::Mutex::new(MacMouseState::default()))
+        STATE.get_or_init(|| std::sync::Mutex::new(MacInputState::default()))
+    }
+
+    unsafe fn post_unicode_chunk(src: *mut c_void, units: &[u16]) {
+        if units.is_empty() {
+            return;
+        }
+        for down in [true, false] {
+            let e = CGEventCreateKeyboardEvent(src, 0, down);
+            if !e.is_null() {
+                CGEventKeyboardSetUnicodeString(e, units.len(), units.as_ptr());
+                CGEventSetFlags(e, 0);
+                CGEventPost(0, e);
+                CFRelease(e);
+            }
+        }
+    }
+
+    unsafe fn post_tap_key(src: *mut c_void, kc: u16) {
+        for down in [true, false] {
+            let e = CGEventCreateKeyboardEvent(src, kc, down);
+            if !e.is_null() {
+                CGEventSetFlags(e, 0);
+                CGEventPost(0, e);
+                CFRelease(e);
+            }
+        }
     }
 
     fn apply_mac_input(bounds: CGRect, src_w: u32, src_h: u32, ev: &DesktopInputEvent) {
@@ -2274,76 +2403,126 @@ mod macos_cg {
         unsafe {
             match ev.ev_type.as_str() {
                 "mouse_move" => {
-                    let (t, b, dx, dy, click_count) = mouse_state()
+                    let (t, b, dx, dy, click_count, flags, src) = input_state()
                         .lock()
                         .map(|mut s| s.on_move(pt))
-                        .unwrap_or((CG_EVENT_MOUSE_MOVED, 0, 0, 0, 0));
-                    let e = CGEventCreateMouseEvent(std::ptr::null_mut(), t, pt, b);
+                        .unwrap_or((CG_EVENT_MOUSE_MOVED, 0, 0, 0, 0, 0, std::ptr::null_mut()));
+                    let e = CGEventCreateMouseEvent(src, t, pt, b);
                     if !e.is_null() {
                         CGEventSetIntegerValueField(e, CG_MOUSE_EVENT_DELTA_X, dx);
                         CGEventSetIntegerValueField(e, CG_MOUSE_EVENT_DELTA_Y, dy);
                         if click_count > 0 {
                             CGEventSetIntegerValueField(e, CG_MOUSE_EVENT_CLICK_STATE, click_count);
                         }
+                        CGEventSetFlags(e, flags);
                         CGEventPost(0, e);
                         CFRelease(e);
                     }
                 }
                 "mouse_down" => {
-                    let click_count = mouse_state()
+                    let (click_count, flags, src) = input_state()
                         .lock()
                         .map(|mut s| s.on_down(ev.button, pt))
-                        .unwrap_or(1);
+                        .unwrap_or((1, 0, std::ptr::null_mut()));
                     let (t, b) = match ev.button {
                         2 => (CG_EVENT_RIGHT_MOUSE_DOWN, 1),
                         1 => (CG_EVENT_OTHER_MOUSE_DOWN, 2),
                         _ => (CG_EVENT_LEFT_MOUSE_DOWN, 0),
                     };
-                    let e = CGEventCreateMouseEvent(std::ptr::null_mut(), t, pt, b);
+                    let e = CGEventCreateMouseEvent(src, t, pt, b);
                     if !e.is_null() {
                         CGEventSetIntegerValueField(e, CG_MOUSE_EVENT_CLICK_STATE, click_count);
+                        CGEventSetIntegerValueField(e, CG_MOUSE_EVENT_BUTTON_NUMBER, b as i64);
+                        CGEventSetFlags(e, flags);
                         CGEventPost(0, e);
                         CFRelease(e);
                     }
                 }
                 "mouse_up" => {
-                    let click_count = mouse_state()
+                    let (click_count, flags, src) = input_state()
                         .lock()
                         .map(|mut s| s.on_up(ev.button, pt))
-                        .unwrap_or(1);
+                        .unwrap_or((1, 0, std::ptr::null_mut()));
                     let (t, b) = match ev.button {
                         2 => (CG_EVENT_RIGHT_MOUSE_UP, 1),
                         1 => (CG_EVENT_OTHER_MOUSE_UP, 2),
                         _ => (CG_EVENT_LEFT_MOUSE_UP, 0),
                     };
-                    let e = CGEventCreateMouseEvent(std::ptr::null_mut(), t, pt, b);
+                    let e = CGEventCreateMouseEvent(src, t, pt, b);
                     if !e.is_null() {
                         CGEventSetIntegerValueField(e, CG_MOUSE_EVENT_CLICK_STATE, click_count);
+                        CGEventSetIntegerValueField(e, CG_MOUSE_EVENT_BUTTON_NUMBER, b as i64);
+                        CGEventSetFlags(e, flags);
                         CGEventPost(0, e);
                         CFRelease(e);
                     }
                 }
                 "wheel" => {
-                    let wy = (-ev.delta_y.signum() * 3.0) as i32;
-                    let wx = (-ev.delta_x.signum() * 3.0) as i32;
-                    let e = CGEventCreateScrollWheelEvent(std::ptr::null_mut(), 1, 2, wy, wx);
-                    if !e.is_null() {
-                        CGEventPost(0, e);
-                        CFRelease(e);
-                    }
-                }
-                "key_down" | "key_up" => {
-                    if let Some(kc) = mac_keycode(&ev.code) {
-                        let e = CGEventCreateKeyboardEvent(
-                            std::ptr::null_mut(),
-                            kc,
-                            ev.ev_type == "key_down",
+                    let step = input_state()
+                        .lock()
+                        .ok()
+                        .and_then(|mut s| s.on_wheel(ev.delta_x, ev.delta_y));
+                    if let Some((wy, wx, flags, src)) = step {
+                        let e = CGEventCreateScrollWheelEvent(
+                            src,
+                            CG_SCROLL_EVENT_UNIT_PIXEL,
+                            2,
+                            wy,
+                            wx,
                         );
                         if !e.is_null() {
+                            CGEventSetFlags(e, flags);
                             CGEventPost(0, e);
                             CFRelease(e);
                         }
                     }
+                }
+                "key_down" | "key_up" => {
+                    if let Some(kc) = mac_keycode(&ev.code) {
+                        let down = ev.ev_type == "key_down";
+                        let (repeat, flags, src) = input_state()
+                            .lock()
+                            .map(|mut s| s.on_key(kc, down))
+                            .unwrap_or((false, 0, std::ptr::null_mut()));
+                        let e = CGEventCreateKeyboardEvent(src, kc, down);
+                        if !e.is_null() {
+                            if repeat {
+                                CGEventSetIntegerValueField(e, CG_KEYBOARD_EVENT_AUTOREPEAT, 1);
+                            }
+                            CGEventSetFlags(e, flags);
+                            CGEventPost(0, e);
+                            CFRelease(e);
+                        }
+                    }
+                }
+                "text" => {
+                    let src = input_state()
+                        .lock()
+                        .map(|mut s| s.event_source())
+                        .unwrap_or(std::ptr::null_mut());
+                    let mut chunk: Vec<u16> = Vec::with_capacity(TEXT_CHUNK + 1);
+                    for ch in ev.text.chars() {
+                        let special = match ch {
+                            '\r' | '\n' => Some(36u16), // Return
+                            '\t' => Some(48u16),        // Tab
+                            c if c.is_control() => continue,
+                            _ => None,
+                        };
+                        if let Some(kc) = special {
+                            post_unicode_chunk(src, &chunk);
+                            chunk.clear();
+                            post_tap_key(src, kc);
+                            continue;
+                        }
+                        let mut buf = [0u16; 2];
+                        let units = ch.encode_utf16(&mut buf);
+                        if chunk.len() + units.len() > TEXT_CHUNK {
+                            post_unicode_chunk(src, &chunk);
+                            chunk.clear();
+                        }
+                        chunk.extend_from_slice(units);
+                    }
+                    post_unicode_chunk(src, &chunk);
                 }
                 _ => {}
             }
