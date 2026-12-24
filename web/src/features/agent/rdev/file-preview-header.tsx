@@ -14,7 +14,7 @@ import {
   Icon,
   Tooltip,
 } from '../../../components/ui';
-import { copyText } from './compat';
+import { cn, copyText } from './compat';
 import { resolveFileIconName } from './file-visuals';
 import type { Translator } from './types';
 
@@ -24,7 +24,11 @@ export function FilePreviewHeader({
   meta,
   content,
   loading,
+  previewLoading = false,
   connected,
+  hasPreview = false,
+  viewMode,
+  onViewModeChange,
   wrap,
   onWrapChange,
   onRefresh,
@@ -35,7 +39,11 @@ export function FilePreviewHeader({
   meta?: string;
   content: string | null;
   loading: boolean;
+  previewLoading?: boolean;
   connected: boolean;
+  hasPreview?: boolean;
+  viewMode?: 'preview' | 'source';
+  onViewModeChange?: (mode: 'preview' | 'source') => void;
   wrap: boolean;
   onWrapChange: (wrap: boolean) => void;
   onRefresh: () => void;
@@ -86,19 +94,22 @@ export function FilePreviewHeader({
 
   const copyPathLabel = t('agent.copyPath', { label: name });
   const copyContentLabel = t('agent.copyFileContents');
-  const refreshLabel = t(loading ? 'agent.refreshingFile' : 'agent.refresh');
-  const showWrap = content !== null;
+  const spinning = loading || previewLoading;
+  const refreshLabel = t(spinning ? 'agent.refreshingFile' : 'agent.refresh');
+  /* Wrap only affects the source view; rendered previews have their own layout. */
+  const showWrap = content !== null && (!hasPreview || viewMode !== 'preview');
+  const showModeSwitch = hasPreview && Boolean(viewMode && onViewModeChange);
 
   return (
     <div ref={header} className="mb-2 flex shrink-0 items-center gap-2 text-xs">
       <div className="flex min-w-0 flex-1 items-center gap-1.5">
         <Icon
-          name={loading ? 'spinner' : resolveFileIconName(path)}
+          name={spinning ? 'spinner' : resolveFileIconName(path)}
           className={`size-3.5 shrink-0 text-muted-foreground ${
-            loading ? 'animate-spin motion-reduce:animate-none' : ''
+            spinning ? 'animate-spin motion-reduce:animate-none' : ''
           }`}
         />
-        {loading && (
+        {spinning && (
           <span role="status" className="sr-only">
             {refreshLabel}
           </span>
@@ -128,7 +139,7 @@ export function FilePreviewHeader({
                 size="icon"
                 aria-label={refreshLabel}
                 onClick={onRefresh}
-                disabled={!connected || loading}
+                disabled={!connected || spinning}
               >
                 <Icon name="refresh" size={14} />
               </Button>
@@ -148,6 +159,30 @@ export function FilePreviewHeader({
           </>
         )}
       </div>
+
+      {showModeSwitch && (
+        <div
+          role="group"
+          aria-label={t('agent.fileViewMode')}
+          className="inline-flex shrink-0 items-center gap-0.5 rounded-md border border-border p-0.5"
+        >
+          {(['preview', 'source'] as const).map((mode) => (
+            <Button
+              key={mode}
+              kind="quiet"
+              aria-label={t(mode === 'preview' ? 'agent.showPreview' : 'agent.showSource')}
+              aria-pressed={viewMode === mode}
+              onClick={() => onViewModeChange?.(mode)}
+              className={cn(
+                'h-5 rounded-sm px-2 text-2xs',
+                viewMode === mode ? 'bg-surface-recessed text-foreground' : 'text-muted-foreground',
+              )}
+            >
+              {t(mode === 'preview' ? 'agent.canvas.preview' : 'agent.canvas.source')}
+            </Button>
+          ))}
+        </div>
+      )}
 
       {narrow ? (
         <DropdownMenu>
@@ -169,7 +204,7 @@ export function FilePreviewHeader({
                 {copyContentLabel}
               </DropdownMenuItem>
             )}
-            <DropdownMenuItem disabled={!connected || loading} onSelect={onRefresh}>
+            <DropdownMenuItem disabled={!connected || spinning} onSelect={onRefresh}>
               <Icon name="refresh" size={14} />
               {refreshLabel}
             </DropdownMenuItem>

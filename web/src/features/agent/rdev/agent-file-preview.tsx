@@ -83,6 +83,42 @@ function formatBytes(size: number): string {
   return `${(size / 1024 / 1024).toFixed(1)} MB`;
 }
 
+/* Numbered source view shared by plain code files and the source side of
+ * the markdown/CSV/HTML preview toggle. */
+function SourceCodeBlock({
+  text,
+  ext,
+  lineCount,
+  wrap,
+}: {
+  text: string;
+  ext: string;
+  lineCount: number;
+  wrap: boolean;
+}) {
+  return (
+    <div className="flex p-4 font-mono text-xs leading-relaxed">
+      {!wrap && lineCount > 0 && (
+        <div
+          aria-hidden="true"
+          className="mr-3 shrink-0 text-right text-subtle-foreground/60 select-none"
+        >
+          {Array.from({ length: lineCount }, (_, i) => (
+            <div key={i} data-line={i + 1} className="leading-relaxed">
+              {i + 1}
+            </div>
+          ))}
+        </div>
+      )}
+      <div
+        className={cn('min-w-0 flex-1', wrap ? 'whitespace-pre-wrap break-words' : 'whitespace-pre')}
+      >
+        <SyntaxCode code={text} language={ext || null} />
+      </div>
+    </div>
+  );
+}
+
 export function AgentFilePreview({
   deviceId,
   path,
@@ -104,6 +140,15 @@ export function AgentFilePreview({
   const [jumpLine, setJumpLine] = useState('');
   const [jumpError, setJumpError] = useState('');
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+  const [viewMode, setViewMode] = useState<'preview' | 'source'>('preview');
+
+  // A different file always starts on its rendered preview.
+  useEffect(() => {
+    setViewMode('preview');
+    setJumpLine('');
+    setJumpError('');
+  }, [deviceId, path]);
 
   useEffect(() => {
     if (!token || !deviceId) {
@@ -173,6 +218,17 @@ export function AgentFilePreview({
     ext === 'html' || ext === 'htm' || ext === 'csv' || ext === 'md' || ext === 'markdown' ||
     ext === 'diff' || ext === 'patch';
   const codeView = Boolean(file && file.isText && !imageMime && !isRichText);
+  /* Markdown (bounded), CSV and HTML keep a rendered preview plus a source view. */
+  const hasPreview = Boolean(
+    file &&
+      file.isText &&
+      !imageMime &&
+      (ext === 'html' ||
+        ext === 'htm' ||
+        ext === 'csv' ||
+        ((ext === 'md' || ext === 'markdown') && text.length <= 500_000)),
+  );
+  const showSource = codeView || (hasPreview && viewMode === 'source');
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -183,13 +239,16 @@ export function AgentFilePreview({
         content={file?.isText ? text : null}
         loading={loading}
         connected={online}
+        hasPreview={hasPreview}
+        viewMode={viewMode}
+        onViewModeChange={setViewMode}
         wrap={wrap}
         onWrapChange={setWrap}
         onRefresh={() => setReloadKey((k) => k + 1)}
         t={agentT}
       />
 
-      {codeView && (
+      {showSource && (
         <div className="mb-1.5 flex shrink-0 items-center gap-1.5 text-2xs text-muted-foreground">
           <span>跳转到行</span>
           <Input
@@ -248,8 +307,8 @@ export function AgentFilePreview({
       )}
 
       <div
-        ref={scrollRef}
-        className="min-h-0 flex-1 overflow-auto rounded-lg border border-border bg-card"
+        ref={bodyRef}
+        className="relative min-h-0 flex-1 overflow-hidden rounded-lg border border-border bg-card"
       >
         {!online && !file ? (
           <div className="p-4">
@@ -262,53 +321,64 @@ export function AgentFilePreview({
             <Feedback title="读取文件失败">{error}</Feedback>
           </div>
         ) : file ? (
-          imageMime ? (
-            <div className="flex justify-center p-4">
+          hasPreview ? (
+            /* Both panes stay mounted so each keeps its own scroll position;
+             * the inactive pane is inert and invisible. */
+            <>
+              <div
+                aria-hidden={viewMode !== 'preview'}
+                inert={viewMode !== 'preview'}
+                className={cn(
+                  'h-full overflow-auto',
+                  viewMode === 'preview' ? '' : 'pointer-events-none invisible absolute inset-0',
+                )}
+              >
+                {ext === 'html' || ext === 'htm' ? (
+                  <HtmlFilePreview content={text} name={file.name} />
+                ) : ext === 'csv' ? (
+                  <CsvPreview content={text} />
+                ) : (
+                  <div className="p-4">
+                    <Markdown text={text} />
+                  </div>
+                )}
+              </div>
+              <div
+                ref={scrollRef}
+                aria-hidden={viewMode !== 'source'}
+                inert={viewMode !== 'source'}
+                className={cn(
+                  'h-full overflow-auto',
+                  viewMode === 'source' ? '' : 'pointer-events-none invisible absolute inset-0',
+                )}
+              >
+                <SourceCodeBlock text={text} ext={ext} lineCount={lineCount} wrap={wrap} />
+              </div>
+            </>
+          ) : imageMime ? (
+            <div className="flex h-full justify-center overflow-auto p-4">
               <img src={dataUrl} alt={file.name} className="max-w-full rounded-md object-contain" />
             </div>
           ) : videoMime ? (
-            <VideoFilePreview src={dataUrl} name={file.name} t={agentT} />
+            <div ref={scrollRef} className="h-full overflow-auto">
+              <VideoFilePreview src={dataUrl} name={file.name} t={agentT} />
+            </div>
           ) : isPdf || audioMime ? (
-            <DocumentFilePreview
-              src={dataUrl}
-              mime={isPdf ? 'application/pdf' : audioMime!}
-              name={file.name}
-              t={agentT}
-            />
-          ) : file.isText && (ext === 'html' || ext === 'htm') ? (
-            <HtmlFilePreview content={text} name={file.name} />
-          ) : file.isText && ext === 'csv' ? (
-            <CsvPreview content={text} />
-          ) : file.isText && (ext === 'md' || ext === 'markdown') && text.length <= 500_000 ? (
-            <div className="p-4">
-              <Markdown text={text} />
+            <div ref={scrollRef} className="h-full overflow-auto">
+              <DocumentFilePreview
+                src={dataUrl}
+                mime={isPdf ? 'application/pdf' : audioMime!}
+                name={file.name}
+                t={agentT}
+              />
             </div>
           ) : file.isText && (ext === 'diff' || ext === 'patch') ? (
-            <div className="overflow-auto p-2">
+            <div ref={scrollRef} className="h-full overflow-auto p-2">
               <PierreFileDiff patch={text} view="unified" overflow="wrap" />
             </div>
           ) : file.isText ? (
-            <div className="flex p-4 font-mono text-xs leading-relaxed">
-              {!wrap && lineCount > 0 && (
-                <div
-                  aria-hidden="true"
-                  className="mr-3 shrink-0 text-right text-subtle-foreground/60 select-none"
-                >
-                  {Array.from({ length: lineCount }, (_, i) => (
-                    <div key={i} data-line={i + 1} className="leading-relaxed">
-                      {i + 1}
-                    </div>
-                  ))}
-                </div>
-              )}
-              <div
-                className={cn(
-                  'min-w-0 flex-1',
-                  wrap ? 'whitespace-pre-wrap break-words' : 'whitespace-pre',
-                )}
-              >
-                <SyntaxCode code={text} language={ext || null} />
-              </div>
+            <div ref={scrollRef} className="h-full overflow-auto">
+              <SourceCodeBlock text={text} ext={ext} lineCount={lineCount} wrap={wrap} />
             </div>
           ) : (
             <div className="p-4 text-xs text-muted-foreground">二进制文件，暂不支持预览。</div>
@@ -317,9 +387,9 @@ export function AgentFilePreview({
       </div>
       {file?.isText && text && (
         <FileSelectionMenu
-          panelRef={scrollRef}
+          panelRef={bodyRef}
           content={text}
-          mode={ext}
+          mode={hasPreview ? viewMode : ext}
           onAddToChat={onAddToChat ?? (() => {})}
           t={agentT}
         />

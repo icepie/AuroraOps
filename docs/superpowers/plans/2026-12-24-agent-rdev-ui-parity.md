@@ -9,7 +9,7 @@
 - 既定范围内（Phase 0 冻结的 REST+SSE 协议、复用 AuroraOps 工作区、rdev 开发向能力不做）的 UI 对齐与功能对齐已完成并验证：前端 typecheck ✅、49 个测试文件 / 282 测试 ✅、生产构建 ✅；后端 `go test ./internal/module/agent/... ./internal/pkg/agent/... -count=1` ✅。
 - 组件移植：41 → 收尾时为 42 / 72（含 `child-transcript` 等）；其余未移植项均为 Phase 0 范围裁剪（browser/canvas/autojs/skill/goal/worktree/automation/changes）、rdev WS 专属协议实现（thread-sink/protocol/pending-response/queue-actions/use-agent-connection 等）或依赖设备侧新协议（jobs/panel-*）。
 - 后端新增能力：模型目录与线程级模型切换、历史搜索/分页/fork（含编辑分支）/pin/recover/reset、队列（含图片附件、取消/提升/重排）、逐轮 token 用量、子代理（同步委派 + 实时事件 + 取消/引导 + 持久化记录），均有单测覆盖。
-- 已知遗留（记为后续独立阶段）：设备侧异步 jobs 需扩展协议与 Go/Rust 客户端；子代理后台化与子消息明细分页；rdev 剩余测试用例（thread-sink/file-preview/right-panel）；仓库中 `releases` 公开下载文件名断言与实现不一致导致的 `TestClientDownloadsThroughHTTPRouter` 失败属并行改动，与本计划无关。
+- 已知遗留（记为后续独立阶段）：设备侧异步 jobs 需扩展协议与 Go/Rust 客户端；子代理后台化与子消息明细分页；rdev 剩余测试用例（thread-sink/right-panel 等）；仓库中 `releases` 公开下载文件名断言与实现不一致导致的 `TestClientDownloadsThroughHTTPRouter` 失败属并行改动，与本计划无关。
 
 ## 基线与判定
 
@@ -78,10 +78,11 @@
 - [x] 预览头部增强：按扩展名解析文件图标（`file-visuals`：reports 下 md/html→chart、md→file、html→appWindow、其他→fileEdit），文件名点击复制路径、文本内容复制、换行切换、刷新按钮；文件标签同步使用图标
 - [x] 视频/PDF/音频预览：`video-file-preview`（隐藏释放媒体、恢复播放位置）、`document-file-preview`（PDF iframe + 新标签页兜底、音频播放器），按扩展名接入 `AgentFilePreview`
 - [x] `remote-path-browser`：右面板「浏览远程文件」对话框，走 `/opsDevice/files/home` + `/opsDevice/files/list`，路径输入/上级目录/目录深入、点击文件加入预览标签（选中文件复用 `openFileTab`）
-- [x] `file-preview-header`：独立预览头部组件（文件图标、点击复制路径、复制内容、刷新、换行切换；窄面板自动收进 More 菜单），`AgentFilePreview` 改为复用该组件
+- [x] `file-preview-header`：独立预览头部组件（文件图标、点击复制路径、复制内容、刷新、换行切换；窄面板自动收进 More 菜单），`AgentFilePreview` 改为复用该组件；新增**预览/源码切换**（`hasPreview`/`viewMode`/`onViewModeChange`/`previewLoading`，标题区 `role=group`「文件显示方式」分段按钮，预览态隐藏换行开关）
 - [x] 文件读取超时：`AgentFilePreview` 远程读取接入 `AbortController` + 30 秒定时器，超时中止并显示「读取文件超时」；卸载/切换文件时中止旧请求，请求结束清理定时器
 - [x] 文件读取缓存 `file-read-cache`：按 `deviceId:path` 缓存 30 秒、LRU 上限 32，多文件标签来回切换即时显示；手动刷新（`reloadKey > 0`）绕过缓存并更新缓存
 - [x] `file-line-reveal`：文本代码预览增加行号栏（未换行时显示）与「跳转到行」输入（校验范围、换行模式自动切回不换行后定位并居中滚动）
+- [x] `file-preview` 双模式渲染：Markdown（≤500KB）/CSV/HTML 默认渲染预览，可切换带行号的源码视图；两态各自独立滚动容器同时挂载（隐藏态 `inert` + `aria-hidden` + 绝对定位不可见），切换保留滚动位置与 DOM 节点；源码态支持换行与跳转到行；选区菜单挂到外层容器，两种视图均可引用到对话/复制；换文件时重置为预览态
 - [x] `file-selection-menu` + `panel-selection`：文件预览选中文本后浮现「引用到对话 / 复制」菜单（固定在选区上方、点击不丢选区、外部点击/Esc/滚动/缩放关闭；支持 Pierre diff 的 shadow DOM 选区）
 - [x] `file-read-requests` 等价实现（AbortController + 30s 超时 + `cancelled`/epoch 防护 + LRU 缓存）；`canvas-preview` 属 Phase 0 不做的 canvas 工具，不移植
 - [x] `thread-navigation`：会话消息目录（右侧位置导轨 + 用户/Agent 消息索引，点击平滑滚动定位，宽屏且用户消息 ≥3 时显示）
@@ -99,7 +100,7 @@
 
 ### 阶段 5：回归与验收（进行中）
 - [x] 既有前端 216 条测试通过；修复既有 `WorkspaceShell` 悬空 `toggleCompactSidebar` 引用（改为 `toggleSidebar`）
-- [x] 新增 `agent-rdev-components.test.tsx` 24 条；后端 `provider_models_test.go` 4 条、`history_search_test.go` 2 条、`queue_test.go` 2 条、`queue_images_test.go` 2 条、`subagent_test.go` 2 条、`subagent_events_test.go` 3 条、`subagent_control_test.go` 2 条、`subagent_history_test.go` 2 条、`thread_fork_test.go` 3 条、`history_page_test.go` 1 条、`usage_test.go` 1 条、`history_recover_test.go` 1 条、`thread_reset_test.go` 1 条；前端组件测试增至 66 条
+- [x] 新增 `agent-rdev-components.test.tsx` 24 条；后端 `provider_models_test.go` 4 条、`history_search_test.go` 2 条、`queue_test.go` 2 条、`queue_images_test.go` 2 条、`subagent_test.go` 2 条、`subagent_events_test.go` 3 条、`subagent_control_test.go` 2 条、`subagent_history_test.go` 2 条、`thread_fork_test.go` 3 条、`history_page_test.go` 1 条、`usage_test.go` 1 条、`history_recover_test.go` 1 条、`thread_reset_test.go` 1 条；前端组件测试增至 68 条
 - [x] 移植 rdev 契约测试：`ask-card`（IME/Shift+Enter 不提交、自由文本 trim、选项身份与数字快捷键修饰键）、`todo-card`（活跃优先排序、blocked/abandoned 展示、aria-controls/aria-expanded/disclosure）、`slash-command`（失败保留草稿、inactive 不发送、参数校验拒绝）、`thread-rename-input`（IME 忽略、失败重试、Enter+blur 只提交一次、Esc 取消）、`thread-navigation`（双作者索引、跳转与 aria-current、窄屏隐藏、20 刻度上限）
 - [x] `FilePreviewHeader` 窄面板契约测试（ResizeObserver 驱动断点、操作收进「文件操作」菜单、加载态刷新按钮禁用）
 - [ ] 继续移植 rdev `web/tests` 其余相关用例（thread-sink、file-preview、right-panel）——已移植：ask-card、todo-card、slash-command、thread-rename-input、thread-navigation、file-preview-header、panel-shortcut、panel-selection 契约测试
@@ -112,7 +113,7 @@
 
 ## 71 个组件状态（自动生成）
 
-> 已移植 42 / 72；未移植：automation、autonomy、canvas-preview、changes-deck、changes-request、create-project-dialog、cwd-picker、desktop-cast-float、file-preview、file-read-requests、job-cancel、job-guidance、job-notification、jobs-command、jobs-panel、panel-desktop、panel-device、panel-files、panel-terminal、participants、pending-response、protocol、queue-actions、split-panes、thread-sink、use-agent-connection、use-thread-models、use-workspace-history、workspace-history、worktree-control
+> 已移植 42 / 72（按文件名；`file-preview` 由 `agent-file-preview` 对应实现，按角色计 43 / 72）；未移植：automation、autonomy、canvas-preview、changes-deck、changes-request、create-project-dialog、cwd-picker、desktop-cast-float、file-preview、file-read-requests、job-cancel、job-guidance、job-notification、jobs-command、jobs-panel、panel-desktop、panel-device、panel-files、panel-terminal、participants、pending-response、protocol、queue-actions、split-panes、thread-sink、use-agent-connection、use-thread-models、use-workspace-history、workspace-history、worktree-control
 
 | 组件 | 状态 |
 | --- | --- |

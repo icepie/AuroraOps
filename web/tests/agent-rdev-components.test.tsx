@@ -1122,6 +1122,115 @@ describe('FilePreviewHeader narrow layout (rdev contract)', () => {
   });
 });
 
+describe('FilePreviewHeader view mode switch', () => {
+  it('offers preview/source switch only for previewable files and keeps wrap in source', () => {
+    const onViewModeChange = vi.fn();
+    const base = {
+      path: '/home/user/notes.md',
+      name: 'notes.md',
+      content: '# hi',
+      loading: false,
+      connected: true,
+      hasPreview: true,
+      viewMode: 'preview' as const,
+      onViewModeChange,
+      wrap: false,
+      onWrapChange: () => {},
+      onRefresh: () => {},
+      t: agentT,
+    };
+    const previewHtml = renderToStaticMarkup(<FilePreviewHeader {...base} />);
+    expect(previewHtml).toContain('aria-label="文件显示方式"');
+    expect(previewHtml).toContain('aria-label="查看预览"');
+    expect(previewHtml).toContain('aria-label="查看源码"');
+    expect(previewHtml).toContain('aria-label="查看预览" aria-pressed="true"');
+    expect(previewHtml).not.toContain('aria-label="切换换行"');
+
+    const sourceHtml = renderToStaticMarkup(<FilePreviewHeader {...base} viewMode="source" />);
+    expect(sourceHtml).toContain('aria-label="查看源码" aria-pressed="true"');
+    expect(sourceHtml).toContain('aria-label="切换换行"');
+
+    // Without a rendered preview there is no switch and wrap stays available.
+    const plainHtml = renderToStaticMarkup(
+      <FilePreviewHeader {...base} hasPreview={false} viewMode={'source'} />,
+    );
+    expect(plainHtml).not.toContain('aria-label="文件显示方式"');
+    expect(plainHtml).toContain('aria-label="切换换行"');
+
+    const view = mount(<FilePreviewHeader {...base} />);
+    const sourceBtn = view.host.querySelector('[aria-label="查看源码"]') as HTMLButtonElement;
+    act(() => sourceBtn.click());
+    expect(onViewModeChange).toHaveBeenCalledWith('source');
+    view.unmount();
+  });
+});
+
+describe('AgentFilePreview preview/source toggle', () => {
+  it('renders markdown preview first, switches to numbered source, and preserves pane scroll', async () => {
+    const originalFetch = globalThis.fetch;
+    const md = '# 标题\n\n正文 **加粗**';
+    const path = `/tmp/preview-toggle-${Date.now()}.md`;
+    globalThis.fetch = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          code: 0,
+          message: 'ok',
+          data: {
+            path,
+            name: 'README.md',
+            size: md.length,
+            isText: true,
+            modTime: '',
+            data: btoa(unescape(encodeURIComponent(md))),
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    ) as unknown as typeof fetch;
+
+    const view = mount(<AgentFilePreview deviceId={1} path={path} online />);
+    try {
+      await act(async () => {
+        for (let i = 0; i < 6; i++) await Promise.resolve();
+      });
+      const root = view.host;
+      const h1 = root.querySelector('h1');
+      expect(h1?.textContent).toBe('标题');
+      const previewBtn = root.querySelector('[aria-label="查看预览"]') as HTMLButtonElement;
+      const sourceBtn = root.querySelector('[aria-label="查看源码"]') as HTMLButtonElement;
+      expect(previewBtn.getAttribute('aria-pressed')).toBe('true');
+
+      // Preview is active; the source pane is mounted but inert and invisible.
+      expect(h1?.closest('[inert]')).toBeNull();
+      const sourceLine = root.querySelector('[data-line="1"]');
+      expect(sourceLine).not.toBeNull();
+      const sourcePane = sourceLine?.closest('[inert]') as HTMLElement | null;
+      expect(sourcePane).not.toBeNull();
+      expect(sourcePane?.getAttribute('aria-hidden')).toBe('true');
+      expect(root.querySelector('[aria-label="切换换行"]')).toBeNull();
+
+      // Switch to source: preview becomes inert, source pane is active.
+      act(() => sourceBtn.click());
+      expect(sourceBtn.getAttribute('aria-pressed')).toBe('true');
+      expect(h1?.closest('[inert]')).not.toBeNull();
+      const activeSourceLine = root.querySelector('[data-line="1"]');
+      expect(activeSourceLine?.closest('[inert]')).toBeNull();
+      expect(root.querySelector('[aria-label="切换换行"]')).not.toBeNull();
+
+      // The preview pane keeps its DOM node and scroll offset across toggles.
+      const previewPane = h1?.closest('[aria-hidden]') as HTMLElement | null;
+      expect(previewPane).not.toBeNull();
+      previewPane!.scrollTop = 120;
+      act(() => previewBtn.click());
+      expect(root.querySelector('h1')).toBe(h1);
+      expect(previewPane!.scrollTop).toBe(120);
+    } finally {
+      view.unmount();
+      globalThis.fetch = originalFetch;
+    }
+  });
+});
+
 describe('AgentFilePreview read timeout', () => {
   it('aborts a hung remote read after 30s and reports the timeout', async () => {
     vi.useFakeTimers();
