@@ -4,6 +4,7 @@ import { createApiClient } from '../../api/client';
 import { getDevices } from '../../api/operations';
 import { OsIcon } from '../../components/bb/os-icon';
 import {
+  CompactKpiCard,
   ConfirmDialog,
   PageContent,
   PageHeader,
@@ -20,7 +21,6 @@ import {
   Feedback,
   Icon,
   Input,
-  MetricCard,
   PendingRows,
   SegmentedControl,
   cn,
@@ -363,16 +363,17 @@ export function ScheduledTasksPage() {
       />
 
       <PageContent size="wide" className="space-y-4">
-        {/* Top Metrics */}
+        {/* Top Metrics (reusable CompactKpiCard) */}
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <MetricCard title="任务总数" value={String(stats.total)} subtitle="已配置的定时调度策略" />
-          <MetricCard
+          <CompactKpiCard title="任务总数" value={String(stats.total)} meta="定时调度策略" />
+          <CompactKpiCard
             title="运行中"
             value={String(stats.enabled)}
-            subtitle="后台调度器每 30 秒自动巡检触发"
+            meta="每 30s 巡检"
+            topRight={<span className="block size-2 rounded-full bg-success" aria-hidden="true" />}
           />
-          <MetricCard title="已暂停" value={String(stats.paused)} subtitle="暂停后仍可随时手动演练" />
-          <MetricCard title="覆盖受管终端" value={`${stats.covered} 台`} subtitle="启用中任务绑定的去重设备数" />
+          <CompactKpiCard title="已暂停" value={String(stats.paused)} meta="可随时演练" />
+          <CompactKpiCard title="覆盖受管终端" value={`${stats.covered} 台`} meta="启用中去重设备" />
         </div>
 
         {/* Filter Bar */}

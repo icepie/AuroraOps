@@ -166,7 +166,7 @@ export function DashboardPage() {
     const pct = (n: number) => Math.round((n / total) * 100);
     return [
       { key: 'win', label: 'Windows', count: win, pct: pct(win), subtext: `占比 ${pct(win)}% · 在线 ${winOnline}`, colorClass: 'bg-timeline-accent' },
-      { key: 'kylin', label: '银河麒麟 / 国产桌面', count: kylin, pct: pct(kylin), subtext: `占比 ${pct(kylin)}% · 在线 ${kylinOnline}`, colorClass: 'bg-success' },
+      { key: 'kylin', label: '银河麒麟', count: kylin, pct: pct(kylin), subtext: `占比 ${pct(kylin)}% · 在线 ${kylinOnline}`, colorClass: 'bg-success' },
       { key: 'linux', label: 'Linux / 其他', count: linux, pct: pct(linux), subtext: `占比 ${pct(linux)}% · 在线 ${linuxOnline}`, colorClass: 'bg-muted-foreground/50' },
     ];
   }, [deviceList]);

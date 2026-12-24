@@ -4,10 +4,10 @@ import { Button, cn } from '../../ui';
 export interface FloatingBatchBarProps {
   count: number;
   unitLabel?: string;
+  detail?: string;
   onClear: () => void;
   children: ReactNode;
   className?: string;
-  dataAttr?: string;
 }
 
 /**
@@ -17,6 +17,7 @@ export interface FloatingBatchBarProps {
 export function FloatingBatchBar({
   count,
   unitLabel = '台设备',
+  detail,
   onClear,
   children,
   className,
@@ -34,6 +35,7 @@ export function FloatingBatchBar({
       <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-xs font-medium text-foreground tabular-nums">
         <span aria-hidden="true" className="size-1.5 rounded-full bg-timeline-accent" />
         已选 {count} {unitLabel}
+        {detail && <span className="font-normal text-muted-foreground">({detail})</span>}
       </span>
       <span aria-hidden="true" className="h-3.5 w-px bg-border-seam" />
       <div className="flex flex-wrap items-center gap-1">{children}</div>

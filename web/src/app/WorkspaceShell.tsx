@@ -409,11 +409,11 @@ export function WorkspaceShell() {
         type="button"
         onClick={() => setCmdOpen(true)}
         aria-label="全局检索 (⌘K)"
-        className="hidden h-7 cursor-pointer items-center gap-2 rounded-md border border-border-seam bg-surface-recessed/70 px-2.5 text-xs text-muted-foreground transition-colors hover:border-border hover:bg-state-hover hover:text-foreground sm:inline-flex"
+        className="hidden h-8 cursor-pointer items-center gap-2 rounded-lg border border-border-seam/80 bg-surface-recessed/50 px-2.5 text-xs text-muted-foreground transition-colors hover:border-border hover:bg-state-hover hover:text-foreground sm:inline-flex"
       >
         <Icon name="search" size={13} />
-        <span>全局检索</span>
-        <kbd className="rounded border border-border-seam bg-background/80 px-1 py-0.2 font-mono text-[10px] text-subtle-foreground">
+        <span>检索</span>
+        <kbd className="rounded bg-background/70 px-1.5 py-0.5 font-mono text-[10px] leading-none text-subtle-foreground">
           ⌘K
         </kbd>
       </button>

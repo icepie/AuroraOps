@@ -41,6 +41,7 @@ import {
   DataTable,
   FilterBar,
   FilterDropdown,
+  FloatingBatchBar,
   FormField,
   PageContent,
   PageHeader,
@@ -918,57 +919,51 @@ export function AssetLedgerPage() {
               )}
 
               <div className="min-w-0 flex-1 space-y-3">
-                {/* Contextual batch action bar */}
-                {selectedRows.length > 0 && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-primary/30 bg-primary/5 px-3.5 py-2 text-xs">
-                    <span className="font-medium text-foreground">
-                      已勾选 {selectedRows.length} 项（待建档 {selectedUnenrolledDeviceIds.length} ·
-                      已建档 {selectedAssetIds.length}）
-                    </span>
-                    <div className="flex flex-wrap items-center gap-2">
-                      {canEnroll && selectedUnenrolledDeviceIds.length > 0 && (
-                        <Button
-                          type="button"
-                          kind="primary"
-                          disabled={enrollMutation.isPending}
-                          onClick={() =>
-                            enrollMutation.mutate({ deviceIds: selectedUnenrolledDeviceIds })
-                          }
-                          className="whitespace-nowrap"
-                        >
-                          <Icon name="plus" size={13} />
-                          <span>批量建档 ({selectedUnenrolledDeviceIds.length})</span>
-                        </Button>
-                      )}
-                      {canCollect && selectedDeviceIds.length > 0 && (
-                        <Button
-                          type="button"
-                          kind="secondary"
-                          disabled={collectMutation.isPending}
-                          onClick={() => collectMutation.mutate(selectedDeviceIds)}
-                          className="whitespace-nowrap"
-                        >
-                          <Icon name="refresh" size={13} />
-                          <span>批量采集 ({selectedDeviceIds.length})</span>
-                        </Button>
-                      )}
-                      {canBatchUpdate && selectedAssetIds.length > 0 && (
-                        <Button
-                          type="button"
-                          kind="secondary"
-                          onClick={() => setBatchModalOpen(true)}
-                          className="whitespace-nowrap"
-                        >
-                          <Icon name="edit" size={13} />
-                          <span>批量改状态 / 责任人 ({selectedAssetIds.length})</span>
-                        </Button>
-                      )}
-                      <Button type="button" kind="quiet" onClick={() => setRowSelection({})}>
-                        取消选择
-                      </Button>
-                    </div>
-                  </div>
-                )}
+                {/* Contextual floating batch action bar (reusable FloatingBatchBar) */}
+                <FloatingBatchBar
+                  count={selectedRows.length}
+                  unitLabel="项"
+                  detail={`待建档 ${selectedUnenrolledDeviceIds.length} · 已建档 ${selectedAssetIds.length}`}
+                  onClear={() => setRowSelection({})}
+                >
+                  {canEnroll && selectedUnenrolledDeviceIds.length > 0 && (
+                    <Button
+                      type="button"
+                      kind="primary"
+                      disabled={enrollMutation.isPending}
+                      onClick={() =>
+                        enrollMutation.mutate({ deviceIds: selectedUnenrolledDeviceIds })
+                      }
+                      className="h-7 whitespace-nowrap rounded-full px-3 text-xs"
+                    >
+                      <Icon name="plus" size={13} />
+                      <span>批量建档 ({selectedUnenrolledDeviceIds.length})</span>
+                    </Button>
+                  )}
+                  {canCollect && selectedDeviceIds.length > 0 && (
+                    <Button
+                      type="button"
+                      kind="quiet"
+                      disabled={collectMutation.isPending}
+                      onClick={() => collectMutation.mutate(selectedDeviceIds)}
+                      className="h-7 whitespace-nowrap px-2.5 text-xs"
+                    >
+                      <Icon name="refresh" size={13} />
+                      <span>批量采集 ({selectedDeviceIds.length})</span>
+                    </Button>
+                  )}
+                  {canBatchUpdate && selectedAssetIds.length > 0 && (
+                    <Button
+                      type="button"
+                      kind="quiet"
+                      onClick={() => setBatchModalOpen(true)}
+                      className="h-7 whitespace-nowrap px-2.5 text-xs"
+                    >
+                      <Icon name="edit" size={13} />
+                      <span>批量改状态 / 责任人 ({selectedAssetIds.length})</span>
+                    </Button>
+                  )}
+                </FloatingBatchBar>
 
                 <DataTable
                   data={rows}

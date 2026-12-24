@@ -27,7 +27,15 @@
   }
   .workspace--compact-nav .admin-brand { justify-content: center; padding-inline: 0; }
   .workspace--compact-nav .admin-brand > :is(div, a) { gap: 0; }
-  .workspace--compact-nav .admin-navigation { padding-inline: 8px; gap: 6px; }
+  .workspace--compact-nav .admin-navigation {
+    padding-inline: 6px;
+    gap: 4px;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+  .workspace--compact-nav .admin-navigation::-webkit-scrollbar {
+    display: none;
+  }
   .workspace--compact-nav .admin-nav-heading,
   .workspace--compact-nav .admin-nav-external { display: none; }
   .workspace--compact-nav .admin-nav-label,
@@ -42,10 +50,14 @@
     border-top: 1px solid var(--border-seam);
   }
   .workspace--compact-nav .admin-nav-link {
-    min-height: 36px;
+    width: 34px;
+    height: 34px;
+    min-height: 34px;
+    margin-inline: auto;
     justify-content: center;
     gap: 0;
     padding: 0;
+    border-radius: 8px;
   }
   .workspace--compact-nav .admin-sidebar-foot {
     justify-content: center;
@@ -54,9 +66,9 @@
   }
   .workspace--compact-nav .admin-collapse-chevron { transform: rotate(180deg); }
 
-  /* Agent workspace mirrors rdev's 48px app rail + full-height workspace. */
+  /* Agent workspace mirrors rdev's sleek 52px app rail + full-height workspace. */
   .workspace.workspace--compact-nav.workspace--agent-workspace {
-    grid-template-columns: 3rem minmax(0, 1fr);
+    grid-template-columns: 3.25rem minmax(0, 1fr);
   }
   .workspace--agent-workspace .topbar { display: none; }
   .workspace--agent-workspace .admin-sidebar-foot { display: none; }
