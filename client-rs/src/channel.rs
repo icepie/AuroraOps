@@ -1312,9 +1312,26 @@ async fn handle_client_update(
 
     #[cfg(target_os = "windows")]
     {
-        let _ = std::process::Command::new("cmd")
-            .args(["/C", "timeout /t 2 >nul & net stop AuroraOpsAgent & net start AuroraOpsAgent"])
-            .spawn();
+        use std::os::windows::process::CommandExt;
+        const DETACHED_PROCESS: u32 = 0x0000_0008;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
+        // The service manager terminates the service's process tree when the
+        // service stops, so the restart helper must break away from that job.
+        let spawn = |flags: u32| {
+            std::process::Command::new("cmd")
+                .args([
+                    "/C",
+                    "timeout /t 2 >nul & net stop AuroraOpsAgent & timeout /t 3 >nul & net start AuroraOpsAgent",
+                ])
+                .creation_flags(flags)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+        };
+        let base = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP;
+        let _ = spawn(base | CREATE_BREAKAWAY_FROM_JOB).or_else(|_| spawn(base));
     }
     #[cfg(unix)]
     {
