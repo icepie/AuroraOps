@@ -2318,13 +2318,6 @@ export function DesktopWorkspace({
               />
 
               <InlineSwitch
-                label="远程音频"
-                title="开启远程设备系统音频单向回传（默认静音）"
-                checked={sessionOpts.audioEnabled}
-                onChange={(audioEnabled) => updateSessionOpts({ audioEnabled })}
-              />
-
-              <InlineSwitch
                 label="防休眠"
                 title="远程协助期间阻止受管设备息屏或进入休眠"
                 checked={sessionOpts.preventSleep}
