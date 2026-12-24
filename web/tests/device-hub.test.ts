@@ -31,10 +31,22 @@ describe('Device Hub capability registry', () => {
     expect(ids).toContain('files');
     expect(ids).toContain('telemetry');
     expect(ids).toContain('network');
+    expect(ids).toContain('kylin');
+    expect(ids).not.toContain('uos');
     expect(ids).toContain('inventory');
     expect(ids).toContain('tamper');
 
+    const winIds = resolveDeviceModules({ osName: 'Windows 11 Pro' }).map((m) => m.id);
+    expect(winIds).not.toContain('kylin');
+    expect(winIds).not.toContain('uos');
+
+    const uosIds = resolveDeviceModules({ osName: 'UnionTech OS Desktop 20' }).map((m) => m.id);
+    expect(uosIds).toContain('uos');
+    expect(uosIds).not.toContain('kylin');
+
     expect(isValidDeviceModuleId('network')).toBe(true);
+    expect(isValidDeviceModuleId('kylin')).toBe(true);
+    expect(isValidDeviceModuleId('uos')).toBe(true);
     expect(isValidDeviceModuleId('files')).toBe(true);
     expect(isValidDeviceModuleId('unknown-mod')).toBe(false);
   });

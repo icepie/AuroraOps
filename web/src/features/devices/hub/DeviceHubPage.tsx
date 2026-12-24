@@ -40,6 +40,7 @@ import { overlayDeviceStatuses } from '../status-stream';
 import { useDeviceStatus } from '../use-device-status';
 import { DeviceOverviewPanel } from './DeviceOverviewPanel';
 import { DeviceNetworkPanel } from './DeviceNetworkPanel';
+import { PlatformExclusivePanel } from './PlatformExclusivePanel';
 import {
   DEVICE_MODULE_GROUPS,
   detectOsFamily,
@@ -448,6 +449,13 @@ export function DeviceHubPage() {
                 ) : activeModule === 'network' ? (
                   <DeviceNetworkPanel
                     device={data}
+                    online={effectiveOnline}
+                    token={session?.token ?? ''}
+                  />
+                ) : activeModule === 'kylin' || activeModule === 'uos' ? (
+                  <PlatformExclusivePanel
+                    device={data}
+                    platform={activeModule}
                     online={effectiveOnline}
                     token={session?.token ?? ''}
                   />

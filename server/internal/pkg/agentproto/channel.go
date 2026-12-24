@@ -52,6 +52,9 @@ const (
 	FrameNetworkReq = "network_req"
 	FrameNetworkRes = "network_res"
 
+	FramePlatformReq = "platform_req"
+	FramePlatformRes = "platform_res"
+
 	FrameDesktopOpen      = "desktop_open"
 	FrameDesktopConfig    = "desktop_config"
 	FrameDesktopInput     = "desktop_input"

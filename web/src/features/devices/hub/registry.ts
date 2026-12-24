@@ -12,9 +12,11 @@ export type DeviceModuleId =
   | 'telemetry'
   | 'network'
   | 'inventory'
-  | 'tamper';
+  | 'tamper'
+  | 'kylin'
+  | 'uos';
 
-export type DeviceModuleGroup = 'overview' | 'remote' | 'system';
+export type DeviceModuleGroup = 'overview' | 'remote' | 'system' | 'platform';
 
 export interface DeviceModuleDef {
   id: DeviceModuleId;
@@ -36,6 +38,7 @@ export const DEVICE_MODULE_GROUPS: ReadonlyArray<{ id: DeviceModuleGroup; label:
   { id: 'overview', label: '概览与操作' },
   { id: 'remote', label: '远程控制' },
   { id: 'system', label: '系统与安全' },
+  { id: 'platform', label: '平台专属' },
 ];
 
 export const DEVICE_MODULES: ReadonlyArray<DeviceModuleDef> = [
@@ -105,6 +108,24 @@ export const DEVICE_MODULES: ReadonlyArray<DeviceModuleDef> = [
     label: '防篡改保护',
     description: '客户端自保护与安全卸载管控',
     icon: 'shield',
+    allowOffline: true,
+  },
+  {
+    id: 'kylin',
+    group: 'platform',
+    label: '银河麒麟专属',
+    description: '激活授权状态、kysec 安全中心与 APT 软件源',
+    icon: 'shield',
+    osFamilies: ['kylin'],
+    allowOffline: true,
+  },
+  {
+    id: 'uos',
+    group: 'platform',
+    label: '统信 UOS 专属',
+    description: '系统激活状态、开发者模式与 APT 软件源',
+    icon: 'shield',
+    osFamilies: ['uos'],
     allowOffline: true,
   },
 ];

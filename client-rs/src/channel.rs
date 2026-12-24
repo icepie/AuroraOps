@@ -627,6 +627,36 @@ impl AgentChannel {
                                             let _ = tx_clone.send(res).await;
                                         });
                                     }
+                                    "platform_req" => {
+                                        let tx_clone = tx.clone();
+                                        tokio::spawn(async move {
+                                            let req_id = frame.request_id.clone();
+                                            let payload = frame.payload.clone().unwrap_or(serde_json::Value::Null);
+                                            let res = tokio::task::spawn_blocking(move || {
+                                                match crate::platform_ops::handle_platform_rpc(&payload) {
+                                                    Ok(data) => AgentFrame {
+                                                        frame_type: "platform_res".into(),
+                                                        request_id: req_id,
+                                                        payload: Some(data),
+                                                        ..Default::default()
+                                                    },
+                                                    Err(err) => AgentFrame {
+                                                        frame_type: "platform_res".into(),
+                                                        request_id: req_id,
+                                                        error: Some(err.to_string()),
+                                                        ..Default::default()
+                                                    },
+                                                }
+                                            })
+                                            .await
+                                            .unwrap_or_else(|e| AgentFrame {
+                                                frame_type: "platform_res".into(),
+                                                error: Some(e.to_string()),
+                                                ..Default::default()
+                                            });
+                                            let _ = tx_clone.send(res).await;
+                                        });
+                                    }
                                     "term_open" | "term_input" | "term_resize" | "term_close" => {
                                         term_mgr.handle_frame(tx.clone(), frame);
                                     }
