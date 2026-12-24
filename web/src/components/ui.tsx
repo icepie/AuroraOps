@@ -2,6 +2,25 @@ import { createContext, forwardRef, useContext } from 'react';
 import type { ButtonHTMLAttributes, ComponentPropsWithoutRef, ReactElement, ReactNode } from 'react';
 import * as Tip from '@radix-ui/react-tooltip';
 import { HugeiconsIcon } from '@hugeicons/react';
+import ArrowExpandIcon from '@hugeicons/core-free-icons/ArrowExpandIcon';
+import ArrowMoveDownLeftIcon from '@hugeicons/core-free-icons/ArrowMoveDownLeftIcon';
+import ArrowShrinkIcon from '@hugeicons/core-free-icons/ArrowShrinkIcon';
+import BarChartIcon from '@hugeicons/core-free-icons/BarChartIcon';
+import BubbleChatAddIcon from '@hugeicons/core-free-icons/BubbleChatAddIcon';
+import BubbleChatIcon from '@hugeicons/core-free-icons/BubbleChatIcon';
+import CancelCircleIcon from '@hugeicons/core-free-icons/CancelCircleIcon';
+import CheckmarkCircle02Icon from '@hugeicons/core-free-icons/CheckmarkCircle02Icon';
+import Edit04Icon from '@hugeicons/core-free-icons/Edit04Icon';
+import FileEmpty02Icon from '@hugeicons/core-free-icons/FileEmpty02Icon';
+import Folder02Icon from '@hugeicons/core-free-icons/Folder02Icon';
+import LayoutTwoRowIcon from '@hugeicons/core-free-icons/Layout2RowIcon';
+import Layers01Icon from '@hugeicons/core-free-icons/Layers01Icon';
+import SidebarLeftIcon from '@hugeicons/core-free-icons/SidebarLeftIcon';
+import SidebarRightIcon from '@hugeicons/core-free-icons/SidebarRightIcon';
+import SourceCodeIcon from '@hugeicons/core-free-icons/SourceCodeIcon';
+import SquareIcon from '@hugeicons/core-free-icons/SquareIcon';
+import TextWrapIcon from '@hugeicons/core-free-icons/TextWrapIcon';
+import ViewOffIcon from '@hugeicons/core-free-icons/ViewOffIcon';
 import Activity01Icon from '@hugeicons/core-free-icons/Activity01Icon';
 import Add01Icon from '@hugeicons/core-free-icons/Add01Icon';
 import AlertCircleIcon from '@hugeicons/core-free-icons/AlertCircleIcon';
@@ -16,13 +35,9 @@ import ArrowUpDownIcon from '@hugeicons/core-free-icons/ArrowUpDownIcon';
 import AttachmentIcon from '@hugeicons/core-free-icons/AttachmentIcon';
 import Cancel01Icon from '@hugeicons/core-free-icons/Cancel01Icon';
 import ChevronDownIcon from '@hugeicons/core-free-icons/ChevronDownIcon';
-import ChevronRightIcon from '@hugeicons/core-free-icons/ChevronRightIcon';
-import CornerDownLeftIcon from '@hugeicons/core-free-icons/CornerDownLeftIcon';
 import CdIcon from '@hugeicons/core-free-icons/CdIcon';
 import ChartLineData01Icon from '@hugeicons/core-free-icons/ChartLineData01Icon';
 import CheckListIcon from '@hugeicons/core-free-icons/CheckListIcon';
-import CircleCheckIcon from '@hugeicons/core-free-icons/CircleCheckIcon';
-import CircleXIcon from '@hugeicons/core-free-icons/CircleXIcon';
 import Clock01Icon from '@hugeicons/core-free-icons/Clock01Icon';
 import ComputerIcon from '@hugeicons/core-free-icons/ComputerIcon';
 import ComputerTerminal01Icon from '@hugeicons/core-free-icons/ComputerTerminal01Icon';
@@ -34,12 +49,10 @@ import Delete02Icon from '@hugeicons/core-free-icons/Delete02Icon';
 import Download01Icon from '@hugeicons/core-free-icons/Download01Icon';
 import Edit02Icon from '@hugeicons/core-free-icons/Edit02Icon';
 import File01Icon from '@hugeicons/core-free-icons/File01Icon';
-import FileEditIcon from '@hugeicons/core-free-icons/FileEditIcon';
 import FileExportIcon from '@hugeicons/core-free-icons/FileExportIcon';
 import FilterHorizontalIcon from '@hugeicons/core-free-icons/FilterHorizontalIcon';
 import Folder01Icon from '@hugeicons/core-free-icons/Folder01Icon';
 import FolderEditIcon from '@hugeicons/core-free-icons/FolderEditIcon';
-import FolderOpenIcon from '@hugeicons/core-free-icons/FolderOpenIcon';
 import GlobalIcon from '@hugeicons/core-free-icons/GlobalIcon';
 import HardDriveIcon from '@hugeicons/core-free-icons/HardDriveIcon';
 import HelpCircleIcon from '@hugeicons/core-free-icons/HelpCircleIcon';
@@ -53,12 +66,8 @@ import Loading03Icon from '@hugeicons/core-free-icons/Loading03Icon';
 import LockIcon from '@hugeicons/core-free-icons/LockIcon';
 import Logout01Icon from '@hugeicons/core-free-icons/Logout01Icon';
 import Menu01Icon from '@hugeicons/core-free-icons/Menu01Icon';
-import MessageSquareIcon from '@hugeicons/core-free-icons/MessageSquareIcon';
-import MessageSquarePlusIcon from '@hugeicons/core-free-icons/MessageSquarePlusIcon';
 import Moon02Icon from '@hugeicons/core-free-icons/Moon02Icon';
 import MoreHorizontalIcon from '@hugeicons/core-free-icons/MoreHorizontalIcon';
-import PanelLeftIcon from '@hugeicons/core-free-icons/PanelLeftIcon';
-import PanelRightIcon from '@hugeicons/core-free-icons/PanelRightIcon';
 import Mouse01Icon from '@hugeicons/core-free-icons/Mouse01Icon';
 import Notification01Icon from '@hugeicons/core-free-icons/Notification01Icon';
 import PinIcon from '@hugeicons/core-free-icons/PinIcon';
@@ -69,7 +78,6 @@ import Search01Icon from '@hugeicons/core-free-icons/Search01Icon';
 import SecurityCheckIcon from '@hugeicons/core-free-icons/SecurityCheckIcon';
 import ServerStack01Icon from '@hugeicons/core-free-icons/ServerStack01Icon';
 import Settings01Icon from '@hugeicons/core-free-icons/Settings01Icon';
-import Square01Icon from '@hugeicons/core-free-icons/Square01Icon';
 import SquareUnlock02Icon from '@hugeicons/core-free-icons/SquareUnlock02Icon';
 import StopIcon from '@hugeicons/core-free-icons/StopIcon';
 import Shield01Icon from '@hugeicons/core-free-icons/Shield01Icon';
@@ -81,7 +89,6 @@ import Tv01Icon from '@hugeicons/core-free-icons/Tv01Icon';
 import UsbConnected01Icon from '@hugeicons/core-free-icons/UsbConnected01Icon';
 import UserGroupIcon from '@hugeicons/core-free-icons/UserGroupIcon';
 import ViewIcon from '@hugeicons/core-free-icons/ViewIcon';
-import ViewOffSlashIcon from '@hugeicons/core-free-icons/ViewOffSlashIcon';
 import Wifi01Icon from '@hugeicons/core-free-icons/Wifi01Icon';
 import ZapIcon from '@hugeicons/core-free-icons/ZapIcon';
 import { cva, type VariantProps } from 'class-variance-authority';
@@ -155,7 +162,7 @@ const icons = {
   more: MoreHorizontalIcon,
   pin: PinIcon,
   eye: ViewIcon,
-  eyeOff: ViewOffSlashIcon,
+  eyeOff: ViewOffIcon,
   keyboard: KeyboardIcon,
   mouse: Mouse01Icon,
   printer: PrinterIcon,
@@ -165,24 +172,33 @@ const icons = {
   brain: AiBrain01Icon,
   paperclip: AttachmentIcon,
   chevronDown: ChevronDownIcon,
-  chevronRight: ChevronRightIcon,
-  cornerDownLeft: CornerDownLeftIcon,
-  messageSquare: MessageSquareIcon,
-  messagePlus: MessageSquarePlusIcon,
-  panelLeft: PanelLeftIcon,
-  panelRight: PanelRightIcon,
-  square: Square01Icon,
+  chevronRight: ArrowRight01Icon,
+  cornerDownLeft: ArrowMoveDownLeftIcon,
+  messageSquare: BubbleChatIcon,
+  messagePlus: BubbleChatAddIcon,
+  panelLeft: SidebarLeftIcon,
+  panelRight: SidebarRightIcon,
+  square: SquareIcon,
   stop: StopIcon,
   trash: TrashIcon,
   zap: ZapIcon,
-  circleCheck: CircleCheckIcon,
-  circleX: CircleXIcon,
+  circleCheck: CheckmarkCircle02Icon,
+  circleX: CancelCircleIcon,
   spinner: Loading03Icon,
   toolbox: ToolboxIcon,
   helpCircle: HelpCircleIcon,
-  folderOpen: FolderOpenIcon,
+  folderOpen: Folder02Icon,
   appWindow: AppWindowIcon,
-  fileEdit: FileEditIcon,
+  fileEdit: Edit04Icon,
+  /* rdev-parity glyphs (match rdev/web/ui/components/agent semantics). */
+  textWrap: TextWrapIcon,
+  rows2: LayoutTwoRowIcon,
+  layers: Layers01Icon,
+  fileEmpty: FileEmpty02Icon,
+  sourceCode: SourceCodeIcon,
+  chartColumn: BarChartIcon,
+  maximize: ArrowExpandIcon,
+  minimize: ArrowShrinkIcon,
 } as const;
 
 export type IconName = keyof typeof icons;

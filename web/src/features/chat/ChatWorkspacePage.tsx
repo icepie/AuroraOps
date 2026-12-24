@@ -38,6 +38,10 @@ import { useSession } from '../../state/session';
 import { DeviceRail } from '../devices/DeviceRail';
 import { useDeviceRailGroups } from '../devices/use-device-rail-groups';
 import { AgentRightPanel, type AgentRightPanelTab } from '../agent/rdev/right-panel';
+import { ImagePreview } from '../agent/rdev/image-preview';
+import { Markdown } from '../agent/rdev/markdown';
+import { ScrollToBottomButton } from '../agent/rdev/scroll-to-bottom-button';
+import { useComposerTextDraft } from '../agent/rdev/use-composer-text-draft';
 import { BroadcastNoticeDialog } from './BroadcastNoticeDialog';
 import {
   clearChatConversation,
@@ -64,7 +68,7 @@ function formatClock(iso?: string) {
   if (!iso) return '';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
-  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
 }
 
 function dayKey(iso?: string) {
@@ -81,7 +85,7 @@ function formatDayLabel(iso?: string) {
   const yesterday = new Date(today.getTime() - 86_400_000);
   if (d.toDateString() === today.toDateString()) return '今天';
   if (d.toDateString() === yesterday.toDateString()) return '昨天';
-  return d.toLocaleDateString([], {
+  return d.toLocaleDateString('zh-CN', {
     year: d.getFullYear() === today.getFullYear() ? undefined : 'numeric',
     month: 'long',
     day: 'numeric',
@@ -107,11 +111,9 @@ function levelBadge(level: ChatMessage['level']) {
 function AttachmentBubble({
   token,
   att,
-  onPreview,
 }: {
   token: string;
   att: ChatAttachment;
-  onPreview: (url: string, name: string) => void;
 }) {
   const [thumbUrl, setThumbUrl] = useState('');
   const [downloading, setDownloading] = useState(false);
@@ -156,17 +158,13 @@ function AttachmentBubble({
     return (
       <div className="mt-1.5 space-y-1">
         {thumbUrl ? (
-          <button
-            type="button"
-            onClick={() => onPreview(thumbUrl, att.fileName)}
-            className="block cursor-pointer overflow-hidden rounded-lg border border-border-seam bg-black/10"
-          >
-            <img
-              src={thumbUrl}
-              alt={att.fileName}
-              className="max-h-52 max-w-[260px] object-contain transition-transform hover:scale-[1.02]"
-            />
-          </button>
+          /* Reuse the agent page's image preview: thumbnail button + zoomable lightbox. */
+          <ImagePreview
+            src={thumbUrl}
+            name={att.fileName}
+            sent
+            className="max-h-52 max-w-[260px]"
+          />
         ) : (
           <div className="flex h-24 w-40 items-center justify-center rounded-lg border border-border-seam bg-surface-recessed text-xs text-muted-foreground">
             加载图片中…
@@ -250,7 +248,8 @@ export function ChatWorkspacePage() {
     ? Number(deviceIdParam)
     : 0;
   const { refresh: refreshGroups, ...railGroups } = useDeviceRailGroups();
-  const [draft, setDraft] = useState('');
+  const draftKey = selectedDeviceId > 0 ? `chat:${selectedDeviceId}` : 'chat:new';
+  const [draft, setDraft] = useComposerTextDraft(draftKey);
   const [level, setLevel] = useState<'info' | 'warning' | 'urgent'>('info');
   const [requireAck, setRequireAck] = useState(false);
   const [stagedFile, setStagedFile] = useState<File | null>(null);
@@ -258,7 +257,6 @@ export function ChatWorkspacePage() {
   const [dragging, setDragging] = useState(false);
   const [clearOpen, setClearOpen] = useState(false);
   const [broadcastOpen, setBroadcastOpen] = useState(false);
-  const [lightbox, setLightbox] = useState<{ url: string; name: string } | null>(null);
   const [notifPerm, setNotifPerm] = useState<string>(() =>
     typeof Notification !== 'undefined' ? Notification.permission : 'unsupported',
   );
@@ -269,7 +267,18 @@ export function ChatWorkspacePage() {
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const listBottomRef = useRef<HTMLDivElement>(null);
+  const msgsScrollRef = useRef<HTMLDivElement>(null);
   const chatStageRef = useRef<HTMLDivElement>(null);
+  const [atBottom, setAtBottom] = useState(true);
+  const updateAtBottom = useCallback(() => {
+    const el = msgsScrollRef.current;
+    if (!el) return;
+    setAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < 48);
+  }, []);
+  const scrollToBottom = useCallback(() => {
+    listBottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+    setAtBottom(true);
+  }, []);
 
   const convsQuery = useQuery({
     queryKey: ['ops-chat-conversations'],
@@ -371,6 +380,7 @@ export function ChatWorkspacePage() {
 
   useEffect(() => {
     listBottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+    setAtBottom(true);
   }, [messages.length, selectedDeviceId]);
 
   // Live WS subscription keeps active thread & conversation list synchronized instantly.
@@ -512,15 +522,6 @@ export function ChatWorkspacePage() {
     { tab: 'files', icon: 'folder', label: '文件管理' },
     { tab: 'telemetry', icon: 'activity', label: '性能监控' },
   ];
-
-  useEffect(() => {
-    if (!lightbox) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setLightbox(null);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [lightbox]);
 
   return (
     <SplitWorkspace
@@ -677,7 +678,11 @@ export function ChatWorkspacePage() {
             />
 
             {/* Messages (token-driven stream inset) */}
-            <div className="ao-pane-stream min-h-0 flex-1 overflow-y-auto bg-surface-recessed/25">
+            <div
+              ref={msgsScrollRef}
+              onScroll={updateAtBottom}
+              className="ao-pane-stream min-h-0 flex-1 overflow-y-auto bg-surface-recessed/25"
+            >
               {msgsQuery.isPending ? (
                 <PendingRows label="正在加载消息记录…" />
               ) : msgsQuery.isError ? (
@@ -754,7 +759,7 @@ export function ChatWorkspacePage() {
                             </Badge>
                           </div>
                           {m.content && (
-                            <p className="mt-2 whitespace-pre-wrap text-xs text-foreground">{m.content}</p>
+                            <Markdown text={m.content} className="mt-2 text-xs" />
                           )}
                           {m.supportStatus === 'pending' && (
                             <div className="mt-3 flex items-center gap-2">
@@ -783,13 +788,14 @@ export function ChatWorkspacePage() {
                               : 'border border-border-seam bg-card text-foreground',
                           )}
                         >
-                          {m.content && <div className="whitespace-pre-wrap break-words leading-relaxed">{m.content}</div>}
-                          {m.attachment && (
-                            <AttachmentBubble
-                              token={token}
-                              att={m.attachment}
-                              onPreview={(url, name) => setLightbox({ url, name })}
+                          {m.content && (
+                            <Markdown
+                              text={m.content}
+                              className={cn('text-xs leading-relaxed', isAdmin && 'text-primary-foreground')}
                             />
+                          )}
+                          {m.attachment && (
+                            <AttachmentBubble token={token} att={m.attachment} />
                           )}
                         </div>
                       )}
@@ -800,6 +806,11 @@ export function ChatWorkspacePage() {
               )}
               <div ref={listBottomRef} />
             </div>
+            <ScrollToBottomButton
+              visible={!atBottom}
+              label="滚动到底部"
+              onClick={scrollToBottom}
+            />
 
             {/* Composer (token-aligned inset) */}
             <div className="shrink-0 bg-surface-recessed/25 px-[var(--ao-space-pane-pad-x)] pb-4 pt-2">
@@ -937,33 +948,6 @@ export function ChatWorkspacePage() {
         />
       )}
 
-      {lightbox && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={lightbox.name}
-          tabIndex={-1}
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') setLightbox(null);
-          }}
-          onClick={() => setLightbox(null)}
-          className="fixed inset-0 z-100 flex items-center justify-center bg-black/80 p-6"
-        >
-          <div className="relative max-h-full max-w-4xl space-y-2 text-center" onClick={(e) => e.stopPropagation()}>
-            <button
-              type="button"
-              autoFocus
-              aria-label="关闭预览"
-              onClick={() => setLightbox(null)}
-              className="absolute -top-3 -right-3 flex size-7 cursor-pointer items-center justify-center rounded-full bg-surface text-foreground shadow"
-            >
-              ×
-            </button>
-            <img src={lightbox.url} alt={lightbox.name} className="max-h-[80vh] rounded-lg object-contain" />
-            <div className="text-xs text-white/80">{lightbox.name}</div>
-          </div>
-        </div>
-      )}
     </SplitWorkspace>
   );
 }

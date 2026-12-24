@@ -90,9 +90,9 @@ export function MessageActionBar({
               <div className="mt-1 border-t border-border px-2 pt-2 pb-1 text-xs text-subtle-foreground">
                 <time
                   dateTime={new Date(timestamp).toISOString()}
-                  title={new Date(timestamp).toLocaleString()}
+                  title={new Date(timestamp).toLocaleString('zh-CN', { hour12: false })}
                 >
-                  {new Date(timestamp).toLocaleString()}
+                  {new Date(timestamp).toLocaleString('zh-CN', { hour12: false })}
                 </time>
               </div>
             )}

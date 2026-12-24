@@ -49,6 +49,36 @@ const DOCK_LABELS: Record<PanelDock, string> = {
   bottom: '停靠底部',
 };
 
+/* Mini pane-arrangement diagram from rdev's right-panel.tsx: the filled
+ * region marks the side the pane docks to (used by the dock trigger and
+ * each dock option instead of a generic table icon). */
+const ARRANGEMENT_REGION_CLASS: Record<PanelDock, string> = {
+  left: 'inset-y-[3px] left-[3px] w-2.5',
+  right: 'inset-y-[3px] right-[3px] w-2.5',
+  top: 'inset-x-[3px] top-[3px] h-1.5',
+  bottom: 'inset-x-[3px] bottom-[3px] h-1.5',
+};
+
+export function ArrangementGlyph({
+  side,
+  className,
+}: {
+  side: PanelDock;
+  className?: string;
+}) {
+  return (
+    <span
+      data-pane-arrangement-glyph={side}
+      aria-hidden
+      className={cn('relative block h-5 w-8 rounded-[5px] border-2 border-current', className)}
+    >
+      <span
+        className={cn('absolute rounded-[2px] bg-current', ARRANGEMENT_REGION_CLASS[side])}
+      />
+    </span>
+  );
+}
+
 const PANEL_TABS: ReadonlyArray<{
   id: AgentRightPanelTab;
   label: string;
@@ -57,7 +87,7 @@ const PANEL_TABS: ReadonlyArray<{
 }> = [
   { id: 'files', label: '文件', icon: 'folder', statusLabel: '文件浏览' },
   { id: 'terminal', label: '终端', icon: 'terminal', statusLabel: '远程终端' },
-  { id: 'desktop', label: '桌面', icon: 'monitor', statusLabel: '实时桌面' },
+  { id: 'desktop', label: '桌面', icon: 'device', statusLabel: '实时桌面' },
   { id: 'telemetry', label: '监控', icon: 'activity', statusLabel: '实时遥测' },
 ];
 
@@ -239,12 +269,19 @@ export function AgentRightPanel({
                     aria-label="面板停靠位置"
                     title="面板停靠位置"
                   >
-                    <Icon name="columns" size={15} />
+                    <ArrangementGlyph side={dock} className="h-4 w-6" />
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
                   {(['right', 'left', 'top', 'bottom'] as const).map((side) => (
                     <DropdownMenuItem key={side} onSelect={() => onDockChange(side)}>
+                      <ArrangementGlyph
+                        side={side}
+                        className={cn(
+                          'h-4 w-6 shrink-0',
+                          dock === side ? 'text-foreground' : 'text-muted-foreground',
+                        )}
+                      />
                       <span className="flex-1">{DOCK_LABELS[side]}</span>
                       {dock === side && <Icon name="check" className="size-3.5 shrink-0" />}
                     </DropdownMenuItem>
@@ -287,7 +324,7 @@ export function AgentRightPanel({
               aria-label="切换面板设备"
             >
               <span className="truncate">{deviceRow?.name ?? '选择设备'}</span>
-              <Icon name="chevronDown" className="size-3 shrink-0" />
+              <Icon name="down" className="size-3 shrink-0" />
             </Button>
 
             <Tooltip>
@@ -300,7 +337,7 @@ export function AgentRightPanel({
                   aria-label={full ? '退出全屏' : '最大化右侧面板'}
                   aria-pressed={full}
                 >
-                  <span className="text-sm leading-none">{full ? '⤡' : '⤢'}</span>
+                  <Icon name={full ? 'minimize' : 'maximize'} size={14} />
                 </Button>
               </TooltipTrigger>
               <TooltipContent>{full ? '退出全屏' : '最大化右侧面板'}</TooltipContent>

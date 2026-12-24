@@ -568,7 +568,7 @@ export function AgentThreadSidebar({
 
               <DropdownMenuSub>
                 <DropdownMenuSubTrigger>
-                  <Icon name="rows" className="size-3.5" />
+                  <Icon name="layers" className="size-3.5" />
                   分组视图
                 </DropdownMenuSubTrigger>
                 <DropdownMenuSubContent>
@@ -807,7 +807,7 @@ export function AgentThreadSidebar({
                 <span className="min-w-0 flex-1 truncate" title={selectedDeviceLabel}>
                   {selectedDeviceLabel}
                 </span>
-                <Icon name="chevronDown" className="size-3 shrink-0 opacity-75" />
+                <Icon name="down" className="size-3 shrink-0 opacity-75" />
               </button>
             </PopoverTrigger>
             <PopoverContent

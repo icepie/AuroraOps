@@ -1,7 +1,7 @@
 /* Extension-based file icon resolution for right-panel file surfaces (tab
- * strip, preview header). Adapted from rdev's file-visuals.ts to AuroraOps'
- * icon names: markdown in a reports/ directory → chart, markdown → file,
- * html → appWindow, everything else → fileEdit. */
+ * strip, preview header). Mirrors rdev's file-visuals.ts with rdev-parity
+ * icon keys: markdown/html in a reports/ directory → chartColumn,
+ * markdown → fileEmpty, html → appWindow, everything else → sourceCode. */
 import type { IconName } from '../../../components/ui';
 
 function fileName(path: string): string {
@@ -29,8 +29,8 @@ export function resolveFileIconName(path: string): IconName {
   const isMarkdown = extension === 'md' || extension === 'markdown';
   const isHtml = extension === 'html' || extension === 'htm';
 
-  if (inReports && (isMarkdown || isHtml)) return 'chart';
-  if (isMarkdown) return 'file';
+  if (inReports && (isMarkdown || isHtml)) return 'chartColumn';
+  if (isMarkdown) return 'fileEmpty';
   if (isHtml) return 'appWindow';
-  return 'fileEdit';
+  return 'sourceCode';
 }

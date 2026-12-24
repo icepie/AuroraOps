@@ -63,7 +63,7 @@ export function formatUptime(seconds?: number | null): string {
 export function formatClockTime(ts: number): string {
   const d = new Date(ts);
   if (Number.isNaN(d.getTime())) return '';
-  return d.toLocaleTimeString([], {
+  return d.toLocaleTimeString('zh-CN', {
     hour: '2-digit',
     minute: '2-digit',
     second: '2-digit',

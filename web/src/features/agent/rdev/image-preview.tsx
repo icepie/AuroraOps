@@ -10,7 +10,7 @@ import { cn } from './compat';
 type PreviewImage = { src: string; name: string };
 
 const isPreviewSource = (src: string) =>
-  /^data:image\/(?:png|jpeg|jpg|gif|webp|avif|bmp);base64,/.test(src);
+  /^data:image\/(?:png|jpeg|jpg|gif|webp|avif|bmp);base64,/.test(src) || /^blob:/.test(src);
 
 const CHECKER_STYLE: React.CSSProperties = {
   backgroundColor: 'color-mix(in oklch, var(--foreground) 5%, var(--background))',

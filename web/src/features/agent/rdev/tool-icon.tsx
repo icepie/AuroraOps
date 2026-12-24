@@ -6,7 +6,7 @@ const TOOL_ICON_NAMES: Record<string, IconName> = {
   shell: 'terminal',
   exec_command: 'terminal',
   batch_exec_command: 'terminal',
-  read_file: 'file',
+  read_file: 'fileEmpty',
   write_file: 'fileEdit',
   edit: 'fileEdit',
   edit_file: 'fileEdit',

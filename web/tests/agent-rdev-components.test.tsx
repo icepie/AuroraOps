@@ -33,6 +33,8 @@ import { VideoFilePreview } from '../src/features/agent/rdev/video-file-preview'
 import { DocumentFilePreview } from '../src/features/agent/rdev/document-file-preview';
 import { AgentConnectionError } from '../src/features/agent/rdev/connection-error';
 import { FilePreviewHeader } from '../src/features/agent/rdev/file-preview-header';
+import { MessageActionBar } from '../src/features/agent/rdev/message-action-bar';
+import { ArrangementGlyph } from '../src/features/agent/rdev/right-panel';
 import { ChildTranscript } from '../src/features/agent/rdev/child-transcript';
 import { lineCountOf, revealFileLine } from '../src/features/agent/rdev/file-line-reveal';
 import { bundleSegment, formatDuration, rowTarget, rowVerb, workKindOf } from '../src/features/agent/rdev/transcript-rows';
@@ -469,12 +471,12 @@ describe('transcript anchor helpers', () => {
 
 describe('resolveFileIconName', () => {
   it('maps markdown/html/reports and defaults by extension', () => {
-    expect(resolveFileIconName('/home/user/reports/2026/q3.md')).toBe('chart');
-    expect(resolveFileIconName('/home/user/reports/index.html')).toBe('chart');
-    expect(resolveFileIconName('notes.md')).toBe('file');
+    expect(resolveFileIconName('/home/user/reports/2026/q3.md')).toBe('chartColumn');
+    expect(resolveFileIconName('/home/user/reports/index.html')).toBe('chartColumn');
+    expect(resolveFileIconName('notes.md')).toBe('fileEmpty');
     expect(resolveFileIconName('page.htm')).toBe('appWindow');
-    expect(resolveFileIconName('C:\\work\\main.go')).toBe('fileEdit');
-    expect(resolveFileIconName('Makefile')).toBe('fileEdit');
+    expect(resolveFileIconName('C:\\work\\main.go')).toBe('sourceCode');
+    expect(resolveFileIconName('Makefile')).toBe('sourceCode');
   });
 });
 
@@ -1632,5 +1634,55 @@ describe('mergeSubagentHistory', () => {
     expect(merged[1]).toMatchObject({ done: true, ok: true, result: 'r2', tools: ['grep'] });
     expect(merged[2].done).toBe(false);
     expect(merged[2].text).toBe('正在做');
+  });
+});
+
+describe('ArrangementGlyph (rdev pane-arrangement diagram)', () => {
+  it('marks the docked region for each side', () => {
+    const cases: Array<[string, string]> = [
+      ['left', 'left-[3px]'],
+      ['right', 'right-[3px]'],
+      ['top', 'top-[3px]'],
+      ['bottom', 'bottom-[3px]'],
+    ];
+    for (const [side, region] of cases) {
+      const html = renderToStaticMarkup(<ArrangementGlyph side={side as never} />);
+      expect(html).toContain(`data-pane-arrangement-glyph="${side}"`);
+      expect(html).toContain(region);
+    }
+    // Horizontal docks fill a side column; vertical docks fill a top/bottom strip.
+    expect(renderToStaticMarkup(<ArrangementGlyph side="right" />)).toContain('w-2.5');
+    expect(renderToStaticMarkup(<ArrangementGlyph side="top" />)).toContain('h-1.5');
+  });
+});
+
+describe('MessageActionBar timestamp', () => {
+  it('shows message timestamps in Chinese 24-hour format', async () => {
+    const ts = new Date(2025, 11, 22, 20, 54, 0).getTime();
+    const view = mount(
+      <MessageActionBar
+        align="start"
+        text="hi"
+        timestamp={ts}
+        copied={false}
+        onCopy={() => {}}
+        t={agentT}
+      />,
+    );
+    try {
+      const trigger = view.host.querySelector<HTMLButtonElement>('[aria-label="更多操作"]')!;
+      expect(trigger).not.toBeNull();
+      await act(async () => {
+        trigger.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+        trigger.click();
+      });
+      const time = document.querySelector('time');
+      expect(time).not.toBeNull();
+      expect(time!.textContent).toContain('2025/12/22 20:54');
+      expect(time!.textContent).not.toMatch(/AM|PM/i);
+      expect(time!.getAttribute('title')).toContain('2025/12/22 20:54');
+    } finally {
+      view.unmount();
+    }
   });
 });

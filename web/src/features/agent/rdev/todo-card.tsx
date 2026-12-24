@@ -49,7 +49,7 @@ export function TodoCard({ todos, t }: { todos: TodoItem[]; t: Translator }) {
           {t('agent.todosDone', { done, total: todos.length })}
         </span>
         <Icon
-          name="chevronDown"
+          name="down"
           className={cn(
             'size-3.5 shrink-0 text-muted-foreground transition-transform',
             open && 'rotate-180',

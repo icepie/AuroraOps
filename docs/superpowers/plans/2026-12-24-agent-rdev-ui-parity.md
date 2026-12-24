@@ -6,7 +6,7 @@
 
 ## 最终状态（收尾）
 
-- 既定范围内（Phase 0 冻结的 REST+SSE 协议、复用 AuroraOps 工作区、rdev 开发向能力不做）的 UI 对齐与功能对齐已完成并验证：前端 typecheck ✅、49 个测试文件 / 282 测试 ✅、生产构建 ✅；后端 `go test ./internal/module/agent/... ./internal/pkg/agent/... -count=1` ✅。
+- 既定范围内（Phase 0 冻结的 REST+SSE 协议、复用 AuroraOps 工作区、rdev 开发向能力不做）的 UI 对齐与功能对齐已完成并验证：前端 typecheck ✅、51 个测试文件 / 291 测试 ✅、生产构建 ✅；后端 `go test ./internal/module/agent/... ./internal/pkg/agent/... -count=1` ✅。
 - 组件移植：41 → 收尾时为 42 / 72（含 `child-transcript` 等）；其余未移植项均为 Phase 0 范围裁剪（browser/canvas/autojs/skill/goal/worktree/automation/changes）、rdev WS 专属协议实现（thread-sink/protocol/pending-response/queue-actions/use-agent-connection 等）或依赖设备侧新协议（jobs/panel-*）。
 - 后端新增能力：模型目录与线程级模型切换、历史搜索/分页/fork（含编辑分支）/pin/recover/reset、队列（含图片附件、取消/提升/重排）、逐轮 token 用量、子代理（同步委派 + 实时事件 + 取消/引导 + 持久化记录），均有单测覆盖。
 - 已知遗留（记为后续独立阶段）：设备侧异步 jobs 需扩展协议与 Go/Rust 客户端；子代理后台化与子消息明细分页；rdev 剩余测试用例（thread-sink/right-panel 等）；仓库中 `releases` 公开下载文件名断言与实现不一致导致的 `TestClientDownloadsThroughHTTPRouter` 失败属并行改动，与本计划无关。
@@ -75,7 +75,7 @@
 - [x] 实时轮次状态转换抽离：`stream-transitions`（`createLiveTurn` / `applyTurnEvent` + 交互事件 `applyTodosEvent` / `applyUserMessageEvent` / `applyQueueEvent` / `applyApprovalEvent` / `applyAskEvent`），页面 `applyAgentEvent` 统一走纯转换（审批/提问 dedupe、resolved 按 id 移除、无关事件保持引用）；带 5 条单测
 - [ ] 其余 SSE 适配层：`thread-sink` / `protocol` / `pending-response` / `queue-actions` / `use-agent-connection` / `use-workspace-history` / `workspace-history` / `use-thread-models`：**不逐文件移植**——均为 rdev WS/RPC 协议实现，AuroraOps 已用 REST + `stream-transitions` 纯转换 + `stream-batch` 等价覆盖
 - [x] 文件预览补充：CSV 表格（引号/转义/CRLF/内嵌换行解析，200 行/64 列上限与截断提示）、Markdown 渲染、HTML 沙箱（CSP + `sandbox="allow-scripts"`，不继承源）、`.diff/.patch` 走 Pierre diff
-- [x] 预览头部增强：按扩展名解析文件图标（`file-visuals`：reports 下 md/html→chart、md→file、html→appWindow、其他→fileEdit），文件名点击复制路径、文本内容复制、换行切换、刷新按钮；文件标签同步使用图标
+- [x] 预览头部增强：按扩展名解析文件图标（`file-visuals`：reports 下 md/html→chartColumn、md→fileEmpty、html→appWindow、其他→sourceCode，与 rdev 的 ChartColumn/File/AppWindow/Code 同款 Hugeicons），文件名点击复制路径、文本内容复制、换行切换、刷新按钮；文件标签同步使用图标
 - [x] 视频/PDF/音频预览：`video-file-preview`（隐藏释放媒体、恢复播放位置）、`document-file-preview`（PDF iframe + 新标签页兜底、音频播放器），按扩展名接入 `AgentFilePreview`
 - [x] `remote-path-browser`：右面板「浏览远程文件」对话框，走 `/opsDevice/files/home` + `/opsDevice/files/list`，路径输入/上级目录/目录深入、点击文件加入预览标签（选中文件复用 `openFileTab`）
 - [x] `file-preview-header`：独立预览头部组件（文件图标、点击复制路径、复制内容、刷新、换行切换；窄面板自动收进 More 菜单），`AgentFilePreview` 改为复用该组件；新增**预览/源码切换**（`hasPreview`/`viewMode`/`onViewModeChange`/`previewLoading`，标题区 `role=group`「文件显示方式」分段按钮，预览态隐藏换行开关）
@@ -83,6 +83,10 @@
 - [x] 文件读取缓存 `file-read-cache`：按 `deviceId:path` 缓存 30 秒、LRU 上限 32，多文件标签来回切换即时显示；手动刷新（`reloadKey > 0`）绕过缓存并更新缓存
 - [x] `file-line-reveal`：文本代码预览增加行号栏（未换行时显示）与「跳转到行」输入（校验范围、换行模式自动切回不换行后定位并居中滚动）
 - [x] `file-preview` 双模式渲染：Markdown（≤500KB）/CSV/HTML 默认渲染预览，可切换带行号的源码视图；两态各自独立滚动容器同时挂载（隐藏态 `inert` + `aria-hidden` + 绝对定位不可见），切换保留滚动位置与 DOM 节点；源码态支持换行与跳转到行；选区菜单挂到外层容器，两种视图均可引用到对话/复制；换文件时重置为预览态
+- [x] 图标与 rdev 对齐（Hugeicons 同款字形）：`components/ui.tsx` 图标表把仅智能体使用的键改为 rdev 映射（`messagePlus`=BubbleChatAdd、`messageSquare`=BubbleChat、`circleCheck`=CheckmarkCircle02、`circleX`=CancelCircle、`panelLeft/Right`=SidebarLeft/Right、`square`=Square、`eyeOff`=ViewOff、`cornerDownLeft`=ArrowMoveDownLeft、`chevronRight`=ArrowRight01、`folderOpen`=Folder02、`fileEdit`=Edit04），新增 `textWrap`=TextWrap、`rows2`=LayoutTwoRow、`layers`=Layers01、`fileEmpty`=FileEmpty02、`sourceCode`=SourceCode、`chartColumn`=BarChart；智能体组件改用 `textWrap` 换行开关、`rows2` 队列标题、`layers` 分组视图、`down`（ArrowDown01）替代 `chevronDown`/`arrowDown`、`read_file` 用 `fileEmpty`；待办卡/线程侧栏/聊天面板/右面板同步；右面板停靠菜单移植 rdev `ArrangementGlyph`（CSS 画的迷你布局图，填充区域标示停靠侧：触发器显示当前停靠侧、每个菜单项带对应方位字形）替换原通用表格图标 `columns`；全屏按钮改用 `maximize`=ArrowExpand / `minimize`=ArrowShrink（替换 ⤢/⤡ 字符）；右面板桌面页签图标改用 `device`（ComputerIcon，对齐 rdev `Monitor`）
+- [x] favicon 修复：`web/public/favicon.ico` 用 `rsvg-convert` 从 `auroraops-mark.svg` 按尺寸重新栅格化并组装为 6 帧 PNG ICO（16/32/48/64/128/256，修正 16px 帧丝带缺口糊成一块）；`index.html` 两个 `rel=icon` 链接加 `?v=2` 版本号以刷新浏览器缓存的旧图标；`BrandingDocument` 在无自定义品牌图标时不再把链接改回未版本化 `/favicon.ico`、保留 SVG 链接的 `type`（有自定义图标时仍统一覆盖）；新增 `tests/favicon.test.tsx`（ICO 帧/透明缺口、index 版本化、BrandingDocument 默认/自定义两种行为）
+- [x] 中文兼容：聊天页 `formatClock` 改用 `toLocaleTimeString('zh-CN', { hour12: false })`（24 小时制），`formatDayLabel` 改用 `toLocaleDateString('zh-CN', …)`（如「2025年12月22日周一」，不再受浏览器 en-US 影响显示 “Tue, December 22”）；消息操作栏时间戳 tooltip 用 `toLocaleString('zh-CN', { hour12: false })`；另把 `monitor-primitives.formatClockTime` 与 `ProcessDetailDialog` 启动时间也显式指定 `zh-CN`
+- [x] 聊天页（`/ops/chat`，消息协作+远程协助）复用智能体页面组件：消息/协助卡片正文改用 `Markdown`；图片附件用 `ImagePreview`（其源校验扩展到 `blob:`，点击缩略图打开缩放/关闭灯箱，替代页面自建灯箱）；消息列表末尾复用 `ScrollToBottomButton`；输入草稿复用 `useComposerTextDraft`（按 `chat:<deviceId>` 存 sessionStorage）；右面板继续复用 `AgentRightPanel`；新增 `tests/chat-agent-reuse.test.tsx`
 - [x] `file-selection-menu` + `panel-selection`：文件预览选中文本后浮现「引用到对话 / 复制」菜单（固定在选区上方、点击不丢选区、外部点击/Esc/滚动/缩放关闭；支持 Pierre diff 的 shadow DOM 选区）
 - [x] `file-read-requests` 等价实现（AbortController + 30s 超时 + `cancelled`/epoch 防护 + LRU 缓存）；`canvas-preview` 属 Phase 0 不做的 canvas 工具，不移植
 - [x] `thread-navigation`：会话消息目录（右侧位置导轨 + 用户/Agent 消息索引，点击平滑滚动定位，宽屏且用户消息 ≥3 时显示）
@@ -100,7 +104,7 @@
 
 ### 阶段 5：回归与验收（进行中）
 - [x] 既有前端 216 条测试通过；修复既有 `WorkspaceShell` 悬空 `toggleCompactSidebar` 引用（改为 `toggleSidebar`）
-- [x] 新增 `agent-rdev-components.test.tsx` 24 条；后端 `provider_models_test.go` 4 条、`history_search_test.go` 2 条、`queue_test.go` 2 条、`queue_images_test.go` 2 条、`subagent_test.go` 2 条、`subagent_events_test.go` 3 条、`subagent_control_test.go` 2 条、`subagent_history_test.go` 2 条、`thread_fork_test.go` 3 条、`history_page_test.go` 1 条、`usage_test.go` 1 条、`history_recover_test.go` 1 条、`thread_reset_test.go` 1 条；前端组件测试增至 68 条
+- [x] 新增 `agent-rdev-components.test.tsx` 24 条；后端 `provider_models_test.go` 4 条、`history_search_test.go` 2 条、`queue_test.go` 2 条、`queue_images_test.go` 2 条、`subagent_test.go` 2 条、`subagent_events_test.go` 3 条、`subagent_control_test.go` 2 条、`subagent_history_test.go` 2 条、`thread_fork_test.go` 3 条、`history_page_test.go` 1 条、`usage_test.go` 1 条、`history_recover_test.go` 1 条、`thread_reset_test.go` 1 条；前端组件测试增至 70 条（另有 `tests/chat-agent-reuse.test.tsx` 1 条：聊天页复用智能体组件；`tests/favicon.test.tsx` 4 条：favicon 与品牌图标回退）
 - [x] 移植 rdev 契约测试：`ask-card`（IME/Shift+Enter 不提交、自由文本 trim、选项身份与数字快捷键修饰键）、`todo-card`（活跃优先排序、blocked/abandoned 展示、aria-controls/aria-expanded/disclosure）、`slash-command`（失败保留草稿、inactive 不发送、参数校验拒绝）、`thread-rename-input`（IME 忽略、失败重试、Enter+blur 只提交一次、Esc 取消）、`thread-navigation`（双作者索引、跳转与 aria-current、窄屏隐藏、20 刻度上限）
 - [x] `FilePreviewHeader` 窄面板契约测试（ResizeObserver 驱动断点、操作收进「文件操作」菜单、加载态刷新按钮禁用）
 - [ ] 继续移植 rdev `web/tests` 其余相关用例（thread-sink、file-preview、right-panel）——已移植：ask-card、todo-card、slash-command、thread-rename-input、thread-navigation、file-preview-header、panel-shortcut、panel-selection 契约测试

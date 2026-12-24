@@ -231,7 +231,7 @@ export function FilePreviewHeader({
               aria-pressed={wrap}
               onClick={() => onWrapChange(!wrap)}
             >
-              <Icon name="rows" size={14} />
+              <Icon name="textWrap" size={14} />
             </Button>
           </Tooltip>
         )

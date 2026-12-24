@@ -349,7 +349,7 @@ export function ProcessDetailDialog({
                   <dd className="mt-0.5 font-mono text-xs text-foreground tabular-nums">
                     {proc.startTime ? (
                       <>
-                        {new Date(proc.startTime * 1000).toLocaleString()}
+                        {new Date(proc.startTime * 1000).toLocaleString('zh-CN', { hour12: false })}
                         {procUptimeSec > 0 ? ` (${formatUptime(procUptimeSec)})` : ''}
                       </>
                     ) : (

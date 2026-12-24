@@ -67,9 +67,14 @@ export function BrandingDocument() {
     if (!icons.length) {
       const icon = document.createElement('link');
       icon.rel = 'icon';
+      icon.href = iconUrl;
       document.head.appendChild(icon);
-      icons.push(icon);
+      return;
     }
+    /* Without an uploaded brand icon, keep the document's own (cache-busted)
+     * links: favicon.ico?v=... plus the SVG mark with its type intact. Only a
+     * custom uploaded icon overrides every link. */
+    if (iconUrl === brandDefaults.iconUrl) return;
     for (const icon of icons) {
       icon.removeAttribute('type');
       icon.href = iconUrl;

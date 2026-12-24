@@ -28,7 +28,7 @@ export function ScrollToBottomButton({
         aria-label={label}
         type="button"
       >
-        <Icon name="arrowDown" className={cn('size-4', active && visible && 'animate-shine-icon')} />
+        <Icon name="down" className={cn('size-4', active && visible && 'animate-shine-icon')} />
       </button>
     </div>
   );

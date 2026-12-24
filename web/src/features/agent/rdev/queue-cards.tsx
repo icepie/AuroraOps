@@ -32,7 +32,7 @@ export function QueueCards({
   return (
     <div className="flex flex-col gap-1.5">
       <div className="flex items-center gap-1.5 px-1 text-2xs text-muted-foreground">
-        <Icon name="rows" className="size-3 shrink-0" />
+        <Icon name="rows2" className="size-3 shrink-0" />
         <span>{t('agent.queue')}</span>
         <span className="tabular-nums text-subtle-foreground">({items.length})</span>
       </div>
@@ -123,7 +123,7 @@ export function QueueCards({
                         onClick={() => onMove(item.id, 1)}
                         className="inline-flex size-6 cursor-pointer items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground disabled:cursor-default disabled:opacity-35"
                       >
-                        <Icon name="arrowDown" size={13} />
+                        <Icon name="down" size={13} />
                       </button>
                       <button
                         type="button"

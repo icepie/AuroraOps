@@ -799,7 +799,7 @@ export function AgentChatPane({
                     >
                       <Icon name="cpu" className="size-3.5 shrink-0" />
                       <span className="truncate">{activeThread?.model || modelName || '未配置模型'}</span>
-                      <Icon name="chevronDown" className="size-3.5 shrink-0 text-subtle-foreground/75" />
+                      <Icon name="down" className="size-3.5 shrink-0 text-subtle-foreground/75" />
                     </button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="start" className="max-h-80 w-64 overflow-y-auto">
@@ -846,7 +846,7 @@ export function AgentChatPane({
                     >
                       <Icon name="brain" className="size-3.5 shrink-0" />
                       {selectedReasoning.label}
-                      <Icon name="chevronDown" className="size-3.5 text-subtle-foreground/75" />
+                      <Icon name="down" className="size-3.5 text-subtle-foreground/75" />
                     </button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="start">
@@ -958,7 +958,7 @@ export function AgentChatPane({
                   >
                     <Icon name={selectedPerm.icon} className="size-3.5" />
                     {selectedPerm.label}
-                    <Icon name="chevronDown" className="size-3.5 text-subtle-foreground/75" />
+                    <Icon name="down" className="size-3.5 text-subtle-foreground/75" />
                   </button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
