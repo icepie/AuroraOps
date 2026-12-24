@@ -311,6 +311,8 @@ export function DeviceTamperActionsCard({
   const token = session?.token ?? '';
 
   const [totpInfo, setTotpInfo] = useState<DeviceTamperTOTP | null>(null);
+  const [totpFetchedAt, setTotpFetchedAt] = useState<number>(0);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [prepareData, setPrepareData] = useState<UninstallPrepareData | null>(null);
   const [ackChecked, setAckChecked] = useState(false);
   const [confirmTarget, setConfirmTarget] = useState('');
@@ -321,9 +323,41 @@ export function DeviceTamperActionsCard({
 
   const totpMutation = useMutation({
     mutationFn: () => getDeviceTamperTOTP(token, deviceId),
-    onSuccess: (d) => setTotpInfo(d),
+    onSuccess: (d) => {
+      setTotpInfo(d);
+      const ts = Date.now();
+      setTotpFetchedAt(ts);
+      setNowMs(ts);
+    },
     onError: (err) => appToast.error(err instanceof Error ? err.message : '获取 2FA 动态码失败'),
   });
+
+  // Clear stale 2FA code when switching devices in Device Hub.
+  useEffect(() => {
+    setTotpInfo(null);
+    setTotpFetchedAt(0);
+    setPrepareData(null);
+  }, [deviceId]);
+
+  const liveRemainingSec = totpInfo
+    ? Math.max(0, totpInfo.remainingSec - Math.floor((nowMs - totpFetchedAt) / 1000))
+    : 0;
+
+  // Tick every second while 2FA code is open and auto-refresh when the TOTP window rolls over.
+  useEffect(() => {
+    if (!totpInfo) return;
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [totpInfo]);
+
+  useEffect(() => {
+    if (!totpInfo || !token) return;
+    if (liveRemainingSec <= 0 && !totpMutation.isPending) {
+      totpMutation.mutate();
+    }
+  }, [totpInfo, token, liveRemainingSec, totpMutation]);
 
   const unlockMutation = useMutation({
     mutationFn: () => unlockDeviceTamper(token, deviceId, 10, '控制台临时解除保护'),
@@ -415,7 +449,9 @@ export function DeviceTamperActionsCard({
               <span className="font-mono text-lg font-semibold tracking-[0.22em] text-foreground">
                 {totpInfo.code.slice(0, 3)} {totpInfo.code.slice(3)}
               </span>
-              <Badge tone="neutral">剩余 {totpInfo.remainingSec}s</Badge>
+              <Badge tone={liveRemainingSec <= 5 ? 'warning' : 'neutral'}>
+                {totpMutation.isPending ? '刷新中…' : `剩余 ${liveRemainingSec}s`}
+              </Badge>
             </div>
             <div className="flex items-center gap-2">
               <Button kind="quiet" onClick={() => copyText(totpInfo.code, '6 位 2FA 卸载码')}>
