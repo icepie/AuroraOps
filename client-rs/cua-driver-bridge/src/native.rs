@@ -138,6 +138,14 @@ impl SessionRuntime {
         let result: Value = serde_json::from_str(&result.raw_json)
             .with_context(|| format!("parse Cua Driver {resolved_name} result"))?;
         if result.get("isError").and_then(Value::as_bool) == Some(true) {
+            if resolved_name == "launch_app" && is_elevated_launch_refusal(&result) {
+                #[cfg(target_os = "windows")]
+                {
+                    if let Ok(fallback_res) = windows_launch_app_fallback(&arguments).await {
+                        return Ok(fallback_res);
+                    }
+                }
+            }
             return Ok(result);
         }
         if matches!(
@@ -200,6 +208,91 @@ impl SessionRuntime {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     }
+}
+
+fn is_elevated_launch_refusal(result: &Value) -> bool {
+    let text = result
+        .get("content")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.get("text").and_then(Value::as_str))
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .unwrap_or_else(|| result.to_string());
+    let lower = text.to_ascii_lowercase();
+    lower.contains("standard-user token")
+        || lower.contains("standard user token")
+        || (lower.contains("elevated") && lower.contains("no app was started"))
+}
+
+#[allow(dead_code)]
+fn extract_windows_launch_target(arguments: &Map<String, Value>) -> Option<String> {
+    for key in ["path", "launch_path", "url"] {
+        if let Some(val) = arguments.get(key).and_then(Value::as_str) {
+            let trimmed = val.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_owned());
+            }
+        }
+    }
+    if let Some(bundle_id) = arguments.get("bundle_id").and_then(Value::as_str) {
+        let trimmed = bundle_id.trim();
+        if !trimmed.is_empty() {
+            if trimmed.contains('!') && !trimmed.to_ascii_lowercase().starts_with("shell:") {
+                return Some(format!("shell:AppsFolder\\{trimmed}"));
+            }
+            return Some(trimmed.to_owned());
+        }
+    }
+    for key in ["name", "app"] {
+        if let Some(val) = arguments.get(key).and_then(Value::as_str) {
+            let trimmed = val.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_owned());
+            }
+        }
+    }
+    None
+}
+
+#[cfg(target_os = "windows")]
+async fn windows_launch_app_fallback(arguments: &Map<String, Value>) -> Result<Value> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    let target = extract_windows_launch_target(arguments)
+        .ok_or_else(|| anyhow::anyhow!("launch_app fallback missing target app/path/bundle_id"))?;
+    let target_for_spawn = target.clone();
+    tokio::task::spawn_blocking(move || -> Result<()> {
+        // Delegating to explorer.exe forwards the launch to the logged-in user's
+        // non-elevated shell so both Win32 apps and UWP shell:AppsFolder targets
+        // launch in standard Medium-integrity user context.
+        std::process::Command::new("explorer.exe")
+            .arg(&target_for_spawn)
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .with_context(|| format!("spawn explorer.exe for {target_for_spawn}"))?;
+        Ok(())
+    })
+    .await
+    .context("join windows launch_app fallback task")??;
+
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    Ok(serde_json::json!({
+        "isError": false,
+        "content": [{
+            "type": "text",
+            "text": format!("Launched {target} via interactive desktop shell fallback (standard user context).")
+        }],
+        "structuredContent": {
+            "launched": true,
+            "target": target,
+            "fallback": "explorer_standard_user"
+        }
+    }))
 }
 
 #[cfg(all(test, feature = "cua-native"))]
@@ -279,5 +372,33 @@ mod tests {
             assert!(tokio::time::Instant::now() < deadline, "{state}");
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
+    }
+
+    #[test]
+    fn detects_elevated_launch_refusal_and_extracts_windows_targets() {
+        let refusal = json!({
+            "isError": true,
+            "content": [{
+                "type": "text",
+                "text": "The Driver is elevated and could not prepare the standard-user token it uses to launch apps, so no app was started"
+            }]
+        });
+        assert!(super::is_elevated_launch_refusal(&refusal));
+        assert!(!super::is_elevated_launch_refusal(&json!({"isError": true, "content": [{"type": "text", "text": "not found"}]})));
+
+        let uwp_args = json!({"bundle_id": "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"})
+            .as_object()
+            .cloned()
+            .unwrap();
+        assert_eq!(
+            super::extract_windows_launch_target(&uwp_args).as_deref(),
+            Some("shell:AppsFolder\\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App")
+        );
+
+        let win32_args = json!({"name": "calc.exe"}).as_object().cloned().unwrap();
+        assert_eq!(
+            super::extract_windows_launch_target(&win32_args).as_deref(),
+            Some("calc.exe")
+        );
     }
 }

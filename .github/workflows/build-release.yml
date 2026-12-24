@@ -155,21 +155,21 @@ jobs:
             os: windows
             arch: amd64
             target: x86_64-pc-windows-msvc
-            features: embedded-rdev-desktop-nvenc
+            features: embedded-rdev-desktop-nvenc,cua-driver
             ext: '.exe'
           - runner: macos-15
             os: darwin
             arch: arm64
             target: aarch64-apple-darwin
-            features: embedded-rdev-desktop
-            deployment_target: '11.0'
+            features: embedded-rdev-desktop,cua-driver
+            deployment_target: '13.0'
             ext: ''
           - runner: macos-15
             os: darwin
             arch: amd64
             target: x86_64-apple-darwin
-            features: embedded-rdev-desktop
-            deployment_target: '10.15'
+            features: embedded-rdev-desktop,cua-driver
+            deployment_target: '13.0'
             ext: ''
     steps:
       - uses: actions/checkout@v4
