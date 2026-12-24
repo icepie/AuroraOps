@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import type { DeviceRow } from '../../api/contracts';
@@ -132,11 +132,42 @@ export function DashboardPage() {
     const rank = (path: string) => priority.includes(path) ? priority.indexOf(path) : priority.length;
     return rank(a.path) - rank(b.path);
   });
+  const [onlyOnline, setOnlyOnline] = useState(false);
   const deviceList = useMemo(
     () => overlayDeviceStatuses(rawDevices, liveStatuses),
     [rawDevices, liveStatuses],
   );
-  const recentDevices = useMemo(() => deviceList.slice(0, 10), [deviceList]);
+  const recentDevices = useMemo(
+    () => (onlyOnline ? deviceList.filter((d) => d.online) : deviceList).slice(0, 10),
+    [deviceList, onlyOnline],
+  );
+  const osBreakdown = useMemo(() => {
+    let win = 0;
+    let winOnline = 0;
+    let kylin = 0;
+    let kylinOnline = 0;
+    let linux = 0;
+    let linuxOnline = 0;
+    for (const d of deviceList) {
+      const os = `${d.osName ?? ''}`.toLowerCase();
+      if (os.includes('win')) {
+        win++;
+        if (d.online) winOnline++;
+      } else if (os.includes('kylin') || os.includes('麒麟') || os.includes('uos')) {
+        kylin++;
+        if (d.online) kylinOnline++;
+      } else {
+        linux++;
+        if (d.online) linuxOnline++;
+      }
+    }
+    const total = deviceList.length || 1;
+    return [
+      { key: 'win', label: 'Windows', count: win, online: winOnline, pct: Math.round((win / total) * 100), color: 'bg-timeline-accent' },
+      { key: 'kylin', label: '银河麒麟 / 国产桌面', count: kylin, online: kylinOnline, pct: Math.round((kylin / total) * 100), color: 'bg-success' },
+      { key: 'linux', label: 'Linux / 其他', count: linux, online: linuxOnline, pct: Math.round((linux / total) * 100), color: 'bg-muted-foreground/50' },
+    ];
+  }, [deviceList]);
   const totalDevices = devices.data?.totalCount;
   const sampleOnlineCount = deviceList.filter((d) => d.online).length;
   const sampleOnlineRate =
@@ -340,22 +371,102 @@ export function DashboardPage() {
           )}
         </div>
 
+        {/* OS & Architecture Distribution Bento Card (Stitch v2 flush 3-column layout, zero box-in-box) */}
+        {canSeeDevices && deviceList.length > 0 && (
+          <Card>
+            <CardHeader className="pb-2">
+              <div>
+                <CardTitle>终端系统与在线分布</CardTitle>
+                <CardDescription>
+                  当前纳管 {deviceList.length} 台受管终端的操作系统占比与在线状态
+                </CardDescription>
+              </div>
+              <CardAction>
+                <span className="font-mono text-2xs text-muted-foreground tabular-nums">
+                  在线率 {sampleOnlineRate ?? 0}%
+                </span>
+              </CardAction>
+            </CardHeader>
+            <CardContent className="space-y-3.5 pt-1">
+              <div
+                className="flex h-2 w-full overflow-hidden rounded-full bg-surface-recessed"
+                aria-label="终端系统分布条"
+              >
+                {osBreakdown.map(
+                  (item) =>
+                    item.count > 0 && (
+                      <div
+                        key={item.key}
+                        className={`${item.color} h-full transition-all duration-300`}
+                        style={{ width: `${Math.max(4, item.pct)}%` }}
+                        title={`${item.label}: ${item.count} 台 (${item.pct}%)`}
+                      />
+                    ),
+                )}
+              </div>
+              <div className="grid grid-cols-1 divide-y divide-border-seam sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+                {osBreakdown.map((item, idx) => (
+                  <div
+                    key={item.key}
+                    className={
+                      idx === 0
+                        ? 'py-1.5 sm:py-0 sm:pr-4'
+                        : idx === 1
+                          ? 'py-1.5 sm:px-4 sm:py-0'
+                          : 'py-1.5 sm:py-0 sm:pl-4'
+                    }
+                  >
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="inline-flex items-center gap-2 font-medium text-foreground">
+                        <span aria-hidden="true" className={`size-2 rounded-full ${item.color}`} />
+                        {item.label}
+                      </span>
+                      <span className="font-mono font-semibold text-foreground tabular-nums">
+                        {item.count}
+                      </span>
+                    </div>
+                    <div className="mt-1 flex items-center gap-2 text-2xs text-muted-foreground tabular-nums">
+                      <span>占比 {item.pct}%</span>
+                      <span>·</span>
+                      <span>在线 {item.online}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </CardContent>
+          </Card>
+        )}
+
         {/* Main 2-column content */}
         <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]">
           {canSeeDevices && (
             <Card className="overflow-hidden">
               <CardHeader className="border-b border-border-seam">
                 <div>
-                  <CardTitle>近期设备状态</CardTitle>
+                  <CardTitle className="flex items-center gap-2">
+                    <span>近期设备状态</span>
+                    <span className="rounded bg-surface-recessed px-1.5 py-0.5 font-mono text-2xs font-normal text-muted-foreground tabular-nums">
+                      {recentDevices.length} / {deviceList.length}
+                    </span>
+                  </CardTitle>
                   <CardDescription>快速查看已登记设备的在线连接与最近心跳</CardDescription>
                 </div>
                 <CardAction>
-                  <Link to="/devices">
-                    <Button kind="quiet">
-                      查看全部
-                      <Icon name="next" size={13} />
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      kind={onlyOnline ? 'secondary' : 'quiet'}
+                      onClick={() => setOnlyOnline((v) => !v)}
+                      className="h-7 px-2 text-xs"
+                    >
+                      仅看在线
                     </Button>
-                  </Link>
+                    <Link to="/devices">
+                      <Button kind="quiet" className="h-7 px-2 text-xs">
+                        查看全部
+                        <Icon name="next" size={13} />
+                      </Button>
+                    </Link>
+                  </div>
                 </CardAction>
               </CardHeader>
               <DataTable

@@ -820,72 +820,82 @@ export function DevicesPage() {
   );
 
   const bulkActionBar = selectedIds.length > 0 && (
-    <Card
+    <div
       data-device-bulk-bar=""
-      className="border-primary/40 bg-state-active/30"
+      className="sticky bottom-4 z-30 mx-auto flex w-fit max-w-full flex-wrap items-center justify-center gap-2 rounded-full border border-border-hairline bg-card/95 px-4 py-1.5 shadow-[var(--bb-shadow-overlay)] backdrop-blur-md"
     >
-      <CardContent className="flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2.5">
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          <Badge tone="info">已选 {selectedIds.length} 台设备</Badge>
-          <Button kind="quiet" onClick={() => setRowSelection({})}>
-            取消选择
-          </Button>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          {canBatchPower && (
-            <>
-              <Button
-                disabled={powerMutation.isPending}
-                onClick={() =>
-                  setPendingPower({
-                    action: 'wol',
-                    ids: selectedIds,
-                    targetLabel: `已选 ${selectedIds.length} 台设备`,
-                  })
-                }
-              >
-                批量唤醒 (WOL)
-              </Button>
-              <Button
-                disabled={powerMutation.isPending}
-                onClick={() =>
-                  setPendingPower({
-                    action: 'reboot',
-                    ids: selectedIds,
-                    targetLabel: `已选 ${selectedIds.length} 台设备`,
-                  })
-                }
-              >
-                批量重启
-              </Button>
-              <Button
-                kind="destructive"
-                disabled={powerMutation.isPending}
-                onClick={() =>
-                  setPendingPower({
-                    action: 'shutdown',
-                    ids: selectedIds,
-                    targetLabel: `已选 ${selectedIds.length} 台设备`,
-                  })
-                }
-              >
-                批量关机
-              </Button>
-            </>
-          )}
-          {(canBatchPower || can('/opsDevice/batchExec', 'POST')) && (
+      <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-xs font-medium text-foreground tabular-nums">
+        <span aria-hidden="true" className="size-1.5 rounded-full bg-timeline-accent" />
+        已选 {selectedIds.length} 台设备
+      </span>
+      <span aria-hidden="true" className="h-3.5 w-px bg-border-seam" />
+      <div className="flex flex-wrap items-center gap-1">
+        {canBatchPower && (
+          <>
             <Button
-              kind="primary"
-              onClick={() => navigate(`/ops/batch?deviceIds=${selectedIds.join(',')}`)}
+              kind="quiet"
+              className="h-7 whitespace-nowrap px-2.5 text-xs"
+              disabled={powerMutation.isPending}
+              onClick={() =>
+                setPendingPower({
+                  action: 'wol',
+                  ids: selectedIds,
+                  targetLabel: `已选 ${selectedIds.length} 台设备`,
+                })
+              }
             >
-              <Icon name="rows" size={14} />
-              批量执行
+              批量唤醒 (WOL)
             </Button>
-          )}
-        </div>
-      </CardContent>
-    </Card>
+            <Button
+              kind="quiet"
+              className="h-7 whitespace-nowrap px-2.5 text-xs"
+              disabled={powerMutation.isPending}
+              onClick={() =>
+                setPendingPower({
+                  action: 'reboot',
+                  ids: selectedIds,
+                  targetLabel: `已选 ${selectedIds.length} 台设备`,
+                })
+              }
+            >
+              批量重启
+            </Button>
+            <Button
+              kind="quiet"
+              className="h-7 whitespace-nowrap px-2.5 text-xs text-destructive-text hover:bg-surface-destructive"
+              disabled={powerMutation.isPending}
+              onClick={() =>
+                setPendingPower({
+                  action: 'shutdown',
+                  ids: selectedIds,
+                  targetLabel: `已选 ${selectedIds.length} 台设备`,
+                })
+              }
+            >
+              批量关机
+            </Button>
+          </>
+        )}
+        {(canBatchPower || can('/opsDevice/batchExec', 'POST')) && (
+          <Button
+            kind="primary"
+            className="h-7 whitespace-nowrap rounded-full px-3 text-xs"
+            onClick={() => navigate(`/ops/batch?deviceIds=${selectedIds.join(',')}`)}
+          >
+            <Icon name="rows" size={13} />
+            批量执行
+          </Button>
+        )}
+      </div>
+      <span aria-hidden="true" className="h-3.5 w-px bg-border-seam" />
+      <Button
+        kind="quiet"
+        className="h-7 whitespace-nowrap px-2 text-xs text-muted-foreground hover:text-foreground"
+        onClick={() => setRowSelection({})}
+      >
+        取消选择
+      </Button>
+    </div>
   );
 
   return (

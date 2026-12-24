@@ -2298,6 +2298,35 @@ export function AgentWorkspacePage() {
               <Feedback title="无法加载设备详情">请确认对该设备拥有访问权限。</Feedback>
             )}
           </div>
+          {panelDeviceRow && (
+            <div className="flex h-8 shrink-0 items-center justify-between border-t border-border-seam bg-sidebar/80 px-3.5 text-2xs text-muted-foreground">
+              <span className="inline-flex min-w-0 items-center gap-1.5 truncate">
+                <span
+                  aria-hidden="true"
+                  className={`size-1.5 shrink-0 rounded-full ${
+                    panelDeviceRow.online ? 'bg-success' : 'bg-muted-foreground/40'
+                  }`}
+                />
+                <span className="truncate font-medium text-foreground/90">
+                  {panelDeviceRow.name}
+                </span>
+                {panelDeviceRow.ip && (
+                  <span className="font-mono text-subtle-foreground tabular-nums">
+                    · {panelDeviceRow.ip}
+                  </span>
+                )}
+              </span>
+              <span className="shrink-0 font-mono text-subtle-foreground">
+                {rightTab === 'desktop'
+                  ? '实时桌面'
+                  : rightTab === 'terminal'
+                    ? '远程终端'
+                    : rightTab === 'files'
+                      ? '文件浏览'
+                      : '实时遥测'}
+              </span>
+            </div>
+          )}
         </aside>
       )}
 

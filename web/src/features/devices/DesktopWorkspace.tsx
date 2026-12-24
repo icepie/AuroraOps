@@ -1966,19 +1966,19 @@ export function DesktopWorkspace({
   return (
     <Card
       className={cn(
-        'flex min-h-[500px] flex-col overflow-hidden',
-        immersive ? 'h-[calc(100dvh-8rem)]' : 'h-[calc(100dvh-12rem)]',
+        'flex min-h-[520px] flex-col overflow-hidden',
+        immersive ? 'h-[calc(100dvh-6.5rem)]' : 'h-[calc(100dvh-10.5rem)]',
       )}
       data-desktop-workspace=""
       data-desktop-protocol={protocol}
     >
-      {/* Row 1: RDev Primary Toolbar */}
-      <div className="flex flex-col gap-1 border-b border-border-seam bg-sidebar px-3 py-2">
+      {/* Slim Single-Row Primary Control Bar (Stitch v2 aligned) */}
+      <div className="flex min-h-[42px] flex-wrap items-center justify-between gap-x-2.5 gap-y-1.5 border-b border-border-seam bg-sidebar/95 px-3 py-1.5">
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <Badge dot tone={statusTone}>
             {statusLabel}
           </Badge>
-          {immersive && <span className="max-w-48 truncate font-semibold">{device.name}</span>}
+          {immersive && <span className="max-w-44 truncate font-semibold">{device.name}</span>}
           <DesktopProtocolBar
             protocol={protocol}
             connected={state === 'connected'}
@@ -1992,6 +1992,13 @@ export function DesktopWorkspace({
               setConnectSeq((n) => n + 1);
             }}
           />
+          {frameLine && (
+            <Tooltip label={[streamInfo, frameLine].filter(Boolean).join(' · ')}>
+              <span className="hidden cursor-help items-center rounded-md bg-timeline-accent/10 px-2 py-0.5 font-mono text-2xs text-timeline-accent tabular-nums 2xl:inline-flex">
+                {frameLine}
+              </span>
+            </Tooltip>
+          )}
           {protocol === 'weylus' && !settings.gpuEnableVideo && state === 'connected' && (
             <Badge pill tone="warning">
               视频已暂停
@@ -1999,28 +2006,21 @@ export function DesktopWorkspace({
           )}
           {protocol === 'mjpeg' && meta?.viewOnly && (
             <Badge pill tone="warning">
-              仅查看（设备未开放输入权限）
+              仅查看
             </Badge>
           )}
           {controlling && (
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-timeline-accent/40 bg-timeline-accent/10 px-2 py-0.5 text-2xs text-timeline-accent">
-              <span aria-hidden="true" className="size-1.5 rounded-full bg-timeline-accent" />
-              正在控制中
+            <span className="inline-flex items-center gap-1.5 rounded-md bg-success/10 px-2 py-0.5 text-2xs text-success-foreground">
+              <span aria-hidden="true" className="size-1.5 rounded-full bg-success" />
+              <span>正在控制中</span>
               <button
                 type="button"
                 onClick={() => updateSettings({ control: false })}
-                className="cursor-pointer rounded underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="cursor-pointer rounded text-muted-foreground underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 释放控制
               </button>
             </span>
-          )}
-          {frameLine && (
-            <Tooltip label={[streamInfo, frameLine].filter(Boolean).join(' · ')}>
-              <span className="ml-auto hidden cursor-help font-mono text-2xs text-muted-foreground xl:inline-flex">
-                {frameLine}
-              </span>
-            </Tooltip>
           )}
           {!online && (
             <Badge pill tone="warning">
@@ -2030,70 +2030,115 @@ export function DesktopWorkspace({
         </div>
 
         <div className="session-actions" role="group" aria-label="远程桌面操作">
-          <Button
-            kind={settingsOpen ? 'secondary' : 'quiet'}
-            aria-expanded={settingsOpen}
-            onClick={() => setSettingsOpen((v) => !v)}
-          >
-            <Icon name="settings" size={14} />
-            <span>显示与控制</span>
-          </Button>
+          {protocol === 'airhand' && (
+            <Button
+              kind={audioStatus.enabled ? 'secondary' : 'quiet'}
+              disabled={state !== 'connected' || !audioAllowed || !audioStatus.available}
+              aria-pressed={audioStatus.enabled}
+              title={
+                !audioAllowed
+                  ? '请在远程桌面设置中启用系统声音'
+                  : !audioStatus.available
+                    ? '当前客户端未提供音频能力'
+                    : audioStatus.message || '播放远程设备的系统声音'
+              }
+              onClick={() => airhandApiRef.current?.setAudio(!audioStatus.enabled)}
+              className="h-7 gap-1.5 px-2 text-xs"
+            >
+              <span
+                aria-hidden="true"
+                className={cn(
+                  'size-1.5 rounded-full',
+                  audioStatus.enabled
+                    ? audioStatus.state === 'error'
+                      ? 'bg-destructive'
+                      : 'bg-success'
+                    : 'bg-muted-foreground/50',
+                )}
+              />
+              <span>
+                {audioStatus.enabled
+                  ? audioStatus.state === 'starting'
+                    ? '声音连接中…'
+                    : audioStatus.state === 'error'
+                      ? '声音异常 · 关闭'
+                      : '声音已开启'
+                  : '开启声音'}
+              </span>
+            </Button>
+          )}
+          <Tooltip label="将本地剪贴板文本发送到远程设备">
+            <Button
+              kind="quiet"
+              disabled={state !== 'connected'}
+              onClick={() => void handleClipboardPush()}
+              className="h-7 px-2 text-xs"
+            >
+              <Icon name="export" size={13} />
+              <span className="hidden xl:inline">发送剪贴板</span>
+            </Button>
+          </Tooltip>
+          <Tooltip label="读取远程设备剪贴板文本到本地">
+            <Button
+              kind="quiet"
+              disabled={state !== 'connected'}
+              onClick={handleClipboardPull}
+              className="h-7 px-2 text-xs"
+            >
+              <Icon name="copy" size={13} />
+              <span className="hidden xl:inline">读取剪贴板</span>
+            </Button>
+          </Tooltip>
+          <Tooltip label="保存当前画面截图">
+            <Button
+              kind="quiet"
+              disabled={!hasFrame}
+              onClick={handleScreenshot}
+              className="h-7 px-2 text-xs"
+            >
+              <Icon name="download" size={13} />
+              <span className="hidden xl:inline">截图</span>
+            </Button>
+          </Tooltip>
+          <span className="session-separator" aria-hidden="true" />
           <Tooltip label="切换自适应缩放或 1:1 原画显示">
             <Button
               kind="quiet"
               onClick={() =>
                 updateSettings({ fit: settings.fit === 'fit' ? 'actual' : 'fit' })
               }
+              className="h-7 px-2 text-xs"
             >
               <span>{settings.fit === 'fit' ? '自适应' : '1:1 原画'}</span>
             </Button>
           </Tooltip>
-          {protocol === 'airhand' && (
-            <Button kind={audioStatus.enabled ? 'secondary' : 'quiet'}
-              disabled={state !== 'connected' || !audioAllowed || !audioStatus.available}
-              aria-pressed={audioStatus.enabled}
-              title={!audioAllowed ? '请在远程桌面设置中启用系统声音' : !audioStatus.available ? '当前客户端未提供音频能力' : audioStatus.message || '播放远程设备的系统声音'}
-              onClick={() => airhandApiRef.current?.setAudio(!audioStatus.enabled)}>
-              <span>{audioStatus.enabled ? (audioStatus.state === 'starting' ? '声音连接中…' : audioStatus.state === 'error' ? '声音异常 · 关闭' : '关闭声音') : '开启声音'}</span>
-            </Button>
-          )}
-          <span className="session-separator" aria-hidden="true" />
-          <Tooltip label="将本地剪贴板文本发送到远程设备">
-            <Button
-              kind="quiet"
-              disabled={state !== 'connected'}
-              onClick={() => void handleClipboardPush()}
-            >
-              <Icon name="export" size={14} />
-              <span>发送剪贴板</span>
-            </Button>
-          </Tooltip>
-          <Tooltip label="读取远程设备剪贴板文本到本地">
-            <Button kind="quiet" disabled={state !== 'connected'} onClick={handleClipboardPull}>
-              <Icon name="copy" size={14} />
-              <span>读取剪贴板</span>
-            </Button>
-          </Tooltip>
-          <Tooltip label="保存当前画面截图">
-            <Button kind="quiet" disabled={!hasFrame} onClick={handleScreenshot}>
-              <Icon name="download" size={14} />
-              <span>截图</span>
-            </Button>
-          </Tooltip>
-          <span className="hidden flex-1 md:block" />
+          <Button
+            kind={settingsOpen ? 'secondary' : 'quiet'}
+            aria-expanded={settingsOpen}
+            onClick={() => setSettingsOpen((v) => !v)}
+            className="h-7 px-2 text-xs"
+          >
+            <Icon name="settings" size={13} />
+            <span>显示与控制</span>
+          </Button>
           {onToggleImmersive && (
             <Tooltip label={immersive ? '退出沉浸视图，恢复设备列表' : '收起外层导航与设备栏，扩大远程画面'}>
-              <Button kind={immersive ? 'secondary' : 'quiet'} onClick={onToggleImmersive}>
+              <Button
+                kind={immersive ? 'secondary' : 'quiet'}
+                onClick={onToggleImmersive}
+                className="h-7 px-2 text-xs"
+              >
                 <span>{immersive ? '退出沉浸' : '沉浸'}</span>
               </Button>
             </Tooltip>
           )}
-          <Button kind="quiet" onClick={handleFullscreen}>
+          <Button kind="quiet" onClick={handleFullscreen} className="h-7 px-2 text-xs">
             全屏
           </Button>
           {state === 'connected' || state === 'connecting' ? (
             <Button
               kind="quiet"
+              className="h-7 px-2 text-xs text-destructive-text hover:bg-surface-destructive"
               onClick={() => {
                 releaseAllKeys();
                 setDisconnected(true);
@@ -2115,8 +2160,9 @@ export function DesktopWorkspace({
               setDisconnected(false);
               setConnectSeq((s) => s + 1);
             }}
+            className="h-7 px-2 text-xs"
           >
-            <Icon name="refresh" size={14} />
+            <Icon name="refresh" size={13} />
             <span>{disconnected ? '连接' : '重连'}</span>
           </Button>
         </div>

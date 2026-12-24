@@ -5,6 +5,7 @@ import { getDynamicRoutes, getMember } from '../api/operations';
 import { ApiError } from '../api/client';
 import { AccountAvatar } from '../components/AccountAvatar';
 import { AppTabs } from '../components/AppTabs';
+import { CommandPalette, type CommandRouteItem } from '../components/CommandPalette';
 import { LockScreen, useIdleLockScreen } from '../components/LockScreen';
 import { ThemeSettingsDrawer } from '../components/ThemeSettingsDrawer';
 import { buildTabKey, useWorkspaceTabs } from '../state/tabs';
@@ -257,6 +258,20 @@ export function WorkspaceShell() {
     setOpen(false);
   }, [location.pathname]);
 
+  const [cmdOpen, setCmdOpen] = useState(false);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (locked) return;
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        setCmdOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [locked]);
+
   useEffect(() => {
     if (!desktop) return;
     setOpen(false);
@@ -390,6 +405,18 @@ export function WorkspaceShell() {
 
   const topActionsNode = (
     <div className="admin-top-actions">
+      <button
+        type="button"
+        onClick={() => setCmdOpen(true)}
+        aria-label="全局检索 (⌘K)"
+        className="hidden h-7 cursor-pointer items-center gap-2 rounded-md border border-border-seam bg-surface-recessed/70 px-2.5 text-xs text-muted-foreground transition-colors hover:border-border hover:bg-state-hover hover:text-foreground sm:inline-flex"
+      >
+        <Icon name="search" size={13} />
+        <span>全局检索</span>
+        <kbd className="rounded border border-border-seam bg-background/80 px-1 py-0.2 font-mono text-[10px] text-subtle-foreground">
+          ⌘K
+        </kbd>
+      </button>
       {access?.canRoute('deviceChat') && <ChatNotificationBell />}
       <Tooltip label="锁定屏幕 (Alt+L)">
         <Button
@@ -630,7 +657,13 @@ export function WorkspaceShell() {
       </nav>
 
       <div className="admin-sidebar-foot">
-        <span aria-hidden={compact || undefined}>运维管理平台</span>
+        <span
+          className="inline-flex items-center gap-1.5 text-2xs text-muted-foreground"
+          aria-hidden={compact || undefined}
+        >
+          <span aria-hidden="true" className="size-1.5 rounded-full bg-success" />
+          <span>控制面正常</span>
+        </span>
         <Tooltip label={compact ? '展开侧栏' : '折叠侧栏'}>
           <Button
             className="admin-collapse-toggle"
@@ -872,6 +905,24 @@ export function WorkspaceShell() {
       </div>
 
       <ThemeSettingsDrawer open={settingsOpen} onOpenChange={setSettingsOpen} />
+      <CommandPalette
+        open={cmdOpen}
+        onOpenChange={setCmdOpen}
+        token={session.token}
+        sessionId={session.id}
+        canSeeDevices={Boolean(access?.canRoute('devices'))}
+        canDeviceDetail={Boolean(access?.canDeviceDetail())}
+        routes={availableSections.flatMap<CommandRouteItem>((sec) =>
+          sec.items.map((r) => ({
+            path: r.path,
+            title: r.title,
+            sectionTitle: sec.title,
+            icon: pageIcons[r.path] ?? sec.icon,
+          })),
+        )}
+        onOpenSettings={() => setSettingsOpen(true)}
+        onLockScreen={lockScreen}
+      />
       <LockScreen
         memberId={auth.data?.member.id ?? session.id}
         username={auth.data?.member.username ?? session.username}
