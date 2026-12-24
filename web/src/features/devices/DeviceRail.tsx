@@ -1,4 +1,4 @@
-/* RDev-style searchable & tree-grouped (Location / Department / Flat) device rail shared by device workspaces. */
+/* Searchable device rail shared by workspaces, grouped by location or department. */
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import type { DeviceRow, LocationChoice } from '../../api/contracts';
 import type { Department } from '../admin/data';
@@ -10,7 +10,11 @@ import { StatusDot } from './monitor-primitives';
 export const DEVICE_DRAG_MIME = 'application/x-auroraops-device';
 const GROUP_MODE_STORAGE_KEY = 'auroraops.device-rail.group.v1';
 
-export type RailGroupMode = 'location' | 'department' | 'flat';
+type RailGroupMode = 'location' | 'department';
+const GROUP_OPTIONS = [
+  { value: 'location', label: '位置' },
+  { value: 'department', label: '部门' },
+] as const;
 
 interface RawTreeNode {
   id: number;
@@ -57,14 +61,14 @@ function toDeptTree(items: Department[] | null | undefined): RawTreeNode[] {
   }));
 }
 
-function loadGroupMode(fallback: RailGroupMode): RailGroupMode {
+function loadGroupMode(): RailGroupMode {
   try {
     const raw = window.localStorage.getItem(GROUP_MODE_STORAGE_KEY);
-    if (raw === 'location' || raw === 'department' || raw === 'flat') return raw;
+    if (raw === 'location' || raw === 'department') return raw;
   } catch {
     /* ignore */
   }
-  return fallback;
+  return 'location';
 }
 
 function saveGroupMode(mode: RailGroupMode) {
@@ -120,30 +124,11 @@ export function DeviceRail({
   const search = query.trim().toLocaleLowerCase();
   const multiSelection = useMemo(() => selectedIds && new Set(selectedIds), [selectedIds]);
 
-  const hasTreeData =
-    locations !== undefined || departments !== undefined;
-  const defaultMode: RailGroupMode = hasTreeData
-    ? canLocation
-      ? 'location'
-      : canDepartment
-        ? 'department'
-        : 'flat'
-    : 'flat';
-
-  const [groupMode, setGroupMode] = useState<RailGroupMode>(() => loadGroupMode(defaultMode));
-
-  const effectiveMode: RailGroupMode =
-    !hasTreeData
-      ? 'flat'
-      : groupMode === 'location' && !canLocation
-        ? canDepartment
-          ? 'department'
-          : 'flat'
-        : groupMode === 'department' && !canDepartment
-          ? canLocation
-            ? 'location'
-            : 'flat'
-          : groupMode;
+  const [groupMode, setGroupMode] = useState(loadGroupMode);
+  const showLocation = canLocation && locations !== undefined;
+  const showDepartment = canDepartment && departments !== undefined;
+  const canSwitchGroup = showLocation && showDepartment;
+  const effectiveMode = canSwitchGroup ? groupMode : showLocation ? 'location' : showDepartment ? 'department' : 'flat';
 
   const matchingLocationIds = useMemo(() => {
     const ids = new Set<number>();
@@ -346,14 +331,6 @@ export function DeviceRail({
       );
     });
 
-  const switcherOptions = useMemo(() => {
-    const opts: { value: RailGroupMode; label: string }[] = [];
-    if (canLocation) opts.push({ value: 'location', label: '位置' });
-    if (canDepartment) opts.push({ value: 'department', label: '部门' });
-    opts.push({ value: 'flat', label: '全部' });
-    return opts;
-  }, [canLocation, canDepartment]);
-
   const unassignedKey = `${effectiveMode}:unassigned`;
   const unassignedSelected = treeData.unassigned.some((d) => String(d.id) === selectedId);
   const unassignedCollapsed = !search && !unassignedSelected && collapsedKeys.has(unassignedKey);
@@ -397,17 +374,18 @@ export function DeviceRail({
           </button>
         )}
         {actions}
-        {hasTreeData && switcherOptions.length > 1 && (
+        {canSwitchGroup && (
           <div className="mt-1.5 w-full px-0.5">
             <SegmentedControl<RailGroupMode>
               ariaLabel="设备树分组方式"
-              value={effectiveMode}
-              options={switcherOptions}
+              value={groupMode}
+              options={GROUP_OPTIONS}
               onChange={(next) => {
                 setGroupMode(next);
                 saveGroupMode(next);
               }}
               className="w-full"
+              itemClassName="flex-1"
             />
           </div>
         )}

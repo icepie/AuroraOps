@@ -6,17 +6,19 @@ import { MemoryRouter, useLocation } from 'react-router-dom';
 import { expect, it, vi } from 'vitest';
 import { getLocationOptions } from '../src/api/operations';
 import { listConversations } from '../src/features/chat/api';
+import { departments } from '../src/features/admin/data';
 import { TooltipProvider } from '../src/components/ui';
 import { ChatWorkspacePage } from '../src/features/chat/ChatWorkspacePage';
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
+let canGroupByDepartment = false;
 
 vi.mock('../src/state/session', () => ({
   useSession: () => ({ session: { id: 1, token: 'fixture-token' } }),
 }));
 vi.mock('../src/state/access', () => ({
   useAccess: () => ({
-    can: (path: string) => path === '/opsLocation/option',
+    can: (path: string) => path === '/opsLocation/option' || (canGroupByDepartment && path === '/dept/option'),
     canRoute: () => false,
   }),
 }));
@@ -24,6 +26,10 @@ vi.mock('../src/api/operations', () => ({
   getLocationOptions: async () => ({
     list: [{ value: 4, name: '主机房', path: '主机房', label: '主机房' }],
   }),
+}));
+vi.mock('../src/features/admin/data', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../src/features/admin/data')>(),
+  departments: async () => ({ list: [{ value: 2, label: '运维部' }] }),
 }));
 vi.mock('../src/features/chat/api', () => ({
   openChatWS: () => () => {},
@@ -49,9 +55,10 @@ function LocationSearch() {
   return <output>{useLocation().search}</output>;
 }
 
-it('groups chat devices in the shared rail and returns to the picker when clearing the URL selection', async () => {
+it.each([true, false])('preserves chat device selection with department permission %s', async (allowed) => {
+  canGroupByDepartment = allowed;
   const beforeMode = localStorage.getItem('auroraops.device-rail.group.v1');
-  localStorage.setItem('auroraops.device-rail.group.v1', 'location');
+  localStorage.setItem('auroraops.device-rail.group.v1', 'flat');
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
@@ -61,6 +68,10 @@ it('groups chat devices in the shared rail and returns to the picker when cleari
     await Promise.all([
       client.prefetchQuery({ queryKey: ['ops-chat-conversations'], queryFn: () => listConversations('fixture-token') }),
       client.prefetchQuery({ queryKey: ['ops-location-options', 1], queryFn: () => getLocationOptions('fixture-token') }),
+      ...(allowed ? [client.prefetchQuery({
+        queryKey: ['device-department-options', 1],
+        queryFn: () => departments({ token: 'fixture-token' }),
+      })] : []),
     ]);
     await act(async () => {
       root.render(
@@ -74,8 +85,6 @@ it('groups chat devices in the shared rail and returns to the picker when cleari
         </MemoryRouter>,
       );
     });
-
-
     const rail = host.querySelector<HTMLElement>('[data-device-rail]')!;
     expect(rail.getAttribute('aria-label')).toBe('设备选择器');
     expect(rail.textContent).toContain('主机房');
@@ -84,6 +93,19 @@ it('groups chat devices in the shared rail and returns to the picker when cleari
     expect(rail.querySelector('[aria-label="未读 3"]')).not.toBeNull();
     expect(rail.textContent).toContain('[远程协助] 需要协助');
     expect(rail.textContent).toContain('协助 1');
+
+    const groups = rail.querySelector('[aria-label="设备树分组方式"]');
+    if (allowed) {
+      const tabs = Array.from(groups!.querySelectorAll('button'));
+      expect(tabs.map((tab) => tab.textContent)).toEqual(['位置', '部门']);
+      expect(tabs[0].getAttribute('aria-pressed')).toBe('true');
+      await act(async () => tabs[1].click());
+      expect(tabs[1].getAttribute('aria-pressed')).toBe('true');
+      expect(rail.textContent).toContain('运维部');
+      expect(localStorage.getItem('auroraops.device-rail.group.v1')).toBe('department');
+    } else {
+      expect(groups).toBeNull();
+    }
 
     const device = rail.querySelector<HTMLButtonElement>('button[title^="#7 "]')!;
     await act(async () => device.click());
