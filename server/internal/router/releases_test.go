@@ -161,7 +161,7 @@ func TestClientDownloadsThroughHTTPRouter(t *testing.T) {
 	url := rows[0].(map[string]any)["downloadUrl"].(string)
 	w = httptest.NewRecorder()
 	engine.ServeHTTP(w, httptest.NewRequest("GET", url, nil))
-	if w.Code != 200 || w.Body.String() != fixture || w.Header().Get("Content-Disposition") != "attachment; filename=client.deb" {
+	if w.Code != 200 || w.Body.String() != fixture || w.Header().Get("Content-Disposition") != "attachment; filename=auroraops-1.0.1-linux-arm64.deb" {
 		t.Fatalf("invalid public attachment: %d %v %s", w.Code, w.Header(), w.Body.String())
 	}
 	if out := doJSON(t, engine, "POST", settings+"/"+id+"/unpublish", admin, nil); out.Code != 0 || out.Data.(map[string]any)["published"] != false {
