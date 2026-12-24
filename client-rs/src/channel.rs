@@ -1200,6 +1200,63 @@ async fn handle_client_update(
     };
 
     send_status("downloading", "正在下载更新包").await;
+
+    // Windows installer packages (AuroraOps-Setup-*.exe) upgrade in place by
+    // running the NSIS setup silently; it stops the service, replaces files
+    // and re-registers the service itself.
+    if fl.contains("setup") && fl.ends_with(".exe") {
+        #[cfg(not(target_os = "windows"))]
+        {
+            send_status("failed", "installer package is only supported on Windows").await;
+            return;
+        }
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            const DETACHED_PROCESS: u32 = 0x0000_0008;
+            const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+            const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
+            let ts = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let setup_path = std::env::temp_dir().join(format!("AuroraOps-Setup-{ts}.exe"));
+            let bytes = match client.download_public_to_file(&download_path, &setup_path).await {
+                Ok(b) => b,
+                Err(e) => {
+                    let _ = std::fs::remove_file(&setup_path);
+                    send_status("failed", &format!("download failed: {e}")).await;
+                    return;
+                }
+            };
+            if !expected_sha.is_empty() {
+                let digest = ring::digest::digest(&ring::digest::SHA256, &bytes);
+                let actual_sha: String = digest.as_ref().iter().map(|b| format!("{b:02x}")).collect();
+                if actual_sha != expected_sha {
+                    let _ = std::fs::remove_file(&setup_path);
+                    send_status("failed", &format!("sha256 mismatch: {actual_sha} != {expected_sha}")).await;
+                    return;
+                }
+            }
+            send_status("applying", "安装包已校验，正在静默升级并重启客户端").await;
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            let spawn = |flags: u32| {
+                std::process::Command::new(&setup_path)
+                    .arg("/S")
+                    .creation_flags(flags)
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .spawn()
+            };
+            let base = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP;
+            if let Err(e) = spawn(base | CREATE_BREAKAWAY_FROM_JOB).or_else(|_| spawn(base)) {
+                send_status("failed", &format!("launch installer failed: {e}")).await;
+            }
+            return;
+        }
+    }
+
     let cur_exe = match std::env::current_exe() {
         Ok(p) => p,
         Err(e) => {

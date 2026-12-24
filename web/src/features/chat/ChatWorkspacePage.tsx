@@ -29,6 +29,7 @@ import {
   SelectTrigger,
   SelectValue,
   Textarea,
+  Tooltip,
   appToast,
   cn,
 } from '../../components/ui';
@@ -64,6 +65,37 @@ function formatClock(iso?: string) {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
   return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
+function dayKey(iso?: string) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? '' : d.toDateString();
+}
+
+function formatDayLabel(iso?: string) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const today = new Date();
+  const yesterday = new Date(today.getTime() - 86_400_000);
+  if (d.toDateString() === today.toDateString()) return '今天';
+  if (d.toDateString() === yesterday.toDateString()) return '昨天';
+  return d.toLocaleDateString([], {
+    year: d.getFullYear() === today.getFullYear() ? undefined : 'numeric',
+    month: 'long',
+    day: 'numeric',
+    weekday: 'short',
+  });
+}
+
+/** Consecutive messages from the same sender within 5 minutes share one meta line. */
+function isContinuation(prev: ChatMessage | undefined, cur: ChatMessage) {
+  if (!prev || prev.msgType === 'support_request' || cur.msgType === 'support_request') return false;
+  if (prev.senderType !== cur.senderType || prev.senderName !== cur.senderName) return false;
+  if (dayKey(prev.createdAt) !== dayKey(cur.createdAt)) return false;
+  const gap = new Date(cur.createdAt ?? 0).getTime() - new Date(prev.createdAt ?? 0).getTime();
+  return gap >= 0 && gap < 5 * 60_000 && cur.level === prev.level;
 }
 
 function levelBadge(level: ChatMessage['level']) {
@@ -432,10 +464,11 @@ export function ChatWorkspacePage() {
       ]);
       if (action === 'accept') {
         appToast.success('已接受远程协助申请，正在接入…');
-        if (msg.supportKind === 'terminal') {
-          navigate(`/ops/terminal?deviceId=${msg.deviceId}`);
+        const tab: AgentRightPanelTab = msg.supportKind === 'terminal' ? 'terminal' : 'desktop';
+        if (msg.deviceId === selectedDeviceId) {
+          openRightTab(tab);
         } else {
-          navigate(`/ops/desktop?deviceId=${msg.deviceId}`);
+          navigate(`/ops/${tab}?deviceId=${msg.deviceId}`);
         }
       } else if (action === 'reject') {
         appToast.message('已婉拒该远程协助申请');
@@ -472,6 +505,13 @@ export function ChatWorkspacePage() {
   const { canRoute } = useAccess();
   const canDesktop = canRoute('deviceDesktop');
   const canTerminal = canRoute('deviceTerminal');
+
+  const panelShortcuts: { tab: AgentRightPanelTab; icon: 'device' | 'terminal' | 'folder' | 'activity'; label: string }[] = [
+    ...(canDesktop ? [{ tab: 'desktop' as const, icon: 'device' as const, label: '远程桌面' }] : []),
+    ...(canTerminal ? [{ tab: 'terminal' as const, icon: 'terminal' as const, label: '远程终端' }] : []),
+    { tab: 'files', icon: 'folder', label: '文件管理' },
+    { tab: 'telemetry', icon: 'activity', label: '性能监控' },
+  ];
 
   useEffect(() => {
     if (!lightbox) return;
@@ -591,54 +631,53 @@ export function ChatWorkspacePage() {
                       开启系统通知
                     </Button>
                   )}
-                  {canDesktop && (
-                    <Button
-                      kind={rightOpen && rightTab === 'desktop' ? 'secondary' : 'quiet'}
-                      className="h-7 px-2 text-xs"
-                      onClick={() => openRightTab('desktop')}
-                    >
-                      <Icon name="device" size={13} />
-                      桌面
-                    </Button>
+                  {!rightOpen && (
+                    <div className="flex items-center gap-0.5 rounded-lg border border-border-seam bg-surface-recessed/60 p-0.5">
+                      {panelShortcuts
+                        .map((x) => (
+                          <Tooltip key={x.tab} label={`在右侧打开${x.label}`}>
+                            <Button
+                              kind="quiet"
+                              size="icon"
+                              className="size-7"
+                              aria-label={x.label}
+                              onClick={() => openRightTab(x.tab)}
+                            >
+                              <Icon name={x.icon} size={14} />
+                            </Button>
+                          </Tooltip>
+                        ))}
+                    </div>
                   )}
-                  {canTerminal && (
+                  <Tooltip label={rightOpen ? '收起设备面板' : '展开设备面板'}>
                     <Button
-                      kind={rightOpen && rightTab === 'terminal' ? 'secondary' : 'quiet'}
-                      className="h-7 px-2 text-xs"
-                      onClick={() => openRightTab('terminal')}
+                      kind={rightOpen ? 'secondary' : 'quiet'}
+                      size="icon"
+                      className="size-7"
+                      aria-label={rightOpen ? '收起设备面板' : '展开设备面板'}
+                      aria-pressed={rightOpen}
+                      onClick={() => setRightOpen((v) => !v)}
                     >
-                      <Icon name="terminal" size={13} />
-                      终端
+                      <Icon name="columns" size={14} />
                     </Button>
-                  )}
-                  <Button
-                    kind={rightOpen && rightTab === 'files' ? 'secondary' : 'quiet'}
-                    className="h-7 px-2 text-xs"
-                    onClick={() => openRightTab('files')}
-                  >
-                    <Icon name="folder" size={13} />
-                    文件
-                  </Button>
-                  <Button
-                    kind={rightOpen ? 'secondary' : 'quiet'}
-                    size="icon"
-                    className="size-7"
-                    aria-label={rightOpen ? '收起设备面板' : '展开设备面板'}
-                    title={rightOpen ? '收起右侧设备面板' : '展开右侧设备面板（桌面/终端/文件/监控）'}
-                    onClick={() => setRightOpen((v) => !v)}
-                  >
-                    <Icon name="columns" size={14} />
-                  </Button>
-                  <Button kind="quiet" className="h-7 px-2 text-xs" onClick={() => setClearOpen(true)}>
-                    <Icon name="delete" size={13} />
-                    清空会话
-                  </Button>
+                  </Tooltip>
+                  <Tooltip label="清空会话记录">
+                    <Button
+                      kind="quiet"
+                      size="icon"
+                      className="size-7 text-muted-foreground hover:text-destructive"
+                      aria-label="清空会话"
+                      onClick={() => setClearOpen(true)}
+                    >
+                      <Icon name="delete" size={14} />
+                    </Button>
+                  </Tooltip>
                 </>
               }
             />
 
             {/* Messages (token-driven stream inset) */}
-            <div className="ao-pane-stream min-h-0 flex-1 space-y-3.5 overflow-y-auto bg-surface-recessed/25">
+            <div className="ao-pane-stream min-h-0 flex-1 overflow-y-auto bg-surface-recessed/25">
               {msgsQuery.isPending ? (
                 <PendingRows label="正在加载消息记录…" />
               ) : msgsQuery.isError ? (
@@ -650,13 +689,24 @@ export function ChatWorkspacePage() {
                   会话记录为空。可在下方输入通知、拖拽文件或粘贴截图发送给该设备。
                 </div>
               ) : (
-                messages.map((m) => {
+                messages.map((m, idx) => {
                   const isAdmin = m.senderType === 'admin';
+                  const prev = messages[idx - 1];
+                  const newDay = dayKey(prev?.createdAt) !== dayKey(m.createdAt);
+                  const cont = !newDay && isContinuation(prev, m);
                   return (
+                    <div key={m.id}>
+                      {newDay && (
+                        <div className="my-4 flex items-center gap-3 text-[11px] text-subtle-foreground first:mt-0">
+                          <span className="h-px flex-1 bg-border-seam" />
+                          <span>{formatDayLabel(m.createdAt)}</span>
+                          <span className="h-px flex-1 bg-border-seam" />
+                        </div>
+                      )}
                     <div
-                      key={m.id}
-                      className={cn('flex flex-col', isAdmin ? 'items-end' : 'items-start')}
+                      className={cn('flex flex-col', isAdmin ? 'items-end' : 'items-start', cont ? 'mt-1' : 'mt-3.5')}
                     >
+                      {!cont && (
                       <div className="mb-1 flex items-center gap-1.5 text-[11px] text-muted-foreground">
                         <span>{m.senderName || (isAdmin ? '管理员' : activeConv.deviceName)}</span>
                         <span>·</span>
@@ -672,6 +722,7 @@ export function ChatWorkspacePage() {
                           </span>
                         )}
                       </div>
+                      )}
 
                       {m.msgType === 'support_request' ? (
                         <div className="w-full max-w-md rounded-xl border border-border-seam bg-card p-3.5 shadow-xs">
@@ -742,6 +793,7 @@ export function ChatWorkspacePage() {
                           )}
                         </div>
                       )}
+                    </div>
                     </div>
                   );
                 })

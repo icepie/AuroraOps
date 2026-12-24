@@ -190,6 +190,8 @@ jobs:
           $nasmDir = "C:\Program Files\NASM"
           if (Test-Path $nasmDir) { $nasmDir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append }
           "C:\msys64\usr\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          # MSYS2 ships a GNU coreutils link.exe that would shadow MSVC's linker.
+          Remove-Item -Force -ErrorAction SilentlyContinue C:\msys64\usr\bin\link.exe
 
       - name: Install Linux GUI & Weylus desktop build dependencies
         if: runner.os == 'Linux'
@@ -223,6 +225,37 @@ jobs:
           mkdir -p ../dist-artifacts
           cp "target/${{ matrix.target }}/release/auroraops-client-rs${{ matrix.ext }}" \
             "../dist-artifacts/auroraops-client-rs-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}"
+
+      - name: Build Windows NSIS installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) {
+            choco install nsis --yes --no-progress
+            "C:\Program Files (x86)\NSIS" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+            $env:PATH = "C:\Program Files (x86)\NSIS;$env:PATH"
+          }
+          $raw = if ($env:GITHUB_REF_NAME -match '^v\d') { $env:GITHUB_REF_NAME.Substring(1) } else {
+            (Select-String -Path client-rs/Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          }
+          # Keep numeric parts only: v0.2.6-rs.2 -> 0.2.6.2, v0.2.7-full -> 0.2.7
+          $parts = @(($raw -split '[-_.+]') | Where-Object { $_ -match '^\d+$' })
+          $version = $parts -join '.'
+          $nums = @($parts | Select-Object -First 4)
+          while ($nums.Count -lt 4) { $nums += '0' }
+          $viVersion = $nums -join '.'
+          $src = (Resolve-Path "client-rs/target/${{ matrix.target }}/release/auroraops-client-rs.exe").Path
+          $out = Join-Path (Resolve-Path dist-artifacts).Path "AuroraOps-Setup-$version-windows-${{ matrix.arch }}.exe"
+          makensis /V2 "/DVERSION=$version" "/DVI_VERSION=$viVersion" "/DSRC_EXE=$src" "/DOUT_FILE=$out" client-rs/packaging/windows/installer.nsi
+          Get-Item $out | Format-List Name, Length
+
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: auroraops-setup-${{ matrix.os }}-${{ matrix.arch }}
+          path: dist-artifacts/AuroraOps-Setup-*.exe
+          if-no-files-found: error
 
       - uses: actions/upload-artifact@v4
         with:
