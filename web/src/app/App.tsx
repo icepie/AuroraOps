@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { HashRouter, Navigate, Route, Routes, useSearchParams } from 'react-router-dom';
 import { LoginPage } from '../features/login/LoginPage';
 import { SessionProvider } from '../state/session';
-import { Button, Feedback, PendingRows, Toaster, TooltipProvider } from '../components/ui';
+import { Button, Feedback, PanelLoadingSkeleton, Toaster, TooltipProvider } from '../components/ui';
 import { useWorkspace } from '../state/workspace';
 import { AccessDenied, CustomLinkPage, RouteAccess, WorkspaceIndex, WorkspaceShell } from './WorkspaceShell';
 import { BrandingDocument } from '../features/settings/branding';
@@ -225,8 +225,8 @@ function LegacyHardwareRedirect() {
 
 function RouteFallback() {
   return (
-    <div className="p-6">
-      <PendingRows />
+    <div className="mx-auto w-full max-w-7xl p-4 sm:p-6">
+      <PanelLoadingSkeleton variant="page" label="正在加载页面…" />
     </div>
   );
 }

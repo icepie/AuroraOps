@@ -155,6 +155,9 @@
   --sidebar-accent-foreground: var(--ink);
   --sidebar-border: #e7e7e7;
   --sidebar-ring: var(--primary);
+  --skeleton-base: rgb(18 18 18 / 7%);
+  --skeleton-highlight: rgb(18 18 18 / 14%);
+  --skeleton-duration: 1.5s;
 
   --radius: 0.5rem;
   --bb-app-chrome-row-height: 3rem;
@@ -268,6 +271,9 @@
   --sidebar-accent-foreground: var(--ink);
   --sidebar-border: #282828;
   --sidebar-ring: var(--primary);
+  --skeleton-base: rgb(250 250 250 / 7%);
+  --skeleton-highlight: rgb(250 250 250 / 14%);
+  --skeleton-duration: 1.5s;
   --bb-shadow-overlay: 0 2px 8px rgba(0, 0, 0, 0.45), 0 14px 32px rgba(0, 0, 0, 0.4);
   --shadow-lift: 0px -4px 12px -4px hsl(0 0% 0% / 0.26);
   --bb-scrim: rgb(0 0 0 / 56%);
@@ -484,4 +490,43 @@
   --state-hover: rgba(255, 255, 255, 0.08);
   --state-active: rgba(255, 255, 255, 0.15);
   border-right-color: rgba(255, 255, 255, 0.08);
+}
+
+/* NiceClaw-aligned directional shimmer skeleton system */
+.ao-skeleton {
+  position: relative;
+  overflow: hidden;
+  background: var(--skeleton-base, rgba(128, 128, 128, 0.12));
+  border-radius: 6px;
+}
+
+.ao-skeleton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 25%,
+    var(--skeleton-highlight, rgba(128, 128, 128, 0.22)) 50%,
+    transparent 75%
+  );
+  transform: translateX(-100%);
+  animation: ao-skeleton-shimmer var(--skeleton-duration, 1.5s) ease-in-out infinite;
+  will-change: transform;
+}
+
+@keyframes ao-skeleton-shimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ao-skeleton::after {
+    animation-duration: 0.01ms;
+    animation-iteration-count: 1;
+  }
 }

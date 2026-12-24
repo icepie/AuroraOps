@@ -89,7 +89,13 @@ export {
   SelectTrigger,
   SelectValue,
 } from './select';
-export { Skeleton, SkeletonMetricCard, SkeletonTableRows } from './skeleton';
+export {
+  PanelLoadingSkeleton,
+  Skeleton,
+  SkeletonMetricCard,
+  SkeletonTableRows,
+  type PanelLoadingSkeletonVariant,
+} from './skeleton';
 export {
   DataTableWrap,
   Table,

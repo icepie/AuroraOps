@@ -12,7 +12,7 @@ import {
   DescriptionItem,
   Feedback,
   Icon,
-  PendingRows,
+  PanelLoadingSkeleton,
 } from '../../components/ui';
 import { OsIcon } from '../../components/bb/os-icon';
 import { useAccess } from '../../state/access';
@@ -261,14 +261,42 @@ export function DeviceContextWorkspacePage({ kind }: { kind: DeviceContextKind }
                 )}
               </div>
             ) : detailQ.isPending ? (
-              <Feedback tone="info" title="正在加载设备信息…" />
+              <Card className="overflow-hidden">
+                <PanelLoadingSkeleton
+                  variant={
+                    kind === 'desktop'
+                      ? 'desktop'
+                      : kind === 'terminal'
+                        ? 'terminal'
+                        : kind === 'files'
+                          ? 'files'
+                          : kind === 'telemetry'
+                            ? 'telemetry'
+                            : 'cards'
+                  }
+                  label="正在加载设备信息…"
+                />
+              </Card>
             ) : detailQ.error ? (
               <Feedback title="无法加载该设备">当前账号可能无权访问该设备或设备不存在。</Feedback>
             ) : detailQ.data ? (
               <Suspense
                 fallback={
-                  <Card className="p-4">
-                    <PendingRows />
+                  <Card className="overflow-hidden">
+                    <PanelLoadingSkeleton
+                      variant={
+                        kind === 'desktop'
+                          ? 'desktop'
+                          : kind === 'terminal'
+                            ? 'terminal'
+                            : kind === 'files'
+                              ? 'files'
+                              : kind === 'telemetry'
+                                ? 'telemetry'
+                                : 'cards'
+                      }
+                      label="正在加载工作区…"
+                    />
                   </Card>
                 }
               >
