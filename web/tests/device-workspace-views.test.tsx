@@ -170,11 +170,11 @@ describe('DevicesPage 3-view workspace, virtualization, 32-tile cap, and RDev mo
     expect(bulkBar?.textContent).toContain('批量关机');
     expect(bulkBar?.textContent).toContain('批量执行');
 
-    // Switch to Screen Monitor view (empty by default, manual opt-in)
+    // Switch to Screen Monitor view (auto-joins visible devices without manual selection)
     const monitorBtn = Array.from(container.querySelectorAll('button')).find((b) => b.textContent === '屏幕监控')!;
     act(() => monitorBtn.click());
     expect(container.querySelector('[data-screen-monitor-view]')).not.toBeNull();
-    expect(container.textContent).toContain(`0 / ${MAX_SCREEN_TILES} 路同屏`);
+    expect(container.textContent).toContain(`30 / ${MAX_SCREEN_TILES} 路同屏`);
 
     act(() => root.unmount());
   });

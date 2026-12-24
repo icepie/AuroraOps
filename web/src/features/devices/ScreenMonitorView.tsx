@@ -325,9 +325,29 @@ export function ScreenMonitorView({
   const [pickerOpen, setPickerOpen] = useState(false);
   const [limitNotice, setLimitNotice] = useState('');
   const [paused, setPaused] = useState(false);
+  const [userCleared, setUserCleared] = useState(false);
+  const dismissedIdsRef = useRef<Set<number>>(new Set());
   const [pageHidden, setPageHidden] = useState(
     () => typeof document !== 'undefined' && document.visibilityState === 'hidden',
   );
+
+  // Auto-join available devices (online first, up to MAX_SCREEN_TILES) without requiring manual selection.
+  useEffect(() => {
+    if (userCleared || devices.length === 0) return;
+    const validIds = new Set(devices.map((d) => d.id));
+    const kept = watchedIds.filter((id) => validIds.has(id) && !dismissedIdsRef.current.has(id));
+    if (kept.length >= MAX_SCREEN_TILES) return;
+
+    const existing = new Set(kept);
+    const orderedCandidates = [...devices]
+      .sort((a, b) => Number(Boolean(b.online)) - Number(Boolean(a.online)))
+      .filter((d) => !existing.has(d.id) && !dismissedIdsRef.current.has(d.id))
+      .slice(0, MAX_SCREEN_TILES - kept.length)
+      .map((d) => d.id);
+
+    if (orderedCandidates.length === 0 && kept.length === watchedIds.length) return;
+    onChangeWatchedIds([...kept, ...orderedCandidates]);
+  }, [devices, watchedIds, userCleared, onChangeWatchedIds]);
 
   // Auto-pause screen subscriptions when the browser tab is hidden.
   useEffect(() => {
@@ -365,34 +385,28 @@ export function ScreenMonitorView({
       appToast.warning(msg);
       return;
     }
+    dismissedIdsRef.current.delete(id);
+    setUserCleared(false);
     setLimitNotice('');
     onChangeWatchedIds([...watchedIds, id]);
   }
 
   function removeDevice(id: number) {
+    dismissedIdsRef.current.add(id);
     setLimitNotice('');
     if (focusedId === id) setFocusedId(null);
     onChangeWatchedIds(watchedIds.filter((item) => item !== id));
   }
 
-  function addVisibleOnline() {
-    const remaining = MAX_SCREEN_TILES - watchedIds.length;
-    if (remaining <= 0) {
-      const msg = `已达到 ${MAX_SCREEN_TILES} 路同屏上限。`;
-      setLimitNotice(msg);
-      appToast.warning(msg);
-      return;
-    }
-    const candidates = devices
-      .filter((d) => d.online && !watchedIds.includes(d.id))
-      .slice(0, remaining)
-      .map((d) => d.id);
-    if (candidates.length === 0) {
-      appToast.message('当前筛选范围内没有可追加的在线设备。');
-      return;
-    }
+  function restoreAllVisible() {
+    dismissedIdsRef.current.clear();
+    setUserCleared(false);
     setLimitNotice('');
-    onChangeWatchedIds([...watchedIds, ...candidates]);
+    const candidates = [...devices]
+      .sort((a, b) => Number(Boolean(b.online)) - Number(Boolean(a.online)))
+      .slice(0, MAX_SCREEN_TILES)
+      .map((d) => d.id);
+    onChangeWatchedIds(candidates);
   }
 
   const activeCols = focusedDevice !== null ? 1 : presetCols(preset, watchedDevices.length);
@@ -417,8 +431,8 @@ export function ScreenMonitorView({
               <Icon name="plus" size={14} />
               {pickerOpen ? '收起设备选择' : '添加监控设备'}
             </Button>
-            <Button onClick={addVisibleOnline} disabled={watchedDevices.length >= MAX_SCREEN_TILES}>
-              加入当前在线设备
+            <Button onClick={restoreAllVisible} disabled={devices.length === 0}>
+              全部加入
             </Button>
             {watchedDevices.length > 0 && (
               <Button
@@ -426,6 +440,7 @@ export function ScreenMonitorView({
                 onClick={() => {
                   setFocusedId(null);
                   setLimitNotice('');
+                  setUserCleared(true);
                   onChangeWatchedIds([]);
                 }}
               >
@@ -505,14 +520,20 @@ export function ScreenMonitorView({
         <Card className="p-8">
           <Empty
             title="屏幕监控墙当前为空"
-            text={`为节约终端带宽与浏览器解码开销，默认不自动拉流。点击「添加监控设备」或「加入当前在线设备」，最多支持 ${MAX_SCREEN_TILES} 路同屏查看。`}
+            text={
+              devices.length === 0
+                ? '当前筛选范围内暂无受管设备，请调整筛选条件后再查看。'
+                : `已清空画面墙。点击「全部加入」或「添加监控设备」恢复查看，最多支持 ${MAX_SCREEN_TILES} 路同屏。`
+            }
             action={
-              <div className="flex flex-wrap items-center justify-center gap-2">
-                <Button kind="primary" onClick={() => setPickerOpen(true)}>
-                  选择设备
-                </Button>
-                <Button onClick={addVisibleOnline}>加入当前在线设备</Button>
-              </div>
+              devices.length > 0 ? (
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <Button kind="primary" onClick={restoreAllVisible}>
+                    全部加入
+                  </Button>
+                  <Button onClick={() => setPickerOpen(true)}>选择设备</Button>
+                </div>
+              ) : undefined
             }
           />
         </Card>

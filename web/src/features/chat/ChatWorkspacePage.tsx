@@ -1,6 +1,17 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type DragEvent,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import type { DeviceRow } from '../../api/contracts';
+import { getDevice } from '../../api/operations';
 import { OsIcon } from '../../components/bb/os-icon';
 import { ConfirmDialog, PaneHeader, SplitWorkspace } from '../../components/patterns';
 import {
@@ -25,6 +36,7 @@ import { useAccess } from '../../state/access';
 import { useSession } from '../../state/session';
 import { DeviceRail } from '../devices/DeviceRail';
 import { useDeviceRailGroups } from '../devices/use-device-rail-groups';
+import { AgentRightPanel, type AgentRightPanelTab } from '../agent/rdev/right-panel';
 import { BroadcastNoticeDialog } from './BroadcastNoticeDialog';
 import {
   clearChatConversation,
@@ -218,9 +230,14 @@ export function ChatWorkspacePage() {
   const [notifPerm, setNotifPerm] = useState<string>(() =>
     typeof Notification !== 'undefined' ? Notification.permission : 'unsupported',
   );
+  const [rightOpen, setRightOpen] = useState(false);
+  const [rightTab, setRightTab] = useState<AgentRightPanelTab>('desktop');
+  const [rightFull, setRightFull] = useState(false);
+  const [rightWidthPct, setRightWidthPct] = useState(46);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const listBottomRef = useRef<HTMLDivElement>(null);
+  const chatStageRef = useRef<HTMLDivElement>(null);
 
   const convsQuery = useQuery({
     queryKey: ['ops-chat-conversations'],
@@ -260,6 +277,55 @@ export function ChatWorkspacePage() {
     queryFn: () => listMessages(token, selectedDeviceId),
     enabled: Boolean(token && activeConv),
   });
+
+  const deviceDetailQuery = useQuery({
+    queryKey: ['device', session?.id, selectedDeviceId],
+    queryFn: ({ signal }) => getDevice(token, String(selectedDeviceId), signal),
+    enabled: Boolean(token && selectedDeviceId > 0 && rightOpen),
+  });
+
+  const rightPanelDevices = useMemo<DeviceRow[]>(
+    () =>
+      conversations.map((c) => ({
+        id: c.deviceId,
+        name: c.deviceName,
+        hostname: c.hostname,
+        ip: c.ip,
+        osName: c.osName,
+        locationId: c.locationId,
+        departmentId: c.departmentId,
+        online: c.online,
+        status: c.online ? 1 : 2,
+      })) as DeviceRow[],
+    [conversations],
+  );
+
+  const activeDeviceRow = useMemo(
+    () => rightPanelDevices.find((d) => d.id === selectedDeviceId) ?? null,
+    [rightPanelDevices, selectedDeviceId],
+  );
+
+  const startResizeRightPanel = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const containerWidth = chatStageRef.current?.getBoundingClientRect().width || 1000;
+    const startPct = rightWidthPct;
+    const onMove = (ev: PointerEvent) => {
+      const deltaPct = ((startX - ev.clientX) / containerWidth) * 100;
+      setRightWidthPct(Math.min(72, Math.max(28, Math.round(startPct + deltaPct))));
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  }, [rightWidthPct]);
+
+  const openRightTab = useCallback((tab: AgentRightPanelTab) => {
+    setRightTab(tab);
+    setRightOpen(true);
+  }, []);
 
   const messages = useMemo(() => msgsQuery.data?.list ?? [], [msgsQuery.data]);
 
@@ -457,11 +523,12 @@ export function ChatWorkspacePage() {
         />
       }
     >
-      {/* Right: Active Device Conversation */}
+      {/* Center + Agent-style Right Panel */}
+      <div ref={chatStageRef} className="flex h-full min-h-0 min-w-0 flex-1 overflow-hidden">
       <Card
         className={cn(
           'relative h-full min-w-0 flex-1 flex-col overflow-hidden rounded-[var(--ao-radius-pane)]',
-          activeConv ? 'flex' : 'hidden md:flex',
+          rightOpen && rightFull ? 'hidden' : activeConv ? 'flex' : 'hidden md:flex',
         )}
         onDragOver={(e) => {
           e.preventDefault();
@@ -526,24 +593,42 @@ export function ChatWorkspacePage() {
                   )}
                   {canDesktop && (
                     <Button
-                      kind="quiet"
+                      kind={rightOpen && rightTab === 'desktop' ? 'secondary' : 'quiet'}
                       className="h-7 px-2 text-xs"
-                      onClick={() => navigate(`/ops/desktop?deviceId=${activeConv.deviceId}`)}
+                      onClick={() => openRightTab('desktop')}
                     >
                       <Icon name="device" size={13} />
-                      桌面控制
+                      桌面
                     </Button>
                   )}
                   {canTerminal && (
                     <Button
-                      kind="quiet"
+                      kind={rightOpen && rightTab === 'terminal' ? 'secondary' : 'quiet'}
                       className="h-7 px-2 text-xs"
-                      onClick={() => navigate(`/ops/terminal?deviceId=${activeConv.deviceId}`)}
+                      onClick={() => openRightTab('terminal')}
                     >
                       <Icon name="terminal" size={13} />
-                      终端控制
+                      终端
                     </Button>
                   )}
+                  <Button
+                    kind={rightOpen && rightTab === 'files' ? 'secondary' : 'quiet'}
+                    className="h-7 px-2 text-xs"
+                    onClick={() => openRightTab('files')}
+                  >
+                    <Icon name="folder" size={13} />
+                    文件
+                  </Button>
+                  <Button
+                    kind={rightOpen ? 'secondary' : 'quiet'}
+                    size="icon"
+                    className="size-7"
+                    aria-label={rightOpen ? '收起设备面板' : '展开设备面板'}
+                    title={rightOpen ? '收起右侧设备面板' : '展开右侧设备面板（桌面/终端/文件/监控）'}
+                    onClick={() => setRightOpen((v) => !v)}
+                  >
+                    <Icon name="columns" size={14} />
+                  </Button>
                   <Button kind="quiet" className="h-7 px-2 text-xs" onClick={() => setClearOpen(true)}>
                     <Icon name="delete" size={13} />
                     清空会话
@@ -751,6 +836,31 @@ export function ChatWorkspacePage() {
           </>
         )}
       </Card>
+
+      {rightOpen && activeConv && (
+        <AgentRightPanel
+          tab={rightTab}
+          onTabChange={setRightTab}
+          widthPct={rightWidthPct}
+          expanded={rightFull}
+          full={rightFull}
+          onToggleFull={() => setRightFull((v) => !v)}
+          onClose={() => {
+            setRightOpen(false);
+            setRightFull(false);
+          }}
+          onStartResize={startResizeRightPanel}
+          devices={rightPanelDevices}
+          effectiveDeviceId={selectedDeviceId}
+          deviceRow={activeDeviceRow}
+          deviceDetail={deviceDetailQuery.data}
+          deviceDetailLoading={deviceDetailQuery.isPending}
+          deviceDetailFetching={deviceDetailQuery.isFetching}
+          onRefreshDeviceDetail={() => void deviceDetailQuery.refetch()}
+          onOpenDevicePicker={() => navigate(`/devices/${selectedDeviceId}`)}
+        />
+      )}
+      </div>
 
       <ConfirmDialog
         open={clearOpen}

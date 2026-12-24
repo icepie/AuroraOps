@@ -297,6 +297,7 @@ export function App() {
                 </Route>
                 <Route element={<RouteAccess route="devices" detail />}>
                   <Route path="/devices/:id" element={<DeviceDetails />} />
+                  <Route path="/devices/:id/:module" element={<DeviceDetails />} />
                 </Route>
                 <Route element={<RouteAccess route="deviceScan" />}>
                   <Route path="/ops/scan" element={<DeviceScanPage />} />
