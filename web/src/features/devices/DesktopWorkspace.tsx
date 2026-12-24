@@ -2252,8 +2252,13 @@ export function DesktopWorkspace({
           )}
 
           {protocol === 'airhand' && (
-            <AirhandControls quality={airhandQuality} maxFps={airhandMaxFps}
-              update={(patch) => setAirhandQuality((current) => ({ ...current, ...patch }))} />
+            <AirhandControls
+              quality={airhandQuality}
+              maxFps={airhandMaxFps}
+              connected={state === 'connected'}
+              update={(patch) => setAirhandQuality((current) => ({ ...current, ...patch }))}
+              onRequestKeyframe={() => airhandApiRef.current?.requestKeyframe()}
+            />
           )}
           {protocol === 'mjpeg' && (
             <>
