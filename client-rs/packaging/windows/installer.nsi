@@ -34,7 +34,11 @@ RequestExecutionLevel admin
 !define SERVICE_NAME "AuroraOpsAgent"
 !define UNINST_KEY   "Software\Microsoft\Windows\CurrentVersion\Uninstall\AuroraOps"
 !define RUN_KEY      "Software\Microsoft\Windows\CurrentVersion\Run"
-!define ICON_FILE    "../../assets/auroraops.ico" ; makensis changes into the script directory
+; Allow callers to pass an absolute path (/DICON_FILE=...); Windows
+; makensis.exe resolves relative File paths against its working directory.
+!ifndef ICON_FILE
+  !define ICON_FILE  "../../assets/auroraops.ico"
+!endif
 
 Name "${PRODUCT}"
 OutFile "${OUT_FILE}"

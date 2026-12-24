@@ -247,7 +247,8 @@ jobs:
           $viVersion = $nums -join '.'
           $src = (Resolve-Path "client-rs/target/${{ matrix.target }}/release/auroraops-client-rs.exe").Path
           $out = Join-Path (Resolve-Path dist-artifacts).Path "AuroraOps-Setup-$version-windows-${{ matrix.arch }}.exe"
-          makensis /V2 "/DVERSION=$version" "/DVI_VERSION=$viVersion" "/DSRC_EXE=$src" "/DOUT_FILE=$out" client-rs/packaging/windows/installer.nsi
+          $icon = (Resolve-Path "client-rs/assets/auroraops.ico").Path
+          makensis /V2 "/DVERSION=$version" "/DVI_VERSION=$viVersion" "/DSRC_EXE=$src" "/DOUT_FILE=$out" "/DICON_FILE=$icon" client-rs/packaging/windows/installer.nsi
           Get-Item $out | Format-List Name, Length
 
       - uses: actions/upload-artifact@v4
