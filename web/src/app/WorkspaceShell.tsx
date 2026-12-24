@@ -33,6 +33,7 @@ import { useBranding } from '../features/settings/branding';
 import { ChatNotificationBell } from '../features/chat/ChatNotificationBell';
 import { AccessProvider, useAccess } from '../state/access';
 import { buildAccess, type AccessRouteId, type CustomNavigation } from '../state/access-model';
+import { DeviceRealtimeProvider } from '../state/device-realtime';
 import { useSession } from '../state/session';
 import { useWorkspace } from '../state/workspace';
 import './sidebar-collapse.css';
@@ -694,11 +695,13 @@ export function WorkspaceShell() {
           </Feedback>
         </div>
       ) : (
-        <AccessProvider access={access}>
-          <div className="admin-page-transition" key={location.pathname}>
-            <Outlet />
-          </div>
-        </AccessProvider>
+        <DeviceRealtimeProvider token={session.token}>
+          <AccessProvider access={access}>
+            <div className="admin-page-transition" key={location.pathname}>
+              <Outlet />
+            </div>
+          </AccessProvider>
+        </DeviceRealtimeProvider>
       )}
     </main>
   );
@@ -806,6 +809,11 @@ export function WorkspaceShell() {
     </nav>
   );
 
+  const isDeviceWorkspace =
+    location.pathname === '/ops/desktop' ||
+    location.pathname === '/ops/terminal' ||
+    location.pathname === '/ops/files' ||
+    location.pathname === '/ops/telemetry';
   const isViewportLocked = isAgentWorkspace || location.pathname === '/ops/chat';
 
   return (
@@ -845,7 +853,7 @@ export function WorkspaceShell() {
               {sidebarNode}
               <div className="workspace-body">
                 {showBreadcrumbs && <div className="admin-sub-bar">{breadcrumbsNode}</div>}
-                {access && showAppTabs && <AppTabs />}
+                {access && showAppTabs && !isDeviceWorkspace && <AppTabs />}
                 {mainContentNode}
               </div>
             </div>
@@ -897,7 +905,7 @@ export function WorkspaceShell() {
               {effectiveLayout === 'top' && showBreadcrumbs && (
                 <div className="admin-sub-bar">{breadcrumbsNode}</div>
               )}
-              {access && showAppTabs && <AppTabs />}
+              {access && showAppTabs && !isDeviceWorkspace && <AppTabs />}
               {mainContentNode}
             </div>
           </>

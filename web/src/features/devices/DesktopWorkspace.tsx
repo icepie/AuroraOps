@@ -4,6 +4,7 @@ import { AirhandControls } from './protocols/AirhandControls';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Device } from '../../api/contracts';
 import { createApiClient } from '../../api/client';
+import { batchDevicePower } from '../../api/operations';
 import { buildAdminWSUrl } from '../../api/telemetry';
 import { SingleSelect } from '../../components/patterns';
 import { Badge, Button, Card, Icon, Input, Tooltip, appToast, cn } from '../../components/ui';
@@ -1904,6 +1905,22 @@ export function DesktopWorkspace({
     return base;
   }, [protocol, weylusSources, sources, selectedSource, airhandDisplays]);
 
+  const [wolPending, setWolPending] = useState(false);
+
+  const handleWakeOnLan = useCallback(async () => {
+    const id = Number(device.id);
+    if (!token || !id || wolPending) return;
+    setWolPending(true);
+    try {
+      await batchDevicePower(token, 'wol', [id]);
+      appToast.success(`已向 ${device.name || `#${id}`} 发送远程唤醒 (WOL) 指令，上线后将自动重连`);
+    } catch (err) {
+      appToast.error(err instanceof Error ? err.message : '发送远程唤醒失败');
+    } finally {
+      setWolPending(false);
+    }
+  }, [device.id, device.name, token, wolPending]);
+
   // Auto-reconnect automatically when the target device recovers from offline -> online.
   const prevOnlineRef = useRef(online);
   useEffect(() => {
@@ -1981,7 +1998,7 @@ export function DesktopWorkspace({
     <Card
       className={cn(
         'flex min-h-[520px] flex-col overflow-hidden',
-        immersive ? 'h-[calc(100dvh-6.5rem)]' : 'h-[calc(100dvh-10.5rem)]',
+        immersive ? 'h-[calc(100dvh-5rem)]' : 'h-[calc(100dvh-8.25rem)]',
       )}
       data-desktop-workspace=""
       data-desktop-protocol={protocol}
@@ -2653,10 +2670,61 @@ export function DesktopWorkspace({
               ),
         )}
       >
-        {protocol === 'airhand' && !hasFrame && (
-          <div role="status" className="absolute inset-0 z-10 flex items-center justify-center bg-surface-recessed p-4 text-center text-sm text-muted-foreground">
-            {state === 'connecting' ? '正在等待 Airhand 首帧…' :
-              errorMsg || '远程桌面已断开，点击上方连接按钮重新接入。'}
+        {!hasFrame && (isOfflineIdle || state === 'error' || state === 'closed') && (
+          <div
+            role="status"
+            className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-surface-recessed/95 p-6 text-center"
+          >
+            <div className="flex size-11 items-center justify-center rounded-xl border border-border-seam bg-card text-muted-foreground">
+              <Icon name="monitor" size={20} />
+            </div>
+            <div className="max-w-md space-y-1">
+              <div className="text-sm font-medium text-foreground">
+                {isOfflineIdle
+                  ? '目标设备当前离线'
+                  : state === 'error'
+                    ? '远程桌面连接异常'
+                    : '远程桌面已断开'}
+              </div>
+              <p className="text-xs text-muted-foreground">
+                {isOfflineIdle
+                  ? '等待受管终端重新上线后将自动建立连接，也可以直接发送局域网唤醒指令。'
+                  : errorMsg || '点击下方按钮重新建立远程桌面会话。'}
+              </p>
+            </div>
+            <div className="mt-1 flex flex-wrap items-center justify-center gap-2">
+              {isOfflineIdle && (
+                <Button
+                  kind="primary"
+                  disabled={wolPending || !token}
+                  onClick={() => void handleWakeOnLan()}
+                  className="h-8 px-3 text-xs"
+                >
+                  <Icon name="signal" size={13} />
+                  <span>{wolPending ? '唤醒指令发送中…' : '远程唤醒 (WOL)'}</span>
+                </Button>
+              )}
+              <Button
+                kind={isOfflineIdle ? 'secondary' : 'primary'}
+                onClick={() => {
+                  setErrorMsg('');
+                  setDisconnected(false);
+                  setConnectSeq((s) => s + 1);
+                }}
+                className="h-8 px-3 text-xs"
+              >
+                <Icon name="refresh" size={13} />
+                <span>{isOfflineIdle ? '立即重试' : '重新连接'}</span>
+              </Button>
+            </div>
+          </div>
+        )}
+        {protocol === 'airhand' && !hasFrame && state === 'connecting' && (
+          <div
+            role="status"
+            className="absolute inset-0 z-10 flex items-center justify-center bg-surface-recessed p-4 text-center text-sm text-muted-foreground"
+          >
+            <span className="ao-shimmer-text">正在建立 Airhand 桌面通道…</span>
           </div>
         )}
         {protocol === 'airhand' && !disconnected && airhandWsUrl && token && (
