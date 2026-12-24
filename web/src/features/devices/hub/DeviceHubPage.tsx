@@ -22,6 +22,11 @@ import {
   IconButton,
   PanelLoadingSkeleton,
   PendingRows,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
   appToast,
   cn,
 } from '../../../components/ui';
@@ -205,19 +210,28 @@ export function DeviceHubPage() {
             data && (
               <>
                 {deviceList.length > 1 && (
-                  <select
-                    aria-label="快速切换设备"
-                    value={id ?? ''}
-                    onChange={(e) => switchDevice(e.target.value)}
-                    className="h-8 max-w-44 cursor-pointer rounded-md border border-border-seam bg-background px-2 text-xs text-foreground outline-none focus:border-primary"
-                  >
-                    {deviceList.map((item) => (
-                      <option key={item.id} value={String(item.id)}>
-                        {item.online ? '● ' : '○ '}
-                        {item.name || item.hostname || `#${item.id}`}
-                      </option>
-                    ))}
-                  </select>
+                  <Select value={id ?? ''} onValueChange={switchDevice}>
+                    <SelectTrigger aria-label="快速切换设备" className="h-8 w-44 text-xs">
+                      <SelectValue placeholder="切换设备" />
+                    </SelectTrigger>
+                    <SelectContent align="end">
+                      {deviceList.map((item) => (
+                        <SelectItem key={item.id} value={String(item.id)}>
+                          <span className="inline-flex items-center gap-2">
+                            <span
+                              className={cn(
+                                'size-1.5 shrink-0 rounded-full',
+                                item.online ? 'bg-emerald-500' : 'bg-muted-foreground/40',
+                              )}
+                            />
+                            <span className="truncate">
+                              {item.name || item.hostname || `#${item.id}`}
+                            </span>
+                          </span>
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                 )}
                 {activeModuleMeta?.popoutPath && (
                   <Link to={activeModuleMeta.popoutPath(data.id)}>

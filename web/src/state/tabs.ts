@@ -23,6 +23,10 @@ export interface TabsState {
 }
 
 export function buildTabKey(pathname: string, search: string): string {
+  const deviceHubMatch = /^\/devices\/([1-9][0-9]*)(?:\/[^/]+)?$/.exec(pathname);
+  if (deviceHubMatch) {
+    return `/devices/${deviceHubMatch[1]}`;
+  }
   const params = new URLSearchParams(search);
   const deviceId = params.get('deviceId');
   if (deviceId && /^[1-9][0-9]*$/.test(deviceId)) {

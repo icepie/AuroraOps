@@ -10,6 +10,11 @@ import {
   Feedback,
   Icon,
   SegmentedControl,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
   Tooltip,
   cn,
 } from '../../components/ui';
@@ -296,18 +301,18 @@ export function PublicDownloadPage({ adminPath = '/admin' }: { adminPath?: strin
 
             <div className="flex items-center gap-2">
               <span className="text-xs text-muted-foreground">格式</span>
-              <select
-                aria-label="按安装包格式筛选"
-                value={formatFilter}
-                onChange={(e) => setFormatFilter(e.target.value as FormatFilter)}
-                className="h-8 cursor-pointer rounded-lg border border-border-seam bg-card px-2.5 text-xs text-foreground outline-none focus:border-primary"
-              >
-                <option value="all">全部格式</option>
-                <option value="deb">DEB（统信 / Debian / Ubuntu）</option>
-                <option value="rpm">RPM（银河麒麟 / 欧拉）</option>
-                <option value="targz">TAR.GZ（免安装归档）</option>
-                <option value="exe">EXE（Windows）</option>
-              </select>
+              <Select value={formatFilter} onValueChange={(v) => setFormatFilter(v as FormatFilter)}>
+                <SelectTrigger aria-label="按安装包格式筛选" className="h-8 w-44 text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent align="end">
+                  <SelectItem value="all">全部格式</SelectItem>
+                  <SelectItem value="deb">DEB（统信 / Debian / Ubuntu）</SelectItem>
+                  <SelectItem value="rpm">RPM（银河麒麟 / 欧拉）</SelectItem>
+                  <SelectItem value="targz">TAR.GZ（免安装归档）</SelectItem>
+                  <SelectItem value="exe">EXE（Windows）</SelectItem>
+                </SelectContent>
+              </Select>
             </div>
           </div>
 

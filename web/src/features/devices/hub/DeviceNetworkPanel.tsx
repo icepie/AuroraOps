@@ -16,6 +16,11 @@ import {
   Input,
   PendingRows,
   SegmentedControl,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
   appToast,
   cn,
 } from '../../../components/ui';
@@ -536,19 +541,23 @@ export function DeviceNetworkPanel({
                   className="font-mono text-xs"
                 />
               </label>
-              <label className="space-y-1 text-xs">
-                <span className="font-medium text-muted-foreground">防失联自动回滚时间</span>
-                <select
-                  value={rollbackSec}
-                  onChange={(e) => setRollbackSec(Number(e.target.value))}
-                  className="h-9 w-full rounded-md border border-border-seam bg-background px-2.5 text-xs text-foreground outline-none focus:border-primary"
+              <div className="space-y-1 text-xs">
+                <span className="block font-medium text-muted-foreground">防失联自动回滚时间</span>
+                <Select
+                  value={String(rollbackSec)}
+                  onValueChange={(v) => setRollbackSec(Number(v))}
                 >
-                  <option value={60}>60 秒（推荐，未确认自动恢复）</option>
-                  <option value={30}>30 秒</option>
-                  <option value={120}>120 秒</option>
-                  <option value={0}>关闭自动回滚（直接生效）</option>
-                </select>
-              </label>
+                  <SelectTrigger aria-label="防失联自动回滚时间" className="h-9 w-full text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="60">60 秒（推荐，未确认自动恢复）</SelectItem>
+                    <SelectItem value="30">30 秒</SelectItem>
+                    <SelectItem value="120">120 秒</SelectItem>
+                    <SelectItem value="0">关闭自动回滚（直接生效）</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
             </div>
 
             <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border-seam pt-3">
