@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"time"
 
@@ -23,29 +24,28 @@ import (
 	cryButton "github.com/icepie/CrychicUI/button"
 )
 
-func sendNativeNotification(title, body string) {
-	title = strings.TrimSpace(title)
-	body = strings.TrimSpace(body)
-	if title == "" {
-		title = "AuroraOps"
+func (a *auroraApp) sendNativeNotification(m state.ChatMessage, title, body string) error {
+	level := mygo.NotificationActive
+	if m.Level == "urgent" {
+		level = mygo.NotificationTimeSensitive
 	}
-	switch runtime.GOOS {
-	case "linux":
-		_ = exec.Command("notify-send", "-a", "AuroraOps", title, body).Start()
-	case "darwin":
-		escTitle := strings.ReplaceAll(title, `"`, `\"`)
-		escBody := strings.ReplaceAll(body, `"`, `\"`)
-		script := fmt.Sprintf(`display notification "%s" with title "%s"`, escBody, escTitle)
-		_ = exec.Command("osascript", "-e", script).Start()
-	case "windows":
-		escTitle := strings.ReplaceAll(title, `'`, `''`)
-		escBody := strings.ReplaceAll(body, `'`, `''`)
-		ps := fmt.Sprintf(
-			`Add-Type -AssemblyName System.Windows.Forms; $n=New-Object System.Windows.Forms.NotifyIcon; $n.Icon=[System.Drawing.SystemIcons]::Information; $n.Visible=$true; $n.ShowBalloonTip(5000,'%s','%s',[System.Windows.Forms.ToolTipIcon]::Info); Start-Sleep -Milliseconds 5200; $n.Dispose()`,
-			escTitle, escBody,
-		)
-		_ = exec.Command("powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps).Start()
-	}
+	notification := mygo.NewNotification(mygo.NotificationOptions{
+		ID:    fmt.Sprintf("aurora-msg-%d", m.ID),
+		Title: title,
+		Body:  body,
+		Level: level,
+		Group: "auroraops-chat",
+	})
+	notification.OnClick(func() {
+		a.mu.Lock()
+		a.page = "chat"
+		a.mu.Unlock()
+		a.showWindow()
+		a.notifyUI()
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	return notification.ShowContext(ctx)
 }
 
 func openPathInOS(path string) {
@@ -72,7 +72,45 @@ type chatDownloadResult struct {
 	SizeBytes int64  `json:"sizeBytes"`
 }
 
+func (a *auroraApp) subscribeEvents(ctx context.Context) {
+	delay := time.Second
+	for ctx.Err() == nil {
+		err := a.ipcClient.SubscribeEvents(ctx, func(event ipc.Event) {
+			delay = time.Second
+			if event == ipc.EventSnapshot || event == ipc.EventState {
+				a.syncServiceStatus(event == ipc.EventSnapshot)
+			}
+			if event == ipc.EventSnapshot || event == ipc.EventChat {
+				a.refreshChat()
+				a.notifyUI()
+			}
+		})
+		if ctx.Err() != nil {
+			return
+		}
+		a.mu.Lock()
+		a.serviceOnline = false
+		a.serviceErr = "后台服务事件连接已断开"
+		if err != nil {
+			a.serviceErr = err.Error()
+		}
+		a.mu.Unlock()
+		a.updateTrayStatus(false, state.PublicStatus{})
+		a.notifyUI()
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+			delay = min(delay*2, 15*time.Second)
+		}
+	}
+}
 func (a *auroraApp) refreshChat() {
+	// Subscription events and manual refreshes share the delivery cursor.
+	a.chatRefreshMu.Lock()
+	defer a.chatRefreshMu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
@@ -81,19 +119,21 @@ func (a *auroraApp) refreshChat() {
 		return
 	}
 
-	var toNotify []state.ChatMessage
 	a.mu.Lock()
-	for _, m := range hist.Messages {
-		if m.Direction == "s2c" && m.ID > a.lastNotifiedMsgID {
-			a.lastNotifiedMsgID = m.ID
-			toNotify = append(toNotify, m)
-		}
-	}
 	a.chatMessages = hist.Messages
 	a.chatUnread = hist.UnreadCount
 	a.mu.Unlock()
 
-	for _, m := range toNotify {
+	pending := append([]state.ChatMessage(nil), hist.Messages...)
+	sort.Slice(pending, func(i, j int) bool { return pending[i].ID < pending[j].ID })
+	for _, m := range pending {
+		if m.Direction != "s2c" || m.ID <= a.lastNotifiedMsgID {
+			continue
+		}
+		if m.DeliveryState == "acked" || m.DeliveryState == "read" {
+			a.lastNotifiedMsgID = m.ID
+			continue
+		}
 		title := "AuroraOps 新消息"
 		if m.Level == "urgent" {
 			title = "AuroraOps 紧急通知"
@@ -105,7 +145,11 @@ func (a *auroraApp) refreshChat() {
 		if body == "" {
 			body = "您有一条新的运维通知"
 		}
-		go sendNativeNotification(title, body)
+		if err := a.sendNativeNotification(m, title, body); err != nil {
+			a.logs.Append("WARN", "系统通知发送失败: "+err.Error())
+			break
+		}
+		a.lastNotifiedMsgID = m.ID
 	}
 }
 

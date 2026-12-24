@@ -28,9 +28,9 @@ import (
 	"time"
 
 	"auroraops-client/internal/agentproto"
-	"auroraops-client/internal/tamper"
 	"auroraops-client/internal/enrollclient"
 	"auroraops-client/internal/state"
+	"auroraops-client/internal/tamper"
 	"auroraops-client/internal/telemetry"
 	"github.com/gorilla/websocket"
 	kcp "github.com/xtaci/kcp-go/v5"
@@ -179,10 +179,17 @@ func (c *Channel) SendFrame(frame agentproto.Frame) error {
 	return tr.WriteFrame(frame)
 }
 
+func (c *Channel) setDisconnected() {
+	wasConnected := c.connected.Swap(false)
+	c.transportVal.Store("")
+	if wasConnected && c.cfg.Store != nil {
+		c.cfg.Store.NotifyStateChanged()
+	}
+}
+
 // Disconnect immediately tears down any active transport session (e.g., on unregister).
 func (c *Channel) Disconnect() {
-	c.connected.Store(false)
-	c.transportVal.Store("")
+	c.setDisconnected()
 	c.activeMu.Lock()
 	cancel := c.activeCancel
 	tr := c.activeTr
@@ -215,8 +222,7 @@ func (c *Channel) Run(ctx context.Context) {
 		}
 		st := c.cfg.Store.Snapshot()
 		if !st.Enrolled || st.ServerURL == "" || st.DeviceUUID == "" || st.DeviceCredential == "" {
-			c.connected.Store(false)
-			c.transportVal.Store("")
+			c.setDisconnected()
 			select {
 			case <-ctx.Done():
 				return
@@ -228,8 +234,7 @@ func (c *Channel) Run(ctx context.Context) {
 		}
 
 		err := c.connectAndServe(ctx, st)
-		c.connected.Store(false)
-		c.transportVal.Store("")
+		c.setDisconnected()
 		if ctx.Err() != nil {
 			return
 		}
@@ -504,8 +509,9 @@ func (c *Channel) connectAndServe(ctx context.Context, st state.MachineState) er
 		return err
 	}
 
-	c.connected.Store(true)
 	c.transportVal.Store(tr.Kind())
+	c.connected.Store(true)
+	c.cfg.Store.NotifyStateChanged()
 	slog.Info("agent channel connected", "transport", tr.Kind(), "endpoint", tr.Endpoint(), "deviceId", st.DeviceID)
 
 	send := func(frame agentproto.Frame) error {
@@ -518,8 +524,7 @@ func (c *Channel) connectAndServe(ctx context.Context, st state.MachineState) er
 	c.activeCancel = cancelConn
 	c.activeMu.Unlock()
 	defer func() {
-		c.connected.Store(false)
-		c.transportVal.Store("")
+		c.setDisconnected()
 		c.activeMu.Lock()
 		if c.activeTr == tr {
 			c.activeTr = nil
@@ -673,8 +678,7 @@ func (c *Channel) connectAndServe(ctx context.Context, st state.MachineState) er
 				var msg state.ChatMessage
 				if err := json.Unmarshal(frame.Payload, &msg); err == nil && msg.ID > 0 {
 					incUnread := msg.Direction == "s2c"
-					_ = c.cfg.Store.AppendChatMessage(msg, incUnread)
-					if incUnread {
+					if err := c.cfg.Store.AppendChatMessage(msg, incUnread); err == nil && incUnread {
 						ackPayload, _ := json.Marshal(map[string]any{
 							"messageId": msg.ID,
 							"state":     "delivered",

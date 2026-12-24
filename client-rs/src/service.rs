@@ -248,6 +248,36 @@ impl Daemon {
         }
     }
 
+    async fn stream_events(
+        &self,
+        id: String,
+        include_chat: bool,
+        mut reader: impl tokio::io::AsyncRead + Unpin,
+        mut writer: impl tokio::io::AsyncWrite + Unpin,
+    ) -> Result<()> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let mut chat = self.store.subscribe_chat();
+        let mut state = self.store.subscribe_state();
+        let mut event = ipc::ServiceEvent::Snapshot;
+        let mut extra = [0];
+        loop {
+            let mut frame = serde_json::to_vec(&ipc::ok_response(id.clone(), event))?;
+            frame.push(b'\n');
+            tokio::time::timeout(std::time::Duration::from_secs(5), writer.write_all(&frame)).await??;
+            event = tokio::select! {
+                result = chat.changed(), if include_chat => {
+                    result?;
+                    ipc::ServiceEvent::Chat
+                }
+                result = state.changed() => {
+                    result?;
+                    ipc::ServiceEvent::State
+                }
+                _ = reader.read(&mut extra) => return Ok(()),
+            };
+        }
+    }
+
     pub async fn handle_request(&self, req: Request) -> Response {
         let id = req.id.clone();
         match req.method.as_str() {
@@ -264,7 +294,7 @@ impl Daemon {
                         ipc::METHOD_GET_STATUS.into(),
                         ipc::METHOD_GET_DIAGNOSTICS.into(),
                         ipc::METHOD_LIST_NEARBY_SERVERS.into(),
-                        ipc::METHOD_CHAT_HISTORY.into(),
+                        ipc::METHOD_SUBSCRIBE_EVENTS.into(),
                     ],
                     write_methods: vec![
                         ipc::METHOD_PROBE_SERVER.into(),
@@ -276,6 +306,7 @@ impl Daemon {
                         ipc::METHOD_CHANGE_DEVICE_PASSWORD.into(),
                         ipc::METHOD_FLUSH_DIAGNOSTICS.into(),
                         ipc::METHOD_REPORT_INVENTORY.into(),
+                        ipc::METHOD_CHAT_HISTORY.into(),
                         ipc::METHOD_CHAT_SEND.into(),
                         ipc::METHOD_CHAT_UPLOAD.into(),
                         ipc::METHOD_CHAT_DOWNLOAD.into(),
@@ -1094,6 +1125,9 @@ impl Daemon {
                                 "forbidden_caller",
                                 "caller identity is not authorized for write operations",
                             )
+                        } else if req.method == ipc::METHOD_SUBSCRIBE_EVENTS {
+                            let _ = daemon.stream_events(req.id, caller.is_writer, reader, write_half).await;
+                            return;
                         } else {
                             daemon.handle_request(req).await
                         }
@@ -1284,6 +1318,9 @@ impl Daemon {
                                 "unsupported_version",
                                 format!("unsupported IPC version {}", req.version),
                             )
+                        } else if req.method == ipc::METHOD_SUBSCRIBE_EVENTS {
+                            let _ = daemon.stream_events(req.id, true, reader, write_half).await;
+                            return;
                         } else {
                             daemon.handle_request(req).await
                         }

@@ -52,10 +52,10 @@ type ChatMessage struct {
 }
 
 var (
-	ErrCorruptState        = errors.New("persisted machine state is corrupt; refusing to generate a temporary identity")
+	ErrCorruptState         = errors.New("persisted machine state is corrupt; refusing to generate a temporary identity")
 	ErrDevicePasswordNotSet = errors.New("device password is not set")
-	ErrDevicePasswordWrong = errors.New("device password verification failed")
-	ErrPasswordRateLimited = errors.New("too many failed device password attempts; try again later")
+	ErrDevicePasswordWrong  = errors.New("device password verification failed")
+	ErrPasswordRateLimited  = errors.New("too many failed device password attempts; try again later")
 )
 
 type DiagnosticEvent struct {
@@ -116,13 +116,15 @@ type PublicStatus struct {
 }
 
 type Store struct {
-	dir        string
-	statePath  string
-	lockPath   string
-	mu         sync.Mutex
-	state      MachineState
-	failCount  int
-	lockedTill time.Time
+	chatChanged  chan struct{}
+	stateChanged chan struct{}
+	dir          string
+	statePath    string
+	lockPath     string
+	mu           sync.Mutex
+	state        MachineState
+	failCount    int
+	lockedTill   time.Time
 }
 
 // Open loads or atomically initializes the persistent machine state.
@@ -219,7 +221,37 @@ func validateUUIDv4(raw string) error {
 	return nil
 }
 
+func (s *Store) StateChanged() <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.stateChanged == nil {
+		s.stateChanged = make(chan struct{})
+	}
+	return s.stateChanged
+}
+
+func (s *Store) NotifyStateChanged() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.signalStateLocked()
+}
+
+func (s *Store) signalStateLocked() {
+	if s.stateChanged != nil {
+		close(s.stateChanged)
+		s.stateChanged = nil
+	}
+}
+
 func (s *Store) writeLocked() error {
+	if err := s.persistLocked(); err != nil {
+		return err
+	}
+	s.signalStateLocked()
+	return nil
+}
+
+func (s *Store) persistLocked() error {
 	s.state.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 	data, err := json.MarshalIndent(s.state, "", "  ")
 	if err != nil {
@@ -487,6 +519,27 @@ func (s *Store) AckDiagnostics(ackedIDs []string) error {
 	return nil
 }
 
+// ChatChanged returns a signal that closes after the next persisted chat change.
+func (s *Store) ChatChanged() <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.chatChanged == nil {
+		s.chatChanged = make(chan struct{})
+	}
+	return s.chatChanged
+}
+
+func (s *Store) writeChatLocked() error {
+	if err := s.persistLocked(); err != nil {
+		return err
+	}
+	if s.chatChanged != nil {
+		close(s.chatChanged)
+		s.chatChanged = nil
+	}
+	return nil
+}
+
 func (s *Store) ChatSnapshot() ([]ChatMessage, int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -501,8 +554,12 @@ func (s *Store) AppendChatMessage(msg ChatMessage, incrementUnread bool) error {
 	if msg.ID > 0 {
 		for i := range s.state.ChatMessages {
 			if s.state.ChatMessages[i].ID == msg.ID {
+				previous := s.state.ChatMessages[i]
+				if previous.DeliveryState == "acked" || previous.DeliveryState == "read" {
+					msg.DeliveryState = previous.DeliveryState
+				}
 				s.state.ChatMessages[i] = msg
-				return s.writeLocked()
+				return s.writeChatLocked()
 			}
 		}
 	}
@@ -513,7 +570,7 @@ func (s *Store) AppendChatMessage(msg ChatMessage, incrementUnread bool) error {
 	if incrementUnread {
 		s.state.ChatUnreadCount++
 	}
-	return s.writeLocked()
+	return s.writeChatLocked()
 }
 
 func (s *Store) UpdateSupportStatus(msgID uint64, status, handlerName, rejectReason string) error {
@@ -531,21 +588,23 @@ func (s *Store) UpdateSupportStatus(msgID uint64, status, handlerName, rejectRea
 			}
 		}
 	}
-	return s.writeLocked()
+	return s.writeChatLocked()
 }
 
 func (s *Store) MarkChatAcked(msgID uint64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for i := range s.state.ChatMessages {
-		if s.state.ChatMessages[i].ID == msgID {
-			s.state.ChatMessages[i].DeliveryState = "acked"
+		m := &s.state.ChatMessages[i]
+		if m.ID == msgID && m.Direction == "s2c" && m.DeliveryState != "acked" && m.DeliveryState != "read" {
+			m.DeliveryState = "acked"
+			if s.state.ChatUnreadCount > 0 {
+				s.state.ChatUnreadCount--
+			}
+			break
 		}
 	}
-	if s.state.ChatUnreadCount > 0 {
-		s.state.ChatUnreadCount--
-	}
-	return s.writeLocked()
+	return s.writeChatLocked()
 }
 
 func (s *Store) ClearLocalChat() error {
@@ -553,5 +612,5 @@ func (s *Store) ClearLocalChat() error {
 	defer s.mu.Unlock()
 	s.state.ChatMessages = nil
 	s.state.ChatUnreadCount = 0
-	return s.writeLocked()
+	return s.writeChatLocked()
 }

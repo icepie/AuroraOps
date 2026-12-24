@@ -93,9 +93,20 @@ func TestChatLifecycleOfflineFlushSupportAndClear(t *testing.T) {
 		t.Fatalf("expected queued message flushed on connect, got %+v", sender.sent)
 	}
 
+	// A successful transport write must leave the message queued until the
+	// client confirms that it has been persisted.
+	queued, err := svc.ListMessages(ctx, dev.ID, 0, 50)
+	if err != nil || len(queued) != 1 || queued[0].DeliveryState != DeliveryQueued {
+		t.Fatalf("message marked delivered before client acknowledgement: %+v, %v", queued, err)
+	}
+
 	// 2. Client acks message.
 	ackPayload, _ := json.Marshal(map[string]interface{}{"messageId": sent[0].ID, "state": DeliveryAcked})
 	svc.HandleAgentFrame(ctx, dev.ID, agentproto.Frame{Type: agentproto.FrameChatAck, Payload: ackPayload})
+
+	// A delayed duplicate delivery receipt cannot revert an explicit acknowledgement.
+	deliveredPayload, _ := json.Marshal(map[string]interface{}{"messageId": sent[0].ID, "state": DeliveryDelivered})
+	svc.HandleAgentFrame(ctx, dev.ID, agentproto.Frame{Type: agentproto.FrameChatAck, Payload: deliveredPayload})
 
 	// 3. Client sends support request -> admin accepts -> client receives status.
 	reqPayload, _ := json.Marshal(map[string]string{"kind": SupportKindDesktop, "urgency": LevelUrgent, "note": "无法打印"})

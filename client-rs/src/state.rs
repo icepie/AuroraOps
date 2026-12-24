@@ -159,6 +159,8 @@ pub struct StateStore {
     dir: PathBuf,
     state_path: PathBuf,
     inner: Mutex<GuardedState>,
+    chat_changed: tokio::sync::watch::Sender<()>,
+    state_changed: tokio::sync::watch::Sender<()>,
 }
 
 impl StateStore {
@@ -242,6 +244,8 @@ impl StateStore {
         Ok(Self {
             dir,
             state_path,
+            chat_changed: tokio::sync::watch::channel(()).0,
+            state_changed: tokio::sync::watch::channel(()).0,
             inner: Mutex::new(GuardedState {
                 data,
                 fail_count: 0,
@@ -254,6 +258,30 @@ impl StateStore {
         self.inner.lock().unwrap().data.clone()
     }
 
+    pub fn subscribe_chat(&self) -> tokio::sync::watch::Receiver<()> {
+        self.chat_changed.subscribe()
+    }
+
+    pub fn subscribe_state(&self) -> tokio::sync::watch::Receiver<()> {
+        self.state_changed.subscribe()
+    }
+
+    pub fn notify_state_changed(&self) {
+        self.state_changed.send_replace(());
+    }
+
+    fn write_state_locked(&self, data: &MachineState) -> Result<()> {
+        atomic_write_state(&self.dir, &self.state_path, data)?;
+        self.notify_state_changed();
+        Ok(())
+    }
+
+    fn write_chat_locked(&self, data: &MachineState) -> Result<()> {
+        atomic_write_state(&self.dir, &self.state_path, data)?;
+        self.chat_changed.send_replace(());
+        Ok(())
+    }
+
     pub fn chat_snapshot(&self) -> (Vec<ChatMessageRecord>, usize) {
         let g = self.inner.lock().unwrap();
         (g.data.chat_messages.clone(), g.data.chat_unread_count)
@@ -263,9 +291,14 @@ impl StateStore {
         let mut g = self.inner.lock().unwrap();
         if msg.id > 0 {
             if let Some(existing) = g.data.chat_messages.iter_mut().find(|m| m.id == msg.id) {
+                let acknowledged = existing.delivery_state == "acked" || existing.delivery_state == "read";
+                let previous_state = existing.delivery_state.clone();
                 *existing = msg;
+                if acknowledged {
+                    existing.delivery_state = previous_state;
+                }
                 g.data.updated_at = Utc::now().to_rfc3339();
-                return atomic_write_state(&self.dir, &self.state_path, &g.data);
+                return self.write_chat_locked(&g.data);
             }
         }
         g.data.chat_messages.push(msg);
@@ -277,7 +310,7 @@ impl StateStore {
             g.data.chat_unread_count = g.data.chat_unread_count.saturating_add(1);
         }
         g.data.updated_at = Utc::now().to_rfc3339();
-        atomic_write_state(&self.dir, &self.state_path, &g.data)
+        self.write_chat_locked(&g.data)
     }
 
     pub fn update_support_status(&self, msg_id: u64, status: &str, handler: &str, reason: &str) -> Result<()> {
@@ -302,7 +335,7 @@ impl StateStore {
         }
         if changed {
             g.data.updated_at = Utc::now().to_rfc3339();
-            return atomic_write_state(&self.dir, &self.state_path, &g.data);
+            return self.write_chat_locked(&g.data);
         }
         Ok(())
     }
@@ -312,17 +345,13 @@ impl StateStore {
         if msg_id == 0 {
             g.data.chat_unread_count = 0;
         } else {
-            for m in g.data.chat_messages.iter_mut() {
-                if m.id == msg_id {
-                    m.delivery_state = "acked".to_string();
-                }
-            }
-            if g.data.chat_unread_count > 0 {
+            if let Some(m) = g.data.chat_messages.iter_mut().find(|m| m.id == msg_id && m.direction == "s2c" && m.delivery_state != "acked" && m.delivery_state != "read") {
+                m.delivery_state = "acked".to_string();
                 g.data.chat_unread_count = g.data.chat_unread_count.saturating_sub(1);
             }
         }
         g.data.updated_at = Utc::now().to_rfc3339();
-        atomic_write_state(&self.dir, &self.state_path, &g.data)
+        self.write_chat_locked(&g.data)
     }
 
     pub fn clear_local_chat(&self) -> Result<()> {
@@ -330,7 +359,7 @@ impl StateStore {
         g.data.chat_messages.clear();
         g.data.chat_unread_count = 0;
         g.data.updated_at = Utc::now().to_rfc3339();
-        atomic_write_state(&self.dir, &self.state_path, &g.data)
+        self.write_chat_locked(&g.data)
     }
 
     pub fn public_status(&self, core: &str, gui: &str) -> PublicStatus {
@@ -367,7 +396,7 @@ impl StateStore {
         g.data.device_password_hash = encoded;
         g.fail_count = 0;
         g.locked_until = None;
-        atomic_write_state(&self.dir, &self.state_path, &g.data)
+        self.write_state_locked(&g.data)
     }
 
     pub fn verify_device_password(&self, plain: &str) -> Result<()> {
@@ -427,7 +456,7 @@ impl StateStore {
         g.data.device_password_hash = encoded;
         g.fail_count = 0;
         g.locked_until = None;
-        atomic_write_state(&self.dir, &self.state_path, &g.data)
+        self.write_state_locked(&g.data)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -463,7 +492,7 @@ impl StateStore {
         g.data.last_error.clear();
         g.fail_count = 0;
         g.locked_until = None;
-        atomic_write_state(&self.dir, &self.state_path, &g.data)
+        self.write_state_locked(&g.data)
     }
 
     pub fn update_profile(
@@ -483,13 +512,13 @@ impl StateStore {
         g.data.profile_version = profile_version;
         g.data.profile_values = profile_values;
         g.data.last_error.clear();
-        atomic_write_state(&self.dir, &self.state_path, &g.data)
+        self.write_state_locked(&g.data)
     }
 
     pub fn record_error(&self, msg: &str) -> Result<()> {
         let mut g = self.inner.lock().unwrap();
         g.data.last_error = msg.trim().to_string();
-        atomic_write_state(&self.dir, &self.state_path, &g.data)
+        self.write_state_locked(&g.data)
     }
 
     pub fn enqueue_diagnostic(
@@ -513,7 +542,7 @@ impl StateStore {
             let drain = g.data.pending_diagnostics.len() - MAX_OFFLINE_DIAGNOSTICS;
             g.data.pending_diagnostics.drain(0..drain);
         }
-        atomic_write_state(&self.dir, &self.state_path, &g.data)?;
+        self.write_state_locked(&g.data)?;
         Ok(ev)
     }
 
@@ -527,7 +556,7 @@ impl StateStore {
         next.pending_diagnostics
             .retain(|ev| !set.contains(ev.event_id.as_str()));
         next.last_diag_upload_at = Utc::now().to_rfc3339();
-        atomic_write_state(&self.dir, &self.state_path, &next)?;
+        self.write_state_locked(&next)?;
         g.data = next;
         Ok(())
     }

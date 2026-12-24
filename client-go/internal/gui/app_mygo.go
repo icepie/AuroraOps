@@ -206,6 +206,7 @@ type auroraApp struct {
 	chatMessages        []state.ChatMessage
 	chatUnread          int
 	lastNotifiedMsgID   uint64
+	chatRefreshMu       sync.Mutex
 	chatStagedPath      string
 	chatStagedBytes     []byte
 	chatStagedName      string
@@ -492,6 +493,8 @@ func Run(opts Options) error {
 		app.showWindow()
 	})
 
+	chatCtx, cancelChat := context.WithCancel(context.Background())
+	defer cancelChat()
 	mygo.App.WhenReady(func() {
 		winOpts := mainWindowOptions()
 		winOpts.Content = ui.View(app.view)
@@ -504,6 +507,7 @@ func Run(opts Options) error {
 			}
 		})
 		app.setupTray()
+		go app.subscribeEvents(chatCtx)
 		if opts.StartHidden && app.tray != nil {
 			win.Hide()
 		}
@@ -530,7 +534,6 @@ func Run(opts Options) error {
 			if !enrolled {
 				app.refreshNearbyServers()
 			}
-			app.pollServiceStatus()
 		}()
 	})
 
@@ -712,6 +715,10 @@ func (a *auroraApp) setThemeMode(mode string) {
 }
 
 func (a *auroraApp) refreshFromService() {
+	a.syncServiceStatus(true)
+}
+
+func (a *auroraApp) syncServiceStatus(refreshProfile bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
@@ -752,97 +759,10 @@ func (a *auroraApp) refreshFromService() {
 	a.mu.Unlock()
 
 	a.updateTrayStatus(true, st)
-	if enrolled {
-		a.refreshChat()
-		if initialPage == "profile" {
-			a.loadServerProfile()
-		}
+	if refreshProfile && enrolled && initialPage == "profile" {
+		a.loadServerProfile()
 	}
 	a.notifyUI()
-}
-
-func publicStatusChanged(prev, next state.PublicStatus) bool {
-	return prev.Enrolled != next.Enrolled ||
-		prev.Online != next.Online ||
-		prev.ManagementConnected != next.ManagementConnected ||
-		prev.Transport != next.Transport ||
-		prev.BindingState != next.BindingState ||
-		prev.DeviceID != next.DeviceID ||
-		prev.DeviceName != next.DeviceName ||
-		prev.ServerURL != next.ServerURL ||
-		prev.Location != next.Location ||
-		prev.ProfileVersion != next.ProfileVersion ||
-		prev.LastError != next.LastError ||
-		prev.PendingDiagCount != next.PendingDiagCount
-}
-
-func (a *auroraApp) pollServiceStatus() {
-	ticker := time.NewTicker(3 * time.Second)
-	defer ticker.Stop()
-	for range ticker.C {
-		a.mu.Lock()
-		quitting := a.quitting
-		busy := a.busy
-		prevOnline := a.serviceOnline
-		prevStatus := a.status
-		a.mu.Unlock()
-		if quitting {
-			return
-		}
-		if busy {
-			continue
-		}
-
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		var st state.PublicStatus
-		err := a.ipcClient.Call(ctx, ipc.MethodGetStatus, nil, &st)
-		cancel()
-
-		if err != nil {
-			if prevOnline {
-				a.mu.Lock()
-				a.serviceOnline = false
-				a.serviceErr = err.Error()
-				a.mu.Unlock()
-				a.updateTrayStatus(false, state.PublicStatus{})
-				a.notifyUI()
-			}
-			continue
-		}
-
-		if !prevOnline || publicStatusChanged(prevStatus, st) {
-			a.mu.Lock()
-			a.serviceOnline = true
-			a.serviceErr = ""
-			a.status = st
-			if st.ServerURL != "" && a.serverInput == "" {
-				a.serverInput = st.ServerURL
-			}
-			if st.DeviceName != "" && a.deviceNameInput == "" {
-				a.deviceNameInput = st.DeviceName
-			}
-			if st.Location != "" && a.locationInput == "" {
-				a.locationInput = st.Location
-			}
-			a.profileVersion = st.ProfileVersion
-			a.mu.Unlock()
-			a.updateTrayStatus(true, st)
-			a.notifyUI()
-		}
-		if st.Enrolled {
-			a.mu.Lock()
-			prevCount := len(a.chatMessages)
-			prevUnread := a.chatUnread
-			a.mu.Unlock()
-			a.refreshChat()
-			a.mu.Lock()
-			changed := len(a.chatMessages) != prevCount || a.chatUnread != prevUnread
-			a.mu.Unlock()
-			if changed {
-				a.notifyUI()
-			}
-		}
-	}
 }
 
 func (a *auroraApp) refreshNearbyServers() {
@@ -2593,7 +2513,6 @@ func (a *auroraApp) renderEnrolledHome(st state.PublicStatus, diag service.Diagn
 			cryButton.Solid("申请远程协助").Style(s.Height(34), s.Padding(0, 16)).OnClick(func() {
 				a.mu.Lock()
 				a.page = "chat"
-				a.chatUnread = 0
 				a.showSupportBar = true
 				a.mu.Unlock()
 				a.bumpOnUI()
@@ -2606,7 +2525,6 @@ func (a *auroraApp) renderEnrolledHome(st state.PublicStatus, diag service.Diagn
 			cryButton.Outline(chatBtnLabel).Style(s.Height(34), s.Padding(0, 14)).OnClick(func() {
 				a.mu.Lock()
 				a.page = "chat"
-				a.chatUnread = 0
 				a.mu.Unlock()
 				a.bumpOnUI()
 				go a.refreshChat()

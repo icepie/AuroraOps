@@ -105,6 +105,7 @@ func New(cfg Config) (*Daemon, error) {
 		OnDeskFrame: deskMgr.HandleFrame,
 	})
 	d.ipc = ipc.NewServer(cfg.IPCAddr, cfg.AccessPolicy, d.handleIPC)
+	d.ipc.SetEventSubscription(d.store.ChatChanged, d.store.StateChanged)
 	return d, nil
 }
 
@@ -341,7 +342,7 @@ func (d *Daemon) handleIPC(ctx context.Context, _ ipc.CallerIdentity, req ipc.Re
 			ipc.MethodProbeServer, ipc.MethodFetchSchema,
 			ipc.MethodEnroll, ipc.MethodFetchProfile, ipc.MethodUpdateProfile,
 			ipc.MethodChangeDevicePassword, ipc.MethodUnregister, ipc.MethodFlushDiagnostics, ipc.MethodReportInventory,
-			ipc.MethodChatSend, ipc.MethodChatUpload, ipc.MethodChatDownload, ipc.MethodChatAck,
+			ipc.MethodChatHistory, ipc.MethodChatSend, ipc.MethodChatUpload, ipc.MethodChatDownload, ipc.MethodChatAck,
 			ipc.MethodChatClearLocal, ipc.MethodSupportRequest, ipc.MethodSupportCancel,
 		}
 		if d.cfg.ApprovedMachineOrigin == "" && !d.cfg.linuxSystemMode {
@@ -353,7 +354,7 @@ func (d *Daemon) handleIPC(ctx context.Context, _ ipc.CallerIdentity, req ipc.Re
 			GUI:             d.cfg.GUIName,
 			Version:         d.cfg.Version,
 			Transport:       ipc.TransportName,
-			ReadMethods:     []string{ipc.MethodGetCapabilities, ipc.MethodGetStatus, ipc.MethodGetDiagnostics, ipc.MethodListNearbyServers, ipc.MethodChatHistory},
+			ReadMethods:     []string{ipc.MethodGetCapabilities, ipc.MethodGetStatus, ipc.MethodGetDiagnostics, ipc.MethodListNearbyServers, ipc.MethodSubscribeEvents},
 			WriteMethods:    writes,
 		})
 

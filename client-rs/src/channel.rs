@@ -94,6 +94,12 @@ impl AgentChannel {
         self.wake.notify_one();
     }
 
+    fn set_disconnected(&self) {
+        if self.connected.swap(false, Ordering::Relaxed) {
+            self.store.notify_state_changed();
+        }
+    }
+
     pub async fn run(self: Arc<Self>) {
         let mut backoff = Duration::from_secs(2);
         loop {
@@ -103,7 +109,7 @@ impl AgentChannel {
                 || st.device_uuid.trim().is_empty()
                 || st.device_credential.trim().is_empty()
             {
-                self.connected.store(false, Ordering::Relaxed);
+                self.set_disconnected();
                 tokio::select! {
                     _ = self.wake.notified() => {
                         backoff = Duration::from_secs(2);
@@ -136,7 +142,7 @@ impl AgentChannel {
                     let _ = self.store.record_error(&format!("设备通道断开: {msg}"));
                 }
             }
-            self.connected.store(false, Ordering::Relaxed);
+            self.set_disconnected();
             if auth_revoked {
                 backoff = Duration::from_secs(60);
             } else if started.elapsed() > Duration::from_secs(20) {
@@ -253,6 +259,7 @@ impl AgentChannel {
         .map_err(|_| anyhow::anyhow!("websocket connect timed out"))??;
 
         self.connected.store(true, Ordering::Relaxed);
+        self.store.notify_state_changed();
         eprintln!(
             "auroraops-client-rs channel connected url={} uuid={}",
             server_url, device_uuid
@@ -531,8 +538,8 @@ impl AgentChannel {
                                         if let Some(payload) = frame.payload.as_ref() {
                                             if let Ok(msg) = serde_json::from_value::<crate::state::ChatMessageRecord>(payload.clone()) {
                                                 let msg_id = msg.id;
-                                                let _ = self.store.append_chat_message(msg, true);
-                                                if msg_id > 0 {
+                                                let incoming = msg.direction == "s2c";
+                                                if self.store.append_chat_message(msg, incoming).is_ok() && incoming && msg_id > 0 {
                                                     let _ = tx.send(AgentFrame {
                                                         frame_type: "chat_ack".into(),
                                                         payload: Some(json!({ "messageId": msg_id, "state": "delivered" })),

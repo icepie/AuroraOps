@@ -34,6 +34,7 @@ const (
 	MethodFlushDiagnostics     = "flush_diagnostics"
 	MethodReportInventory      = "report_inventory"
 	MethodChatHistory          = "chat_history"
+	MethodSubscribeEvents      = "subscribe_events"
 	MethodChatSend             = "chat_send"
 	MethodChatUpload           = "chat_upload"
 	MethodChatDownload         = "chat_download"
@@ -78,7 +79,7 @@ type Capabilities struct {
 
 func IsWriteMethod(method string) bool {
 	switch method {
-	case MethodGetCapabilities, MethodGetStatus, MethodGetDiagnostics, MethodListNearbyServers:
+	case MethodGetCapabilities, MethodGetStatus, MethodGetDiagnostics, MethodListNearbyServers, MethodSubscribeEvents:
 		return false
 	default:
 		return true
@@ -88,10 +89,12 @@ func IsWriteMethod(method string) bool {
 type HandlerFunc func(ctx context.Context, caller CallerIdentity, req Request) Response
 
 type Server struct {
-	addr     string
-	listener net.Listener
-	handler  HandlerFunc
-	policy   AccessPolicy
+	addr         string
+	listener     net.Listener
+	handler      HandlerFunc
+	policy       AccessPolicy
+	chatChanged  func() <-chan struct{}
+	stateChanged func() <-chan struct{}
 }
 
 type AccessPolicy struct {
@@ -107,6 +110,11 @@ func NewServer(addr string, policy AccessPolicy, handler HandlerFunc) *Server {
 		policy:  policy,
 		handler: handler,
 	}
+}
+
+func (s *Server) SetEventSubscription(chatChanged, stateChanged func() <-chan struct{}) {
+	s.chatChanged = chatChanged
+	s.stateChanged = stateChanged
 }
 
 func (s *Server) Serve(ctx context.Context) error {
@@ -215,10 +223,52 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 		return
 	}
 
+	if req.Method == MethodSubscribeEvents && s.chatChanged != nil && s.stateChanged != nil {
+		s.streamEvents(ctx, conn, req.ID, caller.IsWriter)
+		return
+	}
+
 	resp := s.handler(ctx, caller, req)
 	resp.Version = ProtocolVersion
 	resp.ID = req.ID
 	writeResponse(conn, resp)
+}
+
+func (s *Server) streamEvents(ctx context.Context, conn net.Conn, id string, includeChat bool) {
+	// The peer sends only the opening request. Closing its connection ends the stream.
+	disconnected := make(chan struct{})
+	_ = conn.SetReadDeadline(time.Time{})
+	go func() {
+		defer close(disconnected)
+		var extra [1]byte
+		_, _ = conn.Read(extra[:])
+	}()
+	var chat <-chan struct{}
+	if includeChat {
+		chat = s.chatChanged()
+	}
+	state := s.stateChanged()
+	event := EventSnapshot
+	for {
+		_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+		resp := OKResult(event)
+		resp.ID = id
+		if err := json.NewEncoder(conn).Encode(resp); err != nil {
+			return
+		}
+		select {
+		case <-chat:
+			chat = s.chatChanged()
+			event = EventChat
+		case <-state:
+			state = s.stateChanged()
+			event = EventState
+		case <-disconnected:
+			return
+		case <-ctx.Done():
+			return
+		}
+	}
 }
 
 func writeResponse(conn net.Conn, resp Response) {
@@ -311,4 +361,48 @@ func ErrResponse(code, msg string) Response {
 		Code:    code,
 		Error:   msg,
 	}
+}
+
+type Event string
+
+const (
+	EventSnapshot Event = "snapshot"
+	EventChat     Event = "chat"
+	EventState    Event = "state"
+)
+
+// SubscribeEvents consumes local service events on one connection.
+func (c *Client) SubscribeEvents(ctx context.Context, onEvent func(Event)) error {
+	conn, err := dialLocal(ctx, c.addr)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
+	const id = "service-events"
+	_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+	if err := json.NewEncoder(conn).Encode(Request{Version: ProtocolVersion, ID: id, Method: MethodSubscribeEvents}); err != nil {
+		return err
+	}
+	scanner := bufio.NewScanner(conn)
+	scanner.Buffer(make([]byte, 4096), MaxFrameBytes)
+	for scanner.Scan() {
+		var resp Response
+		if err := json.Unmarshal(scanner.Bytes(), &resp); err != nil {
+			return err
+		}
+		if !resp.OK {
+			return fmt.Errorf("service event subscription: %s %s", resp.Code, resp.Error)
+		}
+		if resp.Version != ProtocolVersion || resp.ID != id {
+			return errors.New("invalid service event subscription response")
+		}
+		var event Event
+		if err := json.Unmarshal(resp.Result, &event); err != nil {
+			return err
+		}
+		onEvent(event)
+	}
+	return scanner.Err()
 }

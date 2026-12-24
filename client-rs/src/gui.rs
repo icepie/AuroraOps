@@ -140,6 +140,9 @@ mod native {
         target_url: String,
     }
 
+    const SERVICE_STATE_CHANGED: u8 = 1;
+    const SERVICE_CHAT_CHANGED: u8 = 2;
+
     struct AuroraCpuiApp {
         ipc_addr: String,
         version: String,
@@ -191,6 +194,9 @@ mod native {
 
         toast: Option<(String, Instant)>,
         last_poll: Instant,
+        service_events: std::sync::Arc<std::sync::atomic::AtomicU8>,
+        event_subscription: Option<tokio::sync::oneshot::Sender<()>>,
+        poll_lifetime: std::sync::Arc<()>,
 
         notifications: Option<Notifications>,
         chat_messages: Vec<ChatMessageRecord>,
@@ -275,6 +281,9 @@ mod native {
                 dynamic_inputs: HashMap::new(),
                 toast: None,
                 last_poll: Instant::now(),
+                service_events: Default::default(),
+                event_subscription: None,
+                poll_lifetime: std::sync::Arc::new(()),
                 notifications: None,
                 chat_messages: Vec::new(),
                 chat_unread: 0,
@@ -334,7 +343,6 @@ mod native {
                     ) {
                         self.diag = Some(d);
                     }
-                    self.refresh_chat();
                 }
                 Err(e) => {
                     self.service_online = false;
@@ -343,39 +351,90 @@ mod native {
             }
         }
 
+        fn subscribe_events(&mut self, waker: cpui::Waker) {
+            use std::sync::atomic::Ordering;
+            let (lifetime, mut closed) = tokio::sync::oneshot::channel();
+            self.event_subscription = Some(lifetime);
+            let address = self.ipc_addr.clone();
+            let events = self.service_events.clone();
+            std::thread::spawn(move || {
+                let Ok(runtime) = tokio::runtime::Builder::new_current_thread().enable_all().build() else {
+                    return;
+                };
+                runtime.block_on(async move {
+                    let mut delay = Duration::from_secs(1);
+                    loop {
+                        tokio::select! {
+                            _ = &mut closed => break,
+                            _ = ipc::subscribe_events(&address, |event| {
+                                delay = Duration::from_secs(1);
+                                let pending = match event {
+                                    ipc::ServiceEvent::Snapshot => SERVICE_STATE_CHANGED | SERVICE_CHAT_CHANGED,
+                                    ipc::ServiceEvent::State => SERVICE_STATE_CHANGED,
+                                    ipc::ServiceEvent::Chat => SERVICE_CHAT_CHANGED,
+                                };
+                                events.fetch_or(pending, Ordering::Release);
+                                waker.wake();
+                            }) => {
+                                events.fetch_or(SERVICE_STATE_CHANGED, Ordering::Release);
+                                waker.wake();
+                            }
+                        }
+                        tokio::select! {
+                            _ = &mut closed => break,
+                            _ = tokio::time::sleep(delay) => {}
+                        }
+                        delay = (delay * 2).min(Duration::from_secs(15));
+                    }
+                });
+            });
+        }
+
         fn refresh_chat(&mut self) {
             if let Ok(hist) = ipc::call_sync::<(), ChatHistoryResponse>(
                 &self.ipc_addr,
                 ipc::METHOD_CHAT_HISTORY,
                 None,
             ) {
-                for m in &hist.messages {
-                    if m.direction == "s2c" && m.id > self.last_notified_msg_id {
-                        self.last_notified_msg_id = m.id;
-                        if let Some(notifs) = &self.notifications {
-                            let title = if m.level == "urgent" {
-                                "AuroraOps 紧急通知"
-                            } else {
-                                "AuroraOps 新消息"
-                            };
-                            let body = if m.content.trim().is_empty() {
-                                if let Some(att) = &m.attachment {
-                                    format!("收到附件: {}", att.file_name)
-                                } else {
-                                    "您有一条新的运维通知".to_string()
-                                }
-                            } else {
-                                m.content.clone()
-                            };
-                            let _ = notifs.send(
-                                format!("aurora-msg-{}", m.id),
-                                Notification::new(title).body(body),
-                            );
-                        }
-                    }
-                }
                 self.chat_messages = hist.messages;
                 self.chat_unread = hist.unread_count;
+                self.notify_chat();
+            }
+        }
+
+        fn notify_chat(&mut self) {
+            let mut pending: Vec<_> = self.chat_messages.iter().filter(|m| {
+                m.direction == "s2c" && m.id > self.last_notified_msg_id
+            }).collect();
+            pending.sort_by_key(|m| m.id);
+            for m in pending {
+                if m.delivery_state == "acked" || m.delivery_state == "read" {
+                    self.last_notified_msg_id = m.id;
+                    continue;
+                }
+                let Some(notifs) = &self.notifications else { break };
+                let title = if m.level == "urgent" {
+                    "AuroraOps 紧急通知"
+                } else {
+                    "AuroraOps 新消息"
+                };
+                let body = if m.content.trim().is_empty() {
+                    m.attachment.as_ref().map(|att| format!("收到附件: {}", att.file_name))
+                        .unwrap_or_else(|| "您有一条新的运维通知".to_string())
+                } else {
+                    m.content.clone()
+                };
+                match notifs.send(
+                    format!("aurora-msg-{}", m.id),
+                    Notification::new(title).body(body).show_in_front(true),
+                ) {
+                    Ok(()) => self.last_notified_msg_id = m.id,
+                    Err(e) => {
+                        eprintln!("系统通知发送失败: {e}");
+                        self.notifications = None;
+                        break;
+                    }
+                }
             }
         }
 
@@ -1366,8 +1425,22 @@ mod native {
             {
                 self.show_or_open_main(app);
             }
-            if !self.started {
+            let starting = !self.started;
+            if starting {
                 self.started = true;
+                self.subscribe_events(app.waker());
+                // App::ui is not called while the window is hidden or minimized.
+                let waker = app.waker();
+                let lifetime = std::sync::Arc::downgrade(&self.poll_lifetime);
+                std::thread::spawn(move || {
+                    while lifetime.upgrade().is_some() {
+                        std::thread::sleep(Duration::from_secs(3));
+                        if lifetime.upgrade().is_none() {
+                            break;
+                        }
+                        waker.wake();
+                    }
+                });
                 if let Ok(mut guard) = self.activate_waker.lock() {
                     *guard = Some(app.waker());
                 }
@@ -1395,6 +1468,24 @@ mod native {
                 if !self.start_hidden || self.tray.is_none() {
                     app.open_window(Window::MAIN, main_window_options());
                 }
+            }
+
+            if starting || self.last_poll.elapsed() >= Duration::from_secs(3) {
+                self.last_poll = Instant::now();
+                if self.notifications.is_none() {
+                    match Notifications::new("AuroraOps", app.waker()) {
+                        Ok(notifs) => self.notifications = Some(notifs),
+                        Err(e) => eprintln!("系统通知服务不可用: {e}"),
+                    }
+                }
+                self.notify_chat();
+            }
+            let events = self.service_events.swap(0, std::sync::atomic::Ordering::AcqRel);
+            if events & SERVICE_STATE_CHANGED != 0 {
+                self.refresh_from_service();
+            }
+            if events & SERVICE_CHAT_CHANGED != 0 {
+                self.refresh_chat();
             }
 
             if let Some(tray) = &self.tray {
@@ -1438,19 +1529,12 @@ mod native {
             }
 
             // Without a desktop tray host, closing the main window should exit cleanly.
-            if self.tray.is_none() && !app.windows().contains(&Window::MAIN) {
+            if !starting && self.tray.is_none() && !app.windows().contains(&Window::MAIN) {
                 app.quit();
             }
         }
 
         fn ui(&mut self, ui: &mut Ui<'_>) {
-            if self.notifications.is_none() {
-                self.notifications = Notifications::new("AuroraOps", ui.waker()).ok();
-            }
-            if self.last_poll.elapsed() >= Duration::from_secs(3) {
-                self.last_poll = Instant::now();
-                self.refresh_from_service();
-            }
             ui.set_appearance(match self.theme_mode {
                 ThemeMode::System => Appearance::System,
                 ThemeMode::Light => Appearance::Light,
@@ -2182,7 +2266,6 @@ mod native {
                                                 ui.row().gap(8).children(|ui| {
                                                     if ui.button("申请远程协助").primary().clicked() {
                                                         self.page = Page::Chat;
-                                                        self.chat_unread = 0;
                                                         self.show_support_bar = true;
                                                         self.refresh_chat();
                                                     }

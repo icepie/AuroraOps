@@ -21,6 +21,7 @@ pub const METHOD_CHANGE_DEVICE_PASSWORD: &str = "change_device_password";
 pub const METHOD_FLUSH_DIAGNOSTICS: &str = "flush_diagnostics";
 pub const METHOD_REPORT_INVENTORY: &str = "report_inventory";
 pub const METHOD_CHAT_HISTORY: &str = "chat_history";
+pub const METHOD_SUBSCRIBE_EVENTS: &str = "subscribe_events";
 pub const METHOD_CHAT_SEND: &str = "chat_send";
 pub const METHOD_CHAT_UPLOAD: &str = "chat_upload";
 pub const METHOD_CHAT_DOWNLOAD: &str = "chat_download";
@@ -92,6 +93,7 @@ pub fn is_write_method(method: &str) -> bool {
             | METHOD_GET_STATUS
             | METHOD_GET_DIAGNOSTICS
             | METHOD_LIST_NEARBY_SERVERS
+            | METHOD_SUBSCRIBE_EVENTS
     )
 }
 
@@ -276,4 +278,50 @@ pub fn inspect_unix_peer(
         pid: cred.pid().unwrap_or(0),
         is_writer: write_allowed,
     })
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ServiceEvent {
+    Snapshot,
+    State,
+    Chat,
+}
+
+#[cfg(feature = "gui")]
+pub async fn subscribe_events(addr: &str, mut on_event: impl FnMut(ServiceEvent)) -> Result<()> {
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+
+    #[cfg(unix)]
+    let mut stream = tokio::net::UnixStream::connect(addr).await?;
+    #[cfg(windows)]
+    let mut stream = tokio::net::windows::named_pipe::ClientOptions::new().open(addr)?;
+
+    const ID: &str = "service-events";
+    let mut request = serde_json::to_vec(&Request {
+        version: PROTOCOL_VERSION,
+        id: ID.into(),
+        method: METHOD_SUBSCRIBE_EVENTS.into(),
+        params: Value::Null,
+    })?;
+    request.push(b'\n');
+    stream.write_all(&request).await?;
+
+    let mut reader = BufReader::new(stream);
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        let len = (&mut reader).take(4096).read_until(b'\n', &mut line).await?;
+        if len == 0 {
+            return Ok(());
+        }
+        let response: Response = serde_json::from_slice(&line)?;
+        if !response.ok {
+            bail!("service event subscription: {} {}", response.code, response.error);
+        }
+        if response.version != PROTOCOL_VERSION || response.id != ID {
+            bail!("invalid service event subscription response");
+        }
+        on_event(serde_json::from_value(response.result)?);
+    }
 }

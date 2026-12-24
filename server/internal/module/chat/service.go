@@ -190,32 +190,26 @@ func (s *Service) pushMessageToAgent(ctx context.Context, view MessageView) {
 	if err != nil {
 		return
 	}
-	if err := s.sender.SendFrame(view.DeviceID, agentproto.Frame{
+	// The client confirms delivery after persisting the message locally.
+	_ = s.sender.SendFrame(view.DeviceID, agentproto.Frame{
 		Type:    agentproto.FrameChatPush,
 		Payload: raw,
-	}); err == nil {
-		now := time.Now()
-		_ = s.db.WithContext(ctx).Model(&AuroraChatMessage{}).
-			Where("id = ? AND delivery_state = ?", view.ID, DeliveryQueued).
-			Updates(map[string]interface{}{
-				"delivery_state": DeliveryDelivered,
-				"delivered_at":   &now,
-			}).Error
-	}
+	})
 }
 
 func (s *Service) FlushQueuedForDevice(ctx context.Context, deviceID uint64) {
-	var queued []AuroraChatMessage
-	if err := s.db.WithContext(ctx).
-		Where("device_id = ? AND direction = ? AND delivery_state = ?", deviceID, DirectionS2C, DeliveryQueued).
-		Order("id ASC").
-		Limit(50).
-		Find(&queued).Error; err != nil || len(queued) == 0 {
-		return
-	}
-	views := s.hydrateMessages(ctx, queued)
-	for _, v := range views {
-		s.pushMessageToAgent(ctx, v)
+	var after uint64
+	for {
+		var queued []AuroraChatMessage
+		if err := s.db.WithContext(ctx).
+			Where("device_id = ? AND direction = ? AND delivery_state = ? AND id > ?", deviceID, DirectionS2C, DeliveryQueued, after).
+			Order("id ASC").Limit(50).Find(&queued).Error; err != nil || len(queued) == 0 {
+			return
+		}
+		for _, view := range s.hydrateMessages(ctx, queued) {
+			s.pushMessageToAgent(ctx, view)
+		}
+		after = queued[len(queued)-1].ID
 	}
 }
 
@@ -477,8 +471,14 @@ func (s *Service) HandleAgentFrame(ctx context.Context, deviceID uint64, frame a
 			updates["delivery_state"] = DeliveryAcked
 			updates["acked_at"] = &now
 		}
+		allowed := []string{DeliveryQueued}
+		if state == DeliveryAcked {
+			allowed = append(allowed, DeliveryDelivered)
+		} else if p.State != DeliveryDelivered {
+			return
+		}
 		if res := s.db.WithContext(ctx).Model(&AuroraChatMessage{}).
-			Where("id = ? AND device_id = ? AND direction = ?", p.MessageID, deviceID, DirectionS2C).
+			Where("id = ? AND device_id = ? AND direction = ? AND delivery_state IN ?", p.MessageID, deviceID, DirectionS2C, allowed).
 			Updates(updates); res.Error == nil && res.RowsAffected > 0 {
 			s.broadcast(WSChatEvent{
 				Type:         "chat_ack",
