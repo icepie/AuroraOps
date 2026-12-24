@@ -441,8 +441,9 @@ export function AgentThreadSidebar({
         style={{ width: narrow ? 'min(calc(100% - 48px), 360px)' : width }}
         className="flex shrink-0 flex-col overflow-hidden border-r border-border-seam bg-sidebar text-sidebar-foreground select-none max-md:absolute max-md:inset-y-0 max-md:left-0 max-md:z-20"
       >
-        {/* Top chrome row: New thread + search + view options */}
-        <div className="flex min-h-12 shrink-0 flex-wrap items-center gap-1 border-b border-border-seam px-2 py-2">
+        {/* Top chrome row: exact h-12 to align flush with center header & right panel */}
+        <div className="flex shrink-0 flex-col border-b border-border-seam">
+          <div className="flex h-12 items-center gap-1 px-2">
           <button
             type="button"
             disabled={creating}
@@ -576,8 +577,10 @@ export function AgentThreadSidebar({
             </DropdownMenuContent>
           </DropdownMenu>
 
+          </div>
+
           {searchOpen && (
-            <div className="w-full pt-1">
+            <div className="w-full px-2 pb-2">
               <Input
                 autoFocus
                 value={searchQuery}

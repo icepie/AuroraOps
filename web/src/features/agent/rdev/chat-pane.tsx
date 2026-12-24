@@ -58,11 +58,11 @@ const REASONING_OPTIONS: Array<{ value: string; label: string }> = [
   { value: 'high', label: '高' },
 ];
 
-const PROMPT_STARTERS: Array<{ prompt: string; icon: IconName; hint: string }> = [
-  { prompt: '检查设备运行状态', icon: 'activity', hint: '在线状态、CPU/内存负载与异常进程' },
-  { prompt: '分析近期异常日志', icon: 'search', hint: '排查系统错误与关键服务告警' },
-  { prompt: '查看硬件与系统信息', icon: 'cpu', hint: '型号、系统版本、网络与资产配置' },
-  { prompt: '检查磁盘空间使用情况', icon: 'disk', hint: '识别高占用分区与可清理目录' },
+const PROMPT_STARTERS: ReadonlyArray<string> = [
+  '检查设备运行状态',
+  '分析近期异常日志',
+  '查看硬件与系统信息',
+  '检查磁盘空间使用情况',
 ];
 
 export interface AgentChatPaneProps {
@@ -229,7 +229,23 @@ export function AgentChatPane({
           {activeThread?.title || '新对话'}
         </span>
 
-        <div className="ml-auto flex shrink-0 items-center gap-1">
+        <div className="ml-auto flex shrink-0 items-center gap-1.5">
+          {/* rdev header device scope pill */}
+          <button
+            type="button"
+            onClick={onOpenDevicePicker}
+            title={selectedDeviceLabel}
+            className="hidden h-7 max-w-[200px] cursor-pointer items-center gap-1.5 rounded-full border border-border-seam bg-surface-recessed px-2.5 text-xs text-foreground transition-colors hover:bg-state-hover sm:inline-flex"
+          >
+            {effectivePanelDevice ? (
+              <OsIcon osName={effectivePanelDevice.osName} className="size-3.5 shrink-0" />
+            ) : (
+              <Icon name="device" className="size-3.5 shrink-0 text-muted-foreground" />
+            )}
+            <span className="truncate">{selectedDeviceLabel}</span>
+            <Icon name="plus" className="size-3 shrink-0 text-muted-foreground" />
+          </button>
+
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button kind="quiet" size="icon" aria-label="会话操作" className="shrink-0">
@@ -291,38 +307,23 @@ export function AgentChatPane({
         }}
         className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto"
       >
-        <ConversationTimeline className="mx-auto w-full max-w-[760px] px-4 pt-4 pb-4">
+        <ConversationTimeline className="mx-auto w-full max-w-[760px] px-4 pt-3 pb-3">
           {transcript.length === 0 && !liveUserMsg && !liveTurn && (
-            <div className="mx-auto flex w-full max-w-xl flex-col items-center px-2 py-14 text-center">
-              <h2 className="text-xl font-semibold tracking-tight text-foreground">
-                今天需要处理什么？
-              </h2>
-              <p className="mt-1.5 text-sm text-muted-foreground">
-                选择目标设备后，描述希望智能体协助完成的运维任务。
-              </p>
-              <div className="mt-6 grid w-full grid-cols-1 gap-2.5 sm:grid-cols-2">
-                {PROMPT_STARTERS.map((item) => (
-                  <button
-                    key={item.prompt}
-                    type="button"
-                    className="group flex items-start gap-2.5 rounded-xl border border-border-seam bg-card px-3.5 py-3 text-left transition-colors hover:border-border hover:bg-state-hover"
+            <div className="px-4 py-12 text-center text-sm text-muted-foreground">
+              <p>选择目标设备后，输入任务开始对话，或输入 / 查看快捷命令。</p>
+              <div className="mt-4 flex flex-wrap justify-center gap-2">
+                {PROMPT_STARTERS.map((prompt) => (
+                  <Button
+                    key={prompt}
+                    kind="secondary"
+                    className="h-7 rounded-md px-2.5 text-xs font-normal text-muted-foreground hover:text-foreground"
                     onClick={() => {
-                      onInputChange(item.prompt);
+                      onInputChange(prompt);
                       composerRef.current?.focus();
                     }}
                   >
-                    <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-md bg-surface-recessed text-muted-foreground transition-colors group-hover:text-foreground">
-                      <Icon name={item.icon} className="size-3.5" />
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block text-sm font-medium text-foreground">
-                        {item.prompt}
-                      </span>
-                      <span className="mt-0.5 block truncate text-xs text-muted-foreground">
-                        {item.hint}
-                      </span>
-                    </span>
-                  </button>
+                    {prompt}
+                  </Button>
                 ))}
               </div>
             </div>
@@ -416,12 +417,12 @@ export function AgentChatPane({
         }}
       />
 
-      {/* Composer (bb ComposerBox + ExecutionControls + ThreadEnvironmentSummary) */}
-      <footer className="shrink-0 px-3 pb-2.5 sm:px-4">
-        <div className="mx-auto w-full max-w-[760px]">
+      {/* Composer (bb footer: same 760px column and px-4 padding as the transcript) */}
+      <footer className="mx-auto w-full max-w-[760px] shrink-0 px-4 pb-2">
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-2">
           {todos.length > 0 && <TodoCard todos={todos} t={agentT} />}
 
-          <div className="relative w-full rounded-2xl border border-border bg-background shadow-[var(--shadow-lift)]">
+          <div className="relative w-full rounded-xl border border-border bg-background shadow-[var(--shadow-lift)]">
             {slashOpen && (
               <div
                 id="agent-slash-list"
@@ -525,7 +526,7 @@ export function AgentChatPane({
                   ? '输入引导内容，或输入 /stop 停止...'
                   : '给 Agent 发消息...（Enter 发送，Shift+Enter 换行）'
               }
-              className="max-h-[max(68px,calc(50dvh-3rem))] min-h-[68px] w-full resize-none border-0 bg-transparent px-4 pt-3 pb-1 pr-14 text-sm leading-relaxed shadow-none placeholder:font-light placeholder:text-subtle-foreground/70 focus-visible:ring-0"
+              className="max-h-[max(68px,calc(50dvh-3rem))] min-h-[68px] w-full resize-none border-0 bg-transparent px-4 pt-3 pb-1 pr-14 text-sm leading-relaxed shadow-none placeholder:font-light placeholder:text-subtle-foreground/70 focus-visible:outline-none focus-visible:ring-0"
               onChange={(e) => onInputChange(e.target.value)}
               onPaste={(e) => {
                 if (e.clipboardData?.files?.length) {
@@ -664,8 +665,9 @@ export function AgentChatPane({
               </div>
             </div>
           </div>
+        </div>
 
-          {/* bb ThreadEnvironmentSummary footer strip */}
+        {/* bb ThreadEnvironmentSummary footer strip */}
           <div className="mt-1 flex min-h-6 max-h-6 select-none items-center justify-between gap-2 overflow-hidden pl-[15px] pr-3.5 max-md:mt-0 max-md:min-h-11 max-md:max-h-11">
             <button
               type="button"
@@ -748,7 +750,6 @@ export function AgentChatPane({
                 )}
             </span>
           </div>
-        </div>
       </footer>
     </section>
   );
