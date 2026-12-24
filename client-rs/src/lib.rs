@@ -14,6 +14,7 @@ mod files;
 mod gui;
 mod inventory;
 mod ipc;
+pub mod network;
 mod service;
 pub mod session_guard;
 pub mod single_instance;

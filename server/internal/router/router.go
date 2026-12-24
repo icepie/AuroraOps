@@ -386,6 +386,7 @@ func New(deps Dependencies) *gin.Engine {
 					protected.GET("/opsDevice/scan", deps.DiscoveryH.GetScan)
 					protected.POST("/opsDevice/scan", deps.DiscoveryH.RunScan)
 					protected.POST("/opsDevice/scan/adopt", deps.DiscoveryH.Adopt)
+					protected.POST("/opsDevice/network/udp-apply", deps.DiscoveryH.UDPApplyNetwork)
 				}
 				if deps.Tunnel != nil {
 					deps.Tunnel.SetDeviceAccessCheck(deps.OpsH.CanAccessDevice)
@@ -403,6 +404,11 @@ func New(deps Dependencies) *gin.Engine {
 					protected.POST("/opsDevice/files/mkdir", deps.Tunnel.FileMkdirHandler)
 					protected.POST("/opsDevice/files/rename", deps.Tunnel.FileRenameHandler)
 					protected.POST("/opsDevice/files/delete", deps.Tunnel.FileDeleteHandler)
+
+					protected.GET("/opsDevice/network/info", deps.Tunnel.NetworkInfoHandler)
+					protected.POST("/opsDevice/network/apply", deps.Tunnel.NetworkApplyHandler)
+					protected.POST("/opsDevice/network/confirm", deps.Tunnel.NetworkConfirmHandler)
+					protected.POST("/opsDevice/network/rollback", deps.Tunnel.NetworkRollbackHandler)
 				}
 				protected.POST("/opsDevice/terminal/create", deps.OpsH.TerminalCreate)
 				protected.POST("/opsDevice/desktop/create", deps.OpsH.DesktopCreate)

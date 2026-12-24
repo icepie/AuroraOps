@@ -5,6 +5,7 @@ import {
   osFamilyLabel,
   resolveDeviceModules,
 } from '../src/features/devices/hub/registry';
+import { validateNetworkForm } from '../src/features/devices/hub/DeviceNetworkPanel';
 
 describe('Device Hub capability registry', () => {
   it('classifies OS families accurately including Kylin and UOS', () => {
@@ -29,10 +30,58 @@ describe('Device Hub capability registry', () => {
     expect(ids).toContain('terminal');
     expect(ids).toContain('files');
     expect(ids).toContain('telemetry');
+    expect(ids).toContain('network');
     expect(ids).toContain('inventory');
     expect(ids).toContain('tamper');
 
+    expect(isValidDeviceModuleId('network')).toBe(true);
     expect(isValidDeviceModuleId('files')).toBe(true);
     expect(isValidDeviceModuleId('unknown-mod')).toBe(false);
+  });
+
+  it('validates network configuration inputs for DHCP and static IPv4', () => {
+    expect(
+      validateNetworkForm({
+        iface: 'eth0',
+        mode: 'dhcp',
+        ip: '',
+        prefix: '24',
+        gateway: '',
+        dnsText: '223.5.5.5, 114.114.114.114',
+      }),
+    ).toBeNull();
+
+    expect(
+      validateNetworkForm({
+        iface: 'eth0',
+        mode: 'static',
+        ip: '192.168.10.50',
+        prefix: '24',
+        gateway: '192.168.10.1',
+        dnsText: '223.5.5.5',
+      }),
+    ).toBeNull();
+
+    expect(
+      validateNetworkForm({
+        iface: '',
+        mode: 'dhcp',
+        ip: '',
+        prefix: '24',
+        gateway: '',
+        dnsText: '',
+      }),
+    ).toContain('网卡名称');
+
+    expect(
+      validateNetworkForm({
+        iface: 'eth0',
+        mode: 'static',
+        ip: '999.1.1.1',
+        prefix: '24',
+        gateway: '',
+        dnsText: '',
+      }),
+    ).toContain('IPv4');
   });
 });

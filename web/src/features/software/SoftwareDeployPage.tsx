@@ -18,6 +18,8 @@ import {
   Feedback,
   Icon,
   Input,
+  SegmentedControl,
+  cn,
 } from '../../components/ui';
 import { useSession } from '../../state/session';
 import { ServerFilePickerDialog } from '../serverfiles/ServerFilePickerDialog';
@@ -128,6 +130,7 @@ export function SoftwareDeployPage() {
   const [deployCustomCmd, setDeployCustomCmd] = useState('');
   const [deployTimeout, setDeployTimeout] = useState(180);
   const [activeTask, setActiveTask] = useState<{ task: SoftwareTask; items: SoftwareTaskItem[] } | null>(null);
+  const [workspaceTab, setWorkspaceTab] = useState<'catalog' | 'deploy' | 'tasks'>('catalog');
 
   const packagesQ = useQuery({
     queryKey: ['software-packages', session?.id],
@@ -343,8 +346,9 @@ export function SoftwareDeployPage() {
     },
     onSuccess: async (res) => {
       setActiveTask(res);
+      setWorkspaceTab('tasks');
       appToast.success(
-        `下发完成：成功 ${res.task.succeeded} 台 · 离线排队 ${res.task.queued ?? 0} 台 · 失败 ${res.task.failed} 台`,
+        `下发任务已提交：成功 ${res.task.succeeded} 台 · 离线排队 ${res.task.queued ?? 0} 台 · 失败 ${res.task.failed} 台`,
       );
       await queryClient.invalidateQueries({ queryKey: ['software-tasks'] });
     },
@@ -455,7 +459,38 @@ export function SoftwareDeployPage() {
       />
 
       <PageContent size="wide" className="space-y-4">
-        {/* Category Bar */}
+        {/* Top 3-Tab Workflow Bar + KPI Summary */}
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border-seam bg-card px-4 py-2.5">
+          <SegmentedControl<'catalog' | 'deploy' | 'tasks'>
+            ariaLabel="软件下发工作区切换"
+            value={workspaceTab}
+            onChange={setWorkspaceTab}
+            options={[
+              { value: 'catalog', label: `软件仓库 (${packages.length})` },
+              {
+                value: 'deploy',
+                label: selectedPkg ? `批量下发 · ${selectedPkg.name}` : '批量下发',
+              },
+              {
+                value: 'tasks',
+                label: `任务监控与历史 (${tasksQ.data?.list?.length ?? 0})`,
+              },
+            ]}
+          />
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <Badge pill tone="info">
+              在线终端 {devices.filter((d) => d.online).length} / {devices.length}
+            </Badge>
+            {selectedDeviceIds.length > 0 && (
+              <Badge pill tone="positive">
+                已选目标 {selectedDeviceIds.length} 台
+              </Badge>
+            )}
+          </div>
+        </div>
+
+        {/* Category Bar (Catalog Tab) */}
+        {workspaceTab === 'catalog' && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border-seam bg-card px-3 py-2">
           <div className="flex flex-wrap items-center gap-1.5">
             {(['all', ...SOFTWARE_CATEGORIES] as const).map((cat) => {
@@ -486,10 +521,11 @@ export function SoftwareDeployPage() {
             ariaLabel="搜索软件商店"
           />
         </div>
+        )}
 
-        <div className="grid gap-4 xl:grid-cols-12">
-          {/* Left: Software Store Cards */}
-          <Card className="xl:col-span-7">
+        <div className="space-y-4">
+          {/* Tab 1: Software Store Cards */}
+          <Card className={cn(workspaceTab !== 'catalog' && 'hidden')}>
             <CardHeader className="flex flex-row items-center justify-between border-b border-border-seam">
               <CardTitle className="text-sm">软件商店 ({visiblePackages.length})</CardTitle>
               <div className="flex items-center gap-2">
@@ -527,7 +563,7 @@ export function SoftwareDeployPage() {
                   text="点击右上角「新建 / 上传软件」或「导入配置包 (.aospkg)」添加软件。"
                 />
               ) : (
-                <div className="grid gap-3 sm:grid-cols-2">
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                   {visiblePackages.map((pkg) => {
                     const active = selectedPkg?.id === pkg.id;
                     const checked = exportSelectedIds.includes(pkg.id);
@@ -621,6 +657,18 @@ export function SoftwareDeployPage() {
                             </Button>
                           )}
                           <Button
+                            kind="primary"
+                            className="h-7 px-2.5 text-xs"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedPkgId(pkg.id);
+                              setWorkspaceTab('deploy');
+                            }}
+                          >
+                            <Icon name="download" size={12} />
+                            <span>下发</span>
+                          </Button>
+                          <Button
                             kind="quiet"
                             className="h-7 px-2 text-xs"
                             onClick={(e) => {
@@ -661,8 +709,8 @@ export function SoftwareDeployPage() {
             </CardContent>
           </Card>
 
-          {/* Right: Target Device Picker (OS + Arch + Offline Queue) & Deploy */}
-          <Card className="xl:col-span-5">
+          {/* Tab 2: Target Device Picker (OS + Arch + Offline Queue) & Deploy */}
+          <Card className={cn(workspaceTab !== 'deploy' && 'hidden')}>
             <CardHeader className="flex flex-wrap items-center justify-between gap-2 border-b border-border-seam">
               <CardTitle className="text-sm">
                 下发安装{selectedPkg ? ` · ${selectedPkg.name}` : ''}
@@ -831,8 +879,22 @@ export function SoftwareDeployPage() {
           </Card>
         </div>
 
-        {/* Active Task Result */}
-        {activeTask && (
+        {/* Tab 3: Active Task Result + Recent Tasks */}
+        {workspaceTab === 'tasks' && !activeTask && (tasksQ.data?.list?.length ?? 0) === 0 && (
+          <Card className="p-8">
+            <Empty
+              title="暂无软件下发任务"
+              text="在「软件仓库」选择软件包并点击「下发」后，可在此实时查看每台设备的下载、校验与安装日志。"
+              action={
+                <Button kind="primary" onClick={() => setWorkspaceTab('catalog')}>
+                  前往软件仓库
+                </Button>
+              }
+            />
+          </Card>
+        )}
+
+        {workspaceTab === 'tasks' && activeTask && (
           <Card>
             <CardHeader className="flex flex-wrap flex-row items-center justify-between gap-2 border-b border-border-seam">
               <div className="flex items-center gap-2">
@@ -866,6 +928,7 @@ export function SoftwareDeployPage() {
                         if (failedIds.length > 0) {
                           setSelectedPkgId(activeTask.task.packageId);
                           setSelectedDeviceIds(failedIds);
+                          setWorkspaceTab('deploy');
                           appToast.message(`已勾选 ${failedIds.length} 台失败设备，可直接点击「开始批量下发」重试`);
                         }
                       }}
@@ -932,7 +995,7 @@ export function SoftwareDeployPage() {
         )}
 
         {/* Recent Tasks */}
-        {(tasksQ.data?.list?.length ?? 0) > 0 && (
+        {workspaceTab === 'tasks' && (tasksQ.data?.list?.length ?? 0) > 0 && (
           <Card>
             <CardHeader className="border-b border-border-seam">
               <CardTitle className="text-sm">历史下发任务</CardTitle>

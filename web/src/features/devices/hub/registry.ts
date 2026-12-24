@@ -10,6 +10,7 @@ export type DeviceModuleId =
   | 'terminal'
   | 'files'
   | 'telemetry'
+  | 'network'
   | 'inventory'
   | 'tamper';
 
@@ -80,6 +81,14 @@ export const DEVICE_MODULES: ReadonlyArray<DeviceModuleDef> = [
     description: 'CPU、内存、磁盘与网络实时趋势',
     icon: 'activity',
     popoutPath: (id) => `/ops/telemetry?deviceId=${id}`,
+    allowOffline: true,
+  },
+  {
+    id: 'network',
+    group: 'system',
+    label: '网络管理',
+    description: '网卡 IP/DNS 配置、局域网 UDP 救援与自动回滚',
+    icon: 'globe',
     allowOffline: true,
   },
   {

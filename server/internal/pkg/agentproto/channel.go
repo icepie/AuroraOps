@@ -49,6 +49,9 @@ const (
 	FrameFileReq = "file_req"
 	FrameFileRes = "file_res"
 
+	FrameNetworkReq = "network_req"
+	FrameNetworkRes = "network_res"
+
 	FrameDesktopOpen      = "desktop_open"
 	FrameDesktopConfig    = "desktop_config"
 	FrameDesktopInput     = "desktop_input"

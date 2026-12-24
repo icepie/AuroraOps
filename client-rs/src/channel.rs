@@ -528,6 +528,105 @@ impl AgentChannel {
                                             let _ = tx_clone.send(res).await;
                                         });
                                     }
+                                    "network_req" => {
+                                        let tx_clone = tx.clone();
+                                        tokio::spawn(async move {
+                                            let req_id = frame.request_id.clone();
+                                            let payload = frame.payload.clone().unwrap_or(serde_json::Value::Null);
+                                            let res = tokio::task::spawn_blocking(move || {
+                                                let action = payload
+                                                    .get("action")
+                                                    .and_then(|v| v.as_str())
+                                                    .unwrap_or("list");
+                                                match action {
+                                                    "list" => match crate::network::list_interfaces() {
+                                                        Ok(ifaces) => AgentFrame {
+                                                            frame_type: "network_res".into(),
+                                                            request_id: req_id,
+                                                            payload: Some(serde_json::json!({
+                                                                "interfaces": ifaces,
+                                                                "pendingRollback": crate::network::pending_rollback_info(),
+                                                            })),
+                                                            ..Default::default()
+                                                        },
+                                                        Err(err) => AgentFrame {
+                                                            frame_type: "network_res".into(),
+                                                            request_id: req_id,
+                                                            error: Some(err.to_string()),
+                                                            ..Default::default()
+                                                        },
+                                                    },
+                                                    "apply" => {
+                                                        match serde_json::from_value::<crate::network::NetworkApplyRequest>(
+                                                            payload.get("config").cloned().unwrap_or(payload),
+                                                        ) {
+                                                            Ok(cfg) => match crate::network::apply_network_config(cfg) {
+                                                                Ok(resp) => AgentFrame {
+                                                                    frame_type: "network_res".into(),
+                                                                    request_id: req_id,
+                                                                    payload: serde_json::to_value(resp).ok(),
+                                                                    ..Default::default()
+                                                                },
+                                                                Err(err) => AgentFrame {
+                                                                    frame_type: "network_res".into(),
+                                                                    request_id: req_id,
+                                                                    error: Some(err.to_string()),
+                                                                    ..Default::default()
+                                                                },
+                                                            },
+                                                            Err(err) => AgentFrame {
+                                                                frame_type: "network_res".into(),
+                                                                request_id: req_id,
+                                                                error: Some(format!("无效的网络配置参数: {err}")),
+                                                                ..Default::default()
+                                                            },
+                                                        }
+                                                    }
+                                                    "confirm" => match crate::network::confirm_pending_network() {
+                                                        Ok(msg) => AgentFrame {
+                                                            frame_type: "network_res".into(),
+                                                            request_id: req_id,
+                                                            payload: Some(serde_json::json!({ "ok": true, "message": msg })),
+                                                            ..Default::default()
+                                                        },
+                                                        Err(err) => AgentFrame {
+                                                            frame_type: "network_res".into(),
+                                                            request_id: req_id,
+                                                            error: Some(err.to_string()),
+                                                            ..Default::default()
+                                                        },
+                                                    },
+                                                    "rollback" => match crate::network::rollback_pending_now() {
+                                                        Ok(msg) => AgentFrame {
+                                                            frame_type: "network_res".into(),
+                                                            request_id: req_id,
+                                                            payload: Some(serde_json::json!({ "ok": true, "message": msg })),
+                                                            ..Default::default()
+                                                        },
+                                                        Err(err) => AgentFrame {
+                                                            frame_type: "network_res".into(),
+                                                            request_id: req_id,
+                                                            error: Some(err.to_string()),
+                                                            ..Default::default()
+                                                        },
+                                                    },
+                                                    other => AgentFrame {
+                                                        frame_type: "network_res".into(),
+                                                        request_id: req_id,
+                                                        error: Some(format!("不支持的网络操作: {other}")),
+                                                        ..Default::default()
+                                                    },
+                                                }
+                                            })
+                                            .await
+                                            .unwrap_or_else(|e| AgentFrame {
+                                                frame_type: "network_res".into(),
+                                                error: Some(e.to_string()),
+                                                ..Default::default()
+                                            });
+                                            let _ = tx_clone.send(res).await;
+                                        });
+                                    }
                                     "term_open" | "term_input" | "term_resize" | "term_close" => {
                                         term_mgr.handle_frame(tx.clone(), frame);
                                     }

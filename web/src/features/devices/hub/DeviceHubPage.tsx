@@ -39,6 +39,7 @@ import { deviceId, missing, statusText } from '../device-model';
 import { overlayDeviceStatuses } from '../status-stream';
 import { useDeviceStatus } from '../use-device-status';
 import { DeviceOverviewPanel } from './DeviceOverviewPanel';
+import { DeviceNetworkPanel } from './DeviceNetworkPanel';
 import {
   DEVICE_MODULE_GROUPS,
   detectOsFamily,
@@ -443,6 +444,12 @@ export function DeviceHubPage() {
                       setEditingDepartment(true);
                     }}
                     onUnregistered={() => navigate(listPath)}
+                  />
+                ) : activeModule === 'network' ? (
+                  <DeviceNetworkPanel
+                    device={data}
+                    online={effectiveOnline}
+                    token={session?.token ?? ''}
                   />
                 ) : activeModule === 'inventory' ? (
                   <DeviceObservedInventorySection deviceId={id} />

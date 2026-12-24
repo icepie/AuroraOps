@@ -1063,12 +1063,18 @@ impl Daemon {
                     crate::discovery::DEFAULT_CLIENT_PORT,
                     move || {
                         let st = store.snapshot();
+                        let cred_hash = if st.device_credential.is_empty() {
+                            String::new()
+                        } else {
+                            crate::network::sha256_hex(&st.device_credential)
+                        };
                         crate::discovery::ClientMeta {
                             device_uuid: st.device_uuid,
                             device_name: st.device_name,
                             enrolled: st.enrolled,
                             server_url: st.server_url,
                             client_version: version.clone(),
+                            credential_hash: cred_hash,
                         }
                     },
                 )
@@ -1261,12 +1267,18 @@ impl Daemon {
                     crate::discovery::DEFAULT_CLIENT_PORT,
                     move || {
                         let st = store.snapshot();
+                        let cred_hash = if st.device_credential.is_empty() {
+                            String::new()
+                        } else {
+                            crate::network::sha256_hex(&st.device_credential)
+                        };
                         crate::discovery::ClientMeta {
                             device_uuid: st.device_uuid,
                             device_name: st.device_name,
                             enrolled: st.enrolled,
                             server_url: st.server_url,
                             client_version: version.clone(),
+                            credential_hash: cred_hash,
                         }
                     },
                 )

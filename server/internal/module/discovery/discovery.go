@@ -55,9 +55,14 @@ type wirePacket struct {
 	ServerURL              string   `json:"serverUrl,omitempty"`
 	ClientVersion          string   `json:"clientVersion,omitempty"`
 	EnrollmentToken        string   `json:"enrollmentToken,omitempty"`
-	OK                     bool     `json:"ok,omitempty"`
-	Error                  string   `json:"error,omitempty"`
-	DeviceID               uint64   `json:"deviceId,omitempty"`
+	OK                     bool                  `json:"ok,omitempty"`
+	Error                  string                `json:"error,omitempty"`
+	Message                string                `json:"message,omitempty"`
+	DeviceID               uint64                `json:"deviceId,omitempty"`
+	TargetMAC              string                `json:"targetMac,omitempty"`
+	Timestamp              int64                 `json:"timestamp,omitempty"`
+	HMAC                   string                `json:"hmac,omitempty"`
+	NetConfig              *NetworkConfigPayload `json:"netConfig,omitempty"`
 }
 
 // DiscoveredClient represents a LAN client seen via UDP discovery.

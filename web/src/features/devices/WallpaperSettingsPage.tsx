@@ -222,6 +222,8 @@ export function WallpaperSettingsPage() {
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [deviceSearch, setDeviceSearch] = useState('');
   const [osFilter, setOsFilter] = useState<'all' | 'windows' | 'linux'>('all');
+  const [driftFilter, setDriftFilter] = useState<'all' | 'drifted' | 'matched' | 'online'>('all');
+  const [workspaceTab, setWorkspaceTab] = useState<'studio' | 'policy' | 'rollout'>('studio');
   const [results, setResults] = useState<WallpaperPushResult[]>([]);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -663,9 +665,6 @@ export function WallpaperSettingsPage() {
     [results],
   );
 
-  const canPush =
-    selectedIds.length > 0 && Boolean(file || serverFilePath) && !pushMutation.isPending && !compositing;
-
   const showWmLogo = (wm.mode === 'logo' || wm.mode === 'both') && Boolean(wm.logoUrl);
   const showWmText = (wm.mode === 'text' || wm.mode === 'both') && wm.text.trim().length > 0;
   const sampleDevice = useMemo(() => {
@@ -680,12 +679,26 @@ export function WallpaperSettingsPage() {
     [wm.text, sampleDevice],
   );
   const presets = presetsQ.data?.list ?? [];
+  const driftedDevices = useMemo(
+    () => devices.filter((d) => statusByDeviceId.get(d.id)?.driftStatus === 'drifted'),
+    [devices, statusByDeviceId],
+  );
+  const matchedCount = useMemo(
+    () => devices.filter((d) => statusByDeviceId.get(d.id)?.driftStatus === 'matched').length,
+    [devices, statusByDeviceId],
+  );
+  const onlineCount = useMemo(() => devices.filter((d) => d.online).length, [devices]);
+  const rolloutDevices = useMemo(() => {
+    if (driftFilter === 'all') return filteredDevices;
+    if (driftFilter === 'online') return filteredDevices.filter((d) => d.online);
+    return filteredDevices.filter((d) => statusByDeviceId.get(d.id)?.driftStatus === driftFilter);
+  }, [filteredDevices, driftFilter, statusByDeviceId]);
 
   return (
     <PageShell>
       <PageHeader
         title="壁纸设置"
-        subtitle="向受管 Windows 与银河麒麟（UKUI / MATE / GNOME / XFCE）终端统一下发桌面壁纸，支持拖拽水印、实时屏幕预览与多种适配模式。"
+        subtitle="向受管 Windows 与信创（银河麒麟 / UOS / Linux）终端统一下发壁纸与动态水印，支持合规巡检与漂移自动恢复。"
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Button
@@ -708,18 +721,28 @@ export function WallpaperSettingsPage() {
               onClick={() => savePolicyMutation.mutate()}
             >
               <Icon name="check" size={14} />
-              <span>{savePolicyMutation.isPending ? '保存中…' : '保存设置'}</span>
+              <span>{savePolicyMutation.isPending ? '保存中…' : '保存策略'}</span>
             </Button>
             <Button
               kind="primary"
-              disabled={!canPush}
-              onClick={() => pushMutation.mutate(selectedIds)}
+              disabled={(!file && !serverFilePath) || pushMutation.isPending || compositing}
+              onClick={() => {
+                if (selectedIds.length === 0) {
+                  setWorkspaceTab('rollout');
+                  appToast.message('请先选择目标终端后再下发壁纸');
+                  return;
+                }
+                setWorkspaceTab('rollout');
+                pushMutation.mutate(selectedIds);
+              }}
             >
               <Icon name="monitor" size={14} />
               <span>
                 {pushMutation.isPending
                   ? '正在合成并下发…'
-                  : `立即下发壁纸 (${selectedIds.length} 台)`}
+                  : selectedIds.length > 0
+                    ? `立即下发 (${selectedIds.length} 台)`
+                    : '选择终端并下发'}
               </span>
             </Button>
           </div>
@@ -727,8 +750,36 @@ export function WallpaperSettingsPage() {
       />
 
       <PageContent size="wide" className="space-y-4">
-        {/* Saved Wallpaper Presets Strip */}
-        {presets.length > 0 && (
+        {/* Compact KPI + 3-Tab Navigation Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border-seam bg-card px-4 py-2.5">
+          <SegmentedControl<'studio' | 'policy' | 'rollout'>
+            ariaLabel="壁纸工作区切换"
+            value={workspaceTab}
+            onChange={setWorkspaceTab}
+            options={[
+              { value: 'studio', label: '壁纸与水印工作台' },
+              { value: 'policy', label: `合规策略与预设 (${presets.length})` },
+              {
+                value: 'rollout',
+                label: `目标终端与下发 (${selectedIds.length}/${devices.length})`,
+              },
+            ]}
+          />
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <Badge pill tone="positive">
+              已合规 {matchedCount}
+            </Badge>
+            <Badge pill tone={driftedDevices.length > 0 ? 'warning' : 'neutral'}>
+              已漂移 {driftedDevices.length}
+            </Badge>
+            <Badge pill tone="info">
+              在线 {onlineCount} / {devices.length}
+            </Badge>
+          </div>
+        </div>
+
+        {/* Saved Wallpaper Presets Strip (shown in Policy tab, or quick bar when switching) */}
+        {workspaceTab === 'policy' && presets.length > 0 && (
           <div className="rounded-xl border border-border-seam bg-card px-4 py-3">
             <div className="mb-2 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
@@ -798,9 +849,9 @@ export function WallpaperSettingsPage() {
           </div>
         )}
 
-        <div className="grid items-stretch gap-4 lg:grid-cols-[minmax(0,1fr)_340px] xl:grid-cols-[minmax(0,1fr)_360px]">
-          {/* Left: Wallpaper Studio & Live Monitor Preview */}
-          <Card className="overflow-hidden">
+        <div className="space-y-4">
+          {/* Tab 1: Wallpaper Studio & Live Monitor Preview */}
+          <Card className={cn('overflow-hidden', workspaceTab !== 'studio' && 'hidden')}>
             <CardHeader className="border-b border-border-seam py-3">
               <div className="flex w-full flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
@@ -1321,7 +1372,44 @@ export function WallpaperSettingsPage() {
                 )}
               </div>
 
-              {/* Auto-Apply Policy Section */}
+              {/* Display Mode Cards */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-medium text-foreground">画面适配模式</span>
+                  <span className="text-[11px] text-muted-foreground">
+                    实时预览不同分辨率终端上的展示效果
+                  </span>
+                </div>
+                <div className="grid gap-2 sm:grid-cols-5">
+                  {FIT_MODES.map((m) => {
+                    const active = fit === m.value;
+                    return (
+                      <button
+                        key={m.value}
+                        type="button"
+                        onClick={() => setFit(m.value)}
+                        className={cn(
+                          'flex cursor-pointer flex-col items-start rounded-xl border p-2.5 text-left transition-colors',
+                          active
+                            ? 'border-primary bg-primary/10 text-foreground'
+                            : 'border-border-seam bg-surface-recessed text-muted-foreground hover:border-foreground/25 hover:text-foreground',
+                        )}
+                      >
+                        <span className="text-xs font-medium text-foreground">{m.label}</span>
+                        <span className="mt-1 text-[10px] leading-snug text-muted-foreground">
+                          {m.desc}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+
+          {/* Tab 2: Auto-Apply & Drift Enforcement Policy Card */}
+          <Card className={cn('overflow-hidden', workspaceTab !== 'policy' && 'hidden')}>
+            <CardContent className="p-4">
               <div className="space-y-3 rounded-xl border border-border-seam bg-surface-recessed p-3.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="space-y-0.5">
@@ -1492,62 +1580,38 @@ export function WallpaperSettingsPage() {
                   </div>
                 </div>
               </div>
-
-              {/* Display Mode Cards */}
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-medium text-foreground">画面适配模式</span>
-                  <span className="text-[11px] text-muted-foreground">
-                    实时预览不同分辨率终端上的展示效果
-                  </span>
-                </div>
-                <div className="grid gap-2 sm:grid-cols-5">
-                  {FIT_MODES.map((m) => {
-                    const active = fit === m.value;
-                    return (
-                      <button
-                        key={m.value}
-                        type="button"
-                        onClick={() => setFit(m.value)}
-                        className={cn(
-                          'flex cursor-pointer flex-col items-start rounded-xl border p-2.5 text-left transition-colors',
-                          active
-                            ? 'border-primary bg-primary/10 text-foreground'
-                            : 'border-border-seam bg-surface-recessed text-muted-foreground hover:border-foreground/25 hover:text-foreground',
-                        )}
-                      >
-                        <span className="text-xs font-medium text-foreground">{m.label}</span>
-                        <span className="mt-1 text-[10px] leading-snug text-muted-foreground">
-                          {m.desc}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
             </CardContent>
           </Card>
 
-          {/* Right: Target Device Selector */}
-          <Card className="flex flex-col overflow-hidden">
+          {/* Tab 3: Target Device Rollout Selector */}
+          <Card className={cn('flex flex-col overflow-hidden', workspaceTab !== 'rollout' && 'hidden')}>
             <CardHeader className="border-b border-border-seam py-3">
               <div className="w-full space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <CardTitle className="text-sm whitespace-nowrap">
                     目标终端{' '}
                     <span className="font-normal text-muted-foreground">
-                      ({selectedIds.length} / {devices.length})
+                      (已选 {selectedIds.length} / {devices.length})
                     </span>
                   </CardTitle>
-                  <div className="flex shrink-0 items-center gap-2.5 text-xs whitespace-nowrap">
+                  <div className="flex shrink-0 flex-wrap items-center gap-2.5 text-xs whitespace-nowrap">
+                    {driftedDevices.length > 0 && (
+                      <button
+                        type="button"
+                        className="cursor-pointer font-medium text-amber-500 hover:underline"
+                        onClick={() => setSelectedIds(driftedDevices.map((d) => d.id))}
+                      >
+                        仅选已漂移 ({driftedDevices.length})
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="cursor-pointer text-primary hover:underline"
                       onClick={() =>
-                        setSelectedIds(filteredDevices.filter((d) => d.online).map((d) => d.id))
+                        setSelectedIds(rolloutDevices.filter((d) => d.online).map((d) => d.id))
                       }
                     >
-                      选在线
+                      选当前在线
                     </button>
                     <button
                       type="button"
@@ -1559,35 +1623,46 @@ export function WallpaperSettingsPage() {
                   </div>
                 </div>
 
-                <Input
-                  value={deviceSearch}
-                  onChange={(e) => setDeviceSearch(e.target.value)}
-                  placeholder="筛选设备名、主机名或 IP…"
-                  className="h-8 text-xs"
-                />
-
-                <SegmentedControl
-                  ariaLabel="按操作系统筛选"
-                  className="w-full"
-                  value={osFilter}
-                  onChange={(v) => setOsFilter(v as typeof osFilter)}
-                  options={[
-                    { value: 'all', label: '全部系统' },
-                    { value: 'windows', label: 'Windows' },
-                    { value: 'linux', label: '信创 / Linux' },
-                  ]}
-                />
+                <div className="flex flex-wrap items-center gap-2">
+                  <Input
+                    value={deviceSearch}
+                    onChange={(e) => setDeviceSearch(e.target.value)}
+                    placeholder="筛选设备名、主机名或 IP…"
+                    className="h-8 min-w-[200px] flex-1 text-xs"
+                  />
+                  <SegmentedControl
+                    ariaLabel="按操作系统筛选"
+                    value={osFilter}
+                    onChange={(v) => setOsFilter(v as typeof osFilter)}
+                    options={[
+                      { value: 'all', label: '全部系统' },
+                      { value: 'windows', label: 'Windows' },
+                      { value: 'linux', label: '信创 / Linux' },
+                    ]}
+                  />
+                  <SegmentedControl
+                    ariaLabel="按合规状态筛选"
+                    value={driftFilter}
+                    onChange={(v) => setDriftFilter(v as typeof driftFilter)}
+                    options={[
+                      { value: 'all', label: '全部状态' },
+                      { value: 'drifted', label: '已漂移' },
+                      { value: 'matched', label: '已合规' },
+                      { value: 'online', label: '仅在线' },
+                    ]}
+                  />
+                </div>
               </div>
             </CardHeader>
 
             <CardContent className="flex-1 overflow-y-auto p-3">
-              <div className="max-h-[600px] space-y-2 overflow-y-auto pr-0.5">
-                {filteredDevices.length === 0 ? (
-                  <p className="py-10 text-center text-xs text-muted-foreground">
+              <div className="grid max-h-[540px] grid-cols-1 gap-2 overflow-y-auto pr-0.5 sm:grid-cols-2 lg:grid-cols-3">
+                {rolloutDevices.length === 0 ? (
+                  <p className="col-span-full py-10 text-center text-xs text-muted-foreground">
                     暂无符合条件的受管终端
                   </p>
                 ) : (
-                  filteredDevices.map((d) => {
+                  rolloutDevices.map((d) => {
                     const checked = selectedIds.includes(d.id);
                     const wpStatus = statusByDeviceId.get(d.id);
                     const curFile = wpStatus?.currentPath

@@ -48,6 +48,18 @@ pub struct WirePacket {
     pub server_url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_mac: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timestamp: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hmac: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub net_config: Option<crate::network::NetworkApplyRequest>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ok: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
 }
 
 pub async fn discover_servers(server_port: u16, timeout: Duration) -> Result<Vec<NearbyServer>> {
@@ -129,6 +141,7 @@ pub struct ClientMeta {
     pub enrolled: bool,
     pub server_url: String,
     pub client_version: String,
+    pub credential_hash: String,
 }
 
 pub async fn serve_client_responder<F>(client_port: u16, get_meta: F)
@@ -147,27 +160,92 @@ where
         let Ok(req) = serde_json::from_slice::<WirePacket>(&buf[..n]) else {
             continue;
         };
-        if req.magic != PROTOCOL_MAGIC || req.kind != "discover_client" {
+        if req.magic != PROTOCOL_MAGIC {
             continue;
         }
         let meta = get_meta();
-        let hostname = sysinfo::System::host_name().unwrap_or_default();
-        let reply = WirePacket {
-            magic: PROTOCOL_MAGIC.into(),
-            kind: "client_announce".into(),
-            nonce: req.nonce,
-            device_uuid: Some(meta.device_uuid),
-            device_name: Some(meta.device_name),
-            hostname: Some(hostname),
-            os_name: Some(std::env::consts::OS.into()),
-            arch: Some(std::env::consts::ARCH.into()),
-            enrolled: meta.enrolled,
-            server_url: Some(meta.server_url),
-            client_version: Some(meta.client_version),
-            ..Default::default()
-        };
-        if let Ok(raw) = serde_json::to_vec(&reply) {
-            let _ = sock.send_to(&raw, src).await;
+        if req.kind == "discover_client" {
+            let hostname = sysinfo::System::host_name().unwrap_or_default();
+            let reply = WirePacket {
+                magic: PROTOCOL_MAGIC.into(),
+                kind: "client_announce".into(),
+                nonce: req.nonce,
+                device_uuid: Some(meta.device_uuid),
+                device_name: Some(meta.device_name),
+                hostname: Some(hostname),
+                os_name: Some(std::env::consts::OS.into()),
+                arch: Some(std::env::consts::ARCH.into()),
+                enrolled: meta.enrolled,
+                server_url: Some(meta.server_url),
+                client_version: Some(meta.client_version),
+                ..Default::default()
+            };
+            if let Ok(raw) = serde_json::to_vec(&reply) {
+                let _ = sock.send_to(&raw, src).await;
+            }
+            continue;
+        }
+
+        if req.kind == "net_config" {
+            if !meta.enrolled || meta.credential_hash.is_empty() {
+                continue;
+            }
+            // Match device by UUID and/or MAC so broadcast packets only affect the intended host.
+            if let Some(ref want_uuid) = req.device_uuid {
+                if !want_uuid.is_empty() && want_uuid != &meta.device_uuid {
+                    continue;
+                }
+            }
+            let target_mac = req.target_mac.clone().unwrap_or_default();
+            if !target_mac.is_empty() {
+                let want_mac = crate::network::normalize_mac(&target_mac);
+                let local_ifaces = crate::network::list_interfaces().unwrap_or_default();
+                let mac_matched = local_ifaces
+                    .iter()
+                    .any(|i| crate::network::normalize_mac(&i.mac) == want_mac);
+                if !mac_matched {
+                    continue;
+                }
+            }
+            let Some(cfg) = req.net_config.clone() else {
+                continue;
+            };
+            let nonce = req.nonce.clone().unwrap_or_default();
+            let ts = req.timestamp.unwrap_or(0);
+            let provided_hmac = req.hmac.clone().unwrap_or_default();
+            let verify_res = crate::network::verify_udp_net_config(
+                &meta.credential_hash,
+                &nonce,
+                ts,
+                &meta.device_uuid,
+                &target_mac,
+                &cfg,
+                &provided_hmac,
+            );
+            let (ok, msg) = match verify_res {
+                Err(err) => (false, format!("UDP 签名校验失败: {err}")),
+                Ok(()) => match tokio::task::spawn_blocking(move || {
+                    crate::network::apply_network_config(cfg)
+                })
+                .await
+                {
+                    Ok(Ok(resp)) => (true, resp.message),
+                    Ok(Err(err)) => (false, err.to_string()),
+                    Err(err) => (false, err.to_string()),
+                },
+            };
+            let ack = WirePacket {
+                magic: PROTOCOL_MAGIC.into(),
+                kind: "net_config_ack".into(),
+                nonce: req.nonce,
+                device_uuid: Some(meta.device_uuid),
+                ok: Some(ok),
+                message: Some(msg),
+                ..Default::default()
+            };
+            if let Ok(raw) = serde_json::to_vec(&ack) {
+                let _ = sock.send_to(&raw, src).await;
+            }
         }
     }
 }
