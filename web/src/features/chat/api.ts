@@ -43,6 +43,7 @@ export interface ConversationSummary {
   hostname: string;
   ip: string;
   osName: string;
+  locationId?: number;
   departmentId: number;
   online: boolean;
   unreadCount: number;

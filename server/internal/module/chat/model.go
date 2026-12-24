@@ -99,6 +99,7 @@ type ConversationSummary struct {
 	Hostname            string       `json:"hostname"`
 	IP                  string       `json:"ip"`
 	OSName              string       `json:"osName"`
+	LocationID          uint64       `json:"locationId"`
 	DepartmentID        int64        `json:"departmentId"`
 	Online              bool         `json:"online"`
 	UnreadCount         int64        `json:"unreadCount"`

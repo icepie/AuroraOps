@@ -11,7 +11,6 @@ import {
   Empty,
   Feedback,
   Icon,
-  Input,
   PendingRows,
   Select,
   SelectContent,
@@ -24,7 +23,8 @@ import {
 } from '../../components/ui';
 import { useAccess } from '../../state/access';
 import { useSession } from '../../state/session';
-import { StatusDot } from '../devices/monitor-primitives';
+import { DeviceRail } from '../devices/DeviceRail';
+import { useDeviceRailGroups } from '../devices/use-device-rail-groups';
 import { BroadcastNoticeDialog } from './BroadcastNoticeDialog';
 import {
   clearChatConversation,
@@ -38,6 +38,7 @@ import {
   uploadChatAttachment,
   type ChatAttachment,
   type ChatMessage,
+  type ConversationSummary,
 } from './api';
 
 function formatBytes(n: number) {
@@ -158,16 +159,53 @@ function AttachmentBubble({
   );
 }
 
+function ConversationDetails({ conversation }: { conversation: ConversationSummary }) {
+  const { lastMessage, pendingSupportCount, unreadCount } = conversation;
+  let preview = '暂无消息记录';
+  if (lastMessage?.msgType === 'support_request') {
+    preview = `[远程协助] ${lastMessage.content || '请求接入'}`;
+  } else if (lastMessage?.attachment) {
+    const { isImage, fileName } = lastMessage.attachment;
+    preview = `[${isImage ? '图片' : '文件'}] ${fileName}`;
+  } else if (lastMessage) {
+    preview = lastMessage.content;
+  }
+
+  return (
+    <>
+      <span className="flex min-w-0 items-center justify-between gap-1 text-[11px] font-normal text-muted-foreground">
+        <span className="truncate" title={preview}>{preview}</span>
+        {lastMessage && (
+          <time className="shrink-0 text-[10px]" dateTime={lastMessage.createdAt}>
+            {formatClock(lastMessage.createdAt)}
+          </time>
+        )}
+      </span>
+      {(pendingSupportCount > 0 || unreadCount > 0) && (
+        <span className="mt-0.5 flex flex-wrap gap-1">
+          {pendingSupportCount > 0 && <Badge tone="destructive" className="px-1 py-0 text-[10px]">协助 {pendingSupportCount}</Badge>}
+          {unreadCount > 0 && (
+            <span aria-label={`未读 ${unreadCount}`} className="inline-flex min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold text-primary-foreground">
+              {unreadCount}
+            </span>
+          )}
+        </span>
+      )}
+    </>
+  );
+}
+
 export function ChatWorkspacePage() {
   const { session } = useSession();
   const token = session?.token ?? '';
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
-  const initialDeviceId = Number(searchParams.get('deviceId') ?? 0) || 0;
-
-  const [selectedDeviceId, setSelectedDeviceId] = useState<number>(initialDeviceId);
-  const [search, setSearch] = useState('');
+  const deviceIdParam = searchParams.get('deviceId') ?? '';
+  const selectedDeviceId = /^[1-9][0-9]*$/.test(deviceIdParam) && Number.isSafeInteger(Number(deviceIdParam))
+    ? Number(deviceIdParam)
+    : 0;
+  const { refresh: refreshGroups, ...railGroups } = useDeviceRailGroups();
   const [draft, setDraft] = useState('');
   const [level, setLevel] = useState<'info' | 'warning' | 'urgent'>('info');
   const [requireAck, setRequireAck] = useState(false);
@@ -192,23 +230,35 @@ export function ChatWorkspacePage() {
 
   const conversations = useMemo(() => convsQuery.data?.list ?? [], [convsQuery.data]);
 
-  useEffect(() => {
-    if (initialDeviceId > 0) {
-      setSelectedDeviceId(initialDeviceId);
-    } else if (selectedDeviceId === 0 && conversations.length > 0) {
-      setSelectedDeviceId(conversations[0].deviceId);
-    }
-  }, [conversations, initialDeviceId, selectedDeviceId]);
-
-  const activeConv = useMemo(
-    () => conversations.find((c) => c.deviceId === selectedDeviceId) ?? null,
-    [conversations, selectedDeviceId],
+  const conversationsById = useMemo(
+    () => new Map(conversations.map((conversation) => [conversation.deviceId, conversation])),
+    [conversations],
   );
+  const devices = useMemo(() => conversations.map((conversation) => ({
+    id: conversation.deviceId,
+    name: conversation.deviceName,
+    hostname: conversation.hostname,
+    ip: conversation.ip,
+    osName: conversation.osName,
+    locationId: conversation.locationId,
+    departmentId: conversation.departmentId,
+    online: conversation.online,
+  })), [conversations]);
+  const activeConv = conversationsById.get(selectedDeviceId);
+
+  function selectDevice(deviceId: string) {
+    setSearchParams((current) => {
+      const next = new URLSearchParams(current);
+      if (deviceId) next.set('deviceId', deviceId);
+      else next.delete('deviceId');
+      return next;
+    });
+  }
 
   const msgsQuery = useQuery({
     queryKey: ['ops-chat-messages', selectedDeviceId],
     queryFn: () => listMessages(token, selectedDeviceId),
-    enabled: Boolean(token && selectedDeviceId > 0),
+    enabled: Boolean(token && activeConv),
   });
 
   const messages = useMemo(() => msgsQuery.data?.list ?? [], [msgsQuery.data]);
@@ -236,17 +286,6 @@ export function ChatWorkspacePage() {
       }
     });
   }, [queryClient, selectedDeviceId, token]);
-
-  const filteredConversations = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) return conversations;
-    return conversations.filter(
-      (c) =>
-        c.deviceName.toLowerCase().includes(q) ||
-        c.hostname.toLowerCase().includes(q) ||
-        c.ip.toLowerCase().includes(q),
-    );
-  }, [conversations, search]);
 
   const stageFile = useCallback((file: File | null) => {
     if (!file) return;
@@ -379,113 +418,36 @@ export function ChatWorkspacePage() {
 
   return (
     <div className="flex h-[calc(100vh-148px)] min-h-[540px] gap-3">
-      {/* Left: 1:1 Device Conversations */}
-      <Card
-        className={cn(
-          'flex w-full shrink-0 flex-col overflow-hidden md:w-76',
-          selectedDeviceId > 0 ? 'hidden md:flex' : 'flex',
-        )}
-      >
-        <div className="border-b border-border-seam p-3">
-          <div className="mb-2 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5">
-              <span className="text-sm font-semibold text-foreground">设备会话</span>
-              <Badge tone="neutral">{conversations.length} 台</Badge>
-            </div>
-            <Button
-              kind="secondary"
-              className="h-7 px-2 text-xs"
-              onClick={() => setBroadcastOpen(true)}
-            >
-              <Icon name="bell" size={12} />
-              <span>批量通知</span>
-            </Button>
-          </div>
-          <Input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="搜索设备名、主机名或 IP…"
-            className="h-8 text-xs"
-          />
-        </div>
-        <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
-          {convsQuery.isPending ? (
-            <div className="p-2">
-              <PendingRows label="正在加载会话列表…" />
-            </div>
-          ) : convsQuery.isError ? (
-            <div className="p-2">
-              <Feedback title="无法加载会话列表" retry={() => void convsQuery.refetch()}>
-                {convsQuery.error instanceof Error ? convsQuery.error.message : '请求失败，请稍后重试。'}
-              </Feedback>
-            </div>
-          ) : filteredConversations.length === 0 ? (
-            <div className="p-4 text-center text-xs text-muted-foreground">暂无匹配设备</div>
-          ) : (
-            filteredConversations.map((c) => {
-              const active = c.deviceId === selectedDeviceId;
-              const preview = c.lastMessage
-                ? c.lastMessage.msgType === 'support_request'
-                  ? `[远程协助] ${c.lastMessage.content || '请求接入'}`
-                  : c.lastMessage.attachment
-                    ? `[${c.lastMessage.attachment.isImage ? '图片' : '文件'}] ${c.lastMessage.attachment.fileName}`
-                    : c.lastMessage.content
-                : '暂无消息记录';
-              return (
-                <button
-                  key={c.deviceId}
-                  type="button"
-                  onClick={() => {
-                    setSelectedDeviceId(c.deviceId);
-                    setSearchParams({ deviceId: String(c.deviceId) });
-                  }}
-                  className={cn(
-                    'flex w-full cursor-pointer items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors',
-                    active ? 'bg-state-active' : 'hover:bg-state-hover',
-                  )}
-                >
-                  <div className="relative mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg border border-border-seam bg-card">
-                    <OsIcon osName={c.osName} className="size-4 text-muted-foreground" />
-                    <StatusDot
-                      online={c.online}
-                      className="absolute -right-0.5 -bottom-0.5 size-2.5 ring-2 ring-card"
-                    />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="truncate text-xs font-medium text-foreground">{c.deviceName}</span>
-                      <span className="shrink-0 text-[10px] text-muted-foreground">
-                        {formatClock(c.lastMessage?.createdAt)}
-                      </span>
-                    </div>
-                    <div className="mt-0.5 flex items-center justify-between gap-1">
-                      <span className="truncate text-[11px] text-muted-foreground">{preview}</span>
-                      <div className="flex shrink-0 items-center gap-1">
-                        {c.pendingSupportCount > 0 && (
-                          <Badge tone="destructive" className="px-1 py-0 text-[10px]">
-                            协助 {c.pendingSupportCount}
-                          </Badge>
-                        )}
-                        {c.unreadCount > 0 && (
-                          <span className="inline-flex min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold text-primary-foreground">
-                            {c.unreadCount}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                </button>
-              );
-            })
-          )}
-        </div>
-      </Card>
+      <DeviceRail
+        {...railGroups}
+        devices={devices}
+        selectedId={activeConv ? String(selectedDeviceId) : ''}
+        onSelect={selectDevice}
+        loading={convsQuery.isPending}
+        error={convsQuery.isError
+          ? convsQuery.error instanceof Error ? convsQuery.error.message : '无法加载会话列表'
+          : null}
+        onRefresh={() => {
+          void convsQuery.refetch();
+          refreshGroups();
+        }}
+        className={cn('md:w-48 md:shrink-0', activeConv && 'hidden md:flex')}
+        actions={
+          <Button kind="quiet" size="icon" className="size-7 shrink-0" aria-label="批量通知" title="批量通知" onClick={() => setBroadcastOpen(true)}>
+            <Icon name="bell" size={14} />
+          </Button>
+        }
+        renderDetails={(device) => {
+          const conversation = conversationsById.get(device.id);
+          return conversation && <ConversationDetails conversation={conversation} />;
+        }}
+      />
 
       {/* Right: Active Device Conversation */}
       <Card
         className={cn(
           'relative min-w-0 flex-1 flex-col overflow-hidden',
-          selectedDeviceId > 0 ? 'flex' : 'hidden md:flex',
+          activeConv ? 'flex' : 'hidden md:flex',
         )}
         onDragOver={(e) => {
           e.preventDefault();
@@ -519,10 +481,7 @@ export function ChatWorkspacePage() {
                   size="icon"
                   className="md:hidden"
                   aria-label="返回会话列表"
-                  onClick={() => {
-                    setSelectedDeviceId(0);
-                    setSearchParams({});
-                  }}
+                  onClick={() => selectDevice('')}
                 >
                   <Icon name="prev" size={14} />
                 </Button>

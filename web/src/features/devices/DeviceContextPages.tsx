@@ -1,7 +1,7 @@
 import { Suspense, lazy, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
-import { getDevice, getDevices, getLocationOptions } from '../../api/operations';
+import { getDevice, getDevices } from '../../api/operations';
 import { PageContent, PageHeader, PageShell, WorkspaceContextSwitcher } from '../../components/patterns';
 import {
   Badge,
@@ -13,11 +13,11 @@ import {
   Feedback,
   Icon,
   PanelLoadingSkeleton,
+  cn,
 } from '../../components/ui';
 import { OsIcon } from '../../components/bb/os-icon';
-import { useAccess } from '../../state/access';
 import { useSession } from '../../state/session';
-import { useDeviceDepartments } from './DeviceDepartment';
+import { useDeviceRailGroups } from './use-device-rail-groups';
 import { DeviceRail } from './DeviceRail';
 import { overlayDeviceStatuses } from './status-stream';
 import { useDeviceStatus } from './use-device-status';
@@ -72,10 +72,8 @@ const WORKSPACE_LINKS: { kind: DeviceContextKind; path: string; label: string; i
 
 export function DeviceContextWorkspacePage({ kind }: { kind: DeviceContextKind }) {
   const { session } = useSession();
-  const { can } = useAccess();
   const token = session?.token ?? '';
-  const canLocation = can('/opsLocation/option');
-  const canDepartment = can('/dept/option');
+  const { refresh: refreshGroups, ...railGroups } = useDeviceRailGroups();
   const [searchParams, setSearchParams] = useSearchParams();
   const selectedId = searchParams.get('deviceId') ?? '';
   const validId = /^[1-9][0-9]*$/.test(selectedId) ? selectedId : '';
@@ -86,15 +84,6 @@ export function DeviceContextWorkspacePage({ kind }: { kind: DeviceContextKind }
       getDevices(token, { name: '', status: '', groupId: '', page: 1, pageSize: 500 }, signal),
     enabled: Boolean(token),
   });
-
-  const locationsQ = useQuery({
-    queryKey: ['ops-location-options', session?.id],
-    queryFn: ({ signal }) => getLocationOptions(token, signal),
-    enabled: Boolean(token && canLocation),
-    staleTime: 90_000,
-  });
-
-  const departmentsQ = useDeviceDepartments(Boolean(token && canDepartment));
 
   const baselineDevices = devicesQ.data?.list ?? [];
   const liveStatuses = useDeviceStatus(
@@ -135,11 +124,14 @@ export function DeviceContextWorkspacePage({ kind }: { kind: DeviceContextKind }
       {desktopSession ? <h1 className="sr-only">{meta.title}</h1> : (
         <PageHeader title={meta.title} subtitle={meta.subtitle} />
       )}
-      <PageContent size="wide" className={desktopSession ? "space-y-3 sm:p-4" : "space-y-4"}>
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
-          {/* Desktop RDev-style collapsible/searchable DeviceRail */}
-          {!effectiveImmersive && !railCollapsed && (
-            <div className={desktopSession ? "hidden lg:block lg:h-[calc(100dvh-8rem)]" : "hidden lg:block lg:h-[calc(100vh-13rem)] lg:sticky lg:top-4"}>
+      <PageContent size="wide" className={desktopSession ? "space-y-2.5 sm:px-4 sm:py-2.5" : "space-y-4"}>
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-start">
+          {!effectiveImmersive && (!railCollapsed || !validId) && (
+            <div className={cn(
+              validId ? 'hidden' : 'h-[min(60dvh,30rem)]',
+              railCollapsed ? 'lg:hidden' : 'lg:block',
+              desktopSession ? 'lg:h-[calc(100dvh-5.25rem)]' : 'lg:sticky lg:top-4 lg:h-[calc(100vh-11rem)]',
+            )}>
               <DeviceRail
                 devices={deviceList}
                 selectedId={validId}
@@ -148,20 +140,19 @@ export function DeviceContextWorkspacePage({ kind }: { kind: DeviceContextKind }
                 error={devicesQ.error instanceof Error ? devicesQ.error.message : null}
                 onRefresh={() => {
                   void devicesQ.refetch();
-                  if (canLocation) void locationsQ.refetch();
-                  if (canDepartment) void departmentsQ.query.refetch();
+                  refreshGroups();
                 }}
-                locations={locationsQ.data?.list ?? []}
-                departments={departmentsQ.query.data?.list ?? []}
-                canLocation={canLocation}
-                canDepartment={canDepartment}
+                {...railGroups}
               />
             </div>
           )}
 
           <div className="min-w-0 flex-1 space-y-3">
             {!effectiveImmersive && (
-            <div className={desktopSession ? '' : 'rounded-xl border border-border-seam bg-card p-3'}>
+            <div className={cn(
+              !desktopSession && 'rounded-xl border border-border-seam bg-card p-3',
+              !validId && 'hidden lg:block',
+            )}>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-3">
                   {!effectiveImmersive && (
@@ -209,7 +200,7 @@ export function DeviceContextWorkspacePage({ kind }: { kind: DeviceContextKind }
             )}
 
             {!validId ? (
-              <div className="space-y-4">
+              <div className="hidden space-y-4 lg:block">
                 <Feedback tone="info" title="请先选择一台设备">
                   可从左侧设备栏或下方在线设备卡片一键进入{meta.title}。
                 </Feedback>

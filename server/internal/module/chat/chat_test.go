@@ -53,7 +53,7 @@ func TestChatLifecycleOfflineFlushSupportAndClear(t *testing.T) {
 	if err := gdb.AutoMigrate(&ops.OpsDevice{}); err != nil {
 		t.Fatalf("automigrate ops_device: %v", err)
 	}
-	dev := ops.OpsDevice{Name: "Dev-1", Hostname: "host-1", DepartmentID: 10}
+	dev := ops.OpsDevice{Name: "Dev-1", Hostname: "host-1", DepartmentID: 10, LocationID: 25}
 	if err := gdb.Create(&dev).Error; err != nil {
 		t.Fatalf("create device: %v", err)
 	}
@@ -113,7 +113,7 @@ func TestChatLifecycleOfflineFlushSupportAndClear(t *testing.T) {
 	svc.HandleAgentFrame(ctx, dev.ID, agentproto.Frame{Type: agentproto.FrameSupportRequest, Payload: reqPayload})
 
 	convs, err := svc.ListConversations(ctx, []int64{10})
-	if err != nil || len(convs) != 1 || convs[0].PendingSupportCount != 1 || convs[0].UnreadCount != 1 {
+	if err != nil || len(convs) != 1 || convs[0].PendingSupportCount != 1 || convs[0].UnreadCount != 1 || convs[0].LocationID != dev.LocationID {
 		t.Fatalf("unexpected conversation summary: %+v err=%v", convs, err)
 	}
 	msgs, err := svc.ListMessages(ctx, dev.ID, 0, 50)

@@ -554,7 +554,7 @@ func (s *Service) HandleSupportAction(ctx context.Context, deviceID, messageID u
 }
 
 func (s *Service) ListConversations(ctx context.Context, allowedDeptIDs []int64) ([]ConversationSummary, error) {
-	q := s.db.WithContext(ctx).Model(&ops.OpsDevice{}).Select("id, name, hostname, ip, os_name, department_id")
+	q := s.db.WithContext(ctx).Model(&ops.OpsDevice{}).Select("id, name, hostname, ip, os_name, location_id, department_id")
 	if allowedDeptIDs != nil {
 		if len(allowedDeptIDs) == 0 {
 			return []ConversationSummary{}, nil
@@ -615,6 +615,7 @@ func (s *Service) ListConversations(ctx context.Context, allowedDeptIDs []int64)
 			Hostname:            d.Hostname,
 			IP:                  d.IP,
 			OSName:              d.OsName,
+			LocationID:          d.LocationID,
 			DepartmentID:        d.DepartmentID,
 			Online:              online,
 			UnreadCount:         unreadByDev[d.ID],

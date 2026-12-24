@@ -25,12 +25,13 @@ import {
 import { getDevice, getDevices } from '../../api/operations';
 import { overlayDeviceStatuses } from '../devices/status-stream';
 import { useDeviceStatus } from '../devices/use-device-status';
+import { DeviceRail } from '../devices/DeviceRail';
+import { useDeviceRailGroups } from '../devices/use-device-rail-groups';
 import { OsIcon } from '../../components/bb/os-icon';
 import { useAccess } from '../../state/access';
 import { useSession } from '../../state/session';
 import {
   Button,
-  Checkbox,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -316,12 +317,18 @@ export function AgentWorkspacePage() {
   // Multi-device scope state ([] = 全部设备)
   const [selectedDeviceIds, setSelectedDeviceIds] = useState<number[]>([]);
   const [devicePickerOpen, setDevicePickerOpen] = useState(false);
-  const [deviceSearch, setDeviceSearch] = useState('');
   const pickerRef = useRef<HTMLDivElement | null>(null);
 
   // Right dockable panel (rdev style: Desktop / Terminal / Files / Telemetry + drag resize + full width)
   const [rightTab, setRightTab] = useState<RightPanelTab>(null);
   const [panelDeviceId, setPanelDeviceId] = useState<number>(0);
+  const [panelPickerOpen, setPanelPickerOpen] = useState(false);
+  const { refresh: refreshDeviceGroups, ...deviceGroups } = useDeviceRailGroups(devicePickerOpen || panelPickerOpen);
+  const refreshDevices = () => {
+    void devicesQuery.refetch();
+    refreshDeviceGroups();
+  };
+  const deviceListError = devicesQuery.error instanceof Error ? devicesQuery.error.message : null;
   const [panelFull, setPanelFull] = useState(false);
   const panelExpanded = panelFull || (narrow && rightTab !== null);
   const [panelWidthPct, setPanelWidthPct] = useState<number>(() => {
@@ -633,17 +640,16 @@ export function AgentWorkspacePage() {
     token,
   ]);
 
-  const effectivePanelDeviceId = useMemo(() => {
-    if (panelDeviceId && devices.some((d) => d.id === panelDeviceId) && (selectedDeviceIds.length === 0 || selectedDeviceIds.includes(panelDeviceId))) return panelDeviceId;
-    if (selectedDeviceIds.length > 0) return selectedDeviceIds[0];
-    const onlineFirst = devices.find((d) => d.online);
-    return onlineFirst?.id ?? devices[0]?.id ?? 0;
-  }, [panelDeviceId, selectedDeviceIds, devices]);
-
-  const panelDeviceRow = useMemo(
-    () => devices.find((d) => d.id === effectivePanelDeviceId),
-    [devices, effectivePanelDeviceId],
+  const scopedDevices = useMemo(
+    () => selectedDeviceIds.length ? devices.filter((device) => selectedDeviceIds.includes(device.id)) : devices,
+    [devices, selectedDeviceIds],
   );
+  const panelDeviceRow = scopedDevices.find((device) => device.id === panelDeviceId)
+    ?? (selectedDeviceIds.length
+      ? scopedDevices.find((device) => device.id === selectedDeviceIds[0])
+      : scopedDevices.find((device) => device.online))
+    ?? scopedDevices[0];
+  const effectivePanelDeviceId = panelDeviceRow?.id ?? 0;
 
   const panelDeviceDetailQuery = useQuery({
     queryKey: ['ops-agent-panel-device', effectivePanelDeviceId],
@@ -1162,18 +1168,6 @@ export function AgentWorkspacePage() {
     return null;
   }, [transcript]);
 
-  const filteredDevices = useMemo(() => {
-    const kw = deviceSearch.trim().toLowerCase();
-    const sorted = [...devices].sort((a, b) => Number(Boolean(b.online)) - Number(Boolean(a.online)));
-    if (!kw) return sorted;
-    return sorted.filter(
-      (d) =>
-        d.name.toLowerCase().includes(kw) ||
-        (d.ip || '').toLowerCase().includes(kw) ||
-        String(d.id).includes(kw),
-    );
-  }, [devices, deviceSearch]);
-
   if (statusQuery.isPending) {
     return (
       <div className="flex min-h-0 flex-1 items-center justify-center p-6">
@@ -1499,6 +1493,7 @@ export function AgentWorkspacePage() {
               <div className="relative min-w-0 flex-1" ref={pickerRef}>
                 <button
                   type="button"
+                  aria-expanded={devicePickerOpen}
                   onClick={() => setDevicePickerOpen((v) => !v)}
                   className="flex min-w-0 w-full items-center gap-1 rounded px-1 py-1 text-left hover:bg-state-hover"
                 >
@@ -1525,62 +1520,30 @@ export function AgentWorkspacePage() {
                         </button>
                         <button
                           type="button"
+                          disabled={onlineCount === 0}
                           onClick={() =>
                             void persistSelectedDevices(
                               devices.filter((d) => d.online).map((d) => d.id),
                             )
                           }
-                          className="rounded bg-surface-recessed px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:text-foreground"
+                          className="rounded bg-surface-recessed px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:text-foreground disabled:opacity-50"
                         >
                           仅选在线 ({onlineCount})
                         </button>
                       </div>
                     </div>
-                    <Input
-                      value={deviceSearch}
-                      onChange={(e) => setDeviceSearch(e.target.value)}
-                      placeholder="筛选设备名称 / IP / ID..."
-                      className="mb-2"
-                    />
-                    <div className="max-h-64 space-y-1 overflow-y-auto pr-0.5">
-                      {filteredDevices.length === 0 ? (
-                        <div className="py-6 text-center text-xs text-muted-foreground">
-                          暂无匹配设备
-                        </div>
-                      ) : (
-                        filteredDevices.map((d) => {
-                          const checked = selectedDeviceIds.includes(d.id);
-                          return (
-                            <label
-                              key={d.id}
-                              className={`flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs transition-colors ${
-                                checked ? 'bg-state-active' : 'hover:bg-state-hover'
-                              }`}
-                            >
-                              <Checkbox
-                                checked={checked}
-                                onCheckedChange={() => toggleDeviceId(d.id)}
-                              />
-                              <OsIcon osName={d.osName} className="size-4 shrink-0" />
-                              <div className="min-w-0 flex-1">
-                                <div className="flex items-center gap-1.5 truncate font-medium text-foreground">
-                                  <span
-                                    className={`inline-block size-1.5 shrink-0 rounded-full ${
-                                      d.online ? 'bg-success' : 'bg-muted-foreground/40'
-                                    }`}
-                                  />
-                                  <span className="truncate">
-                                    #{d.id} {d.name}
-                                  </span>
-                                </div>
-                                <div className="truncate text-[11px] text-muted-foreground">
-                                  {d.ip || '未知 IP'} · {d.osName || '未知系统'}
-                                </div>
-                              </div>
-                            </label>
-                          );
-                        })
-                      )}
+                    <div className="h-[min(50dvh,22rem)]">
+                      <DeviceRail
+                        devices={devices}
+                        selectedIds={selectedDeviceIds}
+                        allowDrag={false}
+                        onSelect={(id) => toggleDeviceId(Number(id))}
+                        loading={devicesQuery.isPending}
+                        error={deviceListError}
+                        onRefresh={refreshDevices}
+                        className="lg:w-full xl:w-full"
+                        {...deviceGroups}
+                      />
                     </div>
                   </div>
                 )}
@@ -2215,23 +2178,15 @@ export function AgentWorkspacePage() {
               })}
             </div>
             <div className="flex min-w-0 shrink-0 items-center gap-1">
-              <div className="w-32">
-                <Select
-                  value={String(effectivePanelDeviceId)}
-                  onValueChange={(v) => setPanelDeviceId(Number(v) || 0)}
-                >
-                  <SelectTrigger className="h-7 text-xs">
-                    <SelectValue placeholder="选择设备" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {devices.map((d) => (
-                      <SelectItem key={d.id} value={String(d.id)}>
-                        #{d.id} {d.name} {d.online ? '(在线)' : '(离线)'}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+              <Button
+                kind="quiet"
+                className="h-7 max-w-32 gap-1 px-2 text-xs"
+                onClick={() => setPanelPickerOpen(true)}
+                aria-label="切换面板设备"
+              >
+                <span className="truncate">{panelDeviceRow?.name ?? '选择设备'}</span>
+                <Icon name="chevronDown" className="size-3 shrink-0" />
+              </Button>
               <Button
                 kind="quiet"
                 size="icon"
@@ -2331,6 +2286,31 @@ export function AgentWorkspacePage() {
       )}
 
       {/* Rename thread dialog (no native prompt) */}
+      <Dialog open={panelPickerOpen} onOpenChange={setPanelPickerOpen}>
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle>切换面板设备</DialogTitle>
+            <DialogDescription>可选设备来自当前会话的设备范围。</DialogDescription>
+          </DialogHeader>
+          <div className="h-[min(55dvh,26rem)]">
+            <DeviceRail
+              devices={scopedDevices}
+              selectedId={effectivePanelDeviceId ? String(effectivePanelDeviceId) : ''}
+              allowDrag={false}
+              onSelect={(id) => {
+                setPanelDeviceId(Number(id));
+                setPanelPickerOpen(false);
+              }}
+              loading={devicesQuery.isPending}
+              error={deviceListError}
+              onRefresh={refreshDevices}
+              className="lg:w-full xl:w-full"
+              {...deviceGroups}
+            />
+          </div>
+        </DialogContent>
+      </Dialog>
+
       <Dialog
         open={renameTarget !== null}
         onOpenChange={(open) => {

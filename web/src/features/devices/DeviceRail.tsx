@@ -1,5 +1,5 @@
-/* RDev-style searchable & tree-grouped (Location / Department / Flat) device rail shared by Desktop, Terminal, Files, and Telemetry views. */
-import { useMemo, useRef, useState } from 'react';
+/* RDev-style searchable & tree-grouped (Location / Department / Flat) device rail shared by device workspaces. */
+import { useMemo, useRef, useState, type ReactNode } from 'react';
 import type { DeviceRow, LocationChoice } from '../../api/contracts';
 import type { Department } from '../admin/data';
 import { Icon, Input, SegmentedControl, cn } from '../../components/ui';
@@ -20,13 +20,19 @@ interface RawTreeNode {
   children: RawTreeNode[];
 }
 
+export type DeviceRailItem = Pick<
+  DeviceRow,
+  'id' | 'name' | 'hostname' | 'ip' | 'osName' | 'online' |
+  'locationId' | 'locationName' | 'locationPath' | 'departmentId'
+> & Partial<Pick<DeviceRow, 'location'>>;
+
 interface ResolvedTreeNode {
   id: number;
   label: string;
   icon?: string;
   type?: string;
   children: ResolvedTreeNode[];
-  directDevices: DeviceRow[];
+  directDevices: DeviceRailItem[];
   totalCount: number;
   onlineCount: number;
   containsSelected: boolean;
@@ -70,8 +76,10 @@ function saveGroupMode(mode: RailGroupMode) {
 }
 
 export interface DeviceRailProps {
-  devices: DeviceRow[];
-  selectedId: string;
+  devices: DeviceRailItem[];
+  selectedId?: string;
+  selectedIds?: readonly number[];
+  allowDrag?: boolean;
   onSelect: (deviceId: string) => void;
   loading?: boolean;
   error?: string | null;
@@ -81,11 +89,16 @@ export interface DeviceRailProps {
   departments?: Department[] | null;
   canLocation?: boolean;
   canDepartment?: boolean;
+  actions?: ReactNode;
+  renderDetails?: (device: DeviceRailItem) => ReactNode;
+  className?: string;
 }
 
 export function DeviceRail({
   devices,
   selectedId,
+  selectedIds,
+  allowDrag = true,
   onSelect,
   loading = false,
   error = null,
@@ -95,6 +108,9 @@ export function DeviceRail({
   departments,
   canLocation = true,
   canDepartment = true,
+  actions,
+  renderDetails,
+  className,
 }: DeviceRailProps) {
   const searchTriggerRef = useRef<HTMLButtonElement>(null);
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
@@ -102,6 +118,7 @@ export function DeviceRail({
   const [query, setQuery] = useState('');
   const [collapsedKeys, setCollapsedKeys] = useState<Set<string>>(() => new Set());
   const search = query.trim().toLocaleLowerCase();
+  const multiSelection = useMemo(() => selectedIds && new Set(selectedIds), [selectedIds]);
 
   const hasTreeData =
     locations !== undefined || departments !== undefined;
@@ -128,6 +145,19 @@ export function DeviceRail({
             : 'flat'
           : groupMode;
 
+  const matchingLocationIds = useMemo(() => {
+    const ids = new Set<number>();
+    function visit(items: LocationChoice[], ancestorMatched: boolean) {
+      for (const item of items) {
+        const matched = ancestorMatched || (item.path || item.label || item.name).toLocaleLowerCase().includes(search);
+        if (matched) ids.add(Number(item.value));
+        visit(item.children ?? [], matched);
+      }
+    }
+    if (search && canLocation) visit(locations ?? [], false);
+    return ids;
+  }, [canLocation, locations, search]);
+
   const visibleDevices = useMemo(() => {
     if (!search) return devices;
     return devices.filter(
@@ -136,12 +166,13 @@ export function DeviceRail({
         device.name.toLocaleLowerCase().includes(search) ||
         (device.hostname ?? '').toLocaleLowerCase().includes(search) ||
         (device.ip ?? '').toLocaleLowerCase().includes(search) ||
-        (device.locationPath ?? device.locationName ?? device.location ?? '').toLocaleLowerCase().includes(search),
+        (device.locationPath ?? device.locationName ?? device.location ?? '').toLocaleLowerCase().includes(search) ||
+        matchingLocationIds.has(Number(device.locationId)),
     );
-  }, [devices, search]);
+  }, [devices, matchingLocationIds, search]);
 
   const treeData = useMemo(() => {
-    if (effectiveMode === 'flat') return { nodes: [] as ResolvedTreeNode[], unassigned: [] as DeviceRow[] };
+    if (effectiveMode === 'flat') return { nodes: [] as ResolvedTreeNode[], unassigned: [] as DeviceRailItem[] };
     const rawTree = effectiveMode === 'location' ? toLocationTree(locations) : toDeptTree(departments);
     const knownIds = new Set<number>();
     const collectIDs = (list: RawTreeNode[]) => {
@@ -152,8 +183,8 @@ export function DeviceRail({
     };
     collectIDs(rawTree);
 
-    const byNode = new Map<number, DeviceRow[]>();
-    const unassigned: DeviceRow[] = [];
+    const byNode = new Map<number, DeviceRailItem[]>();
+    const unassigned: DeviceRailItem[] = [];
     for (const d of visibleDevices) {
       const targetId = effectiveMode === 'location' ? Number(d.locationId ?? 0) : Number(d.departmentId ?? 0);
       if (targetId > 0 && knownIds.has(targetId)) {
@@ -212,9 +243,9 @@ export function DeviceRail({
     });
   };
 
-  const renderDeviceButton = (d: DeviceRow, index: number, indentPx = 0) => {
+  const renderDeviceButton = (d: DeviceRailItem, index: number, indentPx = 0) => {
     const idStr = String(d.id);
-    const selected = idStr === selectedId;
+    const selected = multiSelection?.has(d.id) ?? idStr === selectedId;
     const subtitle = [d.ip || d.hostname, effectiveMode === 'flat' ? (d.locationName || d.location) : '']
       .filter(Boolean)
       .join(' · ');
@@ -222,7 +253,7 @@ export function DeviceRail({
       <button
         key={d.id}
         type="button"
-        draggable
+        draggable={allowDrag}
         aria-pressed={selected}
         title={subtitle ? `#${d.id} ${d.name} (${subtitle})` : `#${d.id} ${d.name}`}
         style={indentPx > 0 ? { paddingLeft: `${indentPx}px` } : undefined}
@@ -257,13 +288,16 @@ export function DeviceRail({
         <OsIcon osName={d.osName} className="size-3.5 shrink-0" />
         <span className="min-w-0 flex-1">
           <span className="block truncate text-foreground">{d.name}</span>
-          {subtitle && (
+          {renderDetails?.(d) ?? (subtitle && (
             <span className="block truncate text-[11px] font-normal text-muted-foreground">
               {subtitle}
             </span>
-          )}
+          ))}
         </span>
         <StatusDot online={Boolean(d.online)} className="size-1.5 shrink-0" />
+        {multiSelection && (
+          <Icon name="check" className={cn('size-3 shrink-0', !selected && 'invisible')} />
+        )}
       </button>
     );
   };
@@ -328,7 +362,10 @@ export function DeviceRail({
     <aside
       aria-label="设备选择器"
       data-device-rail=""
-      className="flex h-full min-h-0 w-full flex-col rounded-lg border border-border-seam bg-sidebar lg:w-48 xl:w-56 lg:shrink-0"
+      className={cn(
+        'flex h-full min-h-0 w-full flex-col rounded-lg border border-border-seam bg-sidebar lg:w-48 xl:w-56 lg:shrink-0',
+        className,
+      )}
     >
       <div className="flex min-h-11 shrink-0 flex-wrap items-center gap-1 border-b border-border-seam px-2.5 py-2">
         <span className="min-w-0 flex-1 px-1 text-xs font-semibold text-foreground">{title}</span>
@@ -359,6 +396,7 @@ export function DeviceRail({
             <Icon name="refresh" size={14} />
           </button>
         )}
+        {actions}
         {hasTreeData && switcherOptions.length > 1 && (
           <div className="mt-1.5 w-full px-0.5">
             <SegmentedControl<RailGroupMode>
