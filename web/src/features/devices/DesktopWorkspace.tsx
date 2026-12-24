@@ -1,6 +1,8 @@
 /* Remote desktop session and common controls for Airhand, RDev/Weylus and MJPEG. */
 import type { AirhandAudioStatus } from './airhand/AirhandCanvas';
 import { AirhandControls } from './protocols/AirhandControls';
+import { DesktopFullscreenBar } from './protocols/DesktopFullscreenBar';
+import { DesktopZoomControl, type DesktopZoom } from './protocols/DesktopZoomControl';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Device } from '../../api/contracts';
 import { createApiClient } from '../../api/client';
@@ -1857,6 +1859,34 @@ export function DesktopWorkspace({
     appToast.success('已保存远程桌面截图');
   };
 
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [zoom, setZoom] = useState<DesktopZoom>(() => (settings.fit === 'actual' ? 1 : 'fit'));
+
+  const handleZoomChange = useCallback(
+    (next: DesktopZoom) => {
+      setZoom(next);
+      if (next === 'fit') {
+        if (settings.fit !== 'fit') updateSettings({ fit: 'fit' });
+      } else if (settings.fit !== 'actual') {
+        updateSettings({ fit: 'actual' });
+      }
+    },
+    [settings.fit, updateSettings],
+  );
+
+  useEffect(() => {
+    const onFullscreenChange = () => {
+      const active = Boolean(document.fullscreenElement && stageRef.current && document.fullscreenElement === stageRef.current);
+      setIsFullscreen(active);
+      if (!active) {
+        // TailRemote-style safeguard: ensure no modifier keys stay stuck when exiting fullscreen.
+        releaseAllKeys();
+      }
+    };
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    return () => document.removeEventListener('fullscreenchange', onFullscreenChange);
+  }, [releaseAllKeys]);
+
   const handleFullscreen = () => {
     const el = stageRef.current;
     if (!el) return;
@@ -1866,7 +1896,7 @@ export function DesktopWorkspace({
       void el
         .requestFullscreen?.()
         .then(() => {
-          const surface = protocolRef.current === 'weylus' ? overlayRef.current : canvasRef.current;
+          const surface = protocolRef.current === 'weylus' ? overlayRef.current : protocolRef.current === 'airhand' ? airhandApiRef.current?.canvas : canvasRef.current;
           surface?.focus({ preventScroll: true });
         })
         .catch(() => {
@@ -2137,6 +2167,7 @@ export function DesktopWorkspace({
             </Button>
           </Tooltip>
           <span className="session-separator" aria-hidden="true" />
+          <DesktopZoomControl zoom={zoom} onChange={handleZoomChange} />
           <Button
             kind={settingsOpen ? 'secondary' : 'quiet'}
             aria-expanded={settingsOpen}
@@ -2421,7 +2452,10 @@ export function DesktopWorkspace({
               { value: 'fit', label: '适配' },
               { value: 'actual', label: '原始 1:1' },
             ]}
-            onValueChange={(fit) => updateSettings({ fit })}
+            onValueChange={(fit) => {
+              updateSettings({ fit });
+              setZoom(fit === 'actual' ? 1 : 'fit');
+            }}
           />
 
           {protocol !== 'airhand' && (
@@ -2664,17 +2698,58 @@ export function DesktopWorkspace({
             : undefined
         }
         className={cn(
-          'relative flex min-h-0 flex-1 select-none bg-surface-recessed p-2 sm:p-3 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
+          'relative flex min-h-0 flex-1 select-none outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
+          isFullscreen ? 'bg-black p-0' : 'bg-surface-recessed p-2 sm:p-3',
           protocol === 'weylus' || protocol === 'airhand'
             ? 'flex-col items-stretch justify-start overflow-hidden'
             : cn(
                 'overflow-auto',
-                settings.fit === 'actual'
+                settings.fit === 'actual' || typeof zoom === 'number'
                   ? 'items-start justify-start'
                   : 'items-center justify-center',
               ),
         )}
       >
+        <DesktopFullscreenBar
+          visible={isFullscreen}
+          deviceName={device.name}
+          frameLine={frameLine}
+          controlling={controlling}
+          onToggleControl={() => updateSettings({ control: !settings.control })}
+          zoom={zoom}
+          onZoomChange={handleZoomChange}
+          showAudio={protocol === 'airhand'}
+          audioEnabled={audioStatus.enabled}
+          audioDisabled={state !== 'connected' || !audioAllowed || !audioStatus.available}
+          onToggleAudio={() => airhandApiRef.current?.setAudio(!audioStatus.enabled)}
+          showKeyframe={protocol === 'airhand'}
+          onRequestKeyframe={() => airhandApiRef.current?.requestKeyframe()}
+          shortcuts={SPECIAL_KEYS.map((combo) => ({
+            label: combo.label,
+            onTrigger: () => sendSpecialKeyCombo(combo),
+          }))}
+          onPushClipboard={() => void handleClipboardPush()}
+          onPullClipboard={handleClipboardPull}
+          onScreenshot={handleScreenshot}
+          hasFrame={hasFrame}
+          connected={state === 'connected'}
+          onExitFullscreen={handleFullscreen}
+          onDisconnect={() => {
+            releaseAllKeys();
+            setDisconnected(true);
+            clipboard.stop();
+            closeWeylusVideo();
+            try {
+              wsRef.current?.close();
+            } catch {
+              /* ignore */
+            }
+            setState('closed');
+            if (document.fullscreenElement) {
+              void document.exitFullscreen?.();
+            }
+          }}
+        />
         {!hasFrame && (isOfflineIdle || state === 'error' || state === 'closed') && (
           <div
             role="status"
@@ -2738,6 +2813,8 @@ export function DesktopWorkspace({
             token={token}
             controlEnabled={settings.control && hasFrame}
             fit={settings.fit}
+            fullscreen={isFullscreen}
+            zoom={zoom}
             quality={airhandQuality}
             selectedDisplay={selectedSource || 'auto'}
             onConnected={() => {
