@@ -14,6 +14,12 @@ export {
 export { DeviceQuickActions, type DeviceQuickActionsProps } from './DeviceQuickActions';
 export { FloatingBatchBar, type FloatingBatchBarProps } from './FloatingBatchBar';
 export {
+  PaneHeader,
+  SplitWorkspace,
+  type PaneHeaderProps,
+  type SplitWorkspaceProps,
+} from './SplitWorkspace';
+export {
   WorkspaceContextSwitcher,
   type WorkspaceContextLink,
   type WorkspaceContextSwitcherProps,

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent,
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { OsIcon } from '../../components/bb/os-icon';
-import { ConfirmDialog } from '../../components/patterns';
+import { ConfirmDialog, PaneHeader, SplitWorkspace } from '../../components/patterns';
 import {
   Badge,
   Button,
@@ -417,36 +417,50 @@ export function ChatWorkspacePage() {
   }, [lightbox]);
 
   return (
-    <div className="flex h-[calc(100vh-148px)] min-h-[540px] gap-3">
-      <DeviceRail
-        {...railGroups}
-        devices={devices}
-        selectedId={activeConv ? String(selectedDeviceId) : ''}
-        onSelect={selectDevice}
-        loading={convsQuery.isPending}
-        error={convsQuery.isError
-          ? convsQuery.error instanceof Error ? convsQuery.error.message : '无法加载会话列表'
-          : null}
-        onRefresh={() => {
-          void convsQuery.refetch();
-          refreshGroups();
-        }}
-        className={cn('md:w-48 md:shrink-0', activeConv && 'hidden md:flex')}
-        actions={
-          <Button kind="quiet" size="icon" className="size-7 shrink-0" aria-label="批量通知" title="批量通知" onClick={() => setBroadcastOpen(true)}>
-            <Icon name="bell" size={14} />
-          </Button>
-        }
-        renderDetails={(device) => {
-          const conversation = conversationsById.get(device.id);
-          return conversation && <ConversationDetails conversation={conversation} />;
-        }}
-      />
-
+    <SplitWorkspace
+      fillViewport
+      rail={
+        <DeviceRail
+          {...railGroups}
+          devices={devices}
+          selectedId={activeConv ? String(selectedDeviceId) : ''}
+          onSelect={selectDevice}
+          loading={convsQuery.isPending}
+          error={
+            convsQuery.isError
+              ? convsQuery.error instanceof Error
+                ? convsQuery.error.message
+                : '无法加载会话列表'
+              : null
+          }
+          onRefresh={() => {
+            void convsQuery.refetch();
+            refreshGroups();
+          }}
+          className={cn('h-full w-full md:w-[var(--ao-rail-width)] md:shrink-0', activeConv && 'hidden md:flex')}
+          actions={
+            <Button
+              kind="quiet"
+              size="icon"
+              className="size-7 shrink-0"
+              aria-label="批量通知"
+              title="批量通知"
+              onClick={() => setBroadcastOpen(true)}
+            >
+              <Icon name="bell" size={14} />
+            </Button>
+          }
+          renderDetails={(device) => {
+            const conversation = conversationsById.get(device.id);
+            return conversation && <ConversationDetails conversation={conversation} />;
+          }}
+        />
+      }
+    >
       {/* Right: Active Device Conversation */}
       <Card
         className={cn(
-          'relative min-w-0 flex-1 flex-col overflow-hidden',
+          'relative h-full min-w-0 flex-1 flex-col overflow-hidden rounded-[var(--ao-radius-pane)]',
           activeConv ? 'flex' : 'hidden md:flex',
         )}
         onDragOver={(e) => {
@@ -473,61 +487,73 @@ export function ChatWorkspacePage() {
           </div>
         ) : (
           <>
-            {/* Header */}
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-seam bg-sidebar/50 px-4 py-2.5">
-              <div className="flex min-w-0 items-center gap-2.5">
-                <Button
-                  kind="quiet"
-                  size="icon"
-                  className="md:hidden"
-                  aria-label="返回会话列表"
-                  onClick={() => selectDevice('')}
-                >
-                  <Icon name="prev" size={14} />
-                </Button>
-                <OsIcon osName={activeConv.osName} className="size-4 text-muted-foreground" />
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="truncate text-sm font-semibold text-foreground">
-                      {activeConv.deviceName}
-                    </span>
-                    <Badge tone={activeConv.online ? 'positive' : 'neutral'}>
-                      {activeConv.online ? '在线' : '离线（消息将排队补发）'}
-                    </Badge>
+            {/* Header (token-driven PaneHeader) */}
+            <PaneHeader
+              left={
+                <>
+                  <Button
+                    kind="quiet"
+                    size="icon"
+                    className="md:hidden"
+                    aria-label="返回会话列表"
+                    onClick={() => selectDevice('')}
+                  >
+                    <Icon name="prev" size={14} />
+                  </Button>
+                  <OsIcon osName={activeConv.osName} className="size-4 shrink-0 text-muted-foreground" />
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="truncate text-sm font-semibold text-foreground">
+                        {activeConv.deviceName}
+                      </span>
+                      <Badge dot tone={activeConv.online ? 'positive' : 'neutral'}>
+                        {activeConv.online ? '在线' : '离线（排队补发）'}
+                      </Badge>
+                    </div>
+                    <div className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                      {activeConv.ip || activeConv.hostname}
+                    </div>
                   </div>
-                  <div className="font-mono text-[11px] text-muted-foreground">
-                    {activeConv.ip || activeConv.hostname}
-                  </div>
-                </div>
-              </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {notifPerm === 'default' && (
-                  <Button kind="quiet" onClick={() => void requestBrowserNotify()}>
-                    <Icon name="bell" size={13} />
-                    开启系统通知
+                </>
+              }
+              right={
+                <>
+                  {notifPerm === 'default' && (
+                    <Button kind="quiet" className="h-7 px-2 text-xs" onClick={() => void requestBrowserNotify()}>
+                      <Icon name="bell" size={13} />
+                      开启系统通知
+                    </Button>
+                  )}
+                  {canDesktop && (
+                    <Button
+                      kind="quiet"
+                      className="h-7 px-2 text-xs"
+                      onClick={() => navigate(`/ops/desktop?deviceId=${activeConv.deviceId}`)}
+                    >
+                      <Icon name="device" size={13} />
+                      桌面控制
+                    </Button>
+                  )}
+                  {canTerminal && (
+                    <Button
+                      kind="quiet"
+                      className="h-7 px-2 text-xs"
+                      onClick={() => navigate(`/ops/terminal?deviceId=${activeConv.deviceId}`)}
+                    >
+                      <Icon name="terminal" size={13} />
+                      终端控制
+                    </Button>
+                  )}
+                  <Button kind="quiet" className="h-7 px-2 text-xs" onClick={() => setClearOpen(true)}>
+                    <Icon name="delete" size={13} />
+                    清空会话
                   </Button>
-                )}
-                {canDesktop && (
-                  <Button onClick={() => navigate(`/ops/desktop?deviceId=${activeConv.deviceId}`)}>
-                    <Icon name="device" size={13} />
-                    桌面控制
-                  </Button>
-                )}
-                {canTerminal && (
-                  <Button onClick={() => navigate(`/ops/terminal?deviceId=${activeConv.deviceId}`)}>
-                    <Icon name="terminal" size={13} />
-                    终端控制
-                  </Button>
-                )}
-                <Button kind="quiet" onClick={() => setClearOpen(true)}>
-                  <Icon name="delete" size={13} />
-                  清空会话
-                </Button>
-              </div>
-            </div>
+                </>
+              }
+            />
 
-            {/* Messages */}
-            <div className="min-h-0 flex-1 space-y-3 overflow-y-auto bg-surface-recessed/30 p-4">
+            {/* Messages (token-driven stream inset) */}
+            <div className="ao-pane-stream min-h-0 flex-1 space-y-3.5 overflow-y-auto bg-surface-recessed/25">
               {msgsQuery.isPending ? (
                 <PendingRows label="正在加载消息记录…" />
               ) : msgsQuery.isError ? (
@@ -638,9 +664,9 @@ export function ChatWorkspacePage() {
               <div ref={listBottomRef} />
             </div>
 
-            {/* Composer (Chat-UI floating rounded box) */}
-            <div className="shrink-0 bg-surface-recessed/30 px-4 pb-3 pt-1">
-              <div className="rounded-2xl border border-border-seam bg-card p-3 shadow-sm">
+            {/* Composer (token-aligned inset) */}
+            <div className="shrink-0 bg-surface-recessed/25 px-[var(--ao-space-pane-pad-x)] pb-4 pt-2">
+              <div className="rounded-xl border border-border-seam bg-card p-3 shadow-xs">
                 {stagedFile && (
                   <div className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-border-seam bg-surface-recessed px-3 py-1.5 text-xs">
                     <div className="flex min-w-0 items-center gap-2">
@@ -776,6 +802,6 @@ export function ChatWorkspacePage() {
           </div>
         </div>
       )}
-    </div>
+    </SplitWorkspace>
   );
 }

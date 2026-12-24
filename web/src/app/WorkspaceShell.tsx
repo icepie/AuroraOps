@@ -813,7 +813,8 @@ export function WorkspaceShell() {
     location.pathname === '/ops/desktop' ||
     location.pathname === '/ops/terminal' ||
     location.pathname === '/ops/files' ||
-    location.pathname === '/ops/telemetry';
+    location.pathname === '/ops/telemetry' ||
+    location.pathname === '/ops/chat';
   const isViewportLocked = isAgentWorkspace || location.pathname === '/ops/chat';
 
   return (

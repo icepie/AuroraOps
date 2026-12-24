@@ -78,7 +78,9 @@ export {
   DualMeterVisual,
   EqualizerVisual,
   FloatingBatchBar,
+  PaneHeader,
   SparklineVisual,
+  SplitWorkspace,
   WorkspaceContextSwitcher,
   type CompactKpiCardProps,
   type DeviceQuickActionsProps,
@@ -86,6 +88,8 @@ export {
   type DistributionSegment,
   type DualMeterItem,
   type FloatingBatchBarProps,
+  type PaneHeaderProps,
+  type SplitWorkspaceProps,
   type WorkspaceContextLink,
   type WorkspaceContextSwitcherProps,
 } from './console';

@@ -196,6 +196,16 @@
   --ao-shadow: var(--bb-shadow-overlay);
   --ao-sidebar-width: var(--bb-sidebar-width);
   --ao-topbar-height: var(--bb-app-chrome-row-height);
+
+  /* Unified console layout & spacing tokens */
+  --ao-space-page-x: 1rem;
+  --ao-space-page-y: 0.75rem;
+  --ao-space-pane-gap: 0.75rem;
+  --ao-space-pane-pad-x: 1.25rem;
+  --ao-space-pane-pad-y: 1rem;
+  --ao-space-bar-h: 2.75rem;
+  --ao-radius-pane: 0.75rem;
+  --ao-rail-width: 15.5rem;
 }
 
 :root[data-theme="dark"],
@@ -549,6 +559,42 @@
   to {
     background-position: -100% 50%;
   }
+}
+
+/* Unified token-driven split workspace layout primitives */
+.ao-split-workspace {
+  display: flex;
+  gap: var(--ao-space-pane-gap);
+  padding: var(--ao-space-page-y) var(--ao-space-page-x);
+  min-height: 0;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.ao-split-workspace--fill {
+  height: calc(100dvh - var(--ao-topbar-height));
+  min-height: 520px;
+}
+
+.ao-split-rail {
+  width: var(--ao-rail-width);
+  flex-shrink: 0;
+  min-height: 0;
+}
+
+.ao-pane-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  min-height: var(--ao-space-bar-h);
+  padding: 0.5rem var(--ao-space-pane-pad-x);
+  border-bottom: 1px solid var(--border-seam);
+}
+
+.ao-pane-stream {
+  padding: var(--ao-space-pane-pad-y) var(--ao-space-pane-pad-x);
 }
 
 @media (prefers-reduced-motion: reduce) {
