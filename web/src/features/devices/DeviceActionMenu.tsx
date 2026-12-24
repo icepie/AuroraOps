@@ -59,7 +59,9 @@ export function DeviceActionMenu({
   if (!hasManage && !hasControl && !hasLifecycle) return null;
 
   return (
-    <MenuRoot>
+    // Non-modal: items open modal dialogs, and overlapping modal layers can
+    // leave the body stuck with pointer-events: none after the dialog closes.
+    <MenuRoot modal={false}>
       <MenuTrigger asChild>
         <button
           type="button"

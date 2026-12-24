@@ -643,7 +643,9 @@ export function AssetLedgerPage() {
                 </button>
               )}
 
-              <MenuRoot>
+              {/* Non-modal so dialogs opened from these items cannot leave the
+                  body stuck with pointer-events: none after closing. */}
+              <MenuRoot modal={false}>
                 <MenuTrigger asChild>
                   <button
                     type="button"

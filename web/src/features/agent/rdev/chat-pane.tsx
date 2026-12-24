@@ -374,7 +374,7 @@ export function AgentChatPane({
             <Icon name="plus" className="size-3 shrink-0 text-muted-foreground" />
           </button>
 
-          <DropdownMenu>
+          <DropdownMenu modal={false}>
             <DropdownMenuTrigger asChild>
               <Button kind="quiet" size="icon" aria-label="会话操作" className="shrink-0">
                 <Icon name="more" size={15} />

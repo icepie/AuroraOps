@@ -418,7 +418,7 @@ export function AgentThreadSidebar({
           />
         ) : null}
         {renamingId !== thread.id && (
-          <DropdownMenu>
+          <DropdownMenu modal={false}>
             <DropdownMenuTrigger asChild>
               <button
                 type="button"

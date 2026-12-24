@@ -453,7 +453,8 @@ export function WorkspaceShell() {
           <Icon name="shield" size={15} />
         </Button>
       </Tooltip>
-      <MenuRoot>
+      {/* Non-modal: the settings item opens a modal drawer. */}
+      <MenuRoot modal={false}>
         <Tooltip label="外观">
           <MenuTrigger asChild>
             <Button aria-label="外观" kind="quiet" size="icon">
@@ -480,7 +481,7 @@ export function WorkspaceShell() {
           </MenuItem>
         </MenuContent>
       </MenuRoot>
-      <MenuRoot>
+      <MenuRoot modal={false}>
         <MenuTrigger asChild>
           <Button kind="quiet" className="account-button" aria-label={`账户菜单：${name}`}>
             <AccountAvatar memberID={auth.data?.member.id ?? session.id} avatar={auth.data?.member.avatar} />
