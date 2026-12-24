@@ -1904,16 +1904,30 @@ export function DesktopWorkspace({
     return base;
   }, [protocol, weylusSources, sources, selectedSource, airhandDisplays]);
 
-  const statusTone =
-    state === 'connected'
+  // Auto-reconnect automatically when the target device recovers from offline -> online.
+  const prevOnlineRef = useRef(online);
+  useEffect(() => {
+    const wasOnline = prevOnlineRef.current;
+    prevOnlineRef.current = online;
+    if (!wasOnline && online && !disconnected && state !== 'connected' && state !== 'connecting') {
+      setErrorMsg('');
+      setConnectSeq((s) => s + 1);
+    }
+  }, [online, disconnected, state]);
+
+  const isOfflineIdle = !online && state !== 'connected' && state !== 'connecting';
+  const statusTone = isOfflineIdle
+    ? 'neutral'
+    : state === 'connected'
       ? 'positive'
       : state === 'connecting'
         ? 'info'
         : state === 'error'
           ? 'destructive'
           : 'neutral';
-  const statusLabel =
-    state === 'connected'
+  const statusLabel = isOfflineIdle
+    ? '等待设备上线'
+    : state === 'connected'
       ? '已连接'
       : state === 'connecting'
         ? '连接中…'
@@ -1979,19 +1993,21 @@ export function DesktopWorkspace({
             {statusLabel}
           </Badge>
           {immersive && <span className="max-w-44 truncate font-semibold">{device.name}</span>}
-          <DesktopProtocolBar
-            protocol={protocol}
-            connected={state === 'connected'}
-            airhandTransport={airhandStats?.transport}
-            allowSessionSwitch={allowSessionSwitch}
-            supportedProtocols={supportedProtocols}
-            onSelectProtocol={(p) => {
-              setDisconnected(false);
-              setForceMjpeg(p === 'mjpeg');
-              setRequestedProtocol(p);
-              setConnectSeq((n) => n + 1);
-            }}
-          />
+          {!isOfflineIdle && (
+            <DesktopProtocolBar
+              protocol={protocol}
+              connected={state === 'connected'}
+              airhandTransport={airhandStats?.transport}
+              allowSessionSwitch={allowSessionSwitch}
+              supportedProtocols={supportedProtocols}
+              onSelectProtocol={(p) => {
+                setDisconnected(false);
+                setForceMjpeg(p === 'mjpeg');
+                setRequestedProtocol(p);
+                setConnectSeq((n) => n + 1);
+              }}
+            />
+          )}
           {frameLine && (
             <Tooltip label={[streamInfo, frameLine].filter(Boolean).join(' · ')}>
               <span className="hidden cursor-help items-center rounded-md bg-timeline-accent/10 px-2 py-0.5 font-mono text-2xs text-timeline-accent tabular-nums xl:inline-flex">
@@ -2022,7 +2038,7 @@ export function DesktopWorkspace({
               </button>
             </span>
           )}
-          {!online && (
+          {!online && !isOfflineIdle && (
             <Badge pill tone="warning">
               设备离线
             </Badge>
@@ -2547,7 +2563,7 @@ export function DesktopWorkspace({
         </div>
       )}
 
-      {errorMsg && (
+      {errorMsg && hasFrame && (
         <div className="border-b border-border-seam bg-surface-destructive px-3.5 py-2 text-xs text-destructive-text">
           {errorMsg}
         </div>
