@@ -160,9 +160,17 @@ func (h *Handler) list(c *gin.Context, public bool) {
 		internal(c, err)
 		return
 	}
+	if public {
+		list = publicFilter(list)
+	}
 	rows := make([]releaseView, 0, len(list))
 	for _, r := range list {
-		rows = append(rows, h.view(r))
+		v := h.view(r)
+		if public {
+			v.Version = publicVersion(r.Version)
+			v.Filename = publicFilename(r)
+		}
+		rows = append(rows, v)
 	}
 	response.OK(c, gin.H{"list": rows})
 }
@@ -570,7 +578,7 @@ func (h *Handler) Download(c *gin.Context) {
 
 func downloadHeaders(c *gin.Context, r release) {
 	c.Header("Content-Type", "application/octet-stream")
-	c.Header("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": r.Filename}))
+	c.Header("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": publicFilename(r)}))
 	c.Header("X-Content-Type-Options", "nosniff")
 }
 

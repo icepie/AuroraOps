@@ -139,7 +139,7 @@ func TestReleaseLifecycle(t *testing.T) {
 		t.Fatalf("invalid published list: %+v", published)
 	}
 	if w := req("GET", download); w.Code != 200 || w.Body.String() != fixture || w.Header().Get("Content-Type") != "application/octet-stream" ||
-		w.Header().Get("Content-Disposition") != "attachment; filename=client.deb" || w.Header().Get("X-Content-Type-Options") != "nosniff" {
+		w.Header().Get("Content-Disposition") != "attachment; filename=auroraops-1.2.3-linux-arm64.deb" || w.Header().Get("X-Content-Type-Options") != "nosniff" {
 		t.Fatalf("invalid download: %d %v %s", w.Code, w.Header(), w.Body)
 	}
 	if w := req("HEAD", download); w.Code != 200 || w.Body.Len() != 0 || w.Header().Get("Content-Length") != fmt.Sprint(len(fixture)) {
@@ -150,5 +150,22 @@ func TestReleaseLifecycle(t *testing.T) {
 	}
 	if len(list(public)) != 0 || req("GET", download).Code != 404 {
 		t.Fatal("unpublished package remains visible")
+	}
+}
+
+func TestPublicNaming(t *testing.T) {
+	cases := map[string]string{"0.2.6-rs.2": "0.2.6.2", "0.2.5-rs": "0.2.5", "0.2.3-go": "0.2.3", "1.2.3": "1.2.3"}
+	for in, want := range cases {
+		if got := publicVersion(in); got != want {
+			t.Fatalf("publicVersion(%q)=%q want %q", in, got, want)
+		}
+	}
+	r := release{Version: "0.2.6-rs.2", Platform: "windows", Arch: "amd64", Filename: "auroraops-client-rs.exe"}
+	if got := publicFilename(r); got != "AuroraOps-Setup-0.2.6.2-windows-amd64.exe" {
+		t.Fatalf("publicFilename=%q", got)
+	}
+	list := publicFilter([]release{r, {Version: "0.2.3-go", Platform: "windows", Arch: "amd64", Filename: "auroraops-client.exe"}})
+	if len(list) != 1 {
+		t.Fatalf("legacy flavor not hidden: %+v", list)
 	}
 }

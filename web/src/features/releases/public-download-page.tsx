@@ -79,18 +79,6 @@ function detectClientEnvironment(): DetectedEnv {
   };
 }
 
-function editionMeta(item: ClientRelease): { label: string; short: string; tone: 'info' | 'neutral' } {
-  const v = item.version.toLowerCase();
-  const f = item.filename.toLowerCase();
-  if (v.includes('-rs') || f.includes('-rs')) {
-    return { label: 'Rust 高性能版', short: 'Rust', tone: 'info' };
-  }
-  if (v.includes('-go') || f.includes('-go') || f === 'auroraops-client.exe') {
-    return { label: 'Go 轻量版', short: 'Go', tone: 'neutral' };
-  }
-  return { label: '标准版', short: '标准', tone: 'neutral' };
-}
-
 function archHint(platform: Platform, arch: Architecture): string {
   if (platform === 'linux') {
     if (arch === 'arm64') return '飞腾 / 鲲鹏 / 麒麟 ARM64';
@@ -144,9 +132,6 @@ export function PublicDownloadPage({ adminPath = '/admin' }: { adminPath?: strin
     const sameOs = list.filter((r) => r.platform === detected.platform);
     const pool = exact.length ? exact : sameOs.length ? sameOs : list;
     const sorted = [...pool].sort((a, b) => {
-      const aRs = editionMeta(a).short === 'Rust' ? 1 : 0;
-      const bRs = editionMeta(b).short === 'Rust' ? 1 : 0;
-      if (aRs !== bRs) return bRs - aRs;
       return (b.publishedAt || '').localeCompare(a.publishedAt || '');
     });
     return {
@@ -176,9 +161,6 @@ export function PublicDownloadPage({ adminPath = '/admin' }: { adminPath?: strin
         const aRec = recommended.primary?.id === a.id ? 1 : 0;
         const bRec = recommended.primary?.id === b.id ? 1 : 0;
         if (aRec !== bRec) return bRec - aRec;
-        const aRs = editionMeta(a).short === 'Rust' ? 1 : 0;
-        const bRs = editionMeta(b).short === 'Rust' ? 1 : 0;
-        if (aRs !== bRs) return bRs - aRs;
         return (b.publishedAt || '').localeCompare(a.publishedAt || '');
       });
   }, [list, tab, formatFilter, recommended.primary?.id]);
@@ -251,7 +233,7 @@ export function PublicDownloadPage({ adminPath = '/admin' }: { adminPath?: strin
                       </Badge>
                     </div>
                     <p className="mt-1 truncate font-mono text-xs text-muted-foreground">
-                      v{recommended.primary.version} · {editionMeta(recommended.primary).label} ·{' '}
+                      v{recommended.primary.version} · {packageFormatMeta(recommended.primary.filename).label} ·{' '}
                       {displayBytes(recommended.primary.size)}
                     </p>
                     <p className="mt-0.5 truncate text-2xs text-subtle-foreground">
@@ -334,7 +316,6 @@ export function PublicDownloadPage({ adminPath = '/admin' }: { adminPath?: strin
           ) : (
             <div className="overflow-hidden rounded-2xl border border-border-seam bg-card divide-y divide-border-seam">
               {visibleList.map((item) => {
-                const ed = editionMeta(item);
                 const fmt = packageFormatMeta(item.filename);
                 const isRec = recommended.primary?.id === item.id;
                 const notesOpen = expandedNotesId === item.id;
@@ -362,9 +343,6 @@ export function PublicDownloadPage({ adminPath = '/admin' }: { adminPath?: strin
                                 推荐
                               </Badge>
                             )}
-                            <Badge pill tone={ed.tone}>
-                              {ed.short}
-                            </Badge>
                             <Badge pill tone={fmt.tone}>
                               {fmt.label}
                             </Badge>
