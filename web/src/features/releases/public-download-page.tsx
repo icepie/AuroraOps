@@ -1,7 +1,18 @@
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { OsIcon } from '../../components/bb/os-icon';
-import { appToast, Badge, BrandMark, Button, Empty, Feedback, Icon } from '../../components/ui';
+import {
+  appToast,
+  Badge,
+  BrandMark,
+  Button,
+  Empty,
+  Feedback,
+  Icon,
+  SegmentedControl,
+  Tooltip,
+  cn,
+} from '../../components/ui';
 import { useBranding } from '../settings/branding';
 import {
   architectures,
@@ -17,6 +28,7 @@ import {
 import './releases.css';
 
 type CategoryTab = 'all' | 'windows' | 'linux' | 'macos';
+type FormatFilter = 'all' | 'deb' | 'rpm' | 'targz' | 'exe';
 
 interface DetectedEnv {
   platform: Platform;
@@ -37,7 +49,7 @@ function detectClientEnvironment(): DetectedEnv {
   const combined = `${ua} ${navPlatform}`.toLowerCase();
 
   let distroHint = '';
-  if (/kylin/i.test(combined)) distroHint = '银河麒麟 Kylin';
+  if (/kylin/i.test(combined)) distroHint = '银河麒麟';
   else if (/uos|uniontech/i.test(combined)) distroHint = '统信 UOS';
   else if (/openkylin/i.test(combined)) distroHint = 'openKylin';
   else if (/deepin/i.test(combined)) distroHint = 'Deepin';
@@ -62,33 +74,27 @@ function detectClientEnvironment(): DetectedEnv {
   };
 }
 
-function editionMeta(item: ClientRelease): { label: string; tone: 'info' | 'neutral'; desc: string } {
+function editionMeta(item: ClientRelease): { label: string; short: string; tone: 'info' | 'neutral' } {
   const v = item.version.toLowerCase();
   const f = item.filename.toLowerCase();
   if (v.includes('-rs') || f.includes('-rs')) {
-    return { label: 'Rust 高性能版', tone: 'info', desc: '原生硬件编解码与桌面控制' };
+    return { label: 'Rust 高性能版', short: 'Rust', tone: 'info' };
   }
   if (v.includes('-go') || f.includes('-go') || f === 'auroraops-client.exe') {
-    return { label: 'Go 轻量版', tone: 'neutral', desc: '单文件轻量终端与隧道接入' };
+    return { label: 'Go 轻量版', short: 'Go', tone: 'neutral' };
   }
-  return { label: '标准版', tone: 'neutral', desc: 'AuroraOps 受控终端' };
+  return { label: '标准版', short: '标准', tone: 'neutral' };
 }
 
-function archChipLabel(platform: Platform, arch: Architecture): string {
+function archHint(platform: Platform, arch: Architecture): string {
   if (platform === 'linux') {
-    if (arch === 'arm64') return 'ARM64 · 飞腾 / 鲲鹏 / 麒麟';
-    if (arch === 'loong64') return 'LoongArch64 · 龙芯';
-    if (arch === 'amd64') return 'x86-64 · 海光 / 兆芯 / 通用';
+    if (arch === 'arm64') return '飞腾 / 鲲鹏 / 麒麟 ARM64';
+    if (arch === 'loong64') return '龙芯 LoongArch64';
+    if (arch === 'amd64') return '银河麒麟 / UOS / 通用 x86-64';
   }
   if (platform === 'macos' && arch === 'arm64') return 'Apple Silicon (M 系列)';
+  if (platform === 'macos' && arch === 'amd64') return 'Intel x86-64';
   return architectures[arch];
-}
-
-function xinchuangCompatLabel(item: ClientRelease): string | null {
-  if (item.platform !== 'linux') return null;
-  if (item.arch === 'arm64') return '适配 银河麒麟 V10 · 统信 UOS · openKylin · Debian/Ubuntu (ARM64)';
-  if (item.arch === 'loong64') return '适配 银河麒麟 · 统信 UOS 龙芯架构 (LoongArch64)';
-  return '适配 银河麒麟 · 统信 UOS · 中科方德 · CentOS/Debian/Ubuntu (x86-64)';
 }
 
 function osIconHint(platform: Platform): string {
@@ -96,8 +102,6 @@ function osIconHint(platform: Platform): string {
   if (platform === 'macos') return 'macOS';
   return 'Kylin Linux';
 }
-
-type FormatFilter = 'all' | 'deb' | 'rpm' | 'targz' | 'exe';
 
 function packageFormatMeta(filename: string): {
   id: FormatFilter | 'other';
@@ -109,7 +113,7 @@ function packageFormatMeta(filename: string): {
   if (f.endsWith('.rpm')) return { id: 'rpm', label: 'RPM', tone: 'warning' };
   if (f.endsWith('.tar.gz') || f.endsWith('.tgz')) return { id: 'targz', label: 'TAR.GZ', tone: 'positive' };
   if (f.endsWith('.exe') || f.endsWith('.msi')) return { id: 'exe', label: 'EXE', tone: 'neutral' };
-  return { id: 'other', label: 'ZIP / BIN', tone: 'neutral' };
+  return { id: 'other', label: 'BIN', tone: 'neutral' };
 }
 
 export function PublicDownloadPage({ adminPath = '/admin' }: { adminPath?: string }) {
@@ -119,6 +123,7 @@ export function PublicDownloadPage({ adminPath = '/admin' }: { adminPath?: strin
   const [tab, setTab] = useState<CategoryTab>('all');
   const [formatFilter, setFormatFilter] = useState<FormatFilter>('all');
   const [copiedId, setCopiedId] = useState<string>('');
+  const [expandedNotesId, setExpandedNotesId] = useState<string>('');
 
   const versions = useQuery({
     queryKey: publicReleasesKey,
@@ -129,19 +134,19 @@ export function PublicDownloadPage({ adminPath = '/admin' }: { adminPath?: strin
   const list = versions.data ?? [];
 
   const recommended = useMemo(() => {
-    if (!list.length) return { primary: null as ClientRelease | null, alternatives: [] as ClientRelease[] };
+    if (!list.length) return { primary: null as ClientRelease | null, alternative: null as ClientRelease | null };
     const exact = list.filter((r) => r.platform === detected.platform && r.arch === detected.arch);
     const sameOs = list.filter((r) => r.platform === detected.platform);
     const pool = exact.length ? exact : sameOs.length ? sameOs : list;
     const sorted = [...pool].sort((a, b) => {
-      const aRs = editionMeta(a).label.includes('Rust') ? 1 : 0;
-      const bRs = editionMeta(b).label.includes('Rust') ? 1 : 0;
+      const aRs = editionMeta(a).short === 'Rust' ? 1 : 0;
+      const bRs = editionMeta(b).short === 'Rust' ? 1 : 0;
       if (aRs !== bRs) return bRs - aRs;
       return (b.publishedAt || '').localeCompare(a.publishedAt || '');
     });
     return {
       primary: sorted[0] ?? null,
-      alternatives: sorted.slice(1, 3),
+      alternative: sorted[1] ?? null,
     };
   }, [list, detected]);
 
@@ -163,12 +168,15 @@ export function PublicDownloadPage({ adminPath = '/admin' }: { adminPath?: strin
         return true;
       })
       .sort((a, b) => {
-        const aRs = editionMeta(a).label.includes('Rust') ? 1 : 0;
-        const bRs = editionMeta(b).label.includes('Rust') ? 1 : 0;
+        const aRec = recommended.primary?.id === a.id ? 1 : 0;
+        const bRec = recommended.primary?.id === b.id ? 1 : 0;
+        if (aRec !== bRec) return bRec - aRec;
+        const aRs = editionMeta(a).short === 'Rust' ? 1 : 0;
+        const bRs = editionMeta(b).short === 'Rust' ? 1 : 0;
         if (aRs !== bRs) return bRs - aRs;
         return (b.publishedAt || '').localeCompare(a.publishedAt || '');
       });
-  }, [list, tab, formatFilter]);
+  }, [list, tab, formatFilter, recommended.primary?.id]);
 
   const copySha = async (item: ClientRelease) => {
     try {
@@ -182,247 +190,267 @@ export function PublicDownloadPage({ adminPath = '/admin' }: { adminPath?: strin
   };
 
   return (
-    <div className="release-portal">
+    <div className="min-h-screen bg-background text-foreground">
       <a className="skip-link" href="#client-downloads">
         跳到下载列表
       </a>
-      <header className="release-portal-header">
-        <div className="release-portal-brand">
-          <BrandMark size={32} src={brand.logoUrl} />
-          <span>{brand.name}</span>
-          <Badge pill tone="neutral">
-            下载中心
-          </Badge>
+
+      {/* Minimalist Sticky Header */}
+      <header className="sticky top-0 z-20 border-b border-border-seam bg-background/85 backdrop-blur-md">
+        <div className="mx-auto flex h-14 max-w-5xl items-center justify-between gap-4 px-4 sm:px-6">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <BrandMark size={26} src={brand.logoUrl} />
+            <span className="truncate text-sm font-semibold tracking-tight">{brand.name}</span>
+            <span className="hidden text-border-emphasis sm:inline">/</span>
+            <span className="hidden text-xs text-muted-foreground sm:inline">客户端下载</span>
+          </div>
+          <a
+            href={consoleHref}
+            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-border-seam bg-card px-3 text-xs font-medium text-foreground transition-colors hover:bg-state-hover"
+          >
+            <Icon name="shield" size={13} />
+            <span>管理后台</span>
+          </a>
         </div>
-        <a
-          className="button button--secondary button--standard inline-flex shrink-0 items-center gap-1.5 font-medium"
-          href={consoleHref}
-        >
-          <Icon name="shield" />
-          管理后台
-        </a>
       </header>
 
-      <main className="release-portal-main" id="client-downloads" tabIndex={-1}>
-        <section className="release-hero-grid" aria-label="系统推荐下载">
-          <div className="release-hero">
-            <p className="release-eyebrow">信创全平台客户端 · 安全受控接入</p>
-            <h1>下载 {brand.name} 客户端</h1>
-            <p>
-              全面适配 Windows、银河麒麟 (Kylin)、统信 UOS、openKylin 及 macOS，支持飞腾 / 鲲鹏 ARM64、海光 / 兆芯 x86-64 与龙芯架构。安装后输入登记码即可接入统一运维平台。
-            </p>
-            <div className="release-env-pill">
-              <OsIcon osName={osIconHint(detected.platform)} className="size-4" />
-              <span>已自动识别当前环境：{detected.label}</span>
-            </div>
+      <main id="client-downloads" tabIndex={-1} className="mx-auto max-w-5xl px-4 pb-20 pt-10 sm:px-6 sm:pt-14">
+        {/* Centered Elegant Hero */}
+        <section className="mx-auto max-w-2xl text-center" aria-label="系统推荐下载">
+          <div className="inline-flex items-center gap-2 rounded-full border border-border-seam bg-card px-3 py-1 text-xs text-muted-foreground">
+            <OsIcon osName={osIconHint(detected.platform)} className="size-3.5" />
+            <span>当前环境：{detected.label}</span>
           </div>
+          <h1 className="mt-4 text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">
+            下载 {brand.name} 客户端
+          </h1>
+          <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
+            适配 Windows、银河麒麟、统信 UOS 与 macOS，安装后输入登记码或通过局域网自动发现接入统一运维平台。
+          </p>
 
+          {/* Primary Spotlight Download Card */}
           {recommended.primary && (
-            <div className="release-recommend-card">
-              <div className="release-recommend-top">
-                <Badge dot pill tone="positive">
-                  当前系统推荐
-                </Badge>
-                <span className="release-recommend-ver">v{recommended.primary.version}</span>
-              </div>
-              <div className="release-recommend-title">
-                <span className="release-package-os" aria-hidden="true">
-                  <OsIcon osName={osIconHint(recommended.primary.platform)} className="size-5" />
-                </span>
-                <div>
-                  <h2>
-                    {platforms[recommended.primary.platform]} · {archChipLabel(recommended.primary.platform, recommended.primary.arch)}
-                  </h2>
-                  <p>
-                    {editionMeta(recommended.primary).label} · {recommended.primary.filename} · {displayBytes(recommended.primary.size)}
-                  </p>
+            <div className="mt-7 rounded-2xl border border-border-seam bg-card p-5 text-left shadow-sm">
+              <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex min-w-0 items-center gap-3.5">
+                  <div className="flex size-12 shrink-0 items-center justify-center rounded-xl border border-border-seam bg-surface-recessed">
+                    <OsIcon osName={osIconHint(recommended.primary.platform)} className="size-6" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-semibold text-foreground">
+                        {platforms[recommended.primary.platform]} · {architectures[recommended.primary.arch]}
+                      </span>
+                      <Badge dot pill tone="positive">
+                        推荐版本
+                      </Badge>
+                    </div>
+                    <p className="mt-1 truncate font-mono text-xs text-muted-foreground">
+                      v{recommended.primary.version} · {editionMeta(recommended.primary).label} ·{' '}
+                      {displayBytes(recommended.primary.size)}
+                    </p>
+                    <p className="mt-0.5 truncate text-2xs text-subtle-foreground">
+                      {archHint(recommended.primary.platform, recommended.primary.arch)}
+                    </p>
+                  </div>
                 </div>
-              </div>
-              {xinchuangCompatLabel(recommended.primary) && (
-                <p className="release-compat-note">{xinchuangCompatLabel(recommended.primary)}</p>
-              )}
-              <div className="release-recommend-actions">
-                <a
-                  href={recommended.primary.downloadUrl}
-                  download
-                  className="button button--primary button--standard release-cta"
-                >
-                  <Icon name="download" size={15} />
-                  <span>立即下载推荐版本</span>
-                </a>
-                {recommended.alternatives.map((alt) => (
+
+                <div className="flex shrink-0 flex-wrap items-center gap-2">
                   <a
-                    key={alt.id}
-                    href={alt.downloadUrl}
+                    href={recommended.primary.downloadUrl}
                     download
-                    className="button button--secondary button--standard release-alt-btn"
+                    className="button button--primary button--standard inline-flex h-10 items-center gap-2 rounded-lg px-4 text-sm font-medium no-underline"
                   >
-                    <span>下载 {editionMeta(alt).label}</span>
+                    <Icon name="download" size={15} />
+                    <span>立即下载</span>
                   </a>
-                ))}
+                  {recommended.alternative && (
+                    <a
+                      href={recommended.alternative.downloadUrl}
+                      download
+                      className="button button--secondary button--standard inline-flex h-10 items-center gap-1.5 rounded-lg px-3 text-xs font-medium no-underline"
+                    >
+                      <span>{packageFormatMeta(recommended.alternative.filename).label}</span>
+                    </a>
+                  )}
+                </div>
               </div>
             </div>
           )}
         </section>
 
-        <section aria-label="按平台分类下载" className="release-catalog">
-          <div className="release-tabs" role="tablist" aria-label="操作系统分类">
-            {(
-              [
-                { id: 'all', label: `全部版本 (${counts.all})` },
-                { id: 'windows', label: `Windows (${counts.windows})` },
-                { id: 'linux', label: `信创与 Linux (${counts.linux})` },
-                { id: 'macos', label: `macOS (${counts.macos})` },
-              ] as const
-            ).map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                role="tab"
-                aria-selected={tab === t.id}
-                onClick={() => setTab(t.id)}
-                className={tab === t.id ? 'release-tab release-tab--active' : 'release-tab'}
-              >
-                {t.label}
-              </button>
-            ))}
-          </div>
+        {/* All Releases Table-Like Clean List */}
+        <section className="mt-12 space-y-4" aria-label="全部平台安装包">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <SegmentedControl<CategoryTab>
+              ariaLabel="按操作系统筛选"
+              value={tab}
+              onChange={setTab}
+              options={[
+                { value: 'all', label: `全部 (${counts.all})` },
+                { value: 'windows', label: `Windows (${counts.windows})` },
+                { value: 'linux', label: `信创 / Linux (${counts.linux})` },
+                { value: 'macos', label: `macOS (${counts.macos})` },
+              ]}
+            />
 
-          <div className="mb-4 flex flex-wrap items-center gap-1.5" role="group" aria-label="按安装包格式筛选">
-            <span className="mr-1 text-xs text-muted-foreground">封装格式：</span>
-            {(
-              [
-                { id: 'all', label: '全部格式' },
-                { id: 'deb', label: 'DEB (统信 / Debian / Ubuntu)' },
-                { id: 'rpm', label: 'RPM (银河麒麟 / 欧拉)' },
-                { id: 'targz', label: 'TAR.GZ (技术人员手动安装)' },
-                { id: 'exe', label: 'EXE (Windows)' },
-              ] as const
-            ).map((fmt) => (
-              <button
-                key={fmt.id}
-                type="button"
-                onClick={() => setFormatFilter(fmt.id)}
-                className={formatFilter === fmt.id ? 'release-tab release-tab--active' : 'release-tab'}
+            <div className="flex items-center gap-2">
+              <span className="text-xs text-muted-foreground">格式</span>
+              <select
+                aria-label="按安装包格式筛选"
+                value={formatFilter}
+                onChange={(e) => setFormatFilter(e.target.value as FormatFilter)}
+                className="h-8 cursor-pointer rounded-lg border border-border-seam bg-card px-2.5 text-xs text-foreground outline-none focus:border-primary"
               >
-                {fmt.label}
-              </button>
-            ))}
+                <option value="all">全部格式</option>
+                <option value="deb">DEB（统信 / Debian / Ubuntu）</option>
+                <option value="rpm">RPM（银河麒麟 / 欧拉）</option>
+                <option value="targz">TAR.GZ（免安装归档）</option>
+                <option value="exe">EXE（Windows）</option>
+              </select>
+            </div>
           </div>
 
           {versions.isPending ? (
-            <p role="status" className="release-status">
-              正在加载安装包…
-            </p>
+            <div className="rounded-2xl border border-border-seam bg-card py-14 text-center text-xs text-muted-foreground">
+              正在加载安装包列表…
+            </div>
           ) : versions.isError ? (
             <Feedback title="无法加载安装包" retry={() => void versions.refetch()}>
               请检查网络连接后点击重试。
             </Feedback>
           ) : !visibleList.length ? (
-            <div className="release-empty">
+            <div className="rounded-2xl border border-border-seam bg-card p-10">
               <Empty
-                title="该分类暂无可下载安装包"
-                text="可切换「全部版本」查看其他系统包，或联系管理员在后台发布对应架构安装包。"
+                title="该分类暂无安装包"
+                text="可切换「全部」查看其他系统包，或联系管理员在后台发布对应架构安装包。"
               />
             </div>
           ) : (
-            <div className="release-grid">
+            <div className="overflow-hidden rounded-2xl border border-border-seam bg-card divide-y divide-border-seam">
               {visibleList.map((item) => {
                 const ed = editionMeta(item);
                 const fmt = packageFormatMeta(item.filename);
-                const compat = xinchuangCompatLabel(item);
                 const isRec = recommended.primary?.id === item.id;
+                const notesOpen = expandedNotesId === item.id;
                 return (
-                  <article
-                    className={isRec ? 'release-package release-package--rec' : 'release-package'}
+                  <div
                     key={item.id}
+                    className={cn(
+                      'px-4 py-3.5 transition-colors hover:bg-state-hover/40 sm:px-5',
+                      isRec && 'bg-primary/[0.03]',
+                    )}
                   >
-                    <div className="release-package-heading">
-                      <span className="release-package-os" aria-hidden="true">
-                        <OsIcon osName={osIconHint(item.platform)} className="size-5" />
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <h2>
-                            {platforms[item.platform]} · {architectures[item.arch]}
-                          </h2>
-                          {isRec && (
-                            <Badge pill tone="positive">
-                              推荐
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                      {/* Left: OS Icon + Name & Arch */}
+                      <div className="flex min-w-0 items-center gap-3">
+                        <div className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-border-seam bg-surface-recessed">
+                          <OsIcon osName={osIconHint(item.platform)} className="size-5" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-sm font-medium text-foreground">
+                              {platforms[item.platform]} · {architectures[item.arch]}
+                            </span>
+                            {isRec && (
+                              <Badge pill tone="positive">
+                                推荐
+                              </Badge>
+                            )}
+                            <Badge pill tone={ed.tone}>
+                              {ed.short}
                             </Badge>
+                            <Badge pill tone={fmt.tone}>
+                              {fmt.label}
+                            </Badge>
+                          </div>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-2xs text-muted-foreground">
+                            <span>{archHint(item.platform, item.arch)}</span>
+                            <span className="opacity-40">·</span>
+                            <span className="truncate font-mono">{item.filename}</span>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Right: Metadata + SHA Copy + Download CTA */}
+                      <div className="flex flex-wrap items-center justify-between gap-3 sm:justify-end">
+                        <div className="flex items-center gap-3 font-mono text-xs tabular-nums text-muted-foreground">
+                          <span>v{item.version}</span>
+                          <span>{displayBytes(item.size)}</span>
+                          {item.publishedAt && (
+                            <span className="hidden md:inline">{displayDate(item.publishedAt)}</span>
                           )}
                         </div>
-                        <p>
-                          版本 {item.version} · {ed.label}
-                        </p>
-                      </div>
-                    </div>
 
-                    <div className="flex flex-wrap gap-1.5">
-                      <Badge pill tone={ed.tone}>
-                        {ed.label}
-                      </Badge>
-                      <Badge pill tone={fmt.tone}>
-                        {fmt.label}
-                      </Badge>
-                      <Badge pill tone="neutral">
-                        {archChipLabel(item.platform, item.arch)}
-                      </Badge>
-                    </div>
-
-                    {compat && <p className="release-compat-note">{compat}</p>}
-
-                    <dl className="release-meta">
-                      <div>
-                        <dt>文件</dt>
-                        <dd>{item.filename}</dd>
-                      </div>
-                      <div>
-                        <dt>大小</dt>
-                        <dd>{displayBytes(item.size)}</dd>
-                      </div>
-                      {item.publishedAt && (
-                        <div>
-                          <dt>发布日期</dt>
-                          <dd>
-                            <time dateTime={item.publishedAt}>{displayDate(item.publishedAt)}</time>
-                          </dd>
+                        <div className="flex items-center gap-1.5">
+                          {item.notes && (
+                            <Tooltip label={notesOpen ? '收起发布说明' : '查看发布说明'}>
+                              <Button
+                                kind="quiet"
+                                size="icon"
+                                aria-label="查看发布说明"
+                                onClick={() => setExpandedNotesId(notesOpen ? '' : item.id)}
+                                className="size-8"
+                              >
+                                <Icon name="info" size={14} />
+                              </Button>
+                            </Tooltip>
+                          )}
+                          <Tooltip label={`复制 SHA-256 (${item.sha256.slice(0, 12)}…)`}>
+                            <Button
+                              kind="quiet"
+                              size="icon"
+                              aria-label="复制 SHA-256 校验值"
+                              onClick={() => void copySha(item)}
+                              className="size-8"
+                            >
+                              <Icon name={copiedId === item.id ? 'check' : 'copy'} size={14} />
+                            </Button>
+                          </Tooltip>
+                          <a
+                            href={item.downloadUrl}
+                            download
+                            aria-label={`下载 ${item.filename}`}
+                            className={cn(
+                              'button button--standard inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium no-underline',
+                              isRec ? 'button--primary' : 'button--secondary',
+                            )}
+                          >
+                            <Icon name="download" size={13} />
+                            <span>下载</span>
+                          </a>
                         </div>
-                      )}
-                    </dl>
-
-                    {item.notes && (
-                      <details className="release-notes">
-                        <summary>发布说明</summary>
-                        <p>{item.notes}</p>
-                      </details>
-                    )}
-
-                    <div className="release-sha-row">
-                      <details className="release-notes min-w-0 flex-1">
-                        <summary>SHA-256 校验值</summary>
-                        <code>{item.sha256}</code>
-                      </details>
-                      <Button kind="quiet" className="h-7 px-2 text-xs" onClick={() => void copySha(item)}>
-                        <Icon name="copy" size={12} />
-                        <span>{copiedId === item.id ? '已复制' : '复制'}</span>
-                      </Button>
+                      </div>
                     </div>
 
-                    <a
-                      href={item.downloadUrl}
-                      download
-                      className="button button--primary button--standard release-cta"
-                      aria-label={`下载 ${item.filename}`}
-                    >
-                      <Icon name="download" size={15} />
-                      <span>下载安装包</span>
-                    </a>
-                  </article>
+                    {notesOpen && item.notes && (
+                      <div className="mt-3 rounded-lg border border-border-seam bg-surface-recessed px-3.5 py-2.5 text-xs leading-relaxed text-muted-foreground whitespace-pre-wrap">
+                        {item.notes}
+                      </div>
+                    )}
+                  </div>
                 );
               })}
             </div>
           )}
+        </section>
+
+        {/* Calm 3-Step Onboarding Footer */}
+        <section className="mt-12 grid grid-cols-1 gap-3 sm:grid-cols-3" aria-label="快速接入步骤">
+          {[
+            { step: '01', title: '下载对应安装包', desc: '优先选择顶部自动识别的推荐版本，支持 SHA-256 完整性校验。' },
+            { step: '02', title: '安装并启动服务', desc: 'Windows 双击运行，信创 Linux 使用 dpkg / rpm 或解压安装即可。' },
+            { step: '03', title: '快速登记接入', desc: '输入管理员提供的登记码，或通过同局域网自动发现一键纳管。' },
+          ].map((s) => (
+            <div
+              key={s.step}
+              className="rounded-xl border border-border-seam bg-card/60 px-4 py-3.5"
+            >
+              <span className="font-mono text-2xs font-semibold text-primary">{s.step}</span>
+              <h3 className="mt-1 text-xs font-semibold text-foreground">{s.title}</h3>
+              <p className="mt-1 text-2xs leading-relaxed text-muted-foreground">{s.desc}</p>
+            </div>
+          ))}
         </section>
       </main>
     </div>
