@@ -28,7 +28,7 @@ export function FloatingBatchBar({
     <div
       data-device-bulk-bar=""
       className={cn(
-        'sticky bottom-4 z-30 mx-auto flex w-fit max-w-full flex-wrap items-center justify-center gap-2 rounded-full border border-border-hairline bg-card/95 px-4 py-1.5 shadow-[var(--bb-shadow-overlay)] backdrop-blur-md',
+        'sticky bottom-4 z-30 mx-auto flex w-fit max-w-[calc(100vw-24px)] flex-wrap items-center justify-center gap-2 rounded-2xl border border-border-hairline bg-card/95 px-3.5 py-2 shadow-[var(--bb-shadow-overlay)] backdrop-blur-md sm:rounded-full sm:px-4 sm:py-1.5',
         className,
       )}
     >
@@ -37,9 +37,9 @@ export function FloatingBatchBar({
         已选 {count} {unitLabel}
         {detail && <span className="font-normal text-muted-foreground">({detail})</span>}
       </span>
-      <span aria-hidden="true" className="h-3.5 w-px bg-border-seam" />
-      <div className="flex flex-wrap items-center gap-1">{children}</div>
-      <span aria-hidden="true" className="h-3.5 w-px bg-border-seam" />
+      <span aria-hidden="true" className="hidden h-3.5 w-px bg-border-seam sm:inline-block" />
+      <div className="flex flex-wrap items-center justify-center gap-1">{children}</div>
+      <span aria-hidden="true" className="hidden h-3.5 w-px bg-border-seam sm:inline-block" />
       <Button
         kind="quiet"
         className="h-7 whitespace-nowrap px-2 text-xs text-muted-foreground hover:text-foreground"

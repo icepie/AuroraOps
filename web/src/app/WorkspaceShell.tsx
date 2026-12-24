@@ -264,14 +264,38 @@ export function WorkspaceShell() {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (locked) return;
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+      const mod = event.metaKey || event.ctrlKey;
+      if (!mod || event.altKey) return;
+      const key = event.key.toLowerCase();
+      if (key === 'k') {
         event.preventDefault();
         setCmdOpen((prev) => !prev);
+        return;
+      }
+      if (key === 'b') {
+        const target = event.target as HTMLElement | null;
+        if (
+          target &&
+          (target.tagName === 'INPUT' ||
+            target.tagName === 'TEXTAREA' ||
+            target.tagName === 'SELECT' ||
+            target.isContentEditable)
+        ) {
+          return;
+        }
+        event.preventDefault();
+        if (desktop) {
+          toggleSidebar();
+        } else if (open) {
+          closeDrawer('toggle');
+        } else {
+          openDrawer();
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [locked]);
+  }, [closeDrawer, desktop, locked, open, openDrawer, toggleSidebar]);
 
   useEffect(() => {
     if (!desktop) return;

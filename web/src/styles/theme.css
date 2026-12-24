@@ -597,6 +597,36 @@
   padding: var(--ao-space-pane-pad-y) var(--ao-space-pane-pad-x);
 }
 
+@media (max-width: 1023px) {
+  :root {
+    --ao-space-page-x: 0.75rem;
+    --ao-space-page-y: 0.75rem;
+    --ao-space-pane-gap: 0.75rem;
+  }
+
+  .ao-split-workspace {
+    flex-direction: column;
+  }
+
+  .ao-split-workspace--fill {
+    height: auto;
+    min-height: calc(100dvh - var(--ao-topbar-height));
+  }
+
+  .ao-split-rail {
+    width: 100%;
+    max-height: 280px;
+  }
+}
+
+@media (max-width: 640px) {
+  :root {
+    --ao-space-pane-gap: 0.625rem;
+    --ao-space-pane-pad-x: 0.75rem;
+    --ao-space-pane-pad-y: 0.625rem;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .ao-skeleton::after,
   .ao-shimmer-text {

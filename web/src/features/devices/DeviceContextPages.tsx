@@ -114,6 +114,9 @@ export function DeviceContextWorkspacePage({ kind }: { kind: DeviceContextKind }
   function selectDevice(next: string) {
     if (next) {
       setSearchParams({ deviceId: next });
+      if (typeof window !== 'undefined' && window.matchMedia?.('(max-width: 1023px)').matches) {
+        setRailCollapsed(true);
+      }
     } else {
       setSearchParams({});
     }

@@ -5,6 +5,8 @@ import type { DeviceRow } from '../api/contracts';
 import { getDevices } from '../api/operations';
 import { Badge, Icon, type IconName, cn } from './ui';
 import { useWorkspace } from '../state/workspace';
+import { overlayDeviceStatuses } from '../features/devices/status-stream';
+import { useDeviceStatus } from '../features/devices/use-device-status';
 
 export interface CommandRouteItem {
   path: string;
@@ -50,6 +52,7 @@ export function CommandPalette({
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
 
   const devicesQ = useQuery({
     queryKey: ['cmd-palette-devices', sessionId],
@@ -57,6 +60,17 @@ export function CommandPalette({
     enabled: Boolean(open && token && canSeeDevices),
     staleTime: 30_000,
   });
+
+  const baselineDevices = devicesQ.data?.list ?? [];
+  const liveStatuses = useDeviceStatus(
+    open && token && canSeeDevices ? token : undefined,
+    'cmd-palette',
+    baselineDevices.map((d) => d.id),
+  );
+  const liveDevices = useMemo(
+    () => overlayDeviceStatuses(baselineDevices, liveStatuses),
+    [baselineDevices, liveStatuses],
+  );
 
   useEffect(() => {
     if (!open) {
@@ -72,7 +86,7 @@ export function CommandPalette({
     const q = query.trim().toLowerCase();
     const list: PaletteEntry[] = [];
 
-    const rawDevices = devicesQ.data?.list ?? [];
+    const rawDevices = liveDevices;
     const matchedDevices = rawDevices
       .filter((d) => {
         if (!q) return true;
@@ -150,11 +164,17 @@ export function CommandPalette({
     }
 
     return list;
-  }, [devicesQ.data?.list, onLockScreen, onOpenSettings, query, routes, setTheme]);
+  }, [liveDevices, onLockScreen, onOpenSettings, query, routes, setTheme]);
 
   useEffect(() => {
     setActiveIndex(0);
   }, [query]);
+
+  useEffect(() => {
+    if (!open) return;
+    const activeEl = listRef.current?.querySelector<HTMLElement>('[data-palette-active="true"]');
+    activeEl?.scrollIntoView?.({ block: 'nearest' });
+  }, [activeIndex, open, query]);
 
   if (!open) return null;
 
@@ -173,7 +193,7 @@ export function CommandPalette({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/55 px-4 pt-[12vh] backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex items-start justify-center bg-black/55 px-3 pt-[8vh] backdrop-blur-[2px] sm:px-4 sm:pt-[12vh]"
       role="presentation"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onOpenChange(false);
@@ -215,7 +235,7 @@ export function CommandPalette({
           </kbd>
         </div>
 
-        <div className="max-h-[54vh] overflow-y-auto p-1.5">
+        <div ref={listRef} className="max-h-[60dvh] overflow-y-auto p-1.5 sm:max-h-[54vh]">
           {entries.length === 0 ? (
             <div className="px-4 py-8 text-center text-xs text-muted-foreground">
               未找到与「{query}」匹配的设备或命令
@@ -227,6 +247,7 @@ export function CommandPalette({
                 return (
                   <div
                     key={entry.key}
+                    data-palette-active={selected ? 'true' : undefined}
                     onMouseEnter={() => setActiveIndex(idx)}
                     onClick={() => runEntry(entry)}
                     className={cn(
@@ -306,6 +327,7 @@ export function CommandPalette({
                   <button
                     key={entry.key}
                     type="button"
+                    data-palette-active={selected ? 'true' : undefined}
                     onMouseEnter={() => setActiveIndex(idx)}
                     onClick={() => runEntry(entry)}
                     className={cn(
@@ -325,6 +347,7 @@ export function CommandPalette({
                 <button
                   key={entry.key}
                   type="button"
+                  data-palette-active={selected ? 'true' : undefined}
                   onMouseEnter={() => setActiveIndex(idx)}
                   onClick={() => runEntry(entry)}
                   className={cn(
@@ -345,7 +368,7 @@ export function CommandPalette({
 
         <div className="flex items-center justify-between border-t border-border-seam bg-surface-recessed/50 px-3.5 py-1.5 text-2xs text-muted-foreground">
           <span>↑↓ 选择 · Enter 直达</span>
-          <span className="font-mono">⌘K / Ctrl+K</span>
+          <span className="font-mono">⌘K 检索 · ⌘B 侧栏</span>
         </div>
       </div>
     </div>
