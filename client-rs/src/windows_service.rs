@@ -603,9 +603,14 @@ mod imp {
             .context("spawn desktop-helper JPEG capture server thread")?;
 
         log_line(&format!("desktop-helper starting Weylus on {bind_addr}"));
-        let _weylus = crate::weylus_service::start_exact(bind_addr).ok_or_else(|| {
-            anyhow::anyhow!("failed to start embedded Weylus GPU desktop on {bind_addr}")
-        })?;
+        let _weylus = crate::weylus_service::start_exact(bind_addr);
+        if _weylus.is_some() {
+            log_line(&format!("desktop-helper Weylus active on {bind_addr}"));
+        } else {
+            log_line(&format!(
+                "desktop-helper warning: Weylus unavailable on {bind_addr}, continuing with Airhand + JPEG"
+            ));
+        }
         let airhand_addr = crate::airhand::helper_airhand_addr(bind_addr);
         let _airhand = crate::airhand::service::start_exact(airhand_addr);
         if _airhand.is_some() {
@@ -617,8 +622,15 @@ mod imp {
                 "desktop-helper warning: Airhand failed to bind {airhand_addr}"
             ));
         }
+        if _weylus.is_none() && _airhand.is_none() {
+            anyhow::bail!(
+                "failed to start both Weylus ({bind_addr}) and Airhand ({airhand_addr}) desktop hosts"
+            );
+        }
         log_line(&format!(
-            "desktop-helper Weylus active on {bind_addr} (capture={capture_addr}, airhand={airhand_addr})"
+            "desktop-helper active (weylus={}, capture={capture_addr}, airhand={})",
+            _weylus.is_some(),
+            _airhand.is_some()
         ));
         loop {
             std::thread::sleep(Duration::from_secs(60));
