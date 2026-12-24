@@ -183,7 +183,7 @@ export function AgentRightPanel({
                   devices={devices}
                 />
               ) : tab === 'files' ? (
-                <FilesWorkspace device={deviceDetail} online={Boolean(deviceRow?.online)} />
+                <FilesWorkspace device={deviceDetail} online={Boolean(deviceRow?.online)} compact />
               ) : (
                 <DeviceTelemetryMonitor
                   device={deviceDetail}
