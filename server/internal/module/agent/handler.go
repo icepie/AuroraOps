@@ -303,7 +303,7 @@ func (h *Handler) ListThreads(c *gin.Context) {
 	var list []OpsAgentThread
 	if err := h.db.WithContext(c.Request.Context()).
 		Where("user_id = ?", uid).
-		Order("updated_at desc, id desc").
+		Order("pinned_at desc, updated_at desc, id desc").
 		Limit(100).
 		Find(&list).Error; err != nil {
 		response.Fail(c, response.CodeInternal, err.Error())
@@ -388,23 +388,78 @@ func (h *Handler) loadOwnedThread(c *gin.Context) (*OpsAgentThread, bool) {
 
 // GetThread returns one thread and its ordered messages.
 // GET /admin/opsAgent/threads/:id
+const (
+	defaultHistoryPage = 80
+	maxHistoryPage     = 500
+)
+
+// GetThread returns a thread with its messages. Without query parameters it
+// keeps the legacy behavior of returning every message. With `limit` (and an
+// optional `before` message id cursor) it returns the latest page in ascending
+// order plus `hasMore`, so the UI can lazy-load older messages.
 func (h *Handler) GetThread(c *gin.Context) {
 	thread, ok := h.loadOwnedThread(c)
 	if !ok {
 		return
 	}
-	var msgs []OpsAgentMessage
-	if err := h.db.WithContext(c.Request.Context()).
-		Where("thread_id = ?", thread.ID).
-		Order("id asc").
-		Find(&msgs).Error; err != nil {
-		response.Fail(c, response.CodeInternal, err.Error())
-		return
+	limit := 0
+	if raw := strings.TrimSpace(c.Query("limit")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n <= 0 {
+			response.Fail(c, response.CodeBadRequest, "无效的分页参数")
+			return
+		}
+		if n > maxHistoryPage {
+			n = maxHistoryPage
+		}
+		limit = n
+	}
+	var before uint64
+	if raw := strings.TrimSpace(c.Query("before")); raw != "" {
+		n, err := strconv.ParseUint(raw, 10, 64)
+		if err != nil || n == 0 {
+			response.Fail(c, response.CodeBadRequest, "无效的历史游标")
+			return
+		}
+		before = n
+	}
+
+	msgs := make([]OpsAgentMessage, 0)
+	hasMore := false
+	if limit > 0 {
+		query := h.db.WithContext(c.Request.Context()).
+			Where("thread_id = ?", thread.ID)
+		if before > 0 {
+			query = query.Where("id < ?", before)
+		}
+		var desc []OpsAgentMessage
+		if err := query.Order("id desc").Limit(limit + 1).Find(&desc).Error; err != nil {
+			response.Fail(c, response.CodeInternal, err.Error())
+			return
+		}
+		if len(desc) > limit {
+			hasMore = true
+			desc = desc[:limit]
+		}
+		for i := len(desc) - 1; i >= 0; i-- {
+			msgs = append(msgs, desc[i])
+		}
+	} else {
+		query := h.db.WithContext(c.Request.Context()).
+			Where("thread_id = ?", thread.ID)
+		if before > 0 {
+			query = query.Where("id < ?", before)
+		}
+		if err := query.Order("id asc").Find(&msgs).Error; err != nil {
+			response.Fail(c, response.CodeInternal, err.Error())
+			return
+		}
 	}
 	response.OK(c, gin.H{
 		"thread":   thread,
 		"messages": msgs,
 		"running":  h.isThreadRunning(thread.ID),
+		"hasMore":  hasMore,
 	})
 }
 
@@ -417,6 +472,8 @@ func (h *Handler) UpdateThread(c *gin.Context) {
 	}
 	var req struct {
 		Title     *string   `json:"title"`
+		Model     *string   `json:"model"`
+		Pinned    *bool     `json:"pinned"`
 		DeviceID  *uint64   `json:"deviceId"`
 		DeviceIDs *[]uint64 `json:"deviceIds"`
 	}
@@ -432,6 +489,22 @@ func (h *Handler) UpdateThread(c *gin.Context) {
 			}
 			thread.Title = t
 		}
+	}
+	if req.Pinned != nil {
+		if *req.Pinned {
+			if thread.PinnedAt == 0 {
+				thread.PinnedAt = time.Now().UnixMilli()
+			}
+		} else {
+			thread.PinnedAt = 0
+		}
+	}
+	if req.Model != nil {
+		model := strings.TrimSpace(*req.Model)
+		if len([]rune(model)) > 128 {
+			model = string([]rune(model)[:128])
+		}
+		thread.Model = model
 	}
 	if req.DeviceIDs != nil {
 		ids, idsJSON, primaryID := normalizeDeviceIDs(*req.DeviceIDs, 0)
@@ -650,7 +723,7 @@ func (h *Handler) Chat(c *gin.Context) {
 		return
 	}
 
-	tools := buildTools(cfg, &toolDeps{
+	deps := &toolDeps{
 		db:                h.db,
 		tunnel:            h.tunnel,
 		defaultDeviceID:   thread.DeviceID,
@@ -678,7 +751,8 @@ func (h *Handler) Chat(c *gin.Context) {
 				return ""
 			}
 		},
-	})
+	}
+	tools := buildTools(cfg, deps)
 
 	effort := cfg.ReasoningEffort
 	switch strings.ToLower(strings.TrimSpace(req.ReasoningEffort)) {
@@ -715,12 +789,42 @@ func (h *Handler) Chat(c *gin.Context) {
 			}
 		}
 	}
+	// Subagents inherit the parent run's approval callbacks so dangerous child
+	// tool calls still route through the same approval UI.
+	deps.approve = approveFn
+	deps.approveAll = func() bool { return run.getPermMode() == "ask_all" }
+	deps.subagentEvent = func(event string, payload any) { run.publish(event, payload) }
+	deps.subagentRegister = run.registerSubagent
+	deps.subagentUnregister = run.unregisterSubagent
+	deps.subagentTakeSteering = run.takeSubagentSteering
+	deps.subagentPersist = func(rec subagentPersistRecord) {
+		if h.db == nil {
+			return
+		}
+		toolsJSON, _ := json.Marshal(rec.Tools)
+		if rec.Tools == nil {
+			toolsJSON = []byte("[]")
+		}
+		msgsJSON, _ := json.Marshal(rec.Messages)
+		_ = h.db.WithContext(context.Background()).Create(&OpsAgentSubagentRun{
+			RunID:        rec.RunID,
+			ThreadID:     thread.ID,
+			Task:         rec.Task,
+			ToolsJSON:    string(toolsJSON),
+			Ok:           rec.Ok,
+			Result:       truncateRunes(rec.Result, 8000),
+			ErrorText:    truncateRunes(rec.Error, 2000),
+			MessagesJSON: string(msgsJSON),
+			CreatedAt:    time.Now(),
+		}).Error
+	}
 
+	model := effectiveModel(cfg, thread)
 	sess := agent.New(agent.Config{
 		API:             cfg.API,
 		BaseURL:         cfg.BaseURL,
 		APIKey:          cfg.APIKey,
-		Model:           cfg.Model,
+		Model:           model,
 		MaxOutputTokens: cfg.MaxOutputTokens,
 		MaxTurns:        cfg.MaxTurns,
 		ReasoningEffort: effort,
@@ -825,9 +929,10 @@ func (h *Handler) Chat(c *gin.Context) {
 				})
 			}
 			if len(rows) > 0 {
+				attachTurnUsage(rows, totalUsage)
 				_ = h.db.WithContext(context.Background()).Create(&rows).Error
 			}
-			thread.Model = cfg.Model
+			thread.Model = model
 			thread.InputTokens += totalUsage.InputTokens
 			thread.OutputTokens += totalUsage.OutputTokens
 			thread.UpdatedAt = now
@@ -964,14 +1069,28 @@ func (h *Handler) Steer(c *gin.Context) {
 		return
 	}
 	var req struct {
-		Message string `json:"message" binding:"required"`
+		Message string               `json:"message"`
+		Images  []agent.MessageImage `json:"images"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil || strings.TrimSpace(req.Message) == "" {
+	if err := c.ShouldBindJSON(&req); err != nil {
 		response.Fail(c, response.CodeBadRequest, "请输入引导内容")
 		return
 	}
-	run.enqueueSteering(strings.TrimSpace(req.Message))
-	response.OK(c, gin.H{"queued": true})
+	text := strings.TrimSpace(req.Message)
+	if text == "" && len(req.Images) == 0 {
+		response.Fail(c, response.CodeBadRequest, "请输入引导内容")
+		return
+	}
+	if len([]rune(text)) > maxQueueTextRunes {
+		response.Fail(c, response.CodeBadRequest, "引导内容过长")
+		return
+	}
+	if err := validateQueueImages(req.Images); err != nil {
+		response.Fail(c, response.CodeBadRequest, err.Error())
+		return
+	}
+	item := run.enqueueSteering(text, req.Images...)
+	response.OK(c, gin.H{"queued": true, "id": item.ID, "queue": run.Queue()})
 }
 
 // Stop cancels an active running turn on the thread.
@@ -994,12 +1113,17 @@ func (h *Handler) Stop(c *gin.Context) {
 // POST /admin/opsAgent/threads/:id/compact
 func (h *Handler) Compact(c *gin.Context) {
 	cfg := h.loadConfig(c.Request.Context())
-	if !cfg.Enabled || strings.TrimSpace(cfg.BaseURL) == "" || strings.TrimSpace(cfg.Model) == "" {
+	if !cfg.Enabled || strings.TrimSpace(cfg.BaseURL) == "" {
 		response.Fail(c, response.CodeBadRequest, "智能体未开启或未配置模型")
 		return
 	}
 	thread, ok := h.loadOwnedThread(c)
 	if !ok {
+		return
+	}
+	model := effectiveModel(cfg, thread)
+	if model == "" {
+		response.Fail(c, response.CodeBadRequest, "智能体未开启或未配置模型")
 		return
 	}
 	var req struct {
@@ -1035,7 +1159,7 @@ func (h *Handler) Compact(c *gin.Context) {
 		API:             cfg.API,
 		BaseURL:         cfg.BaseURL,
 		APIKey:          cfg.APIKey,
-		Model:           cfg.Model,
+		Model:           model,
 		MaxOutputTokens: cfg.MaxOutputTokens,
 	})
 	sess.SetHistory(history)
@@ -1046,7 +1170,19 @@ func (h *Handler) Compact(c *gin.Context) {
 	}
 	compacted := sess.History()
 	now := time.Now()
+	backupJSON, err := json.Marshal(dbMsgs)
+	if err != nil {
+		response.Fail(c, response.CodeInternal, err.Error())
+		return
+	}
 	if err := h.db.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(&OpsAgentHistoryBackup{
+			ThreadID:     thread.ID,
+			MessagesJSON: string(backupJSON),
+			CreatedAt:    now,
+		}).Error; err != nil {
+			return err
+		}
 		if err := tx.Where("thread_id = ?", thread.ID).Delete(&OpsAgentMessage{}).Error; err != nil {
 			return err
 		}

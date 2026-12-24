@@ -5,8 +5,9 @@ import { cn } from './compat';
 import { ToolIcon } from './tool-icon';
 import type { ApprovalItem, Translator } from './types';
 
-/* Inline approval card for dangerous tool calls, matching rdev's layout:
- * tool icon + name + summary, collapsible arguments, and allow actions. */
+/* Inline approval card for dangerous tool calls: attention border while
+ * pending with allow / always-allow / deny actions; recolors once decided.
+ * Ported from rdev/web/ui/components/agent/approval-card.tsx. */
 export function ApprovalCard({
   item,
   onDecide,
@@ -27,7 +28,7 @@ export function ApprovalCard({
   return (
     <div
       className={cn(
-        'w-full min-w-0 rounded-xl border px-4 py-3 text-xs',
+        'w-full rounded-lg border px-3.5 py-2.5 text-xs',
         pending
           ? 'border-border bg-surface-recessed'
           : item.state === 'denied'
@@ -35,12 +36,14 @@ export function ApprovalCard({
             : 'border-success',
       )}
     >
-      <div className="flex flex-wrap items-center gap-2 text-xs leading-5 text-muted-foreground">
-        {pending && <span className="shrink-0 font-medium text-muted-foreground">待审批</span>}
+      <div className="flex items-center gap-2 text-xs leading-5 text-muted-foreground">
+        {pending && (
+          <span className="size-2 shrink-0 rounded-full bg-attention ring-[3px] ring-warning/20" />
+        )}
         <ToolIcon name={item.name} className="size-3.5 shrink-0 text-muted-foreground" />
         <span className="shrink-0 font-medium text-foreground">{item.name}</span>
-        <span className="min-w-0 flex-1 basis-40 break-words font-medium text-foreground">
-          {item.summary || (item.args || '').replace(/\s+/g, ' ').trim()}
+        <span className="flex-1 truncate font-medium text-foreground">
+          {item.summary || item.args.replace(/\s+/g, ' ').trim()}
         </span>
         {!pending && (
           <span
@@ -61,7 +64,7 @@ export function ApprovalCard({
         type="button"
         onClick={() => setShowArgs((o) => !o)}
         aria-expanded={showArgs}
-        className="mt-1 flex cursor-pointer items-center gap-1 text-2xs text-muted-foreground transition-colors hover:text-foreground"
+        className="mt-1 flex cursor-pointer items-center gap-1 text-2xs tracking-wide text-muted-foreground uppercase transition-colors hover:text-foreground"
       >
         <Icon
           name="chevronRight"
@@ -79,14 +82,14 @@ export function ApprovalCard({
       )}
       {pending && onDecide && (
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          <Button kind="quiet" className="mr-auto" onClick={() => onDecide('denied')}>
+          <Button kind="quiet" className="mr-auto h-7 px-2.5 text-xs" onClick={() => onDecide('denied')}>
             {t('agent.deny')}
           </Button>
-          <Button kind="primary" onClick={() => onDecide('approved')}>
+          <Button kind="primary" className="h-7 px-2.5 text-xs" onClick={() => onDecide('approved')}>
             {t('agent.approve')}
           </Button>
-          <Button kind="secondary" onClick={() => onDecide('always')}>
-            {t('agent.approveAlways')}
+          <Button kind="secondary" className="h-7 px-2.5 text-xs" onClick={() => onDecide('always')}>
+            {t('agent.alwaysAllow')}
           </Button>
         </div>
       )}

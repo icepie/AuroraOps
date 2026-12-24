@@ -16,6 +16,21 @@ type runEvent struct {
 	Data  []byte
 }
 
+// QueueItem is one mid-turn guidance message waiting for the next settled
+// boundary. IDs are stable across updates/reorders so the UI can address one
+// entry without racing the consumer.
+type QueueItem struct {
+	ID     string               `json:"id"`
+	Text   string               `json:"text"`
+	Images []agent.MessageImage `json:"images,omitempty"`
+}
+
+type queuedGuidance struct {
+	ID     string
+	Text   string
+	Images []agent.MessageImage
+}
+
 type activeRun struct {
 	mu        sync.Mutex
 	userID    int64
@@ -24,14 +39,17 @@ type activeRun struct {
 	permMode  string // "auto" | "ask" | "ask_all"
 	approvals map[string]chan string
 	asks      map[string]chan string
-	steering  []agent.Message
-	events    []runEvent
-	notify    chan struct{}
-	done      bool
-	startedAt time.Time
-	endedAt   time.Time
-	usage     agent.Usage
-	errText   string
+	steering  []queuedGuidance
+	/* Live subagents spawned by this run: cancel handles + guidance queues. */
+	subagents     map[string]context.CancelFunc
+	subagentSteer map[string][]string
+	events        []runEvent
+	notify        chan struct{}
+	done          bool
+	startedAt     time.Time
+	endedAt       time.Time
+	usage         agent.Usage
+	errText       string
 }
 
 func newActiveRun(userID int64, threadID uint64, permMode string, cancel context.CancelFunc) *activeRun {
@@ -39,14 +57,16 @@ func newActiveRun(userID int64, threadID uint64, permMode string, cancel context
 		permMode = "ask"
 	}
 	return &activeRun{
-		userID:    userID,
-		threadID:  threadID,
-		cancel:    cancel,
-		permMode:  permMode,
-		approvals: make(map[string]chan string),
-		asks:      make(map[string]chan string),
-		notify:    make(chan struct{}),
-		startedAt: time.Now(),
+		userID:        userID,
+		threadID:      threadID,
+		cancel:        cancel,
+		permMode:      permMode,
+		approvals:     make(map[string]chan string),
+		asks:          make(map[string]chan string),
+		subagents:     make(map[string]context.CancelFunc),
+		subagentSteer: make(map[string][]string),
+		notify:        make(chan struct{}),
+		startedAt:     time.Now(),
 	}
 }
 
@@ -111,14 +131,40 @@ func (r *activeRun) getPermMode() string {
 	return r.permMode
 }
 
-func (r *activeRun) enqueueSteering(text string) {
+func (r *activeRun) enqueueSteering(text string, images ...agent.MessageImage) QueueItem {
 	r.mu.Lock()
-	r.steering = append(r.steering, agent.Message{
-		MessageID: agent.NewMessageID(),
-		Role:      "user",
-		Content:   text,
-	})
-	r.mu.Unlock()
+	defer r.mu.Unlock()
+	var imgs []agent.MessageImage
+	if len(images) > 0 {
+		imgs = append([]agent.MessageImage(nil), images...)
+	}
+	item := queuedGuidance{ID: newInteractionID(), Text: text, Images: imgs}
+	r.steering = append(r.steering, item)
+	r.publishLocked("queue", map[string]any{"items": r.queueItemsLocked()})
+	return QueueItem{ID: item.ID, Text: item.Text, Images: imgs}
+}
+
+func (r *activeRun) queueItemsLocked() []QueueItem {
+	items := make([]QueueItem, 0, len(r.steering))
+	for _, item := range r.steering {
+		var imgs []agent.MessageImage
+		if len(item.Images) > 0 {
+			imgs = append([]agent.MessageImage(nil), item.Images...)
+		}
+		items = append(items, QueueItem{ID: item.ID, Text: item.Text, Images: imgs})
+	}
+	return items
+}
+
+// Queue returns a snapshot of pending guidance in consume order.
+func (r *activeRun) Queue() []QueueItem {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.queueItemsLocked()
+}
+
+func (r *activeRun) publishQueueLocked() {
+	r.publishLocked("queue", map[string]any{"items": r.queueItemsLocked()})
 }
 
 func (r *activeRun) takeSteering() *agent.Message {
@@ -127,9 +173,88 @@ func (r *activeRun) takeSteering() *agent.Message {
 	if len(r.steering) == 0 {
 		return nil
 	}
-	msg := r.steering[0]
+	item := r.steering[0]
 	r.steering = r.steering[1:]
-	return &msg
+	r.publishQueueLocked()
+	msg := &agent.Message{
+		MessageID: agent.NewMessageID(),
+		Role:      "user",
+		Content:   item.Text,
+	}
+	if len(item.Images) > 0 {
+		msg.Images = append([]agent.MessageImage(nil), item.Images...)
+	}
+	return msg
+}
+
+// removeQueued drops a pending item. Returns false when the ID is unknown
+// (already consumed or never queued).
+func (r *activeRun) removeQueued(id string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for i, item := range r.steering {
+		if item.ID == id {
+			r.steering = append(r.steering[:i], r.steering[i+1:]...)
+			r.publishQueueLocked()
+			return true
+		}
+	}
+	return false
+}
+
+func (r *activeRun) updateQueued(id, text string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for i := range r.steering {
+		if r.steering[i].ID == id {
+			r.steering[i].Text = text
+			r.publishQueueLocked()
+			return true
+		}
+	}
+	return false
+}
+
+// promoteQueued moves an item to the front so it is used as guidance first.
+func (r *activeRun) promoteQueued(id string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for i := range r.steering {
+		if r.steering[i].ID == id {
+			item := r.steering[i]
+			r.steering = append([]queuedGuidance{item}, append(append([]queuedGuidance{}, r.steering[:i]...), r.steering[i+1:]...)...)
+			r.publishQueueLocked()
+			return true
+		}
+	}
+	return false
+}
+
+// reorderQueue replaces the pending order when ids is a permutation of the
+// current queue; otherwise it leaves the queue untouched.
+func (r *activeRun) reorderQueue(ids []string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(ids) != len(r.steering) {
+		return false
+	}
+	byID := make(map[string]queuedGuidance, len(r.steering))
+	for _, item := range r.steering {
+		byID[item.ID] = item
+	}
+	next := make([]queuedGuidance, 0, len(ids))
+	seen := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		item, ok := byID[id]
+		if !ok || seen[id] {
+			return false
+		}
+		seen[id] = true
+		next = append(next, item)
+	}
+	r.steering = next
+	r.publishQueueLocked()
+	return true
 }
 
 func (r *activeRun) registerApproval(id string, event any) chan string {

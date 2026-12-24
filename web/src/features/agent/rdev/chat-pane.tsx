@@ -1,15 +1,24 @@
 /* Adapted from rdev/web/ui/components/agent/chat-pane.tsx (get-bb/bb ChatPaneView + ComposerBox). */
-import { Fragment, type RefObject } from 'react';
-import type { AgentImageAttachment, AgentPermMode, AgentThread } from '../../../api/agent';
+import { Fragment, useEffect, useRef, useState, type RefObject } from 'react';
+import { Link } from 'react-router-dom';
+import type {
+  AgentImageAttachment,
+  AgentModelInfo,
+  AgentPermMode,
+  AgentQueueItem,
+  AgentThread,
+} from '../../../api/agent';
 import type { DeviceRow } from '../../../api/contracts';
 import { ConversationTimeline } from '../../../components/bb/conversation';
 import { OsIcon } from '../../../components/bb/os-icon';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../../components/bb/tooltip';
 import {
+  appToast,
   Button,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
   Icon,
@@ -20,12 +29,20 @@ import { ApprovalCard } from './approval-card';
 import { AskCard } from './ask-card';
 import { agentT, cn, copyText } from './compat';
 import { ContextWindowIndicator } from './context-window-indicator';
+import { HistorySearch } from './history-search';
 import { MessageActionBar } from './message-action-bar';
+import { QueueCards } from './queue-cards';
+import { ChildTranscript } from './child-transcript';
 import { ScrollToBottomButton } from './scroll-to-bottom-button';
 import type { ExecutableSlashCommand } from './slash-command';
 import { TodoCard } from './todo-card';
 import { TurnView } from './turn-view';
+import { ThreadNavigation } from './thread-navigation';
+import { observeTranscriptResize } from './transcript-resize';
+import { AgentConnectionError } from './connection-error';
+import { agentMessageUrl } from './agent-route';
 import type { ApprovalItem, AskItem, TodoItem, TurnItem } from './types';
+import type { SubagentRun } from './stream-transitions';
 
 export type AgentDisplayEntry =
   | { kind: 'user'; id: number; text: string; createdAt?: string }
@@ -73,6 +90,10 @@ export interface AgentChatPaneProps {
 
   serviceEnabled: boolean;
   modelName: string;
+  /* Provider model catalog + per-thread switch (thread model overrides the
+   * global default on the next run). */
+  models: AgentModelInfo[];
+  onModelChange: (model: string) => void;
   activeThread: AgentThread | null;
   streaming: boolean;
   reconnecting: boolean;
@@ -85,6 +106,16 @@ export interface AgentChatPaneProps {
   approvals: ApprovalItem[];
   asks: AskItem[];
   todos: TodoItem[];
+  /* Lazy history: load older message pages before the loaded window. */
+  hasMoreHistory?: boolean;
+  loadingHistory?: boolean;
+  onLoadEarlier?: () => void;
+  queue: AgentQueueItem[];
+  queueBusy?: boolean;
+  onUpdateQueued: (id: string, text: string) => void;
+  onRemoveQueued: (id: string) => void;
+  onPromoteQueued: (id: string) => void;
+  onMoveQueued: (id: string, direction: -1 | 1) => void;
 
   copiedUserId: number | null;
   onCopyUserMessage: (id: number, text: string) => void;
@@ -128,6 +159,23 @@ export interface AgentChatPaneProps {
   onCompactThread: () => void;
   onRenameActiveThread: () => void;
   onDeleteActiveThread: () => void;
+  onSelectHistoryHit: (threadId: number, messageId: string) => void;
+  /* Thread→panel linkage: open a file preview tab in the right panel. */
+  onOpenFile?: (path: string) => void;
+  /* Create a branch thread from a persisted message. */
+  onForkMessage?: (messageId: string) => void;
+  /* Branch before a user message and prefill its text for editing. */
+  onEditForkMessage?: (messageId: string, text: string) => void;
+  /* Restore the pre-compaction message backup of the active thread. */
+  onRecoverHistory?: () => void;
+  /* Persistent stream error shown above the transcript until cleared. */
+  connectionError?: string | null;
+  /* Clear the active thread's messages but keep the thread itself. */
+  onResetThread?: () => void;
+  /* Live delegated subagent runs for the active stream. */
+  subagents?: SubagentRun[];
+  onCancelSubagent?: (id: string) => void;
+  onSteerSubagent?: (id: string, message: string) => void;
 }
 
 export function AgentChatPane({
@@ -137,6 +185,8 @@ export function AgentChatPane({
   onToggleRightPanel,
   serviceEnabled,
   modelName,
+  models,
+  onModelChange,
   activeThread,
   streaming,
   reconnecting,
@@ -148,6 +198,15 @@ export function AgentChatPane({
   approvals,
   asks,
   todos,
+  hasMoreHistory = false,
+  loadingHistory = false,
+  onLoadEarlier,
+  queue,
+  queueBusy = false,
+  onUpdateQueued,
+  onRemoveQueued,
+  onPromoteQueued,
+  onMoveQueued,
   copiedUserId,
   onCopyUserMessage,
   onAddToChat,
@@ -184,11 +243,76 @@ export function AgentChatPane({
   onCompactThread,
   onRenameActiveThread,
   onDeleteActiveThread,
+  onSelectHistoryHit,
+  onOpenFile,
+  onForkMessage,
+  onEditForkMessage,
+  onRecoverHistory,
+  connectionError,
+  onResetThread,
+  subagents = [],
+  onCancelSubagent,
+  onSteerSubagent,
 }: AgentChatPaneProps) {
   const selectedReasoning =
     REASONING_OPTIONS.find((r) => r.value === reasoningOverride) ?? REASONING_OPTIONS[0];
   const selectedPerm =
     AGENT_PERM_MODES.find((p) => p.mode === permMode) ?? AGENT_PERM_MODES[1];
+
+  const timelineContentRef = useRef<HTMLDivElement | null>(null);
+  /* Keep the transcript attached to the bottom across layout changes that do
+   * not produce a protocol frame (images, disclosures, resizes). When the
+   * reader scrolled up, preserve the visible anchor (e.g. history prepends). */
+  useEffect(() => {
+    const viewport = transcriptRef.current;
+    const content = timelineContentRef.current;
+    if (!viewport || !content) return;
+    return observeTranscriptResize(viewport, content, onScrollAtBottomChange);
+  }, [transcriptRef, onScrollAtBottomChange]);
+
+  /* Elapsed-seconds ticker for the working indicator. Tick immediately on
+   * (re)start: nowTick freezes while idle, so the first render after
+   * switching into a running thread would otherwise subtract a stale tick. */
+  const [nowTick, setNowTick] = useState(0);
+  useEffect(() => {
+    if (!streaming) return;
+    setNowTick(Date.now());
+    const iv = window.setInterval(() => setNowTick(Date.now()), 1000);
+    return () => window.clearInterval(iv);
+  }, [streaming]);
+
+  const copyMessageLink = (messageId: string | number) => {
+    if (!activeThread) return;
+    void copyText(agentMessageUrl(activeThread.id, messageId))
+      .then(() => appToast.success('已复制消息链接'))
+      .catch(() => appToast.error('复制消息链接失败'));
+  };
+
+  const currentTool = liveTurn?.tools.find((tool) => !tool.done)?.name ?? null;
+  /* Context-window ring uses the latest turn's input-token snapshot, like
+   * rdev's turnUsage (thread totals accumulate across turns and overstate
+   * the current context). */
+  let lastTurnUsage: TurnItem['usage'] | null = liveTurn?.usage ?? null;
+  if (!lastTurnUsage) {
+    for (let i = transcript.length - 1; i >= 0; i--) {
+      const entry = transcript[i];
+      if (entry.kind === 'turn' && entry.turn.usage) {
+        lastTurnUsage = entry.turn.usage;
+        break;
+      }
+    }
+  }
+  const elapsedSeconds =
+    streaming && liveTurn?.time !== undefined
+      ? Math.max(0, Math.floor(((nowTick || Date.now()) - liveTurn.time) / 1000))
+      : 0;
+  const workingLabel = compacting
+    ? '正在压缩上下文…'
+    : reconnecting
+      ? '正在恢复执行连接'
+      : currentTool
+        ? `正在使用 ${currentTool} 执行 · ${elapsedSeconds}s`
+        : `正在执行 · ${elapsedSeconds}s`;
 
   return (
     <section className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-background">
@@ -218,9 +342,7 @@ export function AgentChatPane({
           )}
         />
         {streaming && (
-          <span className="shrink-0 text-xs text-muted-foreground">
-            {reconnecting ? '正在恢复连接' : '执行中'}
-          </span>
+          <span className="shrink-0 truncate text-xs text-muted-foreground">{workingLabel}</span>
         )}
         <span
           title={activeThread?.title || '新对话'}
@@ -230,6 +352,12 @@ export function AgentChatPane({
         </span>
 
         <div className="ml-auto flex shrink-0 items-center gap-1.5">
+          <HistorySearch
+            threadId={activeThread?.id ?? null}
+            onSelectHit={onSelectHistoryHit}
+            t={agentT}
+            triggerVariant="icon"
+          />
           {/* rdev header device scope pill */}
           <button
             type="button"
@@ -264,6 +392,24 @@ export function AgentChatPane({
                 <Icon name="sort" className="size-4" />
                 {compacting ? '正在压缩...' : '压缩上下文'}
               </DropdownMenuItem>
+              {onRecoverHistory && (
+                <DropdownMenuItem
+                  disabled={!activeThread || streaming}
+                  onSelect={onRecoverHistory}
+                >
+                  <Icon name="refresh" className="size-4" />
+                  恢复压缩前历史
+                </DropdownMenuItem>
+              )}
+              {onResetThread && (
+                <DropdownMenuItem
+                  disabled={!activeThread || streaming}
+                  onSelect={onResetThread}
+                >
+                  <Icon name="delete" className="size-4" />
+                  重置上下文
+                </DropdownMenuItem>
+              )}
               <DropdownMenuItem disabled={!activeThread} onSelect={onRenameActiveThread}>
                 <Icon name="edit" className="size-4" />
                 重命名
@@ -298,16 +444,27 @@ export function AgentChatPane({
         </div>
       </header>
 
+      {connectionError && <AgentConnectionError message={connectionError} t={agentT} />}
+
       {/* Transcript (bb ConversationTimeline) */}
       <div
         ref={transcriptRef}
-        onScroll={(e) => {
-          const el = e.currentTarget;
-          onScrollAtBottomChange(el.scrollHeight - el.scrollTop - el.clientHeight < 96);
-        }}
-        className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto"
+        className="relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto"
       >
+        <div ref={timelineContentRef}>
         <ConversationTimeline className="mx-auto w-full max-w-[760px] px-4 pt-3 pb-3">
+          {hasMoreHistory && (
+            <div className="flex justify-center py-1">
+              <Button
+                kind="quiet"
+                className="h-7 px-2.5 text-xs"
+                disabled={loadingHistory}
+                onClick={onLoadEarlier}
+              >
+                {loadingHistory ? '正在加载…' : agentT('agent.loadEarlierMessages')}
+              </Button>
+            </div>
+          )}
           {transcript.length === 0 && !liveUserMsg && !liveTurn && (
             <div className="px-4 py-12 text-center text-sm text-muted-foreground">
               <p>选择目标设备后，输入任务开始对话，或输入 / 查看快捷命令。</p>
@@ -333,6 +490,8 @@ export function AgentChatPane({
             entry.kind === 'user' ? (
               <div
                 key={`u-${entry.id}`}
+                id={`agent-msg-${entry.id}`}
+                data-thread-message={`u-${entry.id}`}
                 className="group/message ml-auto flex w-fit max-w-[72%] flex-col items-end"
               >
                 <div className="max-w-full rounded-xl border border-border-seam bg-surface-recessed px-4 py-2.5 text-sm leading-relaxed break-words whitespace-pre-wrap text-foreground">
@@ -347,16 +506,39 @@ export function AgentChatPane({
                     void copyText(txt).then(() => onCopyUserMessage(entry.id, txt));
                   }}
                   onAddToChat={onAddToChat}
+                  onFork={onForkMessage ? () => onForkMessage(String(entry.id)) : undefined}
+                  onEditFork={
+                    onEditForkMessage
+                      ? () => onEditForkMessage(String(entry.id), entry.text)
+                      : undefined
+                  }
+                  onCopyLink={activeThread ? () => copyMessageLink(entry.id) : undefined}
                   t={agentT}
                 />
               </div>
             ) : (
-              <div key={`t-${entry.turn.key}`} className="group/message">
+              <div
+                key={`t-${entry.turn.key}`}
+                id={entry.turn.messageId ? `agent-msg-${entry.turn.messageId}` : undefined}
+                data-thread-message={`t-${entry.turn.key}`}
+                className="group/message"
+              >
                 <TurnView
                   turn={entry.turn}
                   t={agentT}
                   dimmed={entry.turn.key !== lastTurnKey && !streaming}
                   onAddToChat={onAddToChat}
+                  onOpenFile={onOpenFile}
+                  onFork={
+                    onForkMessage && entry.turn.messageId
+                      ? () => onForkMessage(entry.turn.messageId!)
+                      : undefined
+                  }
+                  onCopyLink={
+                    activeThread && entry.turn.messageId
+                      ? () => copyMessageLink(entry.turn.messageId!)
+                      : undefined
+                  }
                 />
               </div>
             ),
@@ -372,7 +554,22 @@ export function AgentChatPane({
 
           {liveTurn && (
             <div className="group/message">
-              <TurnView turn={liveTurn} t={agentT} active onAddToChat={onAddToChat} />
+              <TurnView
+                turn={liveTurn}
+                t={agentT}
+                active
+                onAddToChat={onAddToChat}
+                onOpenFile={onOpenFile}
+              />
+            </div>
+          )}
+          {subagents.length > 0 && (
+            <div className="group/message">
+              <ChildTranscript
+                runs={subagents}
+                onCancel={onCancelSubagent}
+                onSteer={onSteerSubagent}
+              />
             </div>
           )}
 
@@ -381,7 +578,7 @@ export function AgentChatPane({
             asks.length === 0 &&
             !liveTurn?.tools.some((tool) => !tool.done) && (
               <div className="text-xs text-muted-foreground" role="status">
-                {reconnecting ? '正在恢复执行连接' : '正在执行'}
+                {workingLabel}
               </div>
             )}
 
@@ -404,6 +601,8 @@ export function AgentChatPane({
 
           <div ref={scrollEndRef} />
         </ConversationTimeline>
+        </div>
+        <ThreadNavigation items={transcript} scrollRef={transcriptRef} t={agentT} />
       </div>
 
       <ScrollToBottomButton
@@ -421,6 +620,15 @@ export function AgentChatPane({
       <footer className="mx-auto w-full max-w-[760px] shrink-0 px-4 pb-2">
         <div className="grid grid-cols-[minmax(0,1fr)] gap-2">
           {todos.length > 0 && <TodoCard todos={todos} t={agentT} />}
+          <QueueCards
+            items={queue}
+            busy={queueBusy}
+            onUpdate={onUpdateQueued}
+            onRemove={onRemoveQueued}
+            onPromote={onPromoteQueued}
+            onMove={onMoveQueued}
+            t={agentT}
+          />
 
           <div className="relative w-full rounded-xl border border-border bg-background shadow-[var(--shadow-lift)]">
             {slashOpen && (
@@ -581,10 +789,54 @@ export function AgentChatPane({
                 }}
               />
               <div className="flex min-w-9 flex-1 items-center gap-1">
-                <span className="flex h-8 min-w-0 items-center gap-1 px-1 text-xs text-muted-foreground">
-                  <Icon name="cpu" className="size-3.5 shrink-0" />
-                  <span className="truncate">{modelName || '未配置模型'}</span>
-                </span>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <button
+                      type="button"
+                      aria-label="选择模型"
+                      title={activeThread?.model || modelName || '未配置模型'}
+                      className="flex h-8 min-w-0 cursor-pointer items-center gap-1 rounded-md px-1 text-xs text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground"
+                    >
+                      <Icon name="cpu" className="size-3.5 shrink-0" />
+                      <span className="truncate">{activeThread?.model || modelName || '未配置模型'}</span>
+                      <Icon name="chevronDown" className="size-3.5 shrink-0 text-subtle-foreground/75" />
+                    </button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="start" className="max-h-80 w-64 overflow-y-auto">
+                    <DropdownMenuLabel>模型</DropdownMenuLabel>
+                    {models.length > 0 ? (
+                      models.map((item) => {
+                        const current = (activeThread?.model || modelName) === item.id;
+                        return (
+                          <DropdownMenuItem key={item.id} onSelect={() => onModelChange(item.id)}>
+                            <span className="flex min-w-0 flex-1 items-center gap-2">
+                              <Icon name="cpu" className="size-3.5 shrink-0" />
+                              <span className="truncate" title={item.id}>
+                                {item.label || item.id}
+                              </span>
+                            </span>
+                            {current && <Icon name="check" className="size-3.5 shrink-0" />}
+                          </DropdownMenuItem>
+                        );
+                      })
+                    ) : (
+                      <DropdownMenuItem disabled>
+                        <span className="flex min-w-0 flex-1 items-center gap-2">
+                          <Icon name="cpu" className="size-3.5 shrink-0" />
+                          <span className="truncate">{modelName || '未配置模型'}</span>
+                        </span>
+                        <Icon name="check" className="size-3.5 shrink-0" />
+                      </DropdownMenuItem>
+                    )}
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem asChild>
+                      <Link to="/settings/agent" className="flex items-center gap-2">
+                        <Icon name="settings" className="size-3.5" />
+                        模型与工具配置
+                      </Link>
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
                     <button
@@ -733,21 +985,15 @@ export function AgentChatPane({
                 </DropdownMenuContent>
               </DropdownMenu>
 
-              {activeThread &&
-                (activeThread.inputTokens > 0 || activeThread.outputTokens > 0) && (
-                  <button
-                    type="button"
-                    disabled={compacting || streaming}
-                    onClick={onCompactThread}
-                    title="点击压缩当前会话上下文"
-                    className="cursor-pointer disabled:opacity-50"
-                  >
-                    <ContextWindowIndicator
-                      used={activeThread.inputTokens + activeThread.outputTokens}
-                      t={agentT}
-                    />
-                  </button>
-                )}
+              {(lastTurnUsage?.inputTokens ?? 0) > 0 && (
+                <ContextWindowIndicator
+                  used={lastTurnUsage?.inputTokens ?? 0}
+                  contextWindow={128_000}
+                  t={agentT}
+                  onCompact={onCompactThread}
+                  busy={compacting || streaming}
+                />
+              )}
             </span>
           </div>
       </footer>

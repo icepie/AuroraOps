@@ -6,18 +6,31 @@ import {
   approveAgentTool,
   compactAgentThread,
   createAgentThread,
+  forkAgentThread,
   deleteAgentThread,
   getAgentStatus,
   getAgentThread,
+  promoteAgentQueueItem,
+  removeAgentQueueItem,
+  reorderAgentQueue,
+  recoverAgentHistory,
+  resetAgentThread,
+  listAgentModels,
+  listAgentSubagents,
+  listAgentQueue,
   listAgentThreads,
   steerAgentThread,
+  cancelAgentSubagent,
+  steerAgentSubagent,
   stopAgentThread,
   streamAgentChat,
   streamAgentLive,
+  updateAgentQueueItem,
   updateAgentThread,
   type AgentImageAttachment,
   type AgentMessage,
   type AgentPermMode,
+  type AgentQueueItem,
   type AgentStreamEvent,
   type AgentToolCall,
 } from '../../api/agent';
@@ -52,17 +65,79 @@ import {
   dispatchSlashCommand,
   matchSlashCommand,
   useComposerAutosize,
+  createStreamBatch,
+  useComposerTextDraft,
+  useComposerDraft,
+  reorderPaths,
+  applyTurnEvent,
+  applyApprovalEvent,
+  applyAskEvent,
+  applySubagentEvent,
+  mergeSubagentHistory,
+  applyQueueEvent,
+  applyTodosEvent,
+  applyUserMessageEvent,
+  createLiveTurn,
+  shouldTogglePanel,
+  composerDraftKey,
+  discardComposerTextDraft,
+  setComposerTextDraft,
+  MAX_IMAGE_BYTES,
+  MAX_IMAGES,
+  needsAttachmentRaster,
+  rasterizeAttachment,
   type AgentDisplayEntry,
   type AgentRightPanelTab,
+  type PanelDock,
   type AgentSlashCommand,
   type ApprovalItem,
   type AskItem,
   type RenameTarget,
   type TodoItem,
-  type ToolItem,
   type TurnItem,
 } from './rdev';
 import './rdev/styles/agent-rdev.css';
+import type { SubagentRun } from './rdev';
+
+const HISTORY_PAGE = 80;
+const EMPTY_IMAGES: AgentImageAttachment[] = [];
+
+/* Per-thread right-panel file tabs, persisted in localStorage so a refresh
+ * restores the open preview set and the active file. */
+const FILE_TABS_KEY = 'auroraops.agent.file-tabs.v1';
+interface FileTabState {
+  threadId: number | null;
+  tabs: string[];
+  active: string | null;
+}
+const EMPTY_FILE_TABS: FileTabState = { threadId: null, tabs: [], active: null };
+
+function readFileTabs(threadId: number | null): { tabs: string[]; active: string | null } {
+  if (threadId === null) return { tabs: [], active: null };
+  try {
+    const all = JSON.parse(localStorage.getItem(FILE_TABS_KEY) || '{}') as Record<string, unknown>;
+    const entry = all[String(threadId)] as { tabs?: unknown; active?: unknown } | undefined;
+    const tabs = Array.isArray(entry?.tabs)
+      ? entry.tabs.filter((x): x is string => typeof x === 'string' && x.length > 0)
+      : [];
+    const active = typeof entry?.active === 'string' && tabs.includes(entry.active) ? entry.active : null;
+    return { tabs, active };
+  } catch {
+    return { tabs: [], active: null };
+  }
+}
+
+function writeFileTabs(threadId: number | null, state: { tabs: string[]; active: string | null }) {
+  if (threadId === null) return;
+  try {
+    const all = JSON.parse(localStorage.getItem(FILE_TABS_KEY) || '{}') as Record<string, unknown>;
+    if (state.tabs.length === 0) delete all[String(threadId)];
+    else all[String(threadId)] = { tabs: state.tabs, active: state.active };
+    localStorage.setItem(FILE_TABS_KEY, JSON.stringify(all));
+  } catch {
+    /* ignore quota errors */
+  }
+}
 
 type RightPanelTab = AgentRightPanelTab | null;
 type SlashCommand = AgentSlashCommand;
@@ -164,6 +239,12 @@ function buildTranscript(messages: AgentMessage[]): AgentDisplayEntry[] {
       if (m.content) {
         currentTurn.text = currentTurn.text ? `${currentTurn.text}\n\n${m.content}` : m.content;
       }
+      if (m.inputTokens || m.outputTokens) {
+        currentTurn.usage = {
+          inputTokens: m.inputTokens ?? 0,
+          outputTokens: m.outputTokens ?? 0,
+        };
+      }
     }
   }
   flushTurn();
@@ -187,6 +268,14 @@ export function AgentWorkspacePage() {
     enabled: Boolean(token && statusQuery.data?.enabled),
     queryFn: ({ signal }) => listAgentThreads(token, signal),
     refetchInterval: 5000,
+  });
+
+  const modelsQuery = useQuery({
+    queryKey: ['ops-agent-models'],
+    enabled: Boolean(token && statusQuery.data?.enabled),
+    queryFn: ({ signal }) => listAgentModels(token, signal),
+    staleTime: 5 * 60 * 1000,
+    retry: false,
   });
 
   const devicesQuery = useQuery({
@@ -240,6 +329,7 @@ export function AgentWorkspacePage() {
       const next = new URLSearchParams(current);
       if (id) next.set('thread', String(id));
       else next.delete('thread');
+      next.delete('message');
       return next;
     }, { replace });
   }, [setSearchParams]);
@@ -255,6 +345,7 @@ export function AgentWorkspacePage() {
 
   // Right dockable panel (rdev style: Desktop / Terminal / Files / Telemetry + drag resize + full width)
   const [rightTab, setRightTab] = useState<RightPanelTab>(null);
+  const [fileTabState, setFileTabState] = useState<FileTabState>(EMPTY_FILE_TABS);
   const [panelDeviceId, setPanelDeviceId] = useState<number>(0);
   const [panelPickerOpen, setPanelPickerOpen] = useState(false);
   const { refresh: refreshDeviceGroups, ...deviceGroups } = useDeviceRailGroups(devicePickerOpen || panelPickerOpen);
@@ -264,6 +355,27 @@ export function AgentWorkspacePage() {
   };
   const deviceListError = devicesQuery.error instanceof Error ? devicesQuery.error.message : null;
   const [panelFull, setPanelFull] = useState(false);
+  const [panelDock, setPanelDockState] = useState<PanelDock>(() => {
+    try {
+      const saved = window.localStorage.getItem('auroraops.agent.panelDock.v1');
+      if (saved === 'left' || saved === 'right' || saved === 'top' || saved === 'bottom') {
+        return saved;
+      }
+    } catch {
+      /* ignore */
+    }
+    return 'right';
+  });
+  const setPanelDock = useCallback((dock: PanelDock) => {
+    setPanelDockState(dock);
+    try {
+      window.localStorage.setItem('auroraops.agent.panelDock.v1', dock);
+    } catch {
+      /* ignore */
+    }
+  }, []);
+  const verticalPanelDock = panelDock === 'top' || panelDock === 'bottom';
+  const panelBeforeChat = panelDock === 'left' || panelDock === 'top';
   const panelExpanded = panelFull || (narrow && rightTab !== null);
   const [panelWidthPct, setPanelWidthPct] = useState<number>(() => {
     try {
@@ -290,16 +402,25 @@ export function AgentWorkspacePage() {
     const container = containerRef.current;
     if (!container) return;
     const rect = container.getBoundingClientRect();
+    const vertical = panelDock === 'top' || panelDock === 'bottom';
+    let lastPct = panelWidthPct;
     const onMove = (ev: PointerEvent) => {
-      const rightPx = rect.right - ev.clientX;
-      const pct = Math.max(28, Math.min(72, (rightPx / rect.width) * 100));
-      setPanelWidthPct(pct);
+      let pct: number;
+      if (vertical) {
+        const px = panelDock === 'top' ? ev.clientY - rect.top : rect.bottom - ev.clientY;
+        pct = (px / rect.height) * 100;
+      } else {
+        const px = panelDock === 'left' ? ev.clientX - rect.left : rect.right - ev.clientX;
+        pct = (px / rect.width) * 100;
+      }
+      lastPct = Math.max(28, Math.min(72, pct));
+      setPanelWidthPct(lastPct);
     };
     const onUp = () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       try {
-        window.localStorage.setItem('auroraops.agent.panelWidthPct', String(Math.round(panelWidthPct)));
+        window.localStorage.setItem('auroraops.agent.panelWidthPct', String(Math.round(lastPct)));
       } catch {
         /* ignore */
       }
@@ -308,25 +429,46 @@ export function AgentWorkspacePage() {
     window.addEventListener('pointerup', onUp);
   };
 
+  /* Mod+J toggles the right panel (skipped while typing). */
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!shouldTogglePanel(event)) return;
+      event.preventDefault();
+      setRightTab((prev) => (prev ? null : 'files'));
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
   // Composer & live rdev TurnItem state
-  const [input, setInput] = useState('');
+  const [input, setInput] = useComposerTextDraft(composerDraftKey(activeThreadId));
   const [reasoningOverride, setReasoningOverride] = useState<string>('default');
   const [permMode, setPermMode] = useState<AgentPermMode>('ask');
-  const [images, setImages] = useState<AgentImageAttachment[]>([]);
+  const [images, setImages] = useComposerDraft<AgentImageAttachment[]>(
+    String(activeThreadId ?? 'new'),
+    EMPTY_IMAGES,
+  );
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [streaming, setStreaming] = useState(false);
   const [reconnecting, setReconnecting] = useState(false);
+  const [streamError, setStreamError] = useState<string | null>(null);
   const [scopeSaving, setScopeSaving] = useState(false);
   const scopeSavingRef = useRef(false);
   const creatingForSendRef = useRef(false);
-  const draftsRef = useRef(new Map<number | null, { input: string; images: AgentImageAttachment[] }>());
-  const draftThreadRef = useRef(activeThreadId);
   const [compacting, setCompacting] = useState(false);
   const [liveUserMsg, setLiveUserMsg] = useState<string | null>(null);
   const [liveTurn, setLiveTurn] = useState<TurnItem | null>(null);
   const [todos, setTodos] = useState<TodoItem[]>([]);
   const [approvals, setApprovals] = useState<ApprovalItem[]>([]);
   const [asks, setAsks] = useState<AskItem[]>([]);
+  const [queue, setQueue] = useState<AgentQueueItem[]>([]);
+  const [queueBusy, setQueueBusy] = useState(false);
+  const [subagents, setSubagents] = useState<SubagentRun[]>([]);
+  const [olderMessages, setOlderMessages] = useState<AgentMessage[]>([]);
+  const [olderHasMore, setOlderHasMore] = useState<boolean | null>(null);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const fileTabs = fileTabState.threadId === activeThreadId ? fileTabState.tabs : [];
+  const rightFilePath = fileTabState.threadId === activeThreadId ? fileTabState.active : null;
   const abortRef = useRef<AbortController | null>(null);
   const streamThreadRef = useRef<number | null>(null);
   const liveAttachedRef = useRef<number | null>(null);
@@ -358,8 +500,19 @@ export function AgentWorkspacePage() {
   const threadDetailQuery = useQuery({
     queryKey: ['ops-agent-thread', activeThreadId],
     enabled: Boolean(token && statusQuery.data?.enabled && activeThreadId),
-    queryFn: ({ signal }) => getAgentThread(token, activeThreadId!, signal),
+    queryFn: ({ signal }) =>
+      getAgentThread(token, activeThreadId!, signal, { limit: HISTORY_PAGE }),
   });
+
+  const subagentHistoryQuery = useQuery({
+    queryKey: ['ops-agent-subagents', activeThreadId],
+    enabled: Boolean(token && statusQuery.data?.enabled && activeThreadId),
+    queryFn: ({ signal }) => listAgentSubagents(token, activeThreadId!, signal),
+  });
+  const displayedSubagents = useMemo<SubagentRun[]>(
+    () => mergeSubagentHistory(subagentHistoryQuery.data?.list ?? [], subagents),
+    [subagentHistoryQuery.data, subagents],
+  );
 
   useEffect(() => {
     const th = threadDetailQuery.data?.thread;
@@ -381,22 +534,40 @@ export function AgentWorkspacePage() {
       setLiveUserMsg(null);
       setLiveTurn(null);
       setTodos([]);
+      setQueue([]);
+      setSubagents([]);
       setApprovals([]);
       setAsks([]);
+      setStreamError(null);
+      setOlderMessages([]);
+      setOlderHasMore(null);
+      setHistoryLoading(false);
     }
     streamThreadRef.current = activeThreadId;
   }, [activeThreadId]);
 
+  /* Right-panel file tabs follow the active thread; persist per thread. */
   useEffect(() => {
-    if (draftThreadRef.current !== activeThreadId) {
-      draftsRef.current.set(draftThreadRef.current, { input, images });
-      const draft = draftsRef.current.get(activeThreadId);
-      setInput(draft?.input ?? '');
-      setImages(draft?.images ?? []);
-      setComposerError('');
-      draftThreadRef.current = activeThreadId;
-    }
-  }, [activeThreadId, input, images]);
+    const stored = readFileTabs(activeThreadId);
+    setFileTabState((prev) => {
+      const sameThread = prev.threadId === activeThreadId;
+      const tabs = stored.tabs;
+      const active =
+        stored.active && tabs.includes(stored.active) ? stored.active : (tabs[0] ?? null);
+      if (sameThread && prev.tabs.length === tabs.length && prev.active === active) return prev;
+      return { threadId: activeThreadId, tabs, active };
+    });
+    setRightTab((cur) => (cur === 'file' && stored.tabs.length === 0 ? null : cur));
+  }, [activeThreadId]);
+
+  useEffect(() => {
+    if (activeThreadId === null || fileTabState.threadId !== activeThreadId) return;
+    writeFileTabs(activeThreadId, { tabs: fileTabState.tabs, active: fileTabState.active });
+  }, [activeThreadId, fileTabState]);
+
+  useEffect(() => {
+    setComposerError('');
+  }, [activeThreadId]);
 
   useEffect(() => () => {
     abortRef.current?.abort();
@@ -408,7 +579,7 @@ export function AgentWorkspacePage() {
     let delay = 1000;
     while (isCurrent()) {
       try {
-        const detail = await getAgentThread(token, tid, controller.signal);
+        const detail = await getAgentThread(token, tid, controller.signal, { limit: HISTORY_PAGE });
         if (!isCurrent()) return;
         qc.setQueryData(['ops-agent-thread', tid], detail);
         if (detail.running) {
@@ -426,6 +597,7 @@ export function AgentWorkspacePage() {
         liveAttachedRef.current = null;
         setStreaming(false);
         void qc.invalidateQueries({ queryKey: ['ops-agent-threads'] });
+        void qc.invalidateQueries({ queryKey: ['ops-agent-subagents', tid] });
         return;
       } catch {
         if (!isCurrent()) return;
@@ -466,31 +638,38 @@ export function AgentWorkspacePage() {
     const startTime = Date.now();
     setStreaming(true);
     setTodos([]);
+    setQueue([]);
+    setSubagents([]);
+    void listAgentQueue(token, tid, controller.signal)
+      .then((res) => {
+        if (abortRef.current === controller) setQueue(res.queue ?? []);
+      })
+      .catch(() => {
+        /* the queue event replay will populate it */
+      });
     setApprovals([]);
     setAsks([]);
     setLiveUserMsg(null);
-    setLiveTurn({
-      kind: 'turn',
-      key: startTime,
-      text: '',
-      reasoning: '',
-      streaming: true,
-      streamingReasoning: false,
-      tools: [],
-      time: startTime,
-    });
+    setLiveTurn(createLiveTurn(startTime, startTime));
 
     void (async () => {
+      const batch = createStreamBatch((frame) => {
+        if (abortRef.current === controller && !controller.signal.aborted) {
+          applyAgentEventRef.current(frame as unknown as AgentStreamEvent);
+        }
+      });
       try {
         await streamAgentLive(token, tid, (ev) => {
           if (abortRef.current === controller && !controller.signal.aborted) {
             setReconnecting(false);
-            applyAgentEventRef.current(ev);
+            batch.push(ev as unknown as Record<string, unknown>);
           }
         }, controller.signal);
       } catch {
         if (abortRef.current === controller && !controller.signal.aborted) setReconnecting(true);
       } finally {
+        batch.flush();
+        batch.dispose();
         await settleStream(tid, controller);
       }
     })();
@@ -550,6 +729,7 @@ export function AgentWorkspacePage() {
   const deleteMut = useMutation({
     mutationFn: (id: number) => deleteAgentThread(token, id),
     onSuccess: (_, id) => {
+      discardComposerTextDraft(composerDraftKey(id));
       void qc.invalidateQueries({ queryKey: ['ops-agent-threads'] });
       if (activeThreadId === id) {
         setActiveThreadId(threads.find((thread) => thread.id !== id)?.id ?? null, true);
@@ -638,25 +818,45 @@ export function AgentWorkspacePage() {
   const attachImageFiles = async (fileList: FileList | File[]) => {
     const arr = Array.from(fileList).filter((f) => f.type.startsWith('image/'));
     if (arr.length === 0) return;
+    setComposerError('');
+    const controller = new AbortController();
     const next: AgentImageAttachment[] = [];
-    for (const file of arr.slice(0, 4)) {
-      const dataUrl = await new Promise<string>((resolve, reject) => {
+    for (const file of arr) {
+      if (next.length >= MAX_IMAGES) break;
+      if (file.size > MAX_IMAGE_BYTES) {
+        setComposerError(`图片 ${file.name} 超过 ${MAX_IMAGE_BYTES / 1024 / 1024}MB 上限`);
+        continue;
+      }
+      let dataUrl = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = () => resolve(String(reader.result || ''));
         reader.onerror = reject;
         reader.readAsDataURL(file);
       });
+      let mime = file.type || 'image/png';
+      /* Providers/history only share PNG support: rasterize AVIF/SVG/ICO. */
+      if (needsAttachmentRaster(mime)) {
+        try {
+          dataUrl = await rasterizeAttachment(dataUrl, controller.signal);
+          mime = 'image/png';
+        } catch {
+          setComposerError(`图片 ${file.name} 转换失败`);
+          continue;
+        }
+      }
       const comma = dataUrl.indexOf(',');
       if (comma > 0) {
         next.push({
           name: file.name || 'screenshot.png',
-          mime: file.type || 'image/png',
+          mime,
           data: dataUrl.slice(comma + 1),
           previewUrl: dataUrl,
         });
       }
     }
-    setImages((prev) => [...prev, ...next].slice(0, 4));
+    if (next.length > 0) {
+      setImages((prev) => [...prev, ...next].slice(0, MAX_IMAGES));
+    }
   };
 
   const slashCommands = useMemo<SlashCommand[]>(
@@ -772,127 +972,104 @@ export function AgentWorkspacePage() {
 
   const applyAgentEvent = useCallback((ev: AgentStreamEvent) => {
     const now = Date.now();
-    if (ev.type === 'todo' && Array.isArray(ev.todos)) {
-      setTodos(ev.todos);
-      return;
-    }
-    if (ev.type === 'user_message') {
-      setLiveUserMsg(ev.text || '');
-      return;
-    }
-    if (ev.type === 'approval_request') {
-      setApprovals((prev) => {
-        if (prev.some((a) => a.id === ev.id)) return prev;
-        return [
-          ...prev,
-          {
-            kind: 'approval',
-            key: now,
-            id: ev.id,
-            name: ev.name,
-            args: ev.args || '{}',
-            summary: ev.summary || '',
-            state: 'pending',
-          },
-        ];
-      });
-      return;
-    }
-    if (ev.type === 'approval_resolved') {
-      setApprovals((prev) => prev.filter((a) => a.id !== ev.id));
-      return;
-    }
-    if (ev.type === 'ask_request') {
-      setAsks((prev) => {
-        if (prev.some((a) => a.id === ev.id)) return prev;
-        return [
-          ...prev,
-          {
-            kind: 'ask',
-            key: now,
-            id: ev.id,
-            question: ev.question,
-            options: ev.options ?? [],
-            answer: null,
-          },
-        ];
-      });
-      return;
-    }
-    if (ev.type === 'ask_resolved') {
-      setAsks((prev) => prev.filter((a) => a.id !== ev.id));
-      return;
-    }
-    setLiveTurn((prev) => {
-      if (!prev) return prev;
-      switch (ev.type) {
-        case 'reasoning':
-          return {
-            ...prev,
-            reasoning: prev.reasoning + (ev.delta || ''),
-            streamingReasoning: true,
-            reasoningStartedAt: prev.reasoningStartedAt ?? now,
-          };
-        case 'text_delta':
-          return {
-            ...prev,
-            text: prev.text + (ev.delta || ''),
-            streamingReasoning: false,
-            reasoningEndedAt:
-              prev.reasoningStartedAt && !prev.reasoningEndedAt ? now : prev.reasoningEndedAt,
-          };
-        case 'tool_start': {
-          const nextTool: ToolItem = {
-            id: ev.id,
-            name: ev.name,
-            args: ev.args || '{}',
-            summary: ev.summary || '',
-            result: '',
-            diff: '',
-            done: false,
-            isError: false,
-            startedAt: now,
-          };
-          return {
-            ...prev,
-            streamingReasoning: false,
-            reasoningEndedAt:
-              prev.reasoningStartedAt && !prev.reasoningEndedAt ? now : prev.reasoningEndedAt,
-            tools: [...prev.tools, nextTool],
-          };
-        }
-        case 'tool_end':
-          return {
-            ...prev,
-            tools: prev.tools.map((item) =>
-              item.id === ev.id
-                ? {
-                    ...item,
-                    result: ev.result,
-                    diff: ev.diff || item.diff,
-                    isError: Boolean(ev.isError),
-                    done: true,
-                    doneAt: now,
-                  }
-                : item,
-            ),
-          };
-        case 'done':
-          return {
-            ...prev,
-            streaming: false,
-            streamingReasoning: false,
-            endedAt: now,
-          };
-        default:
-          return prev;
-      }
-    });
+    setTodos((prev) => applyTodosEvent(prev, ev));
+    setLiveUserMsg((prev) => applyUserMessageEvent(prev, ev));
+    setApprovals((prev) => applyApprovalEvent(prev, ev, now));
+    setAsks((prev) => applyAskEvent(prev, ev, now));
+    setQueue((prev) => applyQueueEvent(prev, ev));
+    setSubagents((prev) => applySubagentEvent(prev, ev));
+    setLiveTurn((prev) => applyTurnEvent(prev, ev, now));
     if (ev.type === 'error') {
       appToast.error(ev.message || '智能体执行出错');
     }
   }, []);
   applyAgentEventRef.current = applyAgentEvent;
+
+  const queueAction = useCallback(
+    async (run: (tid: number) => Promise<{ queue?: AgentQueueItem[] }>, failText: string) => {
+      if (!token || !activeThreadId) return;
+      setQueueBusy(true);
+      try {
+        const res = await run(activeThreadId);
+        if (Array.isArray(res.queue)) setQueue(res.queue);
+      } catch (err) {
+        appToast.error(err instanceof Error ? err.message : failText);
+      } finally {
+        setQueueBusy(false);
+      }
+    },
+    [token, activeThreadId],
+  );
+
+  const handleQueueUpdate = (id: string, text: string) => {
+    void queueAction((tid) => updateAgentQueueItem(token, tid, id, text), '更新排队消息失败');
+  };
+  const handleQueueRemove = (id: string) => {
+    void queueAction((tid) => removeAgentQueueItem(token, tid, id), '移出队列失败');
+  };
+  const handleQueuePromote = (id: string) => {
+    void queueAction((tid) => promoteAgentQueueItem(token, tid, id), '提升排队消息失败');
+  };
+  const handleQueueMove = (id: string, direction: -1 | 1) => {
+    const index = queue.findIndex((item) => item.id === id);
+    const target = index + direction;
+    if (index < 0 || target < 0 || target >= queue.length) return;
+    const ids = queue.map((item) => item.id);
+    [ids[index], ids[target]] = [ids[target], ids[index]];
+    void queueAction((tid) => reorderAgentQueue(token, tid, ids), '调整队列顺序失败');
+  };
+
+  const handleEditForkMessage = useCallback(
+    async (messageId: string, text: string) => {
+      if (!token || !activeThreadId) return;
+      const id = Number(messageId);
+      if (!Number.isSafeInteger(id) || id <= 0) return;
+      try {
+        const created = await forkAgentThread(token, activeThreadId, id, 'before');
+        void qc.invalidateQueries({ queryKey: ['ops-agent-threads'] });
+        setComposerTextDraft(composerDraftKey(created.id), text);
+        setActiveThreadId(created.id);
+        setComposerError('');
+        window.setTimeout(() => composerRef.current?.focus(), 0);
+        appToast.success('已创建编辑分支，可修改后重新发送');
+      } catch (err) {
+        appToast.error(err instanceof Error ? err.message : '创建编辑分支失败');
+      }
+    },
+    [token, activeThreadId, qc, setActiveThreadId],
+  );
+
+  const handleForkMessage = useCallback(
+    async (messageId: string) => {
+      if (!token || !activeThreadId) return;
+      const id = Number(messageId);
+      if (!Number.isSafeInteger(id) || id <= 0) return;
+      try {
+        const created = await forkAgentThread(token, activeThreadId, id);
+        void qc.invalidateQueries({ queryKey: ['ops-agent-threads'] });
+        setActiveThreadId(created.id);
+        appToast.success('已创建分支会话');
+      } catch (err) {
+        appToast.error(err instanceof Error ? err.message : '创建分支失败');
+      }
+    },
+    [token, activeThreadId, qc, setActiveThreadId],
+  );
+
+  const openFileTab = useCallback(
+    (path: string) => {
+      setFileTabState((prev) => {
+        const base =
+          prev.threadId === activeThreadId
+            ? prev
+            : { threadId: activeThreadId, tabs: [], active: null };
+        const tabs = base.tabs.includes(path) ? base.tabs : [...base.tabs, path];
+        return { threadId: activeThreadId, tabs, active: path };
+      });
+      setRightTab('file');
+    },
+    [activeThreadId],
+  );
 
   const handleSend = async (overrideText?: string) => {
     const text = (overrideText ?? input).trim();
@@ -906,6 +1083,7 @@ export function AgentWorkspacePage() {
       return;
     }
     setComposerError('');
+    setStreamError(null);
 
     if (
       !overrideText &&
@@ -934,11 +1112,20 @@ export function AgentWorkspacePage() {
       return;
     }
 
-    // Mid-turn steering: send guidance into the active turn instead of blocking!
-    if (streaming && activeThreadId && text) {
+    // Mid-turn steering: send guidance (text and/or images) into the active
+    // turn's queue instead of blocking.
+    if (streaming && activeThreadId && (text || images.length > 0)) {
+      const queuedImages = images.map(({ name, mime, data }) => ({ name, mime, data }));
       setInput('');
+      setImages([]);
       try {
-        await steerAgentThread(token, activeThreadId, text);
+        const res = await steerAgentThread(
+          token,
+          activeThreadId,
+          text,
+          queuedImages.length > 0 ? queuedImages : undefined,
+        );
+        if (Array.isArray(res.queue)) setQueue(res.queue);
         appToast.success('已加入当前轮次引导队列');
       } catch (err) {
         appToast.error(err instanceof Error ? err.message : '发送引导失败');
@@ -952,6 +1139,7 @@ export function AgentWorkspacePage() {
       try {
         const created = await createAgentThread(token, { title: '新对话', deviceIds: selectedDeviceIds });
         tid = created.id;
+        discardComposerTextDraft(composerDraftKey(null));
         setActiveThreadId(created.id);
         void qc.invalidateQueries({ queryKey: ['ops-agent-threads'] });
       } catch (err) {
@@ -973,41 +1161,48 @@ export function AgentWorkspacePage() {
     liveAttachedRef.current = tid;
     setLiveUserMsg(text || `[图片 × ${attachedImages.length}]`);
     setTodos([]);
+    setQueue([]);
+    setSubagents([]);
     setApprovals([]);
     setAsks([]);
-    setLiveTurn({
-      kind: 'turn',
-      key: startTime,
-      text: '',
-      reasoning: '',
-      streaming: true,
-      streamingReasoning: false,
-      tools: [],
-      time: startTime,
-    });
+    setLiveTurn(createLiveTurn(startTime, startTime));
 
     const controller = new AbortController();
     abortRef.current = controller;
 
     try {
-      await streamAgentChat(
-        token,
-        tid,
-        {
-          message: text || '请分析我附带的图片',
-          deviceIds: selectedDeviceIds,
-          reasoningEffort: reasoningOverride === 'default' ? undefined : reasoningOverride,
-          permMode,
-          images: attachedImages.length > 0 ? attachedImages : undefined,
-        },
-        (ev) => {
-          if (abortRef.current === controller && !controller.signal.aborted) applyAgentEventRef.current(ev);
-        },
-        controller.signal,
-      );
+      const batch = createStreamBatch((frame) => {
+        if (abortRef.current === controller && !controller.signal.aborted) {
+          applyAgentEventRef.current(frame as unknown as AgentStreamEvent);
+        }
+      });
+      try {
+        await streamAgentChat(
+          token,
+          tid,
+          {
+            message: text || '请分析我附带的图片',
+            deviceIds: selectedDeviceIds,
+            reasoningEffort: reasoningOverride === 'default' ? undefined : reasoningOverride,
+            permMode,
+            images: attachedImages.length > 0 ? attachedImages : undefined,
+          },
+          (ev) => {
+            if (abortRef.current === controller && !controller.signal.aborted) {
+              batch.push(ev as unknown as Record<string, unknown>);
+            }
+          },
+          controller.signal,
+        );
+      } finally {
+        batch.flush();
+        batch.dispose();
+      }
     } catch (err) {
       if (!controller.signal.aborted) {
-        appToast.error(err instanceof Error ? err.message : '智能体请求失败');
+        const msg = err instanceof Error ? err.message : '智能体请求失败';
+        setStreamError(msg);
+        appToast.error(msg);
       }
     } finally {
       await settleStream(tid, controller);
@@ -1015,7 +1210,40 @@ export function AgentWorkspacePage() {
   };
 
   const persistedMessages = threadDetailQuery.data?.messages ?? [];
-  const transcript = useMemo(() => buildTranscript(persistedMessages), [persistedMessages]);
+  const displayedMessages = useMemo(() => {
+    const seen = new Set<number>();
+    const merged: AgentMessage[] = [];
+    for (const m of [...olderMessages, ...persistedMessages]) {
+      if (seen.has(m.id)) continue;
+      seen.add(m.id);
+      merged.push(m);
+    }
+    return merged;
+  }, [olderMessages, persistedMessages]);
+  const transcript = useMemo(() => buildTranscript(displayedMessages), [displayedMessages]);
+  const historyHasMore =
+    (olderHasMore ?? Boolean(threadDetailQuery.data?.hasMore)) && displayedMessages.length > 0;
+  const loadOlderHistory = useCallback(async () => {
+    if (!token || !activeThreadId || historyLoading || !historyHasMore) return;
+    const first = displayedMessages[0];
+    if (!first) return;
+    setHistoryLoading(true);
+    try {
+      const res = await getAgentThread(token, activeThreadId, undefined, {
+        limit: HISTORY_PAGE,
+        before: first.id,
+      });
+      setOlderMessages((prev) => {
+        const seen = new Set(prev.map((m) => m.id));
+        return [...res.messages.filter((m) => !seen.has(m.id)), ...prev];
+      });
+      setOlderHasMore(Boolean(res.hasMore));
+    } catch (err) {
+      appToast.error(err instanceof Error ? err.message : '加载历史消息失败');
+    } finally {
+      setHistoryLoading(false);
+    }
+  }, [token, activeThreadId, historyLoading, historyHasMore, displayedMessages]);
   const lastTurnKey = useMemo(() => {
     for (let i = transcript.length - 1; i >= 0; i--) {
       const entry = transcript[i];
@@ -1023,6 +1251,14 @@ export function AgentWorkspacePage() {
     }
     return null;
   }, [transcript]);
+
+  /* History search jump: scroll the matched message into view. */
+  const messageParam = searchParams.get('message');
+  useEffect(() => {
+    if (!messageParam) return;
+    const el = document.getElementById(`agent-msg-${messageParam}`);
+    if (el) el.scrollIntoView({ block: 'center' });
+  }, [messageParam, transcript]);
 
   if (statusQuery.isPending) {
     return (
@@ -1083,6 +1319,66 @@ export function AgentWorkspacePage() {
     ? (devices.find((d) => d.id === effectivePanelDeviceId) ?? null)
     : null;
 
+  const rightPanelNode = rightTab ? (
+          <AgentRightPanel
+            tab={rightTab}
+            onTabChange={setRightTab}
+            widthPct={panelWidthPct}
+            dock={panelDock}
+            onDockChange={setPanelDock}
+            expanded={panelExpanded}
+            fileTabs={fileTabs}
+            filePath={rightFilePath}
+            onSelectFile={(path) => {
+              setFileTabState((prev) =>
+                prev.threadId === activeThreadId ? { ...prev, active: path } : prev,
+              );
+              setRightTab('file');
+            }}
+            onOpenPath={openFileTab}
+            onReorderFiles={(from, to) => {
+              setFileTabState((prev) =>
+                prev.threadId === activeThreadId
+                  ? { ...prev, tabs: reorderPaths(prev.tabs, from, to) }
+                  : prev,
+              );
+            }}
+            onAddToChat={handleAddToChat}
+            onCloseFile={(path) => {
+              const index = fileTabs.indexOf(path);
+              const remaining = fileTabs.filter((p) => p !== path);
+              setFileTabState((prev) => {
+                if (prev.threadId !== activeThreadId) return prev;
+                const nextActive =
+                  prev.active === path
+                    ? (remaining[Math.max(0, Math.min(index, remaining.length - 1))] ?? null)
+                    : prev.active;
+                return { ...prev, tabs: remaining, active: nextActive };
+              });
+              if (remaining.length === 0) {
+                setRightTab((current) => (current === 'file' ? 'files' : current));
+              }
+            }}
+            full={panelFull}
+            onToggleFull={() => setPanelFull((v) => !v)}
+            onClose={() => {
+              setPanelFull(false);
+              setRightTab(null);
+            }}
+            onStartResize={startPanelResize}
+            devices={devices}
+            effectiveDeviceId={effectivePanelDeviceId || null}
+            deviceRow={panelDeviceRow ?? null}
+            deviceDetail={panelDeviceDetailQuery.data}
+            deviceDetailLoading={panelDeviceDetailQuery.isPending}
+            deviceDetailFetching={panelDeviceDetailQuery.isFetching}
+            onRefreshDeviceDetail={() => {
+              void panelDeviceDetailQuery.refetch();
+            }}
+            onOpenDevicePicker={() => setPanelPickerOpen(true)}
+          />
+  ) : null;
+
   return (
     <TooltipProvider delayDuration={350}>
       <div
@@ -1138,9 +1434,26 @@ export function AgentWorkspacePage() {
             void qc.invalidateQueries({ queryKey: ['ops-agent-threads'] });
             void qc.invalidateQueries({ queryKey: ['ops-agent-thread', activeThreadId] });
           }}
+          onTogglePin={(threadId, pinned) => {
+            if (!token) return;
+            void updateAgentThread(token, threadId, { pinned })
+              .then(() => {
+                void qc.invalidateQueries({ queryKey: ['ops-agent-threads'] });
+              })
+              .catch((err) => {
+                appToast.error(err instanceof Error ? err.message : '置顶会话失败');
+              });
+          }}
         />
 
-        {/* 2. Center Chat Pane (get-bb/bb + rdev ChatPaneView) */}
+        {/* 2-3. Center chat + dockable panel */}
+        <div
+          className={`flex min-h-0 min-w-0 flex-1 ${
+            verticalPanelDock && !panelExpanded ? 'flex-col' : 'flex-row'
+          }`}
+        >
+          {panelBeforeChat && rightPanelNode}
+
         {!panelExpanded && (
           <AgentChatPane
             sidebarOpen={sidebarOpen}
@@ -1149,6 +1462,18 @@ export function AgentWorkspacePage() {
             onToggleRightPanel={() => setRightTab((prev) => (prev ? null : 'files'))}
             serviceEnabled={Boolean(st.enabled)}
             modelName={st.model || ''}
+            models={modelsQuery.data?.models ?? []}
+            onModelChange={(model) => {
+              if (!activeThreadId || !token) return;
+              void updateAgentThread(token, activeThreadId, { model })
+                .then(() => {
+                  void qc.invalidateQueries({ queryKey: ['ops-agent-thread', activeThreadId] });
+                  void qc.invalidateQueries({ queryKey: ['ops-agent-threads'] });
+                })
+                .catch((err) => {
+                  appToast.error(err instanceof Error ? err.message : '切换模型失败');
+                });
+            }}
             activeThread={activeThread}
             streaming={streaming}
             reconnecting={reconnecting}
@@ -1160,6 +1485,17 @@ export function AgentWorkspacePage() {
             approvals={approvals}
             asks={asks}
             todos={todos}
+            hasMoreHistory={historyHasMore}
+            loadingHistory={historyLoading}
+            onLoadEarlier={() => {
+              void loadOlderHistory();
+            }}
+            queue={queue}
+            queueBusy={queueBusy}
+            onUpdateQueued={handleQueueUpdate}
+            onRemoveQueued={handleQueueRemove}
+            onPromoteQueued={handleQueuePromote}
+            onMoveQueued={handleQueueMove}
             copiedUserId={copiedUserId}
             onCopyUserMessage={(id) => {
               setCopiedUserId(id);
@@ -1239,35 +1575,68 @@ export function AgentWorkspacePage() {
               setManagementError('');
               setDeleteTarget({ id: activeThread.id, title: activeThread.title || '新对话' });
             }}
+            connectionError={streamError}
+            subagents={displayedSubagents}
+            onCancelSubagent={(id) => {
+              if (!token || !activeThreadId) return;
+              void cancelAgentSubagent(token, activeThreadId, id).catch((err) => {
+                appToast.error(err instanceof Error ? err.message : '取消子任务失败');
+              });
+            }}
+            onSteerSubagent={(id, message) => {
+              if (!token || !activeThreadId) return;
+              void steerAgentSubagent(token, activeThreadId, id, message).catch((err) => {
+                appToast.error(err instanceof Error ? err.message : '引导子任务失败');
+              });
+            }}
+            onResetThread={() => {
+              if (!token || !activeThreadId) return;
+              if (
+                !window.confirm(
+                  '确定清空当前会话的上下文吗？消息记录将被删除，但会话本身保留。',
+                )
+              ) {
+                return;
+              }
+              void resetAgentThread(token, activeThreadId)
+                .then(() => {
+                  setOlderMessages([]);
+                  setOlderHasMore(null);
+                  void qc.invalidateQueries({ queryKey: ['ops-agent-thread', activeThreadId] });
+                  void qc.invalidateQueries({ queryKey: ['ops-agent-threads'] });
+                  appToast.success('已重置上下文');
+                })
+                .catch((err) => {
+                  appToast.error(err instanceof Error ? err.message : '重置上下文失败');
+                });
+            }}
+            onRecoverHistory={() => {
+              if (!token || !activeThreadId) return;
+              void recoverAgentHistory(token, activeThreadId)
+                .then((res) => {
+                  appToast.success(`已恢复 ${res.recovered} 条历史消息`);
+                  void qc.invalidateQueries({ queryKey: ['ops-agent-thread', activeThreadId] });
+                  setOlderMessages([]);
+                  setOlderHasMore(null);
+                })
+                .catch((err) => {
+                  appToast.error(err instanceof Error ? err.message : '恢复历史失败');
+                });
+            }}
+            onOpenFile={openFileTab}
+            onForkMessage={handleForkMessage}
+            onEditForkMessage={handleEditForkMessage}
+            onSelectHistoryHit={(threadId, messageId) => {
+              const next = new URLSearchParams(searchParams);
+              next.set('thread', String(threadId));
+              next.set('message', messageId);
+              setSearchParams(next);
+            }}
           />
         )}
 
-        {/* 3. Right Dockable Device Workspace Panel (get-bb/bb + rdev SecondaryPanel) */}
-        {rightTab && (
-          <AgentRightPanel
-            tab={rightTab}
-            onTabChange={setRightTab}
-            widthPct={panelWidthPct}
-            expanded={panelExpanded}
-            full={panelFull}
-            onToggleFull={() => setPanelFull((v) => !v)}
-            onClose={() => {
-              setPanelFull(false);
-              setRightTab(null);
-            }}
-            onStartResize={startPanelResize}
-            devices={devices}
-            effectiveDeviceId={effectivePanelDeviceId || null}
-            deviceRow={panelDeviceRow ?? null}
-            deviceDetail={panelDeviceDetailQuery.data}
-            deviceDetailLoading={panelDeviceDetailQuery.isPending}
-            deviceDetailFetching={panelDeviceDetailQuery.isFetching}
-            onRefreshDeviceDetail={() => {
-              void panelDeviceDetailQuery.refetch();
-            }}
-            onOpenDevicePicker={() => setPanelPickerOpen(true)}
-          />
-        )}
+          {!panelBeforeChat && rightPanelNode}
+        </div>
 
         {/* Panel Device Switcher Dialog */}
         <Dialog open={panelPickerOpen} onOpenChange={setPanelPickerOpen}>

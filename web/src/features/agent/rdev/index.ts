@@ -18,6 +18,7 @@ export {
   AgentRightPanel,
   type AgentRightPanelProps,
   type AgentRightPanelTab,
+  type PanelDock,
 } from './right-panel';
 export { ScrollToBottomButton } from './scroll-to-bottom-button';
 export { ThreadRenameDialog, type RenameTarget } from './thread-rename-dialog';
@@ -28,6 +29,36 @@ export {
   type ThreadGroup,
 } from './thread-sidebar';
 export { useComposerAutosize } from './use-composer-autosize';
+export { useComposerDraft } from './use-composer-draft';
+export { createStreamBatch } from './stream-batch';
+export { ChildTranscript } from './child-transcript';
+export {
+  applyApprovalEvent,
+  applyAskEvent,
+  applySubagentEvent,
+  mergeSubagentHistory,
+  type SubagentRun,
+  applyQueueEvent,
+  applyTodosEvent,
+  applyTurnEvent,
+  applyUserMessageEvent,
+  createLiveTurn,
+} from './stream-transitions';
+export { removePath, reorderPaths } from './panel-tabs';
+export { shouldTogglePanel } from './panel-shortcut';
+export { AgentConnectionError } from './connection-error';
+export {
+  MAX_IMAGES,
+  MAX_IMAGE_BYTES,
+  needsAttachmentRaster,
+  rasterizeAttachment,
+} from './attachment-raster';
+export {
+  composerDraftKey,
+  discardComposerTextDraft,
+  setComposerTextDraft,
+  useComposerTextDraft,
+} from './use-composer-text-draft';
 export {
   SIDEBAR_DEFAULT_WIDTH,
   SIDEBAR_MAX_WIDTH,

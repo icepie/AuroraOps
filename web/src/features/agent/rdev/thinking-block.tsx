@@ -1,9 +1,14 @@
 import { useEffect, useState } from 'react';
+import { Icon } from '../../../components/ui';
 import { DisclosureBody } from './disclosure-body';
 import { cn } from './compat';
 import { formatDuration } from './transcript-rows';
 import type { Translator } from './types';
 
+/* Collapsible reasoning row (bb TimelineReasoningDetail): same header rhythm
+ * as tool rows; the body hangs off a 1px left seam inside the shared
+ * expansion wrapper. Header carries the bb "Thought 46s" duration decoration:
+ * client-side timing from the first reasoning frame to the last. */
 export function ThinkingBlock({
   text,
   streaming,
@@ -13,10 +18,14 @@ export function ThinkingBlock({
 }: {
   text: string;
   streaming: boolean;
+  /* First reasoning frame (wall clock ms); absent for history replays. */
   startedAt?: number;
+  /* Last reasoning frame; irrelevant while streaming. */
   endedAt?: number;
   t: Translator;
 }) {
+  /* bb TimelineReasoningExpansion: auto-expanded while the reasoning stream
+   * is live, collapses when it settles; a manual toggle sticks. */
   const [userOpen, setUserOpen] = useState<boolean | null>(null);
   const open = userOpen ?? streaming;
   const [now, setNow] = useState(() => Date.now());
@@ -36,31 +45,33 @@ export function ThinkingBlock({
         type="button"
         onClick={() => setUserOpen(!open)}
         aria-expanded={open}
-        className="group/toggle flex cursor-pointer items-center gap-1.5 px-1 py-0.5 text-xs leading-5 text-muted-foreground transition-colors hover:text-foreground"
+        className="group/toggle flex cursor-pointer items-center gap-1 px-2 py-0 text-sm leading-5 text-muted-foreground transition-colors hover:text-foreground"
       >
-        <span className="inline-block size-1.5 rounded-full bg-muted-foreground/70" />
+        <Icon name="brain" className="size-3.5 shrink-0 text-muted-foreground" />
         <span className="inline-flex min-w-0 max-w-full items-baseline gap-1 overflow-hidden whitespace-nowrap">
           <span className={cn(streaming && 'animate-shine')}>
             {streaming ? t('agent.thinking') : t('agent.thought')}
           </span>
           {durationMs !== null && durationMs > 1000 && (
             <span className="shrink-0 whitespace-pre tabular-nums text-muted-foreground">
+              {' '}
               {formatDuration(durationMs)}
             </span>
           )}
         </span>
-        <span
+        <Icon
+          name="chevronRight"
           className={cn(
-            'text-[10px] text-muted-foreground/70 transition-transform duration-200',
-            open ? 'rotate-90' : '',
+            'pointer-events-none size-3 shrink-0 origin-center text-subtle-foreground/60 transition-[opacity,rotate] duration-200 ease-out',
+            open
+              ? 'rotate-90'
+              : 'opacity-0 group-hover/toggle:opacity-100 group-focus-within/toggle:opacity-100',
           )}
-        >
-          ▸
-        </span>
+        />
       </button>
       <DisclosureBody open={open}>
-        <div className="px-1 pt-0.5 pb-1">
-          <div className="ms-1.5 max-h-80 overflow-auto border-l border-border-seam pl-3 text-xs leading-relaxed break-words whitespace-pre-wrap text-muted-foreground select-text">
+        <div className="px-2 pb-1 pt-0.5">
+          <div className="ms-1.5 max-h-80 overflow-auto border-l border-border-seam pl-3 text-sm leading-relaxed break-words whitespace-pre-wrap text-muted-foreground select-text">
             {text}
           </div>
         </div>

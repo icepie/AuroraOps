@@ -1,7 +1,12 @@
+/* bb per-kind work row: file paths open the shared right-panel preview;
+ * file-change bodies still render their inline diff for quick inspection.
+ * Ported from rdev/web/ui/components/agent/tool-row.tsx. */
 import { Fragment, useState } from 'react';
 import { Icon } from '../../../components/ui';
-import { DisclosureBody } from './disclosure-body';
 import { CommandOutputBody } from './command-output';
+import { DisclosureBody } from './disclosure-body';
+import { ImagePreview } from './image-preview';
+import { PierreFileDiff } from './diff-view';
 import { SyntaxCode } from './syntax-code';
 import { ToolIcon } from './tool-icon';
 import { cn } from './compat';
@@ -10,13 +15,22 @@ import {
   bundleSegment,
   diffStatsOf,
   formatDuration,
+  imageMimeOf,
   rowTarget,
   rowVerb,
   toolDurationMs,
+  toolImageDataUrl,
   workKindOf,
   type ToolBundle,
 } from './transcript-rows';
 import type { ToolItem, Translator } from './types';
+
+interface RowProps {
+  tool: ToolItem;
+  t: Translator;
+  dimmed?: boolean;
+  onOpenFile?: (path: string) => void;
+}
 
 function parseArgs(args: string): Record<string, unknown> | null {
   try {
@@ -30,11 +44,13 @@ function parseArgs(args: string): Record<string, unknown> | null {
   return null;
 }
 
+/* bb thread→panel linkage: the path arg a row can hand to the side panel. */
 function pathArgOf(tool: ToolItem): string | null {
   const path = parseArgs(tool.args)?.path;
   return typeof path === 'string' && path ? path : null;
 }
 
+/* bb ToolCallDetailBlock: strings raw, structured arguments indented. */
 function formatArgValue(value: unknown): string {
   if (typeof value === 'string') return value;
   if (value === null) return 'null';
@@ -51,60 +67,8 @@ function argsEntries(args: string): [string, string][] {
       : [];
 }
 
-function ArgsBlock({ tool, t }: { tool: ToolItem; t: Translator }) {
-  const [expanded, setExpanded] = useState(false);
-  const entries = argsEntries(tool.args);
-  if (entries.length === 0) return null;
-  const joined = [tool.name, ...entries.map(([k, v]) => `${k}: ${v}`)].join('\n');
-  const collapsible = joined.split('\n').length > 3 || joined.length > 240;
-
-  return (
-    <div className="font-mono text-xs leading-tight text-foreground select-text">
-      <div className="relative">
-        <div
-          className={cn(
-            'whitespace-pre-wrap break-words',
-            collapsible && !expanded && 'line-clamp-3',
-          )}
-        >
-          <span className="font-semibold">{tool.name}</span>
-          {entries.map(([key, value]) => (
-            <Fragment key={key}>
-              {'\n'}
-              <span className="text-muted-foreground">{key}: </span>
-              <span>{value}</span>
-            </Fragment>
-          ))}
-        </div>
-        {collapsible && !expanded && (
-          <div className="mt-1 flex justify-end">
-            <button
-              type="button"
-              onClick={() => setExpanded(true)}
-              aria-expanded={false}
-              className="text-[11px] text-timeline-accent hover:underline"
-            >
-              {t('agent.showMore')}
-            </button>
-          </div>
-        )}
-      </div>
-      {collapsible && expanded && (
-        <div className="mt-1 flex justify-end">
-          <button
-            type="button"
-            onClick={() => setExpanded(false)}
-            aria-expanded={true}
-            className="text-[11px] text-timeline-accent hover:underline"
-          >
-            {t('agent.showLess')}
-          </button>
-        </div>
-      )}
-    </div>
-  );
-}
-
+/* Standard result card shared by non-command bodies. The server already
+ * bounds stored output; keep its retained tail and truncation marker intact. */
 function ResultCard({ tool, embedded = false }: { tool: ToolItem; embedded?: boolean }) {
   const result = tool.result;
   const lang =
@@ -133,12 +97,146 @@ function ResultCard({ tool, embedded = false }: { tool: ToolItem; embedded?: boo
   );
 }
 
-function ToolRowBody({ tool, t }: { tool: ToolItem; t: Translator }) {
+/* bb ToolCallDetailBlock CollapsibleHeader: `key: value` lines clamped to
+ * 3 lines with a gradient fade and a Show more/less toggle. */
+function ArgsBlock({ tool, t }: { tool: ToolItem; t: Translator }) {
+  const [expanded, setExpanded] = useState(false);
+  const entries = argsEntries(tool.args);
+  if (entries.length === 0) return null;
+  const joined = [tool.name, ...entries.map(([k, v]) => `${k}: ${v}`)].join('\n');
+  const collapsible = joined.split('\n').length > 3 || joined.length > 240;
+
+  return (
+    <div className="font-mono text-xs leading-tight text-foreground select-text">
+      <div className="relative">
+        <div
+          className={cn(
+            'whitespace-pre-wrap break-words',
+            collapsible && !expanded && 'line-clamp-3',
+          )}
+        >
+          <span className="font-semibold">{tool.name}</span>
+          {entries.map(([key, value]) => (
+            <Fragment key={key}>
+              {'\n'}
+              <span className="text-muted-foreground">{key}: </span>
+              <span>{value}</span>
+            </Fragment>
+          ))}
+        </div>
+        {collapsible && !expanded && (
+          <div className="absolute inset-x-0 bottom-0 flex items-end justify-end bg-gradient-to-t from-card from-30% to-transparent pt-3">
+            <button
+              type="button"
+              onClick={() => setExpanded(true)}
+              aria-expanded={false}
+              className="text-2xs text-timeline-accent hover:underline"
+            >
+              {t('agent.showMore')}
+            </button>
+          </div>
+        )}
+      </div>
+      {collapsible && expanded && (
+        <div className="mt-1 flex justify-end">
+          <button
+            type="button"
+            onClick={() => setExpanded(false)}
+            aria-expanded={true}
+            className="text-2xs text-timeline-accent hover:underline"
+          >
+            {t('agent.showLess')}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* bb QuestionWorkRowBody (settled): the prompt in subtle text, the answer
+ * in foreground, "No answer" when dismissed. Live asks use the interactive
+ * AskItem card instead — this body only appears for settled/history rows. */
+function QuestionRowBody({ tool, t }: { tool: ToolItem; t: Translator }) {
+  let question = tool.summary;
+  try {
+    const parsed: unknown = JSON.parse(tool.args);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      const q = (parsed as Record<string, unknown>).question;
+      if (typeof q === 'string' && q) question = q;
+    }
+  } catch {
+    /* keep summary */
+  }
+  const answer = tool.result.trim();
+  const dismissed = answer.startsWith('[question dismissed');
+  return (
+    <div className="rounded-lg border border-border bg-card px-4 py-3 text-xs leading-snug">
+      <div className="text-subtle-foreground whitespace-pre-wrap break-words">{question}</div>
+      <div
+        className={cn(
+          'mt-0.5 whitespace-pre-wrap break-words',
+          dismissed ? 'text-subtle-foreground' : 'text-foreground',
+        )}
+      >
+        {dismissed || !answer ? t('agent.rowNoAnswer') : answer}
+      </div>
+    </div>
+  );
+}
+
+function ToolRowBody({
+  tool,
+  t,
+  onOpenFile,
+}: {
+  tool: ToolItem;
+  t: Translator;
+  onOpenFile?: (path: string) => void;
+}) {
   const kind = workKindOf(tool.name);
+  const result = tool.result.trim();
   if (kind === 'command') return <CommandOutputBody tool={tool} />;
-  const hasArgs = argsEntries(tool.args).length > 0;
-  const hasResult = tool.done || Boolean(tool.result);
-  if (!hasArgs && !hasResult) return null;
+  if (kind === 'question') return <QuestionRowBody tool={tool} t={t} />;
+  /* Image read: the base64 tool result renders as an <img> (click opens the
+   * full preview) instead of the raw blob. */
+  const imageUrl = toolImageDataUrl(tool);
+  if (imageUrl) {
+    return <ImagePreview src={imageUrl} name={rowTarget(tool)} />;
+  }
+
+  if (
+    kind === 'file-read' &&
+    imageMimeOf(pathArgOf(tool) || '') &&
+    /^(\[image preview\]|\[binary file,)/.test(result)
+  ) {
+    return (
+      <button
+        type="button"
+        disabled={!onOpenFile}
+        onClick={() => onOpenFile?.(pathArgOf(tool) || rowTarget(tool))}
+        className="rounded-md border border-border p-3 text-left text-xs text-muted-foreground hover:bg-state-hover disabled:cursor-default"
+      >
+        {t('agent.imagePreviewReload')}
+      </button>
+    );
+  }
+  if (kind === 'file-change') {
+    /* bb TimelineFileDiffBlock; write_file without a diff falls back to the
+     * plain result card. Result card repeats only when it adds information
+     * beyond the patch itself. */
+    if (!tool.diff) return <ResultCard tool={tool} />;
+    const redundant = !result || result === tool.diff.trim();
+    return (
+      <>
+        <div className="max-h-80 overflow-auto rounded-lg border border-border bg-background">
+          <PierreFileDiff patch={tool.diff} view="unified" overflow="wrap" />
+        </div>
+        {!redundant && <ResultCard tool={tool} />}
+      </>
+    );
+  }
+  /* file-read / search / todo / generic (bb ToolCallDetailBlock). */
+  const skipResult = kind === 'todo' && (result === '' || result === '{}');
   return (
     <div
       className={cn(
@@ -146,36 +244,61 @@ function ToolRowBody({ tool, t }: { tool: ToolItem; t: Translator }) {
         tool.isError ? 'border-surface-destructive-border' : 'border-border',
       )}
     >
-      {hasArgs && <ArgsBlock tool={tool} t={t} />}
-      {hasResult && (
-        <div className={cn(hasArgs && 'mt-2 border-t border-border pt-2')}>
-          <ResultCard tool={tool} embedded />
+      <ArgsBlock tool={tool} t={t} />
+      {!skipResult && (
+        <div
+          className={cn(
+            tool.args.trim() && tool.args.trim() !== '{}' && 'mt-2 border-t border-border pt-2',
+          )}
+        >
+          {tool.name === 'grep' || tool.name === 'glob' ? (
+            <CommandOutputBody tool={tool} embedded />
+          ) : (
+            <ResultCard tool={tool} embedded />
+          )}
         </div>
       )}
     </div>
   );
 }
 
-export function ToolRow({
-  tool,
-  t,
-  dimmed = false,
-}: {
-  tool: ToolItem;
-  t: Translator;
-  dimmed?: boolean;
-}) {
+export function ToolRow({ tool: originalTool, t, dimmed = false, onOpenFile }: RowProps) {
+  // device_tool returns the inner tool's output unchanged. Use its schema for
+  // presentation only; retain the original call ID, result, and device label.
+  const remote = originalTool.name === 'device_tool' ? parseArgs(originalTool.args) : null;
+  const remoteArgs = remote?.arguments;
+  const isRemote =
+    typeof remote?.device === 'string' &&
+    typeof remote?.tool === 'string' &&
+    remoteArgs !== null &&
+    typeof remoteArgs === 'object' &&
+    !Array.isArray(remoteArgs);
+  const tool = isRemote
+    ? { ...originalTool, name: remote.tool as string, args: JSON.stringify(remoteArgs) }
+    : originalTool;
+  const device = isRemote ? (remote.device as string) : null;
+
+  /* bb terminalFrontierRowIds: running command rows stay expanded and
+   * collapse when settled; userOpen ?? auto makes a manual toggle stick. */
   const [userOpen, setUserOpen] = useState<boolean | null>(null);
   const kind = workKindOf(tool.name);
   const open = userOpen ?? (kind === 'command' && !tool.done);
-  const verb = rowVerb(tool, t);
-  const target = rowTarget(tool);
-  const dur = toolDurationMs(tool);
-  const stats = diffStatsOf(tool.diff);
-  const running = !tool.done;
+  const stats = kind === 'file-change' && tool.diff ? diffStatsOf(tool.diff) : null;
+  const durationMs = toolDurationMs(tool);
+  const pathArg =
+    kind === 'file-read' || kind === 'file-change' || kind === 'search' ? pathArgOf(tool) : null;
+  /* File paths use the same right-panel preview regardless of whether the
+   * agent read or edited the file. */
+  const pathLink = pathArg !== null && onOpenFile ? { path: pathArg, open: onOpenFile } : null;
+  const runningTool = !tool.done;
 
   const trailing = (
     <>
+      {device && (
+        <span className="max-w-28 shrink truncate text-xs text-muted-foreground" title={device}>
+          {device}
+        </span>
+      )}
       {stats && (
         <span className="shrink-0 tabular-nums">
           {stats.added > 0 && <span className="text-diff-added">+{stats.added}</span>}
@@ -183,12 +306,12 @@ export function ToolRow({
           {stats.removed > 0 && <span className="text-diff-removed">-{stats.removed}</span>}
         </span>
       )}
-      {dur !== null && dur > 1000 && (
+      {durationMs !== null && durationMs > 1000 && (
         <span className="shrink-0 tabular-nums text-muted-foreground">
-          {formatDuration(dur)}
+          {formatDuration(durationMs)}
         </span>
       )}
-      {running ? (
+      {runningTool ? (
         <Icon name="spinner" className="size-3.5 shrink-0 animate-spin motion-reduce:animate-none" />
       ) : tool.isError ? (
         <Icon name="circleX" className="size-3.5 shrink-0 text-destructive-text" />
@@ -209,36 +332,72 @@ export function ToolRow({
 
   return (
     <div className={cn('w-full', dimmed && !open && PAST_ROW_DIM_CLASS)}>
-      <button
-        type="button"
-        onClick={() => setUserOpen(!open)}
-        aria-expanded={open}
-        className="group/toggle flex w-full max-w-full cursor-pointer items-center gap-1 overflow-hidden px-2 py-0 text-left text-sm leading-5 text-muted-foreground transition-colors hover:text-foreground"
-      >
-        <ToolIcon name={tool.name} className="size-3.5 shrink-0 text-muted-foreground" />
-        <span className="shrink-0">{verb}</span>
-        <span className="min-w-0 flex-1 truncate font-medium text-foreground opacity-70">
-          {target}
-        </span>
-        {trailing}
-      </button>
+      {pathLink ? (
+        <div className="group/toggle flex w-full max-w-full items-center gap-1 overflow-hidden px-2 py-0 text-left text-sm leading-5 text-muted-foreground transition-colors hover:text-foreground">
+          <button
+            type="button"
+            onClick={() => setUserOpen(!open)}
+            aria-expanded={open}
+            className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-sm text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+          >
+            <ToolIcon name={tool.name} className="size-3.5 shrink-0 text-muted-foreground" />
+            <span className="shrink-0">{rowVerb(tool, t)}</span>
+          </button>
+          <button
+            type="button"
+            title={pathLink.path}
+            onClick={() => pathLink.open(pathLink.path)}
+            className="min-w-0 flex-1 cursor-pointer truncate text-left font-medium text-foreground underline-offset-2 hover:underline focus-visible:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+          >
+            {rowTarget(tool)}
+          </button>
+          <button
+            type="button"
+            onClick={() => setUserOpen(!open)}
+            aria-expanded={open}
+            aria-label={rowVerb(tool, t)}
+            className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+          >
+            {trailing}
+          </button>
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={() => setUserOpen(!open)}
+          aria-expanded={open}
+          className="group/toggle flex w-full max-w-full cursor-pointer items-center gap-1 overflow-hidden px-2 py-0 text-left text-sm leading-5 text-muted-foreground transition-colors hover:text-foreground"
+        >
+          <ToolIcon name={tool.name} className="size-3.5 shrink-0 text-muted-foreground" />
+          <span className="shrink-0">{rowVerb(tool, t)}</span>
+          <span className="min-w-0 flex-1 truncate font-medium text-foreground opacity-70">
+            {rowTarget(tool)}
+          </span>
+          {trailing}
+        </button>
+      )}
       <DisclosureBody open={open}>
         <div className="flex flex-col gap-1.5 px-2 pb-1 pt-0.5">
-          <ToolRowBody tool={tool} t={t} />
+          <ToolRowBody tool={tool} t={t} onOpenFile={onOpenFile} />
         </div>
       </DisclosureBody>
     </div>
   );
 }
 
+/* bb step/bundle summary: a settled run of ≥BUNDLE_MIN same-kind tools
+ * collapses into one summary row ("Explored 5 files"); expanding renders
+ * each tool as a nested ToolRow with no extra indent beyond the seam. */
 export function BundleRow({
   bundle,
   t,
   dimmed = false,
+  onOpenFile,
 }: {
   bundle: ToolBundle;
   t: Translator;
   dimmed?: boolean;
+  onOpenFile?: (path: string) => void;
 }) {
   const [open, setOpen] = useState(false);
   return (
@@ -256,14 +415,16 @@ export function BundleRow({
           name="chevronRight"
           className={cn(
             'pointer-events-none size-3 shrink-0 origin-center text-subtle-foreground/60 transition-[opacity,rotate] duration-200 ease-out',
-            open ? 'rotate-90' : 'opacity-0 group-hover/toggle:opacity-100 group-focus-within/toggle:opacity-100',
+            open
+              ? 'rotate-90'
+              : 'opacity-0 group-hover/toggle:opacity-100 group-focus-within/toggle:opacity-100',
           )}
         />
       </button>
       <DisclosureBody open={open}>
         <div className="flex flex-col">
           {bundle.tools.map((tool) => (
-            <ToolRow key={tool.id} tool={tool} t={t} />
+            <ToolRow key={tool.id} tool={tool} t={t} onOpenFile={onOpenFile} />
           ))}
         </div>
       </DisclosureBody>

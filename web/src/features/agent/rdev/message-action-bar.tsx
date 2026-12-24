@@ -19,6 +19,9 @@ export function MessageActionBar({
   copied,
   onCopy,
   onAddToChat,
+  onCopyLink,
+  onFork,
+  onEditFork,
   t,
 }: {
   align: 'start' | 'end';
@@ -27,6 +30,9 @@ export function MessageActionBar({
   copied: boolean;
   onCopy: (text: string) => void;
   onAddToChat?: (text: string) => void;
+  onCopyLink?: () => void;
+  onFork?: () => void;
+  onEditFork?: () => void;
   t: Translator;
 }) {
   return (
@@ -72,6 +78,13 @@ export function MessageActionBar({
                 <Icon name="messagePlus" className="size-4 shrink-0" />
                 {t('agent.addToChat')}
               </DropdownMenuItem>
+            )}
+            {onCopyLink && (
+              <DropdownMenuItem onSelect={onCopyLink}>{t('agent.copyMessageLink')}</DropdownMenuItem>
+            )}
+            {onFork && <DropdownMenuItem onSelect={onFork}>{t('agent.forkMessage')}</DropdownMenuItem>}
+            {onEditFork && (
+              <DropdownMenuItem onSelect={onEditFork}>{t('agent.editForkMessage')}</DropdownMenuItem>
             )}
             {timestamp !== undefined && (
               <div className="mt-1 border-t border-border px-2 pt-2 pb-1 text-xs text-subtle-foreground">

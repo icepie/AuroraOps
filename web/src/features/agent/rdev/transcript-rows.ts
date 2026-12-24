@@ -1,4 +1,4 @@
-import type { ToolItem, Translator } from './types';
+import type { ToolItem, TranscriptItem, Translator } from './types';
 
 export type WorkKind =
   | 'command'
@@ -68,6 +68,7 @@ export function rowTarget(tool: ToolItem): string {
 
 export function rowVerb(tool: ToolItem, t: Translator): string {
   const running = !tool.done;
+  if (tool.name === 'subagent') return running ? '正在委派子任务' : '已委派子任务';
   switch (workKindOf(tool.name)) {
     case 'command':
       return running ? t('agent.rowRunning') : t('agent.rowRan');
@@ -146,6 +147,10 @@ export type ToolGroup =
 export const BUNDLE_MIN = 3;
 
 export function groupTools(tools: ToolItem[], turnActive: boolean): ToolGroup[] {
+  /* While the turn is live, an ask call renders as the interactive AskItem
+   * card — a parallel tool row would duplicate it. Once settled, the row
+   * (workKind "question", Q&A body) is the only representation, so it
+   * stays. */
   const rows = turnActive ? tools.filter((tool) => tool.name !== 'ask') : tools;
   if (turnActive) return rows.map((tool) => ({ type: 'single', tool }));
   const groups: ToolGroup[] = [];
@@ -153,15 +158,17 @@ export function groupTools(tools: ToolItem[], turnActive: boolean): ToolGroup[] 
   while (i < rows.length) {
     const kind = workKindOf(rows[i].name);
     let j = i + 1;
-    while (j < rows.length && workKindOf(rows[j].name) === kind && rows[j].done && !rows[j].isError) {
-      j++;
-    }
-    if (rows[i].done && !rows[i].isError && j - i >= BUNDLE_MIN) {
-      groups.push({ type: 'bundle', bundle: { kind, tools: rows.slice(i, j) } });
+    while (j < rows.length && workKindOf(rows[j].name) === kind) j++;
+    const run = rows.slice(i, j);
+    /* Questions never bundle: each ask is its own Q&A row. */
+    if (
+      run.length >= BUNDLE_MIN &&
+      kind !== 'question' &&
+      run.every((x) => x.done && !x.isError)
+    ) {
+      groups.push({ type: 'bundle', bundle: { kind, tools: run } });
     } else {
-      for (let k = i; k < j; k++) {
-        groups.push({ type: 'single', tool: rows[k] });
-      }
+      for (const tool of run) groups.push({ type: 'single', tool });
     }
     i = j;
   }
@@ -169,17 +176,87 @@ export function groupTools(tools: ToolItem[], turnActive: boolean): ToolGroup[] 
 }
 
 export function bundleSegment(bundle: ToolBundle, t: Translator): string {
-  const count = bundle.tools.length;
+  const n = bundle.tools.length;
   switch (bundle.kind) {
     case 'command':
-      return t('agent.bundleCommand', { count });
+      return t('agent.bundleRan', { n });
     case 'file-read':
-      return t('agent.bundleRead', { count });
-    case 'file-change':
-      return t('agent.bundleChange', { count });
     case 'search':
-      return t('agent.bundleSearch', { count });
+      return t('agent.bundleExplored', { n });
+    case 'file-change':
+      return t('agent.bundleEdited', { n });
+    case 'todo':
+      return t('agent.bundleTodos', { n });
     default:
-      return t('agent.bundleGeneric', { count });
+      return t('agent.bundleTools', { n });
   }
+}
+
+/* Image reads: read_file returns "[binary file, N bytes, base64-encoded]"
+ * + the base64 body. When the target path is a browser-decodable image, the
+ * row body renders an <img> built from this data URL instead of the raw blob. */
+const IMAGE_MIME_BY_EXT: Record<string, string> = {
+  png: 'image/png',
+  apng: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  svg: 'image/svg+xml',
+  bmp: 'image/bmp',
+  ico: 'image/x-icon',
+  avif: 'image/avif',
+};
+
+export function imageMimeOf(path: string): string | null {
+  const i = path.lastIndexOf('.');
+  if (i < 0) return null;
+  return IMAGE_MIME_BY_EXT[path.slice(i + 1).toLowerCase()] ?? null;
+}
+
+const BINARY_RESULT_PREFIX = /^\[binary file, \d+ bytes, base64-encoded\]\n/;
+
+export function toolImageDataUrl(tool: ToolItem): string | null {
+  if (
+    workKindOf(tool.name) !== 'file-read' &&
+    tool.name !== 'browser' &&
+    tool.name !== 'computer'
+  ) {
+    return null;
+  }
+  const preview = /^\[image preview\]\n(data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2})$/.exec(tool.result);
+  if (preview) return preview[1];
+  const mime = imageMimeOf(rowTarget(tool));
+  if (!mime) return null;
+  const match = BINARY_RESULT_PREFIX.exec(tool.result);
+  if (!match) return null;
+  const body = tool.result.slice(match[0].length).trim();
+  if (!body || !/^[A-Za-z0-9+/]+={0,2}$/.test(body)) return null;
+  return `data:${mime};base64,${body}`;
+}
+
+/* A live answer card remains visible until its completed tool row becomes
+ * visible. Match both turn and call ID: providers may reuse IDs across turns. */
+export function settledAskCardKeys(
+  items: TranscriptItem[],
+  activeTurnKey: number | null,
+): Set<number> {
+  const settled = new Set<string>();
+  for (const item of items) {
+    if (item.kind !== 'turn' || item.key === activeTurnKey) continue;
+    for (const tool of item.tools) {
+      if (tool.name === 'ask' && tool.done) settled.add(`${item.key}:${tool.id}`);
+    }
+  }
+  return new Set(
+    items.flatMap((item) =>
+      item.kind === 'ask' &&
+      item.answer !== null &&
+      item.turnKey !== undefined &&
+      item.toolId !== undefined &&
+      settled.has(`${item.turnKey}:${item.toolId}`)
+        ? [item.key]
+        : [],
+    ),
+  );
 }

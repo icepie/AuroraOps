@@ -1,16 +1,28 @@
 /* Adapted from rdev/web/ui/components/agent/right-panel.tsx (get-bb/bb SecondaryPanel). */
-import { Suspense, lazy, type PointerEvent as ReactPointerEvent } from 'react';
+import { Suspense, lazy, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import type { Device, DeviceRow } from '../../../api/contracts';
 import { TabPill } from '../../../components/bb/tab-pill';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../../components/bb/tooltip';
 import {
   Button,
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
   Feedback,
   Icon,
   type IconName,
   PanelLoadingSkeleton,
 } from '../../../components/ui';
 import { cn } from './compat';
+import { AgentFilePreview } from './agent-file-preview';
+import { RemotePathBrowser } from './remote-path-browser';
+import { resolveFileIconName } from './file-visuals';
 
 const DesktopWorkspace = lazy(() =>
   import('../../devices/DesktopWorkspace').then((m) => ({ default: m.DesktopWorkspace })),
@@ -27,7 +39,15 @@ const DeviceTelemetryMonitor = lazy(() =>
   })),
 );
 
-export type AgentRightPanelTab = 'desktop' | 'terminal' | 'files' | 'telemetry';
+export type AgentRightPanelTab = 'desktop' | 'terminal' | 'files' | 'telemetry' | 'file';
+export type PanelDock = 'left' | 'right' | 'top' | 'bottom';
+
+const DOCK_LABELS: Record<PanelDock, string> = {
+  right: '停靠右侧',
+  left: '停靠左侧',
+  top: '停靠顶部',
+  bottom: '停靠底部',
+};
 
 const PANEL_TABS: ReadonlyArray<{
   id: AgentRightPanelTab;
@@ -46,6 +66,20 @@ export interface AgentRightPanelProps {
   onTabChange: (tab: AgentRightPanelTab) => void;
   widthPct: number;
   expanded: boolean;
+  /* Dock side: horizontal (left/right) or vertical (top/bottom). */
+  dock?: PanelDock;
+  onDockChange?: (dock: PanelDock) => void;
+  /* Open file-preview tabs (paths on the effective panel device). */
+  fileTabs?: string[];
+  filePath?: string | null;
+  onSelectFile?: (path: string) => void;
+  onCloseFile?: (path: string) => void;
+  /* Reorder file tabs by dragging one tab onto another. */
+  onReorderFiles?: (fromPath: string, toPath: string) => void;
+  /* Open a path chosen in the remote directory browser as a file tab. */
+  onOpenPath?: (path: string) => void;
+  /* Quote text selected in a file preview into the chat composer. */
+  onAddToChat?: (text: string) => void;
   full: boolean;
   onToggleFull: () => void;
   onClose: () => void;
@@ -66,6 +100,15 @@ export function AgentRightPanel({
   onTabChange,
   widthPct,
   expanded,
+  dock = 'right',
+  onDockChange,
+  fileTabs,
+  filePath,
+  onSelectFile,
+  onCloseFile,
+  onReorderFiles,
+  onOpenPath,
+  onAddToChat,
   full,
   onToggleFull,
   onClose,
@@ -79,32 +122,58 @@ export function AgentRightPanel({
   onRefreshDeviceDetail,
   onOpenDevicePicker,
 }: AgentRightPanelProps) {
-  const currentTabMeta = PANEL_TABS.find((t) => t.id === tab) ?? PANEL_TABS[0];
+  const openFiles = fileTabs ?? (filePath ? [filePath] : []);
+  const baseNameOf = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() || path;
+  const currentTabMeta =
+    tab === 'file'
+      ? { label: filePath ? baseNameOf(filePath) : '文件预览', statusLabel: '文件预览' }
+      : (PANEL_TABS.find((t) => t.id === tab) ?? PANEL_TABS[0]);
+  const skeletonVariant = tab === 'file' ? 'files' : tab;
+  const [browserOpen, setBrowserOpen] = useState(false);
+
+  const vertical = dock === 'top' || dock === 'bottom';
+  const resizerBefore = dock === 'right' || dock === 'bottom';
+  const resizer = !expanded ? (
+    <div
+      role="separator"
+      aria-orientation={vertical ? 'horizontal' : 'vertical'}
+      title={vertical ? '拖拽调整面板高度' : '拖拽调整面板宽度'}
+      onPointerDown={onStartResize}
+      className={cn(
+        'group relative z-10 shrink-0',
+        vertical ? 'h-0 cursor-row-resize' : 'w-0 cursor-col-resize',
+      )}
+    >
+      <span
+        className={cn(
+          'absolute touch-none',
+          vertical
+            ? 'inset-x-0 -top-2 h-4 cursor-row-resize'
+            : 'inset-y-0 -left-2 w-4 cursor-col-resize',
+        )}
+      />
+      <span
+        aria-hidden
+        className={cn(
+          'pointer-events-none absolute z-10 bg-border-seam transition-colors group-hover:bg-border',
+          vertical ? 'inset-x-0 top-0 h-px' : 'inset-y-0 left-0 w-px',
+        )}
+      />
+    </div>
+  ) : null;
 
   return (
     <>
-      {!expanded && (
-        <div
-          role="separator"
-          aria-orientation="vertical"
-          title="拖拽调整右侧面板宽度"
-          onPointerDown={onStartResize}
-          className="group relative z-10 w-0 shrink-0 cursor-col-resize"
-        >
-          <span className="absolute inset-y-0 -left-2 w-4 cursor-col-resize touch-none" />
-          <span
-            aria-hidden
-            className="pointer-events-none absolute inset-y-0 left-0 z-10 w-px bg-border-seam transition-colors group-hover:bg-border"
-          />
-        </div>
-      )}
+      {resizerBefore && resizer}
 
       <aside
-        style={expanded ? undefined : { width: `${widthPct}%` }}
+        style={expanded ? undefined : vertical ? { height: `${widthPct}%` } : { width: `${widthPct}%` }}
         className={
           expanded
             ? 'flex min-h-0 min-w-0 flex-1 flex-col bg-sidebar'
-            : 'flex min-h-0 min-w-[360px] max-w-[75%] shrink-0 flex-col bg-sidebar'
+            : vertical
+              ? 'flex max-h-[75%] min-h-[220px] w-full min-w-0 shrink-0 flex-col bg-sidebar'
+              : 'flex min-h-0 min-w-[360px] max-w-[75%] shrink-0 flex-col bg-sidebar'
         }
       >
         {/* bb SecondaryPanelTabStrip */}
@@ -114,14 +183,103 @@ export function AgentRightPanel({
               <TabPill
                 key={item.id}
                 label={item.label}
+                title={item.label}
                 leadingVisual={<Icon name={item.icon} className="size-3.5" />}
                 isActive={tab === item.id}
                 onSelect={() => onTabChange(item.id)}
               />
             ))}
+            {openFiles.map((path) => (
+              <span
+                key={path}
+                draggable
+                onDragStart={(event) => {
+                  if (!onReorderFiles) return;
+                  event.dataTransfer.effectAllowed = 'move';
+                  event.dataTransfer.setData('text/plain', path);
+                }}
+                onDragOver={(event) => {
+                  if (onReorderFiles) event.preventDefault();
+                }}
+                onDrop={(event) => {
+                  if (!onReorderFiles) return;
+                  event.preventDefault();
+                  const from = event.dataTransfer.getData('text/plain');
+                  if (from && from !== path) onReorderFiles(from, path);
+                }}
+                className="inline-flex shrink-0 items-center"
+              >
+                <TabPill
+                  label={baseNameOf(path)}
+                  title={path}
+                  leadingVisual={<Icon name={resolveFileIconName(path)} className="size-3.5" />}
+                  isActive={tab === 'file' && filePath === path}
+                  onSelect={() => onSelectFile?.(path)}
+                />
+                <button
+                  type="button"
+                  aria-label={`关闭 ${baseNameOf(path)}`}
+                  title="关闭文件标签"
+                  onClick={() => onCloseFile?.(path)}
+                  className="ml-0.5 inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-subtle-foreground transition-colors hover:bg-state-hover hover:text-foreground"
+                >
+                  <Icon name="close" size={12} />
+                </button>
+              </span>
+            ))}
           </div>
 
           <div className="flex min-w-0 shrink-0 items-center gap-1">
+            {onDockChange && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    kind="quiet"
+                    size="icon"
+                    aria-label="面板停靠位置"
+                    title="面板停靠位置"
+                  >
+                    <Icon name="columns" size={15} />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  {(['right', 'left', 'top', 'bottom'] as const).map((side) => (
+                    <DropdownMenuItem key={side} onSelect={() => onDockChange(side)}>
+                      <span className="flex-1">{DOCK_LABELS[side]}</span>
+                      {dock === side && <Icon name="check" className="size-3.5 shrink-0" />}
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
+            {onOpenPath && (
+              <Dialog open={browserOpen} onOpenChange={setBrowserOpen}>
+                <DialogTrigger asChild>
+                  <Button
+                    kind="quiet"
+                    size="icon"
+                    aria-label="浏览远程文件"
+                    title="浏览远程文件"
+                    disabled={!effectiveDeviceId}
+                  >
+                    <Icon name="folderOpen" size={15} />
+                  </Button>
+                </DialogTrigger>
+                <DialogContent className="max-w-[min(36rem,calc(100vw-2rem))]">
+                  <DialogHeader>
+                    <DialogTitle>浏览远程文件</DialogTitle>
+                  </DialogHeader>
+                  <RemotePathBrowser
+                    deviceId={effectiveDeviceId}
+                    online={Boolean(deviceRow?.online)}
+                    onPickFile={(path) => {
+                      setBrowserOpen(false);
+                      onOpenPath(path);
+                    }}
+                  />
+                </DialogContent>
+              </Dialog>
+            )}
             <Button
               kind="quiet"
               className="h-7 max-w-36 gap-1 px-2 text-xs"
@@ -160,14 +318,28 @@ export function AgentRightPanel({
         </div>
 
         {/* Panel content */}
-        <div className="min-h-0 flex-1 overflow-auto px-4 py-3">
-          {!effectiveDeviceId ? (
+        <div
+          className={
+            tab === 'file'
+              ? 'flex min-h-0 flex-1 flex-col px-4 py-3'
+              : 'min-h-0 flex-1 overflow-auto px-4 py-3'
+          }
+        >
+          {tab === 'file' && filePath ? (
+            <AgentFilePreview
+              key={`${effectiveDeviceId ?? 0}:${filePath}`}
+              deviceId={effectiveDeviceId}
+              path={filePath}
+              online={Boolean(deviceRow?.online)}
+              onAddToChat={onAddToChat}
+            />
+          ) : !effectiveDeviceId ? (
             <Feedback title="暂无可用设备">请先接入至少一台设备。</Feedback>
           ) : deviceDetailLoading ? (
-            <PanelLoadingSkeleton variant={tab} compact label="正在加载设备工作区…" />
+            <PanelLoadingSkeleton variant={skeletonVariant} compact label="正在加载设备工作区…" />
           ) : deviceDetail ? (
             <Suspense
-              fallback={<PanelLoadingSkeleton variant={tab} compact label="正在加载模块…" />}
+              fallback={<PanelLoadingSkeleton variant={skeletonVariant} compact label="正在加载模块…" />}
             >
               {tab === 'desktop' ? (
                 <DesktopWorkspace
@@ -221,6 +393,7 @@ export function AgentRightPanel({
           </div>
         )}
       </aside>
+      {!resizerBefore && resizer}
     </>
   );
 }

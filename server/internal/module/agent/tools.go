@@ -28,6 +28,27 @@ type toolDeps struct {
 	allowedDeviceIDs  map[uint64]bool
 	ask               askFunc
 	onTodos           func(raw json.RawMessage)
+	/* Approval callbacks inherited by delegated subagents (same active run). */
+	approve    func(tc agent.ToolCall, args json.RawMessage) (bool, error)
+	approveAll func() bool
+	/* Live progress publisher for delegated subagent runs. */
+	subagentEvent func(event string, payload any)
+	/* Control hooks for live subagents (cancel + guidance queue). */
+	subagentRegister     func(id string, cancel context.CancelFunc)
+	subagentUnregister   func(id string)
+	subagentTakeSteering func(id string) *agent.Message
+	/* Persist a finished subagent run for later inspection. */
+	subagentPersist func(rec subagentPersistRecord)
+}
+
+type subagentPersistRecord struct {
+	RunID    string
+	Task     string
+	Tools    []string
+	Ok       bool
+	Result   string
+	Error    string
+	Messages []agent.Message
 }
 
 // canUseDevice checks the caller's device access snapshot captured when the
@@ -72,6 +93,7 @@ func buildTools(cfg OpsAgentConfig, deps *toolDeps) []agent.Tool {
 		&askTool{ask: deps.ask},
 		&webFetchTool{},
 		&webSearchTool{},
+		&subagentTool{cfg: cfg, deps: deps},
 	}
 	if cfg.AllowTelemetry {
 		tools = append(tools, &deviceTelemetryTool{deps: deps})

@@ -48,6 +48,7 @@ type OpsAgentThread struct {
 	Running       bool      `gorm:"-" json:"running"`
 	Waiting       bool      `gorm:"-" json:"waiting"`
 	Model         string    `gorm:"size:128;not null;default:''" json:"model"`
+	PinnedAt      int64     `gorm:"not null;default:0" json:"pinnedAt"`
 	InputTokens   int       `gorm:"not null;default:0" json:"inputTokens"`
 	OutputTokens  int       `gorm:"not null;default:0" json:"outputTokens"`
 	CreatedAt     time.Time `json:"createdAt"`
@@ -58,25 +59,57 @@ func (OpsAgentThread) TableName() string { return "hg_ops_agent_thread" }
 
 // OpsAgentMessage stores one user, assistant, or tool message belonging to a thread.
 type OpsAgentMessage struct {
-	ID            uint64    `gorm:"primaryKey;autoIncrement" json:"id"`
-	ThreadID      uint64    `gorm:"index;not null" json:"threadId"`
-	Role          string    `gorm:"size:24;not null" json:"role"`
-	Content       string    `gorm:"type:text" json:"content"`
-	Reasoning     string    `gorm:"type:text" json:"reasoning,omitempty"`
-	ToolCallsJSON string    `gorm:"type:text" json:"toolCallsJson,omitempty"`
-	ToolCallID    string    `gorm:"size:128;not null;default:''" json:"toolCallId,omitempty"`
-	ToolName      string    `gorm:"size:64;not null;default:''" json:"toolName,omitempty"`
-	IsError       bool      `gorm:"not null;default:false" json:"isError,omitempty"`
-	CreatedAt     time.Time `json:"createdAt"`
+	ID            uint64 `gorm:"primaryKey;autoIncrement" json:"id"`
+	ThreadID      uint64 `gorm:"index;not null" json:"threadId"`
+	Role          string `gorm:"size:24;not null" json:"role"`
+	Content       string `gorm:"type:text" json:"content"`
+	Reasoning     string `gorm:"type:text" json:"reasoning,omitempty"`
+	ToolCallsJSON string `gorm:"type:text" json:"toolCallsJson,omitempty"`
+	ToolCallID    string `gorm:"size:128;not null;default:''" json:"toolCallId,omitempty"`
+	ToolName      string `gorm:"size:64;not null;default:''" json:"toolName,omitempty"`
+	IsError       bool   `gorm:"not null;default:false" json:"isError,omitempty"`
+	/* Usage of the turn that produced this message; attached to the turn's
+	 * final assistant message so the UI can render per-turn token usage. */
+	InputTokens  int       `gorm:"not null;default:0" json:"inputTokens,omitempty"`
+	OutputTokens int       `gorm:"not null;default:0" json:"outputTokens,omitempty"`
+	CreatedAt    time.Time `json:"createdAt"`
 }
 
 func (OpsAgentMessage) TableName() string { return "hg_ops_agent_message" }
+
+// OpsAgentHistoryBackup stores the pre-compaction messages of a thread so a
+// destructive context compaction can be undone (rdev recover_history parity).
+type OpsAgentHistoryBackup struct {
+	ID           uint64    `gorm:"primaryKey;autoIncrement" json:"id"`
+	ThreadID     uint64    `gorm:"index;not null" json:"threadId"`
+	MessagesJSON string    `gorm:"type:longtext;not null" json:"-"`
+	CreatedAt    time.Time `json:"createdAt"`
+}
+
+func (OpsAgentHistoryBackup) TableName() string { return "hg_ops_agent_history_backup" }
+
+// OpsAgentSubagentRun records a completed delegated subagent run so its task
+// and final result remain inspectable after the turn settles or the page reloads.
+type OpsAgentSubagentRun struct {
+	ID           uint64    `gorm:"primaryKey;autoIncrement" json:"-"`
+	RunID        string    `gorm:"size:64;index;not null" json:"id"`
+	ThreadID     uint64    `gorm:"index;not null" json:"-"`
+	Task         string    `gorm:"type:text;not null" json:"task"`
+	ToolsJSON    string    `gorm:"type:text" json:"-"`
+	Ok           bool      `gorm:"not null;default:false" json:"ok"`
+	Result       string    `gorm:"type:text" json:"result,omitempty"`
+	ErrorText    string    `gorm:"column:error_text;type:text" json:"error,omitempty"`
+	MessagesJSON string    `gorm:"type:longtext" json:"-"`
+	CreatedAt    time.Time `json:"createdAt"`
+}
+
+func (OpsAgentSubagentRun) TableName() string { return "hg_ops_agent_subagent_run" }
 
 func AutoMigrate(db *gorm.DB) error {
 	if db == nil {
 		return nil
 	}
-	return db.AutoMigrate(&OpsAgentConfig{}, &OpsAgentThread{}, &OpsAgentMessage{})
+	return db.AutoMigrate(&OpsAgentConfig{}, &OpsAgentThread{}, &OpsAgentMessage{}, &OpsAgentHistoryBackup{}, &OpsAgentSubagentRun{})
 }
 
 func defaultAgentConfig() OpsAgentConfig {

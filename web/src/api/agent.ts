@@ -58,6 +58,7 @@ export interface AgentThread {
   deviceId: number;
   deviceIds?: number[];
   model: string;
+  pinnedAt?: number;
   inputTokens: number;
   outputTokens: number;
   createdAt: string;
@@ -82,10 +83,18 @@ export interface AgentMessage {
   toolCallId?: string;
   toolName?: string;
   isError?: boolean;
+  inputTokens?: number;
+  outputTokens?: number;
   createdAt: string;
 }
 
 export type AgentPermMode = 'auto' | 'ask' | 'ask_all';
+
+export interface AgentQueueItem {
+  id: string;
+  text: string;
+  images?: Array<{ name: string; mime: string; data: string }>;
+}
 
 export interface AgentImageAttachment {
   name: string;
@@ -112,11 +121,34 @@ export type AgentStreamEvent =
       options?: Array<{ label: string; description?: string }>;
     }
   | { type: 'ask_resolved'; id: string; answer: string }
+  | { type: 'queue'; items: AgentQueueItem[] }
+  | { type: 'subagent_start'; id: string; task: string; tools?: string[] }
+  | {
+      type: 'subagent_update';
+      id: string;
+      kind: 'text' | 'reasoning' | 'tool_start' | 'tool_end';
+      delta?: string;
+      toolId?: string;
+      name?: string;
+      summary?: string;
+      isError?: boolean;
+      result?: string;
+    }
+  | { type: 'subagent_end'; id: string; ok: boolean; result?: string; error?: string }
   | { type: 'done'; thread?: AgentThread; usage?: { inputTokens: number; outputTokens: number } }
   | { type: 'error'; message: string };
 
 export function getAgentStatus(token: string, signal?: AbortSignal) {
   return request<AgentStatus>('/opsAgent/status', { token, signal });
+}
+
+export interface AgentModelInfo {
+  id: string;
+  label?: string;
+}
+
+export function listAgentModels(token: string, signal?: AbortSignal) {
+  return request<{ models: AgentModelInfo[] }>('/opsAgent/models', { token, signal });
 }
 
 export function getAgentConfig(token: string, signal?: AbortSignal) {
@@ -138,6 +170,28 @@ export function testAgentConfig(
   });
 }
 
+export interface AgentHistoryHit {
+  thread: string;
+  messageId: string;
+  title: string;
+  snippet: string;
+  role?: string;
+  createdAt?: string;
+}
+
+export function searchAgentHistory(
+  token: string,
+  params: { q: string; thread?: number },
+  signal?: AbortSignal,
+) {
+  const qs = new URLSearchParams({ q: params.q });
+  if (params.thread) qs.set('thread', String(params.thread));
+  return request<{ hits: AgentHistoryHit[] }>(`/opsAgent/history/search?${qs.toString()}`, {
+    token,
+    signal,
+  });
+}
+
 export function listAgentThreads(token: string, signal?: AbortSignal) {
   return request<{ list: AgentThread[] }>('/opsAgent/threads', { token, signal });
 }
@@ -149,19 +203,63 @@ export function createAgentThread(
   return request<AgentThread>('/opsAgent/threads', { method: 'POST', body, token });
 }
 
-export function getAgentThread(token: string, id: number, signal?: AbortSignal) {
-  return request<{ thread: AgentThread; messages: AgentMessage[]; running?: boolean }>(
-    `/opsAgent/threads/${id}`,
-    { token, signal },
-  );
+export function getAgentThread(
+  token: string,
+  id: number,
+  signal?: AbortSignal,
+  page?: { limit?: number; before?: number },
+) {
+  const qs = new URLSearchParams();
+  if (page?.limit) qs.set('limit', String(page.limit));
+  if (page?.before) qs.set('before', String(page.before));
+  const suffix = qs.size ? `?${qs.toString()}` : '';
+  return request<{
+    thread: AgentThread;
+    messages: AgentMessage[];
+    running?: boolean;
+    hasMore?: boolean;
+  }>(`/opsAgent/threads/${id}${suffix}`, { token, signal });
 }
 
 export function updateAgentThread(
   token: string,
   id: number,
-  body: { title?: string; deviceId?: number; deviceIds?: number[] },
+  body: {
+    title?: string;
+    model?: string;
+    pinned?: boolean;
+    deviceId?: number;
+    deviceIds?: number[];
+  },
 ) {
   return request<AgentThread>(`/opsAgent/threads/${id}/update`, { method: 'POST', body, token });
+}
+
+export function forkAgentThread(
+  token: string,
+  id: number,
+  messageId: number,
+  mode: 'up_to' | 'before' = 'up_to',
+) {
+  return request<AgentThread>(`/opsAgent/threads/${id}/fork`, {
+    method: 'POST',
+    body: mode === 'up_to' ? { messageId } : { messageId, mode },
+    token,
+  });
+}
+
+export function resetAgentThread(token: string, id: number) {
+  return request<{ thread: AgentThread; reset: boolean }>(`/opsAgent/threads/${id}/reset`, {
+    method: 'POST',
+    token,
+  });
+}
+
+export function recoverAgentHistory(token: string, id: number) {
+  return request<{ recovered: number }>(`/opsAgent/threads/${id}/history/recover`, {
+    method: 'POST',
+    token,
+  });
 }
 
 export function deleteAgentThread(token: string, id: number) {
@@ -189,10 +287,92 @@ export function answerAgentAsk(token: string, threadId: number, id: string, answ
   });
 }
 
-export function steerAgentThread(token: string, threadId: number, message: string) {
-  return request<{ queued: boolean }>(`/opsAgent/threads/${threadId}/steer`, {
+export function steerAgentThread(
+  token: string,
+  threadId: number,
+  message: string,
+  images?: Array<{ name: string; mime: string; data: string }>,
+) {
+  return request<{ queued: boolean; id?: string; queue?: AgentQueueItem[] }>(
+    `/opsAgent/threads/${threadId}/steer`,
+    {
+      method: 'POST',
+      body: { message, ...(images && images.length > 0 ? { images } : {}) },
+      token,
+    },
+  );
+}
+
+export function cancelAgentSubagent(token: string, threadId: number, id: string) {
+  return request<{ cancelled: boolean }>(`/opsAgent/threads/${threadId}/subagent/cancel`, {
     method: 'POST',
-    body: { message },
+    body: { id },
+    token,
+  });
+}
+
+export function steerAgentSubagent(
+  token: string,
+  threadId: number,
+  id: string,
+  message: string,
+) {
+  return request<{ queued: boolean }>(`/opsAgent/threads/${threadId}/subagent/steer`, {
+    method: 'POST',
+    body: { id, message },
+    token,
+  });
+}
+
+export interface AgentSubagentRecord {
+  id: string;
+  task: string;
+  tools?: string[];
+  ok: boolean;
+  result?: string;
+  error?: string;
+  createdAt?: string;
+}
+
+export function listAgentSubagents(token: string, threadId: number, signal?: AbortSignal) {
+  return request<{ list: AgentSubagentRecord[] }>(`/opsAgent/threads/${threadId}/subagents`, {
+    token,
+    signal,
+  });
+}
+
+export function listAgentQueue(token: string, threadId: number, signal?: AbortSignal) {
+  return request<{ queue: AgentQueueItem[] }>(`/opsAgent/threads/${threadId}/queue`, { token, signal });
+}
+
+export function updateAgentQueueItem(token: string, threadId: number, id: string, text: string) {
+  return request<{ queue: AgentQueueItem[] }>(`/opsAgent/threads/${threadId}/queue/update`, {
+    method: 'POST',
+    body: { id, text },
+    token,
+  });
+}
+
+export function removeAgentQueueItem(token: string, threadId: number, id: string) {
+  return request<{ queue: AgentQueueItem[] }>(`/opsAgent/threads/${threadId}/queue/remove`, {
+    method: 'POST',
+    body: { id },
+    token,
+  });
+}
+
+export function promoteAgentQueueItem(token: string, threadId: number, id: string) {
+  return request<{ queue: AgentQueueItem[] }>(`/opsAgent/threads/${threadId}/queue/promote`, {
+    method: 'POST',
+    body: { id },
+    token,
+  });
+}
+
+export function reorderAgentQueue(token: string, threadId: number, ids: string[]) {
+  return request<{ queue: AgentQueueItem[] }>(`/opsAgent/threads/${threadId}/queue/reorder`, {
+    method: 'POST',
+    body: { ids },
     token,
   });
 }

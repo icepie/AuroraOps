@@ -512,6 +512,7 @@ func New(deps Dependencies) *gin.Engine {
 				protected.POST("/opsAgent/threads/:id/update", deps.AgentH.UpdateThread)
 				protected.POST("/opsAgent/threads/:id/delete", deps.AgentH.DeleteThread)
 				protected.POST("/opsAgent/threads/:id/fork", deps.AgentH.ForkThread)
+				protected.POST("/opsAgent/threads/:id/reset", deps.AgentH.ResetThread)
 				protected.POST("/opsAgent/threads/:id/chat", deps.AgentH.Chat)
 				protected.GET("/opsAgent/threads/:id/live", deps.AgentH.Live)
 				protected.POST("/opsAgent/threads/:id/approve", deps.AgentH.Approve)
@@ -524,6 +525,10 @@ func New(deps Dependencies) *gin.Engine {
 				protected.POST("/opsAgent/threads/:id/queue/reorder", deps.AgentH.QueueReorder)
 				protected.POST("/opsAgent/threads/:id/stop", deps.AgentH.Stop)
 				protected.POST("/opsAgent/threads/:id/compact", deps.AgentH.Compact)
+				protected.POST("/opsAgent/threads/:id/subagent/cancel", deps.AgentH.CancelSubagent)
+				protected.POST("/opsAgent/threads/:id/subagent/steer", deps.AgentH.SteerSubagent)
+				protected.GET("/opsAgent/threads/:id/subagents", deps.AgentH.ListSubagents)
+				protected.POST("/opsAgent/threads/:id/history/recover", deps.AgentH.RecoverHistory)
 			}
 
 			// Device enrollment, registration schema, conflict/revocation & diagnostics (RBAC)

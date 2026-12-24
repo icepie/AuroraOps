@@ -27,6 +27,7 @@ import {
 } from '../../../components/ui';
 import { cn } from './compat';
 import { ThreadRenameInput } from './thread-rename-input';
+import { useThreadUnread } from './use-thread-unread';
 import {
   SIDEBAR_MAX_WIDTH,
   SIDEBAR_MIN_WIDTH,
@@ -40,7 +41,10 @@ interface SidebarView {
   sort: 'updated' | 'created' | 'alpha';
   dir: 'asc' | 'desc';
   organize: 'device' | 'flat';
-  showRunningOnly: boolean;
+  /* bb: "All" / "Running" filter checkboxes; at least one stays checked.
+   * Running-only applies when showAll is off (mirrors rdev). */
+  showAll: boolean;
+  showRunning: boolean;
   hiddenGroups: string[];
   collapsedGroups: string[];
   pinnedIds: string[];
@@ -50,7 +54,8 @@ const DEFAULT_SIDEBAR_VIEW: SidebarView = {
   sort: 'updated',
   dir: 'desc',
   organize: 'device',
-  showRunningOnly: false,
+  showAll: true,
+  showRunning: true,
   hiddenGroups: [],
   collapsedGroups: [],
   pinnedIds: [],
@@ -69,7 +74,9 @@ function loadSidebarView(): SidebarView {
       sort: o.sort === 'created' || o.sort === 'alpha' ? o.sort : 'updated',
       dir: o.dir === 'asc' ? 'asc' : 'desc',
       organize: o.organize === 'flat' ? 'flat' : 'device',
-      showRunningOnly: o.showRunningOnly === true,
+      showAll: o.showAll !== false,
+      showRunning:
+        typeof o.showRunning === 'boolean' ? o.showRunning : o.showRunningOnly !== false,
       hiddenGroups: parseStringArray(o.hiddenGroups),
       collapsedGroups: parseStringArray(o.collapsedGroups),
       pinnedIds: parseStringArray(o.pinnedIds),
@@ -136,6 +143,8 @@ export interface AgentThreadSidebarProps {
   onRenameFinish: () => void;
   onDeleteRequest: (target: { id: number; title: string }) => void;
   onRefreshThreads: () => void;
+  /* Persist pin/unpin on the server (falls back to local-only when absent). */
+  onTogglePin?: (threadId: number, pinned: boolean) => void;
 }
 
 export function AgentThreadSidebar({
@@ -172,6 +181,7 @@ export function AgentThreadSidebar({
   onRenameFinish,
   onDeleteRequest,
   onRefreshThreads,
+  onTogglePin,
 }: AgentThreadSidebarProps) {
   const [sidebarView, setSidebarView] = useState<SidebarView>(loadSidebarView);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -201,7 +211,7 @@ export function AgentThreadSidebar({
     const q = searchQuery.trim().toLowerCase();
     const list = threads.filter((t) => {
       const isRunning = (t.id === activeThreadId && streaming) || Boolean(t.running);
-      if (sidebarView.showRunningOnly && !isRunning) return false;
+      if (!sidebarView.showAll && sidebarView.showRunning && !isRunning) return false;
       if (!q) return true;
       const title = (t.title || '新对话').toLowerCase();
       if (title.includes(q)) return true;
@@ -233,20 +243,31 @@ export function AgentThreadSidebar({
     searchQuery,
     activeThreadId,
     streaming,
-    sidebarView.showRunningOnly,
+    sidebarView.showAll,
+    sidebarView.showRunning,
     sidebarView.sort,
     sidebarView.dir,
     deviceMap,
   ]);
 
   const pinnedSet = useMemo(() => new Set(sidebarView.pinnedIds), [sidebarView.pinnedIds]);
+  const isPinnedThread = (t: AgentThread) =>
+    pinnedSet.has(String(t.id)) || (t.pinnedAt ?? 0) > 0;
+
+  const unreadThreads = useThreadUnread(threads, activeThreadId);
 
   const pinnedThreads = useMemo(
-    () => filteredAndSortedThreads.filter((t) => pinnedSet.has(String(t.id))),
+    () =>
+      filteredAndSortedThreads.filter(
+        (t) => pinnedSet.has(String(t.id)) || (t.pinnedAt ?? 0) > 0,
+      ),
     [filteredAndSortedThreads, pinnedSet],
   );
   const unpinnedThreads = useMemo(
-    () => filteredAndSortedThreads.filter((t) => !pinnedSet.has(String(t.id))),
+    () =>
+      filteredAndSortedThreads.filter(
+        (t) => !pinnedSet.has(String(t.id)) && !((t.pinnedAt ?? 0) > 0),
+      ),
     [filteredAndSortedThreads, pinnedSet],
   );
 
@@ -275,8 +296,24 @@ export function AgentThreadSidebar({
       if (existing) existing.threads.push(t);
       else buckets.set(key, { key, label, online, osName, threads: [t] });
     }
+    /* bb: with "All" checked and no search query, device groups render even
+     * when they have no threads yet. */
+    if (!searchQuery.trim() && sidebarView.showAll) {
+      for (const d of devices) {
+        const key = `dev:${d.id}`;
+        if (!buckets.has(key)) {
+          buckets.set(key, {
+            key,
+            label: d.name || `设备 #${d.id}`,
+            online: Boolean(d.online),
+            osName: d.osName,
+            threads: [],
+          });
+        }
+      }
+    }
     return Array.from(buckets.values());
-  }, [unpinnedThreads, devices, deviceMap]);
+  }, [unpinnedThreads, devices, deviceMap, searchQuery, sidebarView.showAll]);
 
   const hiddenSet = useMemo(() => new Set(sidebarView.hiddenGroups), [sidebarView.hiddenGroups]);
   const visibleGroups = useMemo(
@@ -288,12 +325,14 @@ export function AgentThreadSidebar({
     [allGroups, hiddenSet],
   );
 
-  const togglePin = (threadId: number) => {
-    const key = String(threadId);
-    const next = pinnedSet.has(key)
+  const togglePin = (thread: AgentThread) => {
+    const key = String(thread.id);
+    const pinned = isPinnedThread(thread);
+    const next = pinned
       ? sidebarView.pinnedIds.filter((id) => id !== key)
       : [key, ...sidebarView.pinnedIds];
     updateView({ pinnedIds: next });
+    onTogglePin?.(thread.id, !pinned);
   };
 
   const onResizeDown = (event: ReactPointerEvent<HTMLSpanElement>) => {
@@ -331,7 +370,7 @@ export function AgentThreadSidebar({
     const scope =
       ids.length === 0 ? '全部设备' : ids.length === 1 ? `#${ids[0]}` : `${ids.length} 台设备`;
     const running = (active && streaming) || Boolean(thread.running);
-    const isPinned = pinnedSet.has(String(thread.id));
+    const isPinned = pinnedSet.has(String(thread.id)) || (thread.pinnedAt ?? 0) > 0;
 
     return (
       <div
@@ -363,6 +402,13 @@ export function AgentThreadSidebar({
             {thread.title || '新对话'}
           </button>
         )}
+        {!running && unreadThreads.has(thread.id) && (
+          <span
+            title="有新完成的消息"
+            aria-label="未读"
+            className="size-2 shrink-0 rounded-full bg-timeline-accent"
+          />
+        )}
         {thread.waiting ? (
           <span title="等待审批或回复" className="size-2 shrink-0 rounded-full bg-attention" />
         ) : running ? (
@@ -385,7 +431,7 @@ export function AgentThreadSidebar({
               </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent side="right" align="start" sideOffset={8}>
-              <DropdownMenuItem onSelect={() => togglePin(thread.id)}>
+              <DropdownMenuItem onSelect={() => togglePin(thread)}>
                 <Icon name="pin" className="size-4" />
                 {isPinned ? '取消置顶' : '置顶会话'}
               </DropdownMenuItem>
@@ -419,7 +465,7 @@ export function AgentThreadSidebar({
       <span className="text-xs leading-4 text-muted-foreground">
         {searchQuery.trim()
           ? '未找到匹配的会话'
-          : sidebarView.showRunningOnly
+          : !sidebarView.showAll && sidebarView.showRunning
             ? '当前无运行中的会话'
             : '暂无历史对话'}
       </span>
@@ -542,10 +588,22 @@ export function AgentThreadSidebar({
               </DropdownMenuSub>
 
               <DropdownMenuCheckboxItem
-                checked={sidebarView.showRunningOnly}
-                onCheckedChange={(checked) => updateView({ showRunningOnly: Boolean(checked) })}
+                checked={sidebarView.showAll}
+                onCheckedChange={(checked) => {
+                  if (!checked && !sidebarView.showRunning) return;
+                  updateView({ showAll: Boolean(checked) });
+                }}
               >
-                仅看运行中
+                全部
+              </DropdownMenuCheckboxItem>
+              <DropdownMenuCheckboxItem
+                checked={sidebarView.showRunning}
+                onCheckedChange={(checked) => {
+                  if (!checked && !sidebarView.showAll) return;
+                  updateView({ showRunning: Boolean(checked) });
+                }}
+              >
+                运行中
               </DropdownMenuCheckboxItem>
 
               <DropdownMenuSeparator />

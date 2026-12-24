@@ -36,6 +36,8 @@
   --color-success: var(--success);
   --color-success-foreground: var(--success-foreground);
   --color-timeline-accent: var(--timeline-accent);
+  --color-diff-added: var(--diff-added);
+  --color-diff-removed: var(--diff-removed);
   --color-border: var(--border);
   --color-border-hairline: var(--border-hairline);
   --color-border-seam: var(--border-seam);
@@ -112,6 +114,8 @@
   --success: #2a9d63;
   --success-foreground: #125d3a;
   --timeline-accent: #3d74c7;
+  --diff-added: #1a7f4b;
+  --diff-removed: #c0362c;
   --chart-1: #3b73c9;
   --chart-2: #229a62;
   --chart-3: #c87a19;
@@ -238,6 +242,8 @@
   --success: #4cc38a;
   --success-foreground: #7ae0ae;
   --timeline-accent: #6da1e8;
+  --diff-added: #4fd1a0;
+  --diff-removed: #f27a72;
   --chart-1: #6da1e8;
   --chart-2: #4cc38a;
   --chart-3: #e09b3d;
