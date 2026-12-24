@@ -35,8 +35,8 @@ type activeRun struct {
 }
 
 func newActiveRun(userID int64, threadID uint64, permMode string, cancel context.CancelFunc) *activeRun {
-	if permMode == "" {
-		permMode = "auto"
+	if permMode != "auto" && permMode != "ask_all" {
+		permMode = "ask"
 	}
 	return &activeRun{
 		userID:    userID,
@@ -53,15 +53,19 @@ func newActiveRun(userID int64, threadID uint64, permMode string, cancel context
 // publish appends an SSE frame to the run replay buffer and wakes every
 // attached subscriber. Execution is independent of any HTTP connection.
 func (r *activeRun) publish(event string, data any) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.publishLocked(event, data)
+}
+
+func (r *activeRun) publishLocked(event string, data any) {
 	raw, err := json.Marshal(data)
 	if err != nil {
 		raw = []byte("{}")
 	}
-	r.mu.Lock()
 	r.events = append(r.events, runEvent{Event: event, Data: raw})
 	close(r.notify)
 	r.notify = make(chan struct{})
-	r.mu.Unlock()
 }
 
 // finish marks the run settled so subscribers drain the last frames and exit.
@@ -107,12 +111,6 @@ func (r *activeRun) getPermMode() string {
 	return r.permMode
 }
 
-func (r *activeRun) setPermMode(mode string) {
-	r.mu.Lock()
-	r.permMode = mode
-	r.mu.Unlock()
-}
-
 func (r *activeRun) enqueueSteering(text string) {
 	r.mu.Lock()
 	r.steering = append(r.steering, agent.Message{
@@ -134,64 +132,80 @@ func (r *activeRun) takeSteering() *agent.Message {
 	return &msg
 }
 
-func (r *activeRun) registerApproval(id string) chan string {
-	ch := make(chan string, 1)
+func (r *activeRun) registerApproval(id string, event any) chan string {
 	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.permMode == "auto" {
+		return nil
+	}
+	ch := make(chan string, 1)
 	r.approvals[id] = ch
-	r.mu.Unlock()
+	r.publishLocked("approval_request", event)
 	return ch
 }
 
 func (r *activeRun) resolveApproval(id, decision string) bool {
 	r.mu.Lock()
-	ch, ok := r.approvals[id]
-	if ok {
-		delete(r.approvals, id)
-	}
-	r.mu.Unlock()
-	if !ok {
+	defer r.mu.Unlock()
+	if _, ok := r.approvals[id]; !ok {
 		return false
 	}
-	select {
-	case ch <- decision:
-	default:
+	if decision == "always" {
+		r.permMode = "auto"
+	}
+	for pendingID, ch := range r.approvals {
+		if pendingID != id && decision != "always" {
+			continue
+		}
+		delete(r.approvals, pendingID)
+		r.publishLocked("approval_resolved", map[string]string{"id": pendingID, "decision": decision})
+		ch <- decision
 	}
 	return true
 }
 
 func (r *activeRun) clearApproval(id string) {
 	r.mu.Lock()
-	delete(r.approvals, id)
-	r.mu.Unlock()
+	defer r.mu.Unlock()
+	if _, ok := r.approvals[id]; ok {
+		delete(r.approvals, id)
+		r.publishLocked("approval_resolved", map[string]string{"id": id, "decision": "expired"})
+	}
 }
 
-func (r *activeRun) registerAsk(id string) chan string {
+func (r *activeRun) registerAsk(id string, event any) chan string {
 	ch := make(chan string, 1)
 	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.asks[id] = ch
-	r.mu.Unlock()
+	r.publishLocked("ask_request", event)
 	return ch
 }
 
 func (r *activeRun) resolveAsk(id, answer string) bool {
 	r.mu.Lock()
+	defer r.mu.Unlock()
 	ch, ok := r.asks[id]
-	if ok {
-		delete(r.asks, id)
-	}
-	r.mu.Unlock()
 	if !ok {
 		return false
 	}
-	select {
-	case ch <- answer:
-	default:
-	}
+	delete(r.asks, id)
+	r.publishLocked("ask_resolved", map[string]string{"id": id, "answer": answer})
+	ch <- answer
 	return true
 }
 
 func (r *activeRun) clearAsk(id string) {
 	r.mu.Lock()
-	delete(r.asks, id)
-	r.mu.Unlock()
+	defer r.mu.Unlock()
+	if _, ok := r.asks[id]; ok {
+		delete(r.asks, id)
+		r.publishLocked("ask_resolved", map[string]string{"id": id, "answer": ""})
+	}
+}
+
+func (r *activeRun) status() (running, waiting bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return !r.done, !r.done && (len(r.approvals) > 0 || len(r.asks) > 0)
 }

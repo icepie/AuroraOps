@@ -311,6 +311,12 @@ func (h *Handler) ListThreads(c *gin.Context) {
 	}
 	for i := range list {
 		hydrateThread(&list[i])
+		h.runMu.Lock()
+		run := h.runs[list[i].ID]
+		h.runMu.Unlock()
+		if run != nil {
+			list[i].Running, list[i].Waiting = run.status()
+		}
 	}
 	response.OK(c, gin.H{"list": list})
 }
@@ -542,6 +548,36 @@ func (h *Handler) Chat(c *gin.Context) {
 		thread.DeviceID = primaryID
 	}
 
+	allowedDeviceIDs := h.snapshotAllowedDeviceIDs(c)
+	permMode := strings.ToLower(strings.TrimSpace(req.PermMode))
+	if permMode != "auto" && permMode != "ask_all" {
+		permMode = "ask"
+	}
+	runCtx, cancelRun := context.WithCancel(context.Background())
+	run := newActiveRun(callerUserID(c), thread.ID, permMode, cancelRun)
+	h.runMu.Lock()
+	if prev := h.runs[thread.ID]; prev != nil && !prev.isDone() {
+		h.runMu.Unlock()
+		cancelRun()
+		response.Fail(c, http.StatusConflict, "当前会话正在执行中，请等待完成或先停止")
+		return
+	}
+	h.runs[thread.ID] = run
+	h.runMu.Unlock()
+
+	launched := false
+	defer func() {
+		if !launched {
+			cancelRun()
+			run.finish("initialization failed", agent.Usage{})
+			h.runMu.Lock()
+			if h.runs[thread.ID] == run {
+				delete(h.runs, thread.ID)
+			}
+			h.runMu.Unlock()
+		}
+	}()
+
 	// Load prior history from DB.
 	var dbMsgs []OpsAgentMessage
 	if err := h.db.WithContext(c.Request.Context()).
@@ -614,23 +650,6 @@ func (h *Handler) Chat(c *gin.Context) {
 		return
 	}
 
-	allowedDeviceIDs := h.snapshotAllowedDeviceIDs(c)
-	permMode := strings.ToLower(strings.TrimSpace(req.PermMode))
-	if permMode != "ask" && permMode != "ask_all" {
-		permMode = "auto"
-	}
-	runCtx, cancelRun := context.WithCancel(context.Background())
-	run := newActiveRun(callerUserID(c), thread.ID, permMode, cancelRun)
-	h.runMu.Lock()
-	if prev := h.runs[thread.ID]; prev != nil && !prev.isDone() {
-		h.runMu.Unlock()
-		cancelRun()
-		response.Fail(c, http.StatusConflict, "当前会话正在执行中，请等待完成或先停止")
-		return
-	}
-	h.runs[thread.ID] = run
-	h.runMu.Unlock()
-
 	tools := buildTools(cfg, &toolDeps{
 		db:                h.db,
 		tunnel:            h.tunnel,
@@ -644,13 +663,12 @@ func (h *Handler) Chat(c *gin.Context) {
 		},
 		ask: func(ctx context.Context, question string, options []askOption) string {
 			askID := newInteractionID()
-			ch := run.registerAsk(askID)
-			defer run.clearAsk(askID)
-			run.publish("ask_request", gin.H{
+			ch := run.registerAsk(askID, gin.H{
 				"id":       askID,
 				"question": question,
 				"options":  options,
 			})
+			defer run.clearAsk(askID)
 			select {
 			case ans := <-ch:
 				return ans
@@ -676,25 +694,20 @@ func (h *Handler) Chat(c *gin.Context) {
 	var approveFn func(tc agent.ToolCall, args json.RawMessage) (bool, error)
 	if permMode != "auto" {
 		approveFn = func(tc agent.ToolCall, args json.RawMessage) (bool, error) {
-			if run.getPermMode() == "auto" {
-				return true, nil
-			}
 			appID := newInteractionID()
-			ch := run.registerApproval(appID)
-			defer run.clearApproval(appID)
-			run.publish("approval_request", gin.H{
+			ch := run.registerApproval(appID, gin.H{
 				"id":      appID,
 				"name":    tc.Name,
 				"args":    string(args),
 				"summary": tc.Summary,
 			})
+			if ch == nil {
+				return true, nil
+			}
+			defer run.clearApproval(appID)
 			select {
 			case decision := <-ch:
-				if decision == "always" {
-					run.setPermMode("auto")
-					return true, nil
-				}
-				return decision == "approved", nil
+				return decision == "approved" || decision == "always", nil
 			case <-runCtx.Done():
 				return false, runCtx.Err()
 			case <-time.After(5 * time.Minute):
@@ -723,6 +736,7 @@ func (h *Handler) Chat(c *gin.Context) {
 	}
 
 	var totalUsage agent.Usage
+	launched = true
 	go func() {
 		defer cancelRun()
 		defer func() {
@@ -817,7 +831,10 @@ func (h *Handler) Chat(c *gin.Context) {
 			thread.InputTokens += totalUsage.InputTokens
 			thread.OutputTokens += totalUsage.OutputTokens
 			thread.UpdatedAt = now
-			_ = h.db.WithContext(context.Background()).Save(thread).Error
+			_ = h.db.WithContext(context.Background()).Model(&OpsAgentThread{}).Where("id = ?", thread.ID).Updates(map[string]any{
+				"model": thread.Model, "input_tokens": gorm.Expr("input_tokens + ?", totalUsage.InputTokens),
+				"output_tokens": gorm.Expr("output_tokens + ?", totalUsage.OutputTokens), "updated_at": now,
+			}).Error
 		}
 
 		if runErr != nil {
@@ -906,11 +923,14 @@ func (h *Handler) Approve(c *gin.Context) {
 		return
 	}
 	decision := strings.ToLower(strings.TrimSpace(req.Decision))
+	if decision != "approved" && decision != "always" && decision != "denied" {
+		response.Fail(c, response.CodeBadRequest, "无效的审批操作")
+		return
+	}
 	if !run.resolveApproval(req.ID, decision) {
 		response.Fail(c, response.CodeNotFound, "审批请求不存在或已过期")
 		return
 	}
-	run.publish("approval_resolved", gin.H{"id": req.ID, "decision": decision})
 	response.OK(c, gin.H{"ok": true})
 }
 
@@ -933,7 +953,6 @@ func (h *Handler) Answer(c *gin.Context) {
 		response.Fail(c, response.CodeNotFound, "提问请求不存在或已过期")
 		return
 	}
-	run.publish("ask_resolved", gin.H{"id": req.ID, "answer": req.Answer})
 	response.OK(c, gin.H{"ok": true})
 }
 

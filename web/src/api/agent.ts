@@ -62,6 +62,8 @@ export interface AgentThread {
   outputTokens: number;
   createdAt: string;
   updatedAt: string;
+  running?: boolean;
+  waiting?: boolean;
 }
 
 export interface AgentToolCall {
@@ -272,7 +274,10 @@ async function readAgentSSE(
   let currentData = '';
 
   const dispatch = () => {
-    if (!currentData) return;
+    if (!currentData) {
+      currentEvent = '';
+      return;
+    }
     try {
       const parsed = JSON.parse(currentData) as Record<string, unknown>;
       const evType = currentEvent || String(parsed.type || '');

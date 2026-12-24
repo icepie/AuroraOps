@@ -45,6 +45,8 @@ type OpsAgentThread struct {
 	DeviceID      uint64    `gorm:"index;not null;default:0" json:"deviceId"`
 	DeviceIDsJSON string    `gorm:"size:2048;not null;default:'[]'" json:"-"`
 	DeviceIDs     []uint64  `gorm:"-" json:"deviceIds"`
+	Running       bool      `gorm:"-" json:"running"`
+	Waiting       bool      `gorm:"-" json:"waiting"`
 	Model         string    `gorm:"size:128;not null;default:''" json:"model"`
 	InputTokens   int       `gorm:"not null;default:0" json:"inputTokens"`
 	OutputTokens  int       `gorm:"not null;default:0" json:"outputTokens"`

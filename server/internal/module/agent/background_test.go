@@ -16,6 +16,52 @@ import (
 	"auroraops/internal/module/ops"
 )
 
+func TestAlwaysApprovalResolvesPendingRequestsAndReplays(t *testing.T) {
+	run := newActiveRun(1, 7, "ask", func() {})
+	first := run.registerApproval("first", map[string]string{"id": "first"})
+	second := run.registerApproval("second", map[string]string{"id": "second"})
+	if first == nil || second == nil {
+		t.Fatal("ask mode must register approval requests")
+	}
+	if !run.resolveApproval("first", "always") {
+		t.Fatal("expected first approval to resolve")
+	}
+	if got := <-first; got != "always" {
+		t.Fatalf("first decision = %q, want always", got)
+	}
+	if got := <-second; got != "always" {
+		t.Fatalf("pending decision = %q, want always", got)
+	}
+	if run.getPermMode() != "auto" {
+		t.Fatalf("permission mode = %q, want auto", run.getPermMode())
+	}
+	if next := run.registerApproval("third", map[string]string{"id": "third"}); next != nil {
+		t.Fatal("future approvals must be bypassed after allow-all decision")
+	}
+
+	events, _, _ := run.readFrom(0)
+	var resolved int
+	for _, event := range events {
+		if event.Event != "approval_resolved" {
+			continue
+		}
+		var data struct {
+			ID       string `json:"id"`
+			Decision string `json:"decision"`
+		}
+		if err := json.Unmarshal(event.Data, &data); err != nil {
+			t.Fatalf("decode approval resolution: %v", err)
+		}
+		if data.Decision != "always" {
+			t.Fatalf("replayed decision = %q, want always", data.Decision)
+		}
+		resolved++
+	}
+	if resolved != 2 {
+		t.Fatalf("replayed %d resolution events, want 2", resolved)
+	}
+}
+
 func TestChatContinuesAfterClientDisconnectAndLiveReplays(t *testing.T) {
 	r, gdb := setupTestEnv(t)
 	gdb.Create(&ops.OpsDevice{Name: "TestNode-01", Hostname: "node01", IP: "10.0.0.5", OsName: "Linux"})

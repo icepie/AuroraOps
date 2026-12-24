@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -32,6 +33,9 @@ type toolDeps struct {
 // canUseDevice checks the caller's device access snapshot captured when the
 // run started. Background runs must not depend on a gin.Context lifetime.
 func (d *toolDeps) canUseDevice(id uint64) bool {
+	if len(d.selectedDeviceIDs) > 0 && !slices.Contains(d.selectedDeviceIDs, id) {
+		return false
+	}
 	if d.allowedDeviceIDs != nil {
 		return d.allowedDeviceIDs[id]
 	}
