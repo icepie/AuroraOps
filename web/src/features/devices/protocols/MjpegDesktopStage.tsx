@@ -7,7 +7,7 @@ export interface MjpegDesktopStageProps {
   stageRef: RefObject<HTMLDivElement | null>;
   lastMoveSentRef: MutableRefObject<number>;
   hasFrame: boolean;
-  fit: 'fit' | 'actual';
+  fit: 'fit' | 'fill' | 'actual';
   controlling: boolean;
   showCursor: boolean;
   remoteCssCursor?: string | null;
@@ -92,7 +92,11 @@ export function MjpegDesktopStage({
         className={cn(
           'rounded-lg border border-border-seam bg-black',
           (!active || !hasFrame) && 'hidden',
-          fit === 'fit' ? 'max-h-full max-w-full object-contain' : 'max-w-none',
+          fit === 'fit'
+            ? 'h-full w-full object-contain'
+            : fit === 'fill'
+              ? 'h-full w-full object-fill'
+              : 'max-w-none',
           controlling
             ? !showCursor
               ? 'cursor-none'

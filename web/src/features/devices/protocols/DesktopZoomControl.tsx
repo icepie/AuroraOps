@@ -2,28 +2,27 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
   Icon,
   cn,
 } from '../../../components/ui';
 
-export type DesktopZoom = 'fit' | number;
+/** Remmina-style scaling modes for remote desktop viewports. */
+export type DesktopScaleMode = 'fit' | 'fill' | 'actual';
 
-export const DESKTOP_ZOOM_STEPS = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
+export const DESKTOP_SCALE_OPTIONS: ReadonlyArray<{
+  mode: DesktopScaleMode;
+  label: string;
+  shortLabel: string;
+  hint: string;
+}> = [
+  { mode: 'fit', label: '等比缩放', shortLabel: '等比缩放', hint: '保持画面比例自动缩放铺满窗口' },
+  { mode: 'fill', label: '拉伸铺满', shortLabel: '拉伸铺满', hint: '拉伸填充整个显示区域（无黑边）' },
+  { mode: 'actual', label: '原始 1:1', shortLabel: '1:1 原始', hint: '按远程原生像素 1:1 显示，超出可滚动' },
+];
 
-export function formatDesktopZoom(zoom: DesktopZoom): string {
-  return zoom === 'fit' ? '适配' : `${Math.round(zoom * 100)}%`;
-}
-
-export function stepDesktopZoom(current: DesktopZoom, direction: 'in' | 'out'): DesktopZoom {
-  const numeric = current === 'fit' ? 1 : current;
-  if (direction === 'in') {
-    const next = DESKTOP_ZOOM_STEPS.find((s) => s > numeric + 0.01);
-    return next ?? DESKTOP_ZOOM_STEPS[DESKTOP_ZOOM_STEPS.length - 1];
-  }
-  const prev = [...DESKTOP_ZOOM_STEPS].reverse().find((s) => s < numeric - 0.01);
-  return prev ?? DESKTOP_ZOOM_STEPS[0];
+export function formatDesktopScale(mode: DesktopScaleMode): string {
+  return DESKTOP_SCALE_OPTIONS.find((o) => o.mode === mode)?.shortLabel ?? '等比缩放';
 }
 
 export function DesktopSvgIcon({
@@ -31,7 +30,14 @@ export function DesktopSvgIcon({
   size = 14,
   className,
 }: {
-  name: 'zoomIn' | 'zoomOut' | 'maximize' | 'minimize' | 'volumeOn' | 'volumeOff' | 'camera' | 'power';
+  name:
+    | 'scale'
+    | 'maximize'
+    | 'minimize'
+    | 'volumeOn'
+    | 'volumeOff'
+    | 'camera'
+    | 'power';
   size?: number;
   className?: string;
 }) {
@@ -49,18 +55,11 @@ export function DesktopSvgIcon({
   };
 
   switch (name) {
-    case 'zoomOut':
+    case 'scale':
       return (
         <svg {...common}>
-          <circle cx="7.25" cy="7.25" r="4.75" />
-          <path d="M5.25 7.25h4M10.75 10.75L14 14" />
-        </svg>
-      );
-    case 'zoomIn':
-      return (
-        <svg {...common}>
-          <circle cx="7.25" cy="7.25" r="4.75" />
-          <path d="M5.25 7.25h4M7.25 5.25v4M10.75 10.75L14 14" />
+          <rect x="2" y="3" width="12" height="10" rx="1.5" />
+          <path d="M5 10V6h4M11 6v4H7" />
         </svg>
       );
     case 'maximize':
@@ -105,86 +104,44 @@ export function DesktopSvgIcon({
   }
 }
 
-export function DesktopZoomControl({
-  zoom,
+/** Remmina-style scaling mode selector for the primary desktop toolbar. */
+export function DesktopScaleControl({
+  mode,
   onChange,
-  variant = 'toolbar',
   className,
 }: {
-  zoom: DesktopZoom;
-  onChange: (next: DesktopZoom) => void;
-  variant?: 'toolbar' | 'hud';
+  mode: DesktopScaleMode;
+  onChange: (next: DesktopScaleMode) => void;
   className?: string;
 }) {
-  const isHud = variant === 'hud';
-  const btnCls = isHud
-    ? 'inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-zinc-200 transition-colors hover:bg-white/15 hover:text-white disabled:opacity-40'
-    : 'inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground disabled:opacity-40';
-
   return (
-    <div
-      role="group"
-      aria-label="画面缩放"
-      className={cn(
-        'inline-flex items-center gap-0.5 rounded-lg p-0.5 select-none',
-        isHud ? 'bg-white/10' : 'bg-surface-recessed',
-        className,
-      )}
-    >
-      <button
-        type="button"
-        aria-label="缩小画面"
-        title="缩小"
-        disabled={typeof zoom === 'number' && zoom <= DESKTOP_ZOOM_STEPS[0]}
-        onClick={() => onChange(stepDesktopZoom(zoom, 'out'))}
-        className={btnCls}
-      >
-        <DesktopSvgIcon name="zoomOut" size={13} />
-      </button>
-
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <button
-            type="button"
-            aria-label="缩放比例"
-            title="选择画面缩放模式"
-            className={cn(
-              'inline-flex h-6 min-w-[3.25rem] cursor-pointer items-center justify-center rounded-md px-1.5 font-mono text-[11px] tabular-nums transition-colors',
-              isHud
-                ? 'text-zinc-100 hover:bg-white/15'
-                : 'text-foreground hover:bg-state-hover',
-            )}
-          >
-            {formatDesktopZoom(zoom)}
-          </button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="center" sideOffset={6} className="min-w-32">
-          <DropdownMenuItem onSelect={() => onChange('fit')}>
-            <span className="flex-1">适配窗口</span>
-            {zoom === 'fit' && <Icon name="check" className="size-3.5 shrink-0" />}
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          aria-label="缩放模式"
+          title="切换远程画面缩放模式（Remmina 风格）"
+          className={cn(
+            'inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md bg-surface-recessed px-2 text-xs text-foreground transition-colors hover:bg-state-hover select-none',
+            className,
+          )}
+        >
+          <DesktopSvgIcon name="scale" size={13} className="text-muted-foreground" />
+          <span>{formatDesktopScale(mode)}</span>
+          <Icon name="chevronDown" size={12} className="text-muted-foreground" />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="center" sideOffset={6} className="w-56">
+        {DESKTOP_SCALE_OPTIONS.map((opt) => (
+          <DropdownMenuItem key={opt.mode} onSelect={() => onChange(opt.mode)}>
+            <span className="min-w-0 flex-1">
+              <span className="block font-medium">{opt.label}</span>
+              <span className="block text-2xs text-muted-foreground">{opt.hint}</span>
+            </span>
+            {mode === opt.mode && <Icon name="check" className="size-3.5 shrink-0" />}
           </DropdownMenuItem>
-          <DropdownMenuSeparator />
-          {DESKTOP_ZOOM_STEPS.map((step) => (
-            <DropdownMenuItem key={step} onSelect={() => onChange(step)}>
-              <span className="flex-1 font-mono tabular-nums">
-                {Math.round(step * 100)}%{step === 1 ? ' (1:1)' : ''}
-              </span>
-              {zoom === step && <Icon name="check" className="size-3.5 shrink-0" />}
-            </DropdownMenuItem>
-          ))}
-        </DropdownMenuContent>
-      </DropdownMenu>
-
-      <button
-        type="button"
-        aria-label="放大画面"
-        title="放大"
-        disabled={typeof zoom === 'number' && zoom >= DESKTOP_ZOOM_STEPS[DESKTOP_ZOOM_STEPS.length - 1]}
-        onClick={() => onChange(stepDesktopZoom(zoom, 'in'))}
-        className={btnCls}
-      >
-        <DesktopSvgIcon name="zoomIn" size={13} />
-      </button>
-    </div>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }

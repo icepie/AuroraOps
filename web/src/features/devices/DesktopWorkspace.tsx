@@ -2,7 +2,11 @@
 import type { AirhandAudioStatus } from './airhand/AirhandCanvas';
 import { AirhandControls } from './protocols/AirhandControls';
 import { DesktopFullscreenBar } from './protocols/DesktopFullscreenBar';
-import { DesktopSvgIcon, DesktopZoomControl, type DesktopZoom } from './protocols/DesktopZoomControl';
+import {
+  DesktopScaleControl,
+  DesktopSvgIcon,
+  type DesktopScaleMode,
+} from './protocols/DesktopZoomControl';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Device } from '../../api/contracts';
 import { createApiClient } from '../../api/client';
@@ -1860,18 +1864,22 @@ export function DesktopWorkspace({
   };
 
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [zoom, setZoom] = useState<DesktopZoom>(() => (settings.fit === 'actual' ? 1 : 'fit'));
+  const [scaleMode, setScaleMode] = useState<DesktopScaleMode>(() =>
+    settings.fit === 'actual' ? 'actual' : settings.gpuStretch ? 'fill' : 'fit',
+  );
 
-  const handleZoomChange = useCallback(
-    (next: DesktopZoom) => {
-      setZoom(next);
-      if (next === 'fit') {
-        if (settings.fit !== 'fit') updateSettings({ fit: 'fit' });
-      } else if (settings.fit !== 'actual') {
-        updateSettings({ fit: 'actual' });
+  const handleScaleModeChange = useCallback(
+    (next: DesktopScaleMode) => {
+      setScaleMode(next);
+      if (next === 'actual') {
+        updateSettings({ fit: 'actual', gpuStretch: false });
+      } else if (next === 'fill') {
+        updateSettings({ fit: 'fit', gpuStretch: true });
+      } else {
+        updateSettings({ fit: 'fit', gpuStretch: false });
       }
     },
-    [settings.fit, updateSettings],
+    [updateSettings],
   );
 
   useEffect(() => {
@@ -2167,7 +2175,7 @@ export function DesktopWorkspace({
             </Button>
           </Tooltip>
           <span className="session-separator" aria-hidden="true" />
-          <DesktopZoomControl zoom={zoom} onChange={handleZoomChange} />
+          <DesktopScaleControl mode={scaleMode} onChange={handleScaleModeChange} />
           <Button
             kind={settingsOpen ? 'secondary' : 'quiet'}
             aria-expanded={settingsOpen}
@@ -2447,15 +2455,13 @@ export function DesktopWorkspace({
             label="视图"
             layout="inline"
             size="compact"
-            value={settings.fit}
+            value={scaleMode}
             options={[
-              { value: 'fit', label: '适配' },
+              { value: 'fit', label: '等比缩放' },
+              { value: 'fill', label: '拉伸铺满' },
               { value: 'actual', label: '原始 1:1' },
             ]}
-            onValueChange={(fit) => {
-              updateSettings({ fit });
-              setZoom(fit === 'actual' ? 1 : 'fit');
-            }}
+            onValueChange={(v) => handleScaleModeChange(v as DesktopScaleMode)}
           />
 
           {protocol !== 'airhand' && (
@@ -2704,7 +2710,7 @@ export function DesktopWorkspace({
             ? 'flex-col items-stretch justify-start overflow-hidden'
             : cn(
                 'overflow-auto',
-                settings.fit === 'actual' || typeof zoom === 'number'
+                scaleMode === 'actual'
                   ? 'items-start justify-start'
                   : 'items-center justify-center',
               ),
@@ -2716,8 +2722,8 @@ export function DesktopWorkspace({
           frameLine={frameLine}
           controlling={controlling}
           onToggleControl={() => updateSettings({ control: !settings.control })}
-          zoom={zoom}
-          onZoomChange={handleZoomChange}
+          scaleMode={scaleMode}
+          onScaleModeChange={handleScaleModeChange}
           showAudio={protocol === 'airhand'}
           audioEnabled={audioStatus.enabled}
           audioDisabled={state !== 'connected' || !audioAllowed || !audioStatus.available}
@@ -2812,9 +2818,8 @@ export function DesktopWorkspace({
             wsUrl={airhandWsUrl}
             token={token}
             controlEnabled={settings.control && hasFrame}
-            fit={settings.fit}
+            fit={scaleMode}
             fullscreen={isFullscreen}
-            zoom={zoom}
             quality={airhandQuality}
             selectedDisplay={selectedSource || 'auto'}
             onConnected={() => {
@@ -2860,55 +2865,36 @@ export function DesktopWorkspace({
           />
         )}
         {protocol === 'weylus' && (
-          <div
-            className={cn(
-              'flex min-h-0 w-full flex-1',
-              typeof zoom === 'number' ? 'overflow-auto' : 'overflow-hidden',
-            )}
-          >
-            <div
-              className="m-auto flex h-full w-full min-h-0 flex-1"
-              style={typeof zoom === 'number' ? ({ zoom } as React.CSSProperties) : undefined}
-            >
-              <WeylusDesktopStage
-                viewerRef={viewerRef}
-                videoRef={videoRef}
-                overlayRef={overlayRef}
-                hasFrame={hasFrame}
-                controlling={controlling}
-                showCursor={settings.showCursor}
-                objectFit={gpuObjectFit}
-                state={state}
-                errorMsg={errorMsg}
-                disconnected={disconnected}
-                onVideoDims={setVideoDims}
-              />
-            </div>
-          </div>
-        )}
-        <div
-          className={cn(
-            protocol === 'mjpeg' ? 'm-auto flex shrink-0 items-center justify-center' : 'hidden',
-          )}
-          style={protocol === 'mjpeg' && typeof zoom === 'number' ? ({ zoom } as React.CSSProperties) : undefined}
-        >
-          <MjpegDesktopStage
-            active={protocol === 'mjpeg'}
-            canvasRef={canvasRef}
-            stageRef={stageRef}
-            lastMoveSentRef={lastMoveSentRef}
+          <WeylusDesktopStage
+            viewerRef={viewerRef}
+            videoRef={videoRef}
+            overlayRef={overlayRef}
             hasFrame={hasFrame}
-            fit={settings.fit}
             controlling={controlling}
             showCursor={settings.showCursor}
-            remoteCssCursor={remoteCssCursor}
+            objectFit={gpuObjectFit}
             state={state}
             errorMsg={errorMsg}
             disconnected={disconnected}
-            mapPointerCoords={mapPointerCoords}
-            sendInput={sendInput}
+            onVideoDims={setVideoDims}
           />
-        </div>
+        )}
+        <MjpegDesktopStage
+          active={protocol === 'mjpeg'}
+          canvasRef={canvasRef}
+          stageRef={stageRef}
+          lastMoveSentRef={lastMoveSentRef}
+          hasFrame={hasFrame}
+          fit={scaleMode}
+          controlling={controlling}
+          showCursor={settings.showCursor}
+          remoteCssCursor={remoteCssCursor}
+          state={state}
+          errorMsg={errorMsg}
+          disconnected={disconnected}
+          mapPointerCoords={mapPointerCoords}
+          sendInput={sendInput}
+        />
       </div>
     </Card>
   );

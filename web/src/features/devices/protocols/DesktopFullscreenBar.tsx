@@ -4,11 +4,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { Icon, cn } from '../../../components/ui';
 import {
-  DESKTOP_ZOOM_STEPS,
+  DESKTOP_SCALE_OPTIONS,
   DesktopSvgIcon,
-  formatDesktopZoom,
-  stepDesktopZoom,
-  type DesktopZoom,
+  formatDesktopScale,
+  type DesktopScaleMode,
 } from './DesktopZoomControl';
 
 export interface FullscreenShortcutItem {
@@ -22,8 +21,8 @@ export interface DesktopFullscreenBarProps {
   frameLine: string;
   controlling: boolean;
   onToggleControl: () => void;
-  zoom: DesktopZoom;
-  onZoomChange: (next: DesktopZoom) => void;
+  scaleMode: DesktopScaleMode;
+  onScaleModeChange: (next: DesktopScaleMode) => void;
   showAudio?: boolean;
   audioEnabled?: boolean;
   audioDisabled?: boolean;
@@ -46,8 +45,8 @@ export function DesktopFullscreenBar({
   frameLine,
   controlling,
   onToggleControl,
-  zoom,
-  onZoomChange,
+  scaleMode,
+  onScaleModeChange,
   showAudio,
   audioEnabled,
   audioDisabled,
@@ -206,71 +205,40 @@ export function DesktopFullscreenBar({
           </button>
         )}
 
-        {/* In-tree zoom controls (fullscreen-safe, no document.body Portal) */}
-        <div className="relative inline-flex items-center gap-0.5 rounded-full bg-white/10 p-0.5">
+        {/* Remmina-style scaling mode menu (in-tree, fullscreen-safe) */}
+        <div className="relative">
           <button
             type="button"
-            aria-label="缩小画面"
-            title="缩小"
-            disabled={typeof zoom === 'number' && zoom <= DESKTOP_ZOOM_STEPS[0]}
-            onClick={() => onZoomChange(stepDesktopZoom(zoom, 'out'))}
-            className="inline-flex size-6 cursor-pointer items-center justify-center rounded-full text-zinc-200 hover:bg-white/15 hover:text-white disabled:opacity-40"
-          >
-            <DesktopSvgIcon name="zoomOut" size={13} />
-          </button>
-          <button
-            type="button"
-            aria-label="缩放比例"
+            aria-label="缩放模式"
             aria-expanded={openMenu === 'zoom'}
             onClick={() => setOpenMenu((m) => (m === 'zoom' ? null : 'zoom'))}
-            className="inline-flex h-6 min-w-[3.25rem] cursor-pointer items-center justify-center rounded-full px-1.5 font-mono text-[11px] text-zinc-100 tabular-nums hover:bg-white/15"
+            className={cn(hudBtn, openMenu === 'zoom' && 'bg-white/16 text-white')}
           >
-            {formatDesktopZoom(zoom)}
-          </button>
-          <button
-            type="button"
-            aria-label="放大画面"
-            title="放大"
-            disabled={typeof zoom === 'number' && zoom >= DESKTOP_ZOOM_STEPS[DESKTOP_ZOOM_STEPS.length - 1]}
-            onClick={() => onZoomChange(stepDesktopZoom(zoom, 'in'))}
-            className="inline-flex size-6 cursor-pointer items-center justify-center rounded-full text-zinc-200 hover:bg-white/15 hover:text-white disabled:opacity-40"
-          >
-            <DesktopSvgIcon name="zoomIn" size={13} />
+            <DesktopSvgIcon name="scale" size={14} />
+            <span>{formatDesktopScale(scaleMode)}</span>
           </button>
           {openMenu === 'zoom' && (
             <div
               role="menu"
               style={{ backdropFilter: 'blur(20px) saturate(160%)' }}
-              className="absolute top-[calc(100%+10px)] left-1/2 z-50 min-w-36 -translate-x-1/2 rounded-xl border border-white/15 bg-zinc-900/94 p-1 text-xs text-zinc-100 shadow-2xl"
+              className="absolute top-[calc(100%+10px)] left-1/2 z-50 w-56 -translate-x-1/2 rounded-xl border border-white/15 bg-zinc-900/94 p-1 text-xs text-zinc-100 shadow-2xl"
             >
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  onZoomChange('fit');
-                  setOpenMenu(null);
-                }}
-                className="flex w-full cursor-pointer items-center justify-between rounded-lg px-2.5 py-1.5 text-left hover:bg-white/14"
-              >
-                <span>适配窗口</span>
-                {zoom === 'fit' && <Icon name="check" size={13} />}
-              </button>
-              <div className="my-1 h-px bg-white/12" />
-              {DESKTOP_ZOOM_STEPS.map((step) => (
+              {DESKTOP_SCALE_OPTIONS.map((opt) => (
                 <button
-                  key={step}
+                  key={opt.mode}
                   type="button"
                   role="menuitem"
                   onClick={() => {
-                    onZoomChange(step);
+                    onScaleModeChange(opt.mode);
                     setOpenMenu(null);
                   }}
-                  className="flex w-full cursor-pointer items-center justify-between rounded-lg px-2.5 py-1.5 text-left font-mono tabular-nums hover:bg-white/14"
+                  className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-white/14"
                 >
-                  <span>
-                    {Math.round(step * 100)}%{step === 1 ? ' (1:1)' : ''}
+                  <span className="min-w-0 flex-1">
+                    <span className="block font-medium text-white">{opt.label}</span>
+                    <span className="block text-[11px] text-zinc-400">{opt.hint}</span>
                   </span>
-                  {zoom === step && <Icon name="check" size={13} />}
+                  {scaleMode === opt.mode && <Icon name="check" size={13} className="shrink-0" />}
                 </button>
               ))}
             </div>
