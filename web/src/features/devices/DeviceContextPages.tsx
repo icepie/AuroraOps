@@ -1,6 +1,6 @@
 import { Suspense, lazy, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { getDevice, getDevices, getLocationOptions } from '../../api/operations';
 import { PageContent, PageHeader, PageShell } from '../../components/patterns';
 import {
@@ -76,7 +76,6 @@ export function DeviceContextWorkspacePage({ kind }: { kind: DeviceContextKind }
   const token = session?.token ?? '';
   const canLocation = can('/opsLocation/option');
   const canDepartment = can('/dept/option');
-  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const selectedId = searchParams.get('deviceId') ?? '';
   const validId = /^[1-9][0-9]*$/.test(selectedId) ? selectedId : '';
@@ -193,20 +192,30 @@ export function DeviceContextWorkspacePage({ kind }: { kind: DeviceContextKind }
                 </div>
 
                 {validId && (
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {WORKSPACE_LINKS.filter((item) => item.kind !== kind).map((item) => (
-                      <Link
-                        key={item.kind}
-                        to={`${item.path}?deviceId=${validId}`}
-                        className="button button--quiet button--standard inline-flex items-center gap-1.5 no-underline"
-                      >
-                        <Icon name={item.icon} size={14} />
-                        {item.label}
-                      </Link>
-                    ))}
-                    <Button kind="secondary" onClick={() => navigate(`/devices/${validId}`)}>
-                      设备详情
-                    </Button>
+                  <div className="inline-flex items-center gap-0.5 rounded-lg border border-border-seam bg-surface-recessed/70 p-0.5">
+                    {WORKSPACE_LINKS.map((item) => {
+                      const active = item.kind === kind;
+                      return (
+                        <Link
+                          key={item.kind}
+                          to={`${item.path}?deviceId=${validId}`}
+                          className={`inline-flex h-6 items-center gap-1.5 rounded-md px-2 text-xs no-underline transition-colors ${
+                            active
+                              ? 'bg-card font-medium text-foreground shadow-xs'
+                              : 'text-muted-foreground hover:text-foreground'
+                          }`}
+                        >
+                          <Icon name={item.icon} size={12} />
+                          <span>{item.label}</span>
+                        </Link>
+                      );
+                    })}
+                    <Link
+                      to={`/devices/${validId}`}
+                      className="inline-flex h-6 items-center rounded-md px-2 text-xs text-muted-foreground no-underline transition-colors hover:text-foreground"
+                    >
+                      详情
+                    </Link>
                   </div>
                 )}
               </div>

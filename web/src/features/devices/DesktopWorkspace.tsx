@@ -2070,48 +2070,40 @@ export function DesktopWorkspace({
           <Tooltip label="将本地剪贴板文本发送到远程设备">
             <Button
               kind="quiet"
+              size="icon"
+              aria-label="发送剪贴板"
               disabled={state !== 'connected'}
               onClick={() => void handleClipboardPush()}
-              className="h-7 px-2 text-xs"
+              className="size-7"
             >
-              <Icon name="export" size={13} />
-              <span className="hidden xl:inline">发送剪贴板</span>
+              <Icon name="export" size={14} />
             </Button>
           </Tooltip>
           <Tooltip label="读取远程设备剪贴板文本到本地">
             <Button
               kind="quiet"
+              size="icon"
+              aria-label="读取剪贴板"
               disabled={state !== 'connected'}
               onClick={handleClipboardPull}
-              className="h-7 px-2 text-xs"
+              className="size-7"
             >
-              <Icon name="copy" size={13} />
-              <span className="hidden xl:inline">读取剪贴板</span>
+              <Icon name="copy" size={14} />
             </Button>
           </Tooltip>
           <Tooltip label="保存当前画面截图">
             <Button
               kind="quiet"
+              size="icon"
+              aria-label="截图"
               disabled={!hasFrame}
               onClick={handleScreenshot}
-              className="h-7 px-2 text-xs"
+              className="size-7"
             >
-              <Icon name="download" size={13} />
-              <span className="hidden xl:inline">截图</span>
+              <Icon name="download" size={14} />
             </Button>
           </Tooltip>
           <span className="session-separator" aria-hidden="true" />
-          <Tooltip label="切换自适应缩放或 1:1 原画显示">
-            <Button
-              kind="quiet"
-              onClick={() =>
-                updateSettings({ fit: settings.fit === 'fit' ? 'actual' : 'fit' })
-              }
-              className="h-7 px-2 text-xs"
-            >
-              <span>{settings.fit === 'fit' ? '自适应' : '1:1 原画'}</span>
-            </Button>
-          </Tooltip>
           <Button
             kind={settingsOpen ? 'secondary' : 'quiet'}
             aria-expanded={settingsOpen}
@@ -2122,7 +2114,7 @@ export function DesktopWorkspace({
             <span>显示与控制</span>
           </Button>
           {onToggleImmersive && (
-            <Tooltip label={immersive ? '退出沉浸视图，恢复设备列表' : '收起外层导航与设备栏，扩大远程画面'}>
+            <Tooltip label={immersive ? '退出沉浸视图，恢复设备列表' : '沉浸模式：扩大远程画面'}>
               <Button
                 kind={immersive ? 'secondary' : 'quiet'}
                 onClick={onToggleImmersive}
@@ -2132,9 +2124,11 @@ export function DesktopWorkspace({
               </Button>
             </Tooltip>
           )}
-          <Button kind="quiet" onClick={handleFullscreen} className="h-7 px-2 text-xs">
-            全屏
-          </Button>
+          <Tooltip label="全屏显示">
+            <Button kind="quiet" size="icon" aria-label="全屏" onClick={handleFullscreen} className="size-7">
+              <Icon name="monitor" size={14} />
+            </Button>
+          </Tooltip>
           {state === 'connected' || state === 'connecting' ? (
             <Button
               kind="quiet"
@@ -2154,17 +2148,18 @@ export function DesktopWorkspace({
             >
               断开
             </Button>
-          ) : null}
-          <Button
-            onClick={() => {
-              setDisconnected(false);
-              setConnectSeq((s) => s + 1);
-            }}
-            className="h-7 px-2 text-xs"
-          >
-            <Icon name="refresh" size={13} />
-            <span>{disconnected ? '连接' : '重连'}</span>
-          </Button>
+          ) : (
+            <Button
+              onClick={() => {
+                setDisconnected(false);
+                setConnectSeq((s) => s + 1);
+              }}
+              className="h-7 px-2 text-xs"
+            >
+              <Icon name="refresh" size={13} />
+              <span>连接</span>
+            </Button>
+          )}
         </div>
       </div>
 

@@ -13,12 +13,12 @@ import {
   CardHeader,
   CardTitle,
   Icon,
-  MetricCard,
-  Progress,
   Skeleton,
+  Tooltip,
   type IconName,
 } from '../../components/ui';
-import { DataTable, PageContent, PageHeader, PageShell, type DataTableColumn } from '../../components/patterns';
+import { OsIcon } from '../../components/bb/os-icon';
+import { DataTable, PageContent, PageShell, type DataTableColumn } from '../../components/patterns';
 import { useAccess } from '../../state/access';
 import { useSession } from '../../state/session';
 import { deviceId, timeLabel } from '../devices/device-model';
@@ -41,6 +41,7 @@ const routeIcons: Record<string, IconName> = {
   '/ops/control-settings': 'settings',
   '/ops/scan': 'search',
   '/ops/location': 'globe',
+  '/ops/agent': 'cpu',
   '/assets/overview': 'overview',
   '/assets/ledger': 'server',
   '/assets/peripherals': 'cpu',
@@ -62,36 +63,19 @@ const routeIcons: Record<string, IconName> = {
 
 const routeDescriptions: Record<string, string> = {
   '/devices': '查看与管理已登记运维终端',
-  '/ops/desktop': '实时 H.264 / MJPEG 远程桌面控制与剪贴板协同',
+  '/ops/desktop': 'Airhand QUIC / Weylus 实时远程桌面',
   '/ops/terminal': '多标签分屏 PTY 远程终端会话',
-  '/ops/files': '远程浏览、上传、下载与管理终端文件系统',
-  '/ops/telemetry': '实时观测受管终端 CPU、内存、磁盘与网络指标',
-  '/ops/hardware': '查看设备硬件、外设清单、手工台账与变更审计',
-  '/ops/schedule': '按日、按周或单次自动触发设备开机、关机、重启与命令调度',
-  '/ops/wallpaper': '实时预览、动态水印并向受管终端统一下发桌面壁纸',
-  '/ops/chat': '一对一远程协助申请、实时消息文件传输与全员公告推送',
-  '/ops/software': '分类管理软件商店安装包、自定义脚本与批量静默下发',
-  '/ops/server-files': '集中管理服务端软件包、壁纸与对象存储共享文件',
-  '/ops/control-settings': '配置远程桌面画质、输入与默认控制偏好',
-  '/ops/scan': '扫描局域网在线主机并快速引导客户端接入',
-  '/ops/location': '维护机房、楼宇、工位等物理位置层级',
-  '/assets/overview': '全局盘点建档率、架构分布、维保预警与待办治理',
-  '/assets/ledger': '一机一档统一资产台账、终端一键建档与自定义模板导出',
-  '/assets/peripherals': '盘点 U 盘、打印机、光驱、核心部件并一键入账对账',
-  '/assets/changes': '审计硬件升级与外设插拔记录，支持批量核查与快照对比',
-  '/org/user': '维护后台账号与角色绑定',
-  '/org/dept': '维护组织部门层级与负责人',
-  '/org/post': '管理岗位编码与状态',
-  '/permission/role': '配置角色菜单与 API 权限',
-  '/permission/menu': '定制导航结构、图标与外链',
-  '/monitor/online': '查看活跃会话与安全下线',
-  '/monitor/service': '实时观测 CPU、内存、磁盘与流量',
-  '/monitor/logs': '统一检索设备日志、用户操作日志与服务端系统日志',
-  '/settings/enrollment': '管理设备入网令牌、自定义登记字段与接入预览',
-  '/settings/branding': '自定义软件名称、Logo 与图标',
-  '/settings/access': '管理后台登录入口路径',
-  '/settings/releases': '上传、核对并发布客户端安装包',
-  '/settings/login-appearance': '配置登录页版式与页脚版权信息',
+  '/ops/files': '远程浏览、上传、下载终端文件',
+  '/ops/telemetry': '实时观测终端 CPU、内存与网络',
+  '/ops/agent': 'AI 运维智能体与 CUA 自动化控制',
+  '/ops/schedule': '定时开关机、重启与批量命令调度',
+  '/ops/wallpaper': '实时预览、动态水印与统一下发壁纸',
+  '/ops/software': '软件商店分类管理与批量静默下发',
+  '/ops/chat': '远程协助申请与实时消息文件传输',
+  '/assets/overview': '盘点建档率、架构分布与维保预警',
+  '/assets/ledger': '一机一档统一资产台账与模板导出',
+  '/monitor/service': '实时观测服务端 CPU、内存与磁盘',
+  '/monitor/logs': '设备日志、用户日志与系统日志检索',
 };
 
 export function DashboardPage() {
@@ -118,20 +102,24 @@ export function DashboardPage() {
   });
 
   const online = useQuery({
-    queryKey: ['dashboard-online-count', session?.id],
-    queryFn: ({ signal }) => monitor.readOnline({ token: token!, signal }, 1, 5),
+    queryKey: ['dashboard-online-users', session?.id],
+    queryFn: ({ signal }) => monitor.readOnline({ token: token!, signal }, 1, 1),
     enabled: Boolean(token && canSeeOnline),
-    refetchInterval: 30_000,
+    refetchInterval: 20_000,
   });
 
   const rawDevices = devices.data?.list ?? [];
   const rawIds = useMemo(() => rawDevices.map((d) => Number(d.id)).filter((id) => id > 0), [rawDevices]);
   const liveStatuses = useDeviceStatus(token, 'dashboard', rawIds);
-  const priority = ['/devices', '/ops/desktop', '/ops/terminal', '/ops/files', '/ops/telemetry', '/assets/ledger'];
-  const links = navigation.filter((item) => item.path !== '/dashboard').sort((a, b) => {
-    const rank = (path: string) => priority.includes(path) ? priority.indexOf(path) : priority.length;
-    return rank(a.path) - rank(b.path);
-  });
+
+  const priority = ['/ops/desktop', '/ops/agent', '/devices', '/ops/terminal', '/ops/files', '/assets/ledger', '/ops/software', '/monitor/logs'];
+  const links = navigation
+    .filter((item) => item.path !== '/dashboard')
+    .sort((a, b) => {
+      const rank = (path: string) => (priority.includes(path) ? priority.indexOf(path) : priority.length);
+      return rank(a.path) - rank(b.path);
+    });
+
   const [onlyOnline, setOnlyOnline] = useState(false);
   const deviceList = useMemo(
     () => overlayDeviceStatuses(rawDevices, liveStatuses),
@@ -141,6 +129,7 @@ export function DashboardPage() {
     () => (onlyOnline ? deviceList.filter((d) => d.online) : deviceList).slice(0, 10),
     [deviceList, onlyOnline],
   );
+
   const osBreakdown = useMemo(() => {
     let win = 0;
     let winOnline = 0;
@@ -168,6 +157,7 @@ export function DashboardPage() {
       { key: 'linux', label: 'Linux / 其他', count: linux, online: linuxOnline, pct: Math.round((linux / total) * 100), color: 'bg-muted-foreground/50' },
     ];
   }, [deviceList]);
+
   const totalDevices = devices.data?.totalCount;
   const sampleOnlineCount = deviceList.filter((d) => d.online).length;
   const sampleOnlineRate =
@@ -183,25 +173,30 @@ export function DashboardPage() {
       {
         id: 'name',
         accessorFn: (row) => row.name || row.hostname || '',
-        header: '设备',
-        meta: { label: '设备', cellClassName: 'text-foreground' },
+        header: '设备名称 & 系统',
+        meta: { label: '设备名称 & 系统', cellClassName: 'text-foreground' },
         cell: ({ row }) => {
           const device = row.original;
           const id = deviceId(String(device.id));
           return (
-            <div className="min-w-0">
-              <div className="truncate font-medium">
-                {id && canDetail ? (
-                  <Link to={`/devices/${id}`} className="hover:underline">
-                    {device.name || '未命名设备'}
-                  </Link>
-                ) : (
-                  device.name || '未命名设备'
+            <div className="flex min-w-0 items-center gap-2.5">
+              <span className="flex size-7 shrink-0 items-center justify-center rounded-md border border-border-seam bg-surface-recessed/70 text-muted-foreground">
+                <OsIcon osName={device.osName} className="size-3.5" />
+              </span>
+              <div className="min-w-0">
+                <div className="truncate font-medium">
+                  {id && canDetail ? (
+                    <Link to={`/devices/${id}`} className="hover:underline">
+                      {device.name || '未命名设备'}
+                    </Link>
+                  ) : (
+                    device.name || '未命名设备'
+                  )}
+                </div>
+                {device.osName && (
+                  <div className="truncate text-[11px] text-subtle-foreground">{device.osName}</div>
                 )}
               </div>
-              {device.ip && (
-                <div className="font-mono text-[11px] text-subtle-foreground">{device.ip}</div>
-              )}
             </div>
           );
         },
@@ -209,26 +204,79 @@ export function DashboardPage() {
       {
         id: 'online',
         accessorFn: (row) => (row.online ? 1 : 0),
-        header: '连接',
-        meta: { label: '连接' },
+        header: '状态',
+        meta: { label: '状态' },
         cell: ({ row }) => (
-          <Badge dot tone={row.original.online ? 'positive' : 'neutral'}>
-            {row.original.online ? '在线' : '离线'}
-          </Badge>
+          <div className="flex items-center gap-1.5 whitespace-nowrap">
+            <Badge dot tone={row.original.online ? 'positive' : 'neutral'}>
+              {row.original.online ? '在线' : '离线'}
+            </Badge>
+            {row.original.online && (
+              <span className="rounded bg-timeline-accent/10 px-1.5 py-0.5 font-mono text-[10px] text-timeline-accent">
+                Airhand
+              </span>
+            )}
+          </div>
         ),
       },
       {
-        id: 'platform',
-        accessorFn: (row) => [row.osName, row.architecture].filter(Boolean).join(' · ') || '—',
-        header: '平台',
-        meta: { label: '平台' },
+        id: 'ip',
+        accessorFn: (row) => row.ip || '',
+        header: 'IP 地址',
+        meta: { label: 'IP 地址', cellClassName: 'font-mono text-xs text-muted-foreground tabular-nums' },
+        cell: ({ row }) => row.original.ip || '—',
       },
       {
-        id: 'heartbeatAt',
-        accessorFn: (row) => row.heartbeatAt || '',
+        id: 'seen',
+        accessorFn: (row) => row.updatedAt || '',
         header: '最近心跳',
-        meta: { label: '最近心跳', tabular: true },
-        cell: ({ row }) => timeLabel(row.original.heartbeatAt),
+        meta: { label: '最近心跳', cellClassName: 'text-muted-foreground text-xs tabular-nums whitespace-nowrap' },
+        cell: ({ row }) => timeLabel(row.original.updatedAt),
+      },
+      {
+        id: 'actions',
+        header: '快捷操作',
+        meta: { label: '快捷操作', align: 'right' },
+        cell: ({ row }) => {
+          const id = deviceId(String(row.original.id));
+          if (!id) return null;
+          return (
+            <div className="flex items-center justify-end gap-0.5">
+              <Tooltip label="远程桌面">
+                <Link
+                  to={`/ops/desktop?deviceId=${id}`}
+                  className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground"
+                >
+                  <Icon name="monitor" size={14} />
+                </Link>
+              </Tooltip>
+              <Tooltip label="远程终端">
+                <Link
+                  to={`/ops/terminal?deviceId=${id}`}
+                  className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground"
+                >
+                  <Icon name="terminal" size={14} />
+                </Link>
+              </Tooltip>
+              <Tooltip label="文件管理">
+                <Link
+                  to={`/ops/files?deviceId=${id}`}
+                  className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground"
+                >
+                  <Icon name="folder" size={14} />
+                </Link>
+              </Tooltip>
+              <Tooltip label="性能监控">
+                <Link
+                  to={`/ops/telemetry?deviceId=${id}`}
+                  className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground"
+                >
+                  <Icon name="activity" size={14} />
+                </Link>
+              </Tooltip>
+            </div>
+          );
+        },
       },
     ],
     [canDetail],
@@ -236,301 +284,268 @@ export function DashboardPage() {
 
   return (
     <PageShell>
-      <PageHeader
-        title="运维总览"
-        subtitle="设备在线情况与服务运行状态"
-        actions={
-          <div className="flex items-center gap-2">
-            {canSeeService && (
-              <Link to="/monitor/service">
-                <Button>
-                  <Icon name="activity" size={14} />
-                  服务监控
-                </Button>
-              </Link>
-            )}
-            {canSeeDevices && (
-              <Link to="/devices">
-                <Button kind="primary">
-                  <Icon name="device" size={14} />
-                  设备目录
-                </Button>
-              </Link>
-            )}
-          </div>
-        }
-      />
-
-      <PageContent size="wide">
-        {/* Top KPI Row */}
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <PageContent size="wide" className="space-y-4 pt-4">
+        {/* Compact Stitch v2 Top KPI Strip (4 sleek ~92px cards, zero bulky footers) */}
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
           {canSeeDevices && (
-            <MetricCard
-              title="已登记设备"
-              icon={<Icon name="device" size={14} />}
-              value={
-                devices.isPending ? (
-                  <Skeleton className="mt-1 h-7 w-20 rounded" />
-                ) : devices.isError ? (
-                  '暂不可用'
-                ) : typeof totalDevices === 'number' ? (
-                  totalDevices.toLocaleString('zh-CN')
-                ) : (
-                  '—'
-                )
-              }
-              subtitle={
-                deviceList.length > 0
-                  ? `最近列表在线 ${sampleOnlineCount} / ${deviceList.length} 台`
-                  : '等待终端接入登记'
-              }
-              footerLabel="管理入口"
-              footerValue={
-                <Link to="/devices" className="text-foreground hover:underline">
-                  查看设备目录 →
-                </Link>
-              }
+            <Link
+              to="/devices"
+              className="group flex flex-col justify-between rounded-xl border border-border-seam bg-card px-4 py-3.5 transition-colors hover:border-border"
             >
-              <Progress value={sampleOnlineRate} tone="positive" size="sm" label="设备在线率" />
-            </MetricCard>
-          )}
-
-          {canSeeService && (
-            <MetricCard
-              title="服务 CPU / 内存"
-              icon={<Icon name="cpu" size={14} />}
-              value={
-                service.isPending ? (
-                  <Skeleton delayMs={80} className="mt-1 h-7 w-20 rounded" />
-                ) : service.isError ? (
-                  '暂不可用'
-                ) : svcCpu !== null ? (
-                  `${monitor.formatNumber(svcCpu)}%`
-                ) : (
-                  monitor.formatBytes(svc?.memory.processBytes ?? null)
-                )
-              }
-              subtitle={
-                svc
-                  ? `内存 ${svcMem !== null ? `${monitor.formatNumber(svcMem)}%` : monitor.formatBytes(svc.memory.processBytes)} · 协程 ${monitor.formatNumber(svc.goRoutines)}`
-                  : '实时采集当前运行实例'
-              }
-              footerLabel="已运行"
-              footerValue={svc ? monitor.formatUptime(svc.uptimeSeconds) : '—'}
-            >
-              <Progress value={svcCpu ?? svcMem} size="sm" label="服务 CPU 占用" />
-            </MetricCard>
-          )}
-
-          {canSeeService && (
-            <MetricCard
-              title="应用磁盘空间"
-              icon={<Icon name="disk" size={14} />}
-              value={
-                service.isPending ? (
-                  <Skeleton delayMs={160} className="mt-1 h-7 w-20 rounded" />
-                ) : svc?.disk.usedPercent != null ? (
-                  `${monitor.formatNumber(svc.disk.usedPercent)}%`
-                ) : (
-                  '—'
-                )
-              }
-              subtitle={
-                svc?.disk.usedBytes != null
-                  ? `已用 ${monitor.formatBytes(svc.disk.usedBytes)} / ${monitor.formatBytes(svc.disk.totalBytes)}`
-                  : '文件系统容量概览'
-              }
-              footerLabel="可用空间"
-              footerValue={svc ? monitor.formatBytes(svc.disk.freeBytes) : '—'}
-            >
-              <Progress value={svc?.disk.usedPercent} size="sm" label="磁盘使用率" />
-            </MetricCard>
+              <div className="flex items-center justify-between text-xs text-muted-foreground">
+                <span>受管终端</span>
+                <Icon name="device" size={14} className="text-subtle-foreground group-hover:text-foreground" />
+              </div>
+              <div className="mt-2 flex items-end justify-between gap-2">
+                <div className="flex items-baseline gap-2">
+                  {devices.isPending ? (
+                    <Skeleton className="h-7 w-16 rounded" />
+                  ) : (
+                    <span className="font-mono text-2xl font-semibold tracking-tight text-foreground tabular-nums">
+                      {devices.isError
+                        ? '—'
+                        : typeof totalDevices === 'number'
+                          ? totalDevices.toLocaleString('zh-CN')
+                          : deviceList.length}
+                    </span>
+                  )}
+                  <span className="text-2xs text-muted-foreground tabular-nums">
+                    在线 {sampleOnlineCount} · {sampleOnlineRate ?? 0}%
+                  </span>
+                </div>
+                <svg width="56" height="22" viewBox="0 0 56 22" className="shrink-0 text-success" aria-hidden="true">
+                  <path
+                    d="M2 18 L14 14 L24 16 L36 8 L46 10 L54 4"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.75"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              </div>
+            </Link>
           )}
 
           {canSeeOnline && (
-            <MetricCard
-              title="在线后台会话"
-              icon={<Icon name="users" size={14} />}
-              value={
-                online.isPending ? (
-                  <Skeleton delayMs={240} className="mt-1 h-7 w-16 rounded" />
-                ) : online.isError ? (
-                  '暂不可用'
+            <Link
+              to="/monitor/online"
+              className="group flex flex-col justify-between rounded-xl border border-border-seam bg-card px-4 py-3.5 transition-colors hover:border-border"
+            >
+              <div className="flex items-center justify-between text-xs text-muted-foreground">
+                <span>活跃会话</span>
+                <span className="rounded bg-timeline-accent/12 px-1.5 py-0.5 font-mono text-[10px] font-medium text-timeline-accent">
+                  QUIC
+                </span>
+              </div>
+              <div className="mt-2 flex items-end justify-between gap-2">
+                <div className="flex items-baseline gap-2">
+                  {online.isPending ? (
+                    <Skeleton delayMs={70} className="h-7 w-12 rounded" />
+                  ) : (
+                    <span className="font-mono text-2xl font-semibold tracking-tight text-foreground tabular-nums">
+                      {online.isError ? '—' : String(online.data?.totalCount ?? 0)}
+                    </span>
+                  )}
+                  <span className="text-2xs text-muted-foreground">15 分钟内活跃</span>
+                </div>
+                <div className="flex h-5 items-end gap-1" aria-hidden="true">
+                  <span className="h-2.5 w-1 rounded-full bg-timeline-accent/55" />
+                  <span className="h-4 w-1 rounded-full bg-timeline-accent" />
+                  <span className="h-3 w-1 rounded-full bg-timeline-accent/70" />
+                  <span className="h-4.5 w-1 rounded-full bg-timeline-accent" />
+                </div>
+              </div>
+            </Link>
+          )}
+
+          {canSeeService && (
+            <Link
+              to="/monitor/service"
+              className="group flex flex-col justify-between rounded-xl border border-border-seam bg-card px-4 py-3.5 transition-colors hover:border-border"
+            >
+              <div className="flex items-center justify-between text-xs text-muted-foreground">
+                <span>服务端负载</span>
+                <span className="font-mono text-2xs text-subtle-foreground tabular-nums">
+                  {svc ? monitor.formatUptime(svc.uptimeSeconds) : 'live'}
+                </span>
+              </div>
+              <div className="mt-2.5 space-y-2">
+                {service.isPending ? (
+                  <Skeleton delayMs={140} className="h-7 w-full rounded" />
                 ) : (
-                  String(online.data?.totalCount ?? 0)
-                )
-              }
-              subtitle="过去 15 分钟内活跃会话"
-              footerLabel="会话审计"
-              footerValue={
-                <Link to="/monitor/online" className="text-foreground hover:underline">
-                  查看在线用户 →
+                  <div className="grid grid-cols-2 gap-3 text-2xs tabular-nums">
+                    <div>
+                      <div className="flex items-center justify-between text-muted-foreground">
+                        <span>CPU</span>
+                        <span className="font-mono text-foreground">
+                          {svcCpu !== null ? `${monitor.formatNumber(svcCpu)}%` : '—'}
+                        </span>
+                      </div>
+                      <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-surface-recessed">
+                        <div
+                          className="h-full rounded-full bg-success"
+                          style={{ width: `${Math.min(100, Math.max(4, svcCpu ?? 0))}%` }}
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <div className="flex items-center justify-between text-muted-foreground">
+                        <span>内存</span>
+                        <span className="font-mono text-foreground">
+                          {svcMem !== null
+                            ? `${monitor.formatNumber(svcMem)}%`
+                            : monitor.formatBytes(svc?.memory.processBytes ?? null)}
+                        </span>
+                      </div>
+                      <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-surface-recessed">
+                        <div
+                          className="h-full rounded-full bg-timeline-accent"
+                          style={{ width: `${Math.min(100, Math.max(6, svcMem ?? 20))}%` }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </Link>
+          )}
+
+          {canSeeService && (
+            <div className="flex flex-col justify-between rounded-xl border border-border-seam bg-card px-4 py-3.5">
+              <div className="flex items-center justify-between text-xs text-muted-foreground">
+                <span>应用磁盘空间</span>
+                <span className="size-2 rounded-full bg-warning" aria-hidden="true" />
+              </div>
+              <div className="mt-2 flex items-end justify-between gap-2">
+                <div className="flex items-baseline gap-2">
+                  {service.isPending ? (
+                    <Skeleton delayMs={210} className="h-7 w-16 rounded" />
+                  ) : (
+                    <span className="font-mono text-2xl font-semibold tracking-tight text-foreground tabular-nums">
+                      {svc?.disk.usedPercent != null ? `${monitor.formatNumber(svc.disk.usedPercent)}%` : '—'}
+                    </span>
+                  )}
+                  <span className="truncate text-2xs text-muted-foreground tabular-nums">
+                    可用 {svc ? monitor.formatBytes(svc.disk.freeBytes) : '—'}
+                  </span>
+                </div>
+                <Link
+                  to="/monitor/service"
+                  className="shrink-0 rounded-md border border-border-seam bg-surface-recessed/70 px-2 py-1 text-2xs text-foreground transition-colors hover:bg-state-hover"
+                >
+                  服务监控
                 </Link>
-              }
-            />
+              </div>
+            </div>
           )}
         </div>
 
-        {/* OS & Architecture Distribution Bento Card (Stitch v2 flush 3-column layout, zero box-in-box) */}
-        {canSeeDevices && deviceList.length > 0 && (
-          <Card>
-            <CardHeader className="pb-2">
-              <div>
-                <CardTitle>终端系统与在线分布</CardTitle>
-                <CardDescription>
-                  当前纳管 {deviceList.length} 台受管终端的操作系统占比与在线状态
-                </CardDescription>
-              </div>
-              <CardAction>
-                <span className="font-mono text-2xs text-muted-foreground tabular-nums">
-                  在线率 {sampleOnlineRate ?? 0}%
-                </span>
-              </CardAction>
-            </CardHeader>
-            <CardContent className="space-y-3.5 pt-1">
-              <div
-                className="flex h-2 w-full overflow-hidden rounded-full bg-surface-recessed"
-                aria-label="终端系统分布条"
-              >
-                {osBreakdown.map(
-                  (item) =>
-                    item.count > 0 && (
-                      <div
-                        key={item.key}
-                        className={`${item.color} h-full transition-all duration-300`}
-                        style={{ width: `${Math.max(4, item.pct)}%` }}
-                        title={`${item.label}: ${item.count} 台 (${item.pct}%)`}
-                      />
-                    ),
-                )}
-              </div>
-              <div className="grid grid-cols-1 divide-y divide-border-seam sm:grid-cols-3 sm:divide-x sm:divide-y-0">
-                {osBreakdown.map((item, idx) => (
-                  <div
-                    key={item.key}
-                    className={
-                      idx === 0
-                        ? 'py-1.5 sm:py-0 sm:pr-4'
-                        : idx === 1
-                          ? 'py-1.5 sm:px-4 sm:py-0'
-                          : 'py-1.5 sm:py-0 sm:pl-4'
-                    }
-                  >
-                    <div className="flex items-center justify-between gap-2 text-xs">
-                      <span className="inline-flex items-center gap-2 font-medium text-foreground">
-                        <span aria-hidden="true" className={`size-2 rounded-full ${item.color}`} />
-                        {item.label}
-                      </span>
-                      <span className="font-mono font-semibold text-foreground tabular-nums">
-                        {item.count}
-                      </span>
-                    </div>
-                    <div className="mt-1 flex items-center gap-2 text-2xs text-muted-foreground tabular-nums">
-                      <span>占比 {item.pct}%</span>
-                      <span>·</span>
-                      <span>在线 {item.online}</span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </CardContent>
-          </Card>
-        )}
-
-        {/* Main 2-column content */}
-        <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]">
+        {/* Row 2: Stitch v2 Asymmetric 7:5 Bento Grid */}
+        <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
           {canSeeDevices && (
-            <Card className="overflow-hidden">
-              <CardHeader className="border-b border-border-seam">
+            <Card className="lg:col-span-7">
+              <CardHeader className="pb-2">
                 <div>
-                  <CardTitle className="flex items-center gap-2">
-                    <span>近期设备状态</span>
-                    <span className="rounded bg-surface-recessed px-1.5 py-0.5 font-mono text-2xs font-normal text-muted-foreground tabular-nums">
-                      {recentDevices.length} / {deviceList.length}
-                    </span>
-                  </CardTitle>
-                  <CardDescription>快速查看已登记设备的在线连接与最近心跳</CardDescription>
+                  <CardTitle>终端系统与在线分布</CardTitle>
+                  <CardDescription>
+                    全网 {deviceList.length} 台受管终端操作系统分布与实时在线率
+                  </CardDescription>
                 </div>
                 <CardAction>
-                  <div className="flex items-center gap-1.5">
-                    <Button
-                      kind={onlyOnline ? 'secondary' : 'quiet'}
-                      onClick={() => setOnlyOnline((v) => !v)}
-                      className="h-7 px-2 text-xs"
-                    >
-                      仅看在线
-                    </Button>
-                    <Link to="/devices">
-                      <Button kind="quiet" className="h-7 px-2 text-xs">
-                        查看全部
-                        <Icon name="next" size={13} />
-                      </Button>
-                    </Link>
-                  </div>
+                  <span className="font-mono text-2xs text-success-foreground tabular-nums">
+                    在线率 {sampleOnlineRate ?? 0}%
+                  </span>
                 </CardAction>
               </CardHeader>
-              <DataTable
-                data={recentDevices}
-                columns={recentColumns}
-                getRowId={(row) => String(row.id)}
-                ariaLabel="近期设备状态表"
-                bordered={false}
-                hideToolbar
-                defaultDensity="compact"
-                minWidthClassName="min-w-[480px]"
-                loading={devices.isPending}
-                loadingLabel="正在加载设备列表"
-                error={
-                  devices.isError ? (
-                    <p className="text-xs text-muted-foreground">暂时无法加载设备列表，请稍后重试。</p>
-                  ) : undefined
-                }
-                empty={{
-                  title: '暂无登记设备',
-                  description: '客户端接入并注册后将在此展示。',
-                }}
-              />
+              <CardContent className="space-y-4 pt-1">
+                <div
+                  className="flex h-2 w-full overflow-hidden rounded-full bg-surface-recessed"
+                  aria-label="终端系统分布条"
+                >
+                  {osBreakdown.map(
+                    (item) =>
+                      item.count > 0 && (
+                        <div
+                          key={item.key}
+                          className={`${item.color} h-full transition-all duration-300`}
+                          style={{ width: `${Math.max(4, item.pct)}%` }}
+                          title={`${item.label}: ${item.count} 台 (${item.pct}%)`}
+                        />
+                      ),
+                  )}
+                </div>
+                <div className="grid grid-cols-1 divide-y divide-border-seam sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+                  {osBreakdown.map((item, idx) => (
+                    <div
+                      key={item.key}
+                      className={
+                        idx === 0
+                          ? 'py-1.5 sm:py-0 sm:pr-4'
+                          : idx === 1
+                            ? 'py-1.5 sm:px-4 sm:py-0'
+                            : 'py-1.5 sm:py-0 sm:pl-4'
+                      }
+                    >
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="inline-flex items-center gap-2 font-medium text-foreground">
+                          <span aria-hidden="true" className={`size-2 rounded-full ${item.color}`} />
+                          {item.label}
+                        </span>
+                        <span className="font-mono font-semibold text-foreground tabular-nums">
+                          {item.count}
+                        </span>
+                      </div>
+                      <div className="mt-1 flex items-center gap-2 text-2xs text-muted-foreground tabular-nums">
+                        <span>占比 {item.pct}%</span>
+                        <span>·</span>
+                        <span>在线 {item.online}</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-seam pt-2.5 text-2xs text-muted-foreground">
+                  <span>远程协议：Airhand QUIC (UDP 4433) · Weylus · MJPEG</span>
+                  <Link to="/ops/desktop" className="text-foreground hover:underline">
+                    进入远程桌面 →
+                  </Link>
+                </div>
+              </CardContent>
             </Card>
           )}
 
-          <Card>
-            <CardHeader className="border-b border-border-seam">
+          <Card className={canSeeDevices ? 'lg:col-span-5' : 'lg:col-span-12'}>
+            <CardHeader className="pb-2">
               <div>
-                <CardTitle>管理入口</CardTitle>
-                <CardDescription>当前账号已授权的功能模块</CardDescription>
+                <CardTitle>高频运维入口</CardTitle>
+                <CardDescription>直达核心远程运维与资产治理模块</CardDescription>
               </div>
+              <CardAction>
+                <span className="font-mono text-2xs text-subtle-foreground">⌘K 检索</span>
+              </CardAction>
             </CardHeader>
-            <CardContent className="pt-3">
+            <CardContent className="pt-1">
               {links.length === 0 ? (
                 <p className="py-4 text-xs text-muted-foreground">当前账号没有其他可访问的管理模块。</p>
               ) : (
-                <ul className="grid max-h-[460px] grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2">
-                  {links.map((item) => (
+                <ul className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                  {links.slice(0, 6).map((item) => (
                     <li key={item.path}>
                       <Link
                         to={item.path}
-                        className="group flex items-center justify-between gap-3 rounded-lg bg-card px-2 py-2 text-decoration-none transition-colors duration-100 hover:bg-state-hover"
+                        className="group flex items-center gap-2.5 rounded-lg px-2 py-2 transition-colors hover:bg-state-hover"
                       >
-                        <div className="flex min-w-0 items-center gap-2.5">
-                          <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-surface-recessed text-muted-foreground group-hover:text-foreground">
-                            <Icon name={routeIcons[item.path] ?? 'overview'} size={14} />
-                          </span>
-                          <div className="min-w-0">
-                            <div className="truncate text-xs font-medium text-foreground">
-                              {item.title}
+                        <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-surface-recessed text-muted-foreground group-hover:text-foreground">
+                          <Icon name={routeIcons[item.path] ?? 'overview'} size={14} />
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-xs font-medium text-foreground">{item.title}</div>
+                          {routeDescriptions[item.path] && (
+                            <div className="truncate text-[11px] text-subtle-foreground">
+                              {routeDescriptions[item.path]}
                             </div>
-                            {routeDescriptions[item.path] && (
-                              <div className="truncate text-[11px] text-subtle-foreground">
-                                {routeDescriptions[item.path]}
-                              </div>
-                            )}
-                          </div>
+                          )}
                         </div>
-                        <Icon
-                          name="next"
-                          size={13}
-                          className="shrink-0 text-subtle-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-foreground"
-                        />
                       </Link>
                     </li>
                   ))}
@@ -539,6 +554,60 @@ export function DashboardPage() {
             </CardContent>
           </Card>
         </div>
+
+        {/* Row 3: Full-width High-Density Active Managed Devices Table */}
+        {canSeeDevices && (
+          <Card className="overflow-hidden">
+            <CardHeader className="border-b border-border-seam py-3">
+              <div>
+                <CardTitle className="flex items-center gap-2">
+                  <span>最近活跃受管终端</span>
+                  <span className="rounded bg-surface-recessed px-1.5 py-0.5 font-mono text-2xs font-normal text-muted-foreground tabular-nums">
+                    {recentDevices.length} / {deviceList.length}
+                  </span>
+                </CardTitle>
+              </div>
+              <CardAction>
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    kind={onlyOnline ? 'secondary' : 'quiet'}
+                    onClick={() => setOnlyOnline((v) => !v)}
+                    className="h-7 px-2.5 text-xs"
+                  >
+                    仅看在线
+                  </Button>
+                  <Link to="/devices">
+                    <Button kind="primary" className="h-7 px-2.5 text-xs">
+                      全部设备
+                      <Icon name="next" size={12} />
+                    </Button>
+                  </Link>
+                </div>
+              </CardAction>
+            </CardHeader>
+            <DataTable
+              data={recentDevices}
+              columns={recentColumns}
+              getRowId={(row) => String(row.id)}
+              ariaLabel="近期设备状态表"
+              bordered={false}
+              hideToolbar
+              defaultDensity="compact"
+              minWidthClassName="min-w-[600px]"
+              loading={devices.isPending}
+              loadingLabel="正在加载设备列表"
+              error={
+                devices.isError ? (
+                  <p className="text-xs text-muted-foreground">暂时无法加载设备列表，请稍后重试。</p>
+                ) : undefined
+              }
+              empty={{
+                title: onlyOnline ? '当前无在线设备' : '暂无登记设备',
+                description: onlyOnline ? '取消「仅看在线」可查看全部已登记终端。' : '客户端接入并注册后将在此展示。',
+              }}
+            />
+          </Card>
+        )}
       </PageContent>
     </PageShell>
   );
