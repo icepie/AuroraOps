@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createApiClient } from '../../api/client';
 import type { DeviceRow } from '../../api/contracts';
 import { TerminalLogViewer } from '../../components/bb/TerminalLogViewer';
-import { ConfirmDialog, PageContent, PageHeader, PageShell, SearchField, SingleSelect } from '../../components/patterns';
+import { ConfirmDialog, Drawer, PageContent, PageHeader, PageShell, SearchField, SingleSelect } from '../../components/patterns';
 import {
   appToast,
   Badge,
@@ -130,6 +130,7 @@ export function SoftwareDeployPage() {
   const [confirmation, setConfirmation] = useState<DeployConfirmation | null>(null);
   const [deletePackage, setDeletePackage] = useState<SoftwarePackage | null>(null);
   const [workspaceTab, setWorkspaceTab] = useState<'catalog' | 'deploy' | 'tasks'>('catalog');
+  const [taskDrawerOpen, setTaskDrawerOpen] = useState(false);
 
   const packagesQ = useQuery({
     queryKey: ['software-packages', session?.id],
@@ -330,6 +331,7 @@ export function SoftwareDeployPage() {
     onSuccess: async (result) => {
       queryClient.setQueryData(taskKey(result.task.id), result);
       setActiveTaskId(result.task.id);
+      setTaskDrawerOpen(true);
       setConfirmation(null);
       setSelectedDeviceIds([]);
       setWorkspaceTab('tasks');
@@ -839,7 +841,13 @@ export function SoftwareDeployPage() {
         {workspaceTab === 'tasks' && taskQ.isError && <div className="flex items-center gap-2"><Feedback tone="destructive" title="任务详情刷新失败。" /><Button onClick={() => void taskQ.refetch()}>重试</Button></div>}
 
         {workspaceTab === 'tasks' && activeTask && (
-          <Card>
+          <Drawer
+            open={taskDrawerOpen}
+            onOpenChange={setTaskDrawerOpen}
+            title={`下发回执 #${activeTask.task.id}`}
+            subtitle={activeTask.task.packageName}
+            widthClassName="max-w-[780px]"
+          >
             <CardHeader className="flex flex-wrap flex-row items-center justify-between gap-2 border-b border-border-seam">
               <div className="flex items-center gap-2">
                 <CardTitle className="text-sm">
@@ -914,7 +922,7 @@ export function SoftwareDeployPage() {
                 );
               })}
             </CardContent>
-          </Card>
+          </Drawer>
         )}
 
         {/* Recent Tasks */}
@@ -940,7 +948,7 @@ export function SoftwareDeployPage() {
                     <Button
                       kind="quiet"
                       aria-pressed={activeTaskId === t.id}
-                      onClick={() => setActiveTaskId(t.id)}
+                      onClick={() => { setActiveTaskId(t.id); setTaskDrawerOpen(true); }}
                     >
                       查看详情
                     </Button>

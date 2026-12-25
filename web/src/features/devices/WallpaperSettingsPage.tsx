@@ -9,7 +9,7 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, createApiClient } from '../../api/client';
 import { DeliveryTargets, useDeliveryDevices } from './DeliveryTargets';
-import { ConfirmDialog, PageContent, PageHeader, PageShell, SearchField, SingleSelect } from '../../components/patterns';
+import { ConfirmDialog, Drawer, PageContent, PageHeader, PageShell, PreviewDrawer, SearchField, SingleSelect } from '../../components/patterns';
 import {
   appToast,
   Badge,
@@ -262,6 +262,8 @@ export function WallpaperSettingsPage() {
   const [osFilter, setOsFilter] = useState<'all' | 'windows' | 'linux'>('all');
   const [driftFilter, setDriftFilter] = useState<'all' | 'drifted' | 'matched' | 'online'>('all');
   const [workspaceTab, setWorkspaceTab] = useState<'studio' | 'policy' | 'rollout' | 'receipt'>('studio');
+  const [previewDrawerOpen, setPreviewDrawerOpen] = useState(false);
+  const [receiptDrawerOpen, setReceiptDrawerOpen] = useState(false);
   const [jobId, setJobId] = useState<string | null>(null);
   const [pushConfirmation, setPushConfirmation] = useState<WallpaperPush | null>(null);
   const [checkConfirmation, setCheckConfirmation] = useState<WallpaperCheck | null>(null);
@@ -579,6 +581,7 @@ export function WallpaperSettingsPage() {
       setPushConfirmation(null);
       setResultFilter('all');
       setWorkspaceTab('receipt');
+      setReceiptDrawerOpen(true);
     },
   });
 
@@ -813,6 +816,12 @@ export function WallpaperSettingsPage() {
                   {(file || serverFilePath) && (
                     <Button kind="quiet" className="h-8 px-2 text-xs text-muted-foreground" onClick={clearWallpaper}>
                       清除
+                    </Button>
+                  )}
+                  {(previewReady || previewDenied) && (
+                    <Button kind="quiet" className="h-8 px-2 text-xs" onClick={() => setPreviewDrawerOpen(true)}>
+                      <Icon name="eye" size={13} />
+                      预览
                     </Button>
                   )}
                 </div>
@@ -1559,7 +1568,10 @@ export function WallpaperSettingsPage() {
           <Card>
             <CardHeader className="flex flex-wrap items-center justify-between gap-2 border-b border-border-seam">
               <CardTitle className="text-base">壁纸下发回执</CardTitle>
-              <Button kind="quiet" onClick={() => setWorkspaceTab('rollout')}>返回选择终端</Button>
+              <div className="flex items-center gap-2">
+                {receipt && <Button kind="secondary" onClick={() => setReceiptDrawerOpen(true)}>打开任务侧栏</Button>}
+                <Button kind="quiet" onClick={() => setWorkspaceTab('rollout')}>返回选择终端</Button>
+              </div>
             </CardHeader>
             <CardContent className="space-y-4 pt-4">
               {!jobId && <p className="py-6 text-center text-sm text-muted-foreground">提交下发后可在这里查看进度和逐台结果。</p>}
@@ -1690,6 +1702,42 @@ export function WallpaperSettingsPage() {
           </form>
         </AdminDialog>
       )}
+      <PreviewDrawer
+        open={previewDrawerOpen}
+        onOpenChange={setPreviewDrawerOpen}
+        title="壁纸预览"
+        subtitle="查看当前图片和水印效果"
+        mode="wallpaper"
+        imageUrl={previewUrl}
+        imageAlt="当前壁纸预览"
+        deviceName={sampleDevice?.name || sampleDevice?.hostname}
+        status={imageDims ? <Badge pill tone="neutral">{imageDims.w} × {imageDims.h}</Badge> : undefined}
+      />
+      <Drawer
+        open={receiptDrawerOpen}
+        onOpenChange={setReceiptDrawerOpen}
+        title="壁纸下发回执"
+        subtitle={jobId ? `任务 ${jobId}` : '逐终端执行结果'}
+        widthClassName="max-w-[720px]"
+      >
+        {receipt ? (
+          <div className="space-y-4">
+            <div className="grid grid-cols-3 gap-2">
+              <div className="rounded-lg border border-border-seam bg-surface-recessed p-3"><div className="text-2xs text-muted-foreground">成功</div><div className="mt-1 text-lg font-semibold text-success-foreground">{receipt.succeeded}</div></div>
+              <div className="rounded-lg border border-border-seam bg-surface-recessed p-3"><div className="text-2xs text-muted-foreground">失败</div><div className="mt-1 text-lg font-semibold text-destructive-text">{receipt.failed}</div></div>
+              <div className="rounded-lg border border-border-seam bg-surface-recessed p-3"><div className="text-2xs text-muted-foreground">总数</div><div className="mt-1 text-lg font-semibold">{receipt.total}</div></div>
+            </div>
+            <div className="divide-y divide-border-seam rounded-lg border border-border-seam">
+              {results.map((result) => (
+                <div key={result.deviceId} className="flex items-center justify-between gap-3 px-3 py-3 text-xs">
+                  <div className="min-w-0"><div className="truncate font-medium">{result.deviceName || `终端 #${result.deviceId}`}</div><div className="mt-1 truncate text-muted-foreground">{result.message}</div></div>
+                  <Badge pill tone={result.ok ? 'positive' : 'destructive'}>{result.ok ? '成功' : '失败'}</Badge>
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : <p className="text-sm text-muted-foreground">暂无回执</p>}
+      </Drawer>
     </PageShell>
   );
 }

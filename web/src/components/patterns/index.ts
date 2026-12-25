@@ -71,6 +71,7 @@ export {
   type UseDeviceScopeFilterOptions,
 } from './device-filter';
 export { SingleSelect, type SingleSelectOption, type SingleSelectProps } from './SingleSelect';
+export { PreviewDrawer, type PreviewDrawerProps, type PreviewDrawerMode } from './PreviewDrawer';
 export {
   CompactKpiCard,
   DeviceQuickActions,
