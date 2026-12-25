@@ -20,6 +20,8 @@ pub const UDP_TIMESTAMP_WINDOW_SECS: i64 = 60;
 pub struct NetworkInterfaceInfo {
     pub name: String,
     #[serde(default)]
+    pub wireless: bool,
+    #[serde(default)]
     pub connection_name: String,
     #[serde(default)]
     pub mac: String,
@@ -35,6 +37,15 @@ pub struct NetworkInterfaceInfo {
     pub gateway: String,
     #[serde(default)]
     pub dns: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct WifiNetworkInfo {
+    pub ssid: String,
+    pub signal: u8,
+    pub security: String,
+    pub in_use: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -100,9 +111,7 @@ pub fn sha256_hex(input: &str) -> String {
 }
 
 pub fn normalize_mac(mac: &str) -> String {
-    mac.trim()
-        .to_lowercase()
-        .replace('-', ":")
+    mac.trim().to_lowercase().replace('-', ":")
 }
 
 /// Canonical signing payload shared between Go server and Rust client.
@@ -191,7 +200,10 @@ pub fn confirm_pending_network() -> Result<String> {
         if let Some(tx) = slot.cancel_tx.take() {
             let _ = tx.send(());
         }
-        Ok(format!("已确认网卡 {} 的网络配置并取消自动回滚", slot.iface))
+        Ok(format!(
+            "已确认网卡 {} 的网络配置并取消自动回滚",
+            slot.iface
+        ))
     } else {
         Ok("当前没有待确认的网络变更".to_string())
     }
@@ -231,12 +243,336 @@ pub fn list_interfaces() -> Result<Vec<NetworkInterfaceInfo>> {
     }
 }
 
+/// Scan nearby Wi-Fi networks through the operating system's network manager.
+#[cfg(target_os = "linux")]
+pub fn scan_wifi(iface: &str) -> Result<Vec<WifiNetworkInfo>> {
+    let iface = validate_wifi_iface(iface)?;
+    if let Ok(networks) = scan_wifi_dbus(iface) {
+        return Ok(networks);
+    }
+    let _ = Command::new("nmcli")
+        .args(["--wait", "10", "device", "wifi", "rescan", "ifname", iface])
+        .output()
+        .context("扫描 Wi-Fi 失败，请确认 NetworkManager 正在运行")?;
+    let output = Command::new("nmcli")
+        .args([
+            "--terse",
+            "--escape",
+            "yes",
+            "--fields",
+            "IN-USE,SSID,SIGNAL,SECURITY",
+            "device",
+            "wifi",
+            "list",
+            "ifname",
+            iface,
+        ])
+        .output()
+        .context("读取 Wi-Fi 列表失败，请确认已安装 NetworkManager")?;
+    if !output.status.success() {
+        bail!(
+            "读取 Wi-Fi 列表失败: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
+    let mut networks = Vec::new();
+    for line in String::from_utf8_lossy(&output.stdout).lines() {
+        let fields = split_nmcli_fields(line);
+        if fields.len() < 4 || fields[1].trim().is_empty() {
+            continue;
+        }
+        networks.push(WifiNetworkInfo {
+            in_use: fields[0].trim() == "*",
+            ssid: fields[1].clone(),
+            signal: fields[2].trim().parse().unwrap_or(0),
+            security: fields[3].trim().to_string(),
+        });
+    }
+    networks.sort_by(|left, right| {
+        right
+            .signal
+            .cmp(&left.signal)
+            .then_with(|| left.ssid.cmp(&right.ssid))
+    });
+    Ok(networks)
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn scan_wifi(_iface: &str) -> Result<Vec<WifiNetworkInfo>> {
+    bail!("当前版本的 Wi-Fi 扫描仅支持 Linux NetworkManager")
+}
+
+/// Connect a Wi-Fi profile using NetworkManager's system D-Bus API.
+#[cfg(target_os = "linux")]
+pub fn connect_wifi(iface: &str, ssid: &str, password: &str) -> Result<String> {
+    let iface = validate_wifi_iface(iface)?;
+    let ssid = validate_wifi_credentials(ssid, password)?;
+    connect_wifi_dbus(iface, ssid, password)
+}
+
+#[cfg(target_os = "linux")]
+fn scan_wifi_dbus(iface: &str) -> Result<Vec<WifiNetworkInfo>> {
+    use std::collections::HashMap;
+    use zbus::blocking::{Connection, Proxy};
+    use zbus::zvariant::OwnedObjectPath;
+
+    const NM: &str = "org.freedesktop.NetworkManager";
+    let connection = Connection::system().context("连接 NetworkManager D-Bus 失败")?;
+    let manager = Proxy::new(&connection, NM, "/org/freedesktop/NetworkManager", NM)?;
+    let devices: Vec<OwnedObjectPath> = manager.call("GetDevices", &())?;
+    let mut wifi = None;
+    for device_path in devices {
+        let device = Proxy::new(
+            &connection,
+            NM,
+            device_path.as_str(),
+            "org.freedesktop.NetworkManager.Device",
+        )?;
+        let name: String = device.get_property("Interface")?;
+        let kind: u32 = device.get_property("DeviceType")?;
+        if name == iface && kind == 2 {
+            wifi = Some(device_path.clone());
+            break;
+        }
+    }
+    let device_path = wifi.ok_or_else(|| anyhow!("设备上未找到无线网卡 {iface}"))?;
+    let wireless = Proxy::new(
+        &connection,
+        NM,
+        device_path.as_str(),
+        "org.freedesktop.NetworkManager.Device.Wireless",
+    )?;
+    let options = HashMap::<String, zbus::zvariant::OwnedValue>::new();
+    let _ = wireless.call::<_, _, ()>("RequestScan", &(options,));
+    std::thread::sleep(Duration::from_millis(700));
+    let access_points: Vec<OwnedObjectPath> = wireless.call("GetAllAccessPoints", &())?;
+    let active: OwnedObjectPath = wireless
+        .get_property("ActiveAccessPoint")
+        .unwrap_or_else(|_| OwnedObjectPath::try_from("/").unwrap());
+    let mut networks = Vec::new();
+    for access_point in access_points {
+        let point = Proxy::new(
+            &connection,
+            NM,
+            access_point.as_str(),
+            "org.freedesktop.NetworkManager.AccessPoint",
+        )?;
+        let ssid: Vec<u8> = point.get_property("Ssid")?;
+        let ssid = String::from_utf8_lossy(&ssid).trim().to_string();
+        if ssid.is_empty() {
+            continue;
+        }
+        let signal: u8 = point.get_property("Strength").unwrap_or(0);
+        let wpa: u32 = point.get_property("WpaFlags").unwrap_or(0);
+        let rsn: u32 = point.get_property("RsnFlags").unwrap_or(0);
+        let security = if (wpa | rsn) == 0 {
+            "开放"
+        } else {
+            "WPA/WPA2"
+        };
+        networks.push(WifiNetworkInfo {
+            in_use: access_point == active,
+            ssid,
+            signal,
+            security: security.into(),
+        });
+    }
+    networks.sort_by(|left, right| {
+        right
+            .signal
+            .cmp(&left.signal)
+            .then_with(|| left.ssid.cmp(&right.ssid))
+    });
+    Ok(networks)
+}
+
+#[cfg(target_os = "linux")]
+fn connect_wifi_dbus(iface: &str, ssid: &str, password: &str) -> Result<String> {
+    use std::collections::HashMap;
+    use zbus::blocking::{Connection, Proxy};
+    use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
+
+    const NM: &str = "org.freedesktop.NetworkManager";
+    let connection = Connection::system().context("连接 NetworkManager D-Bus 失败")?;
+    let manager = Proxy::new(&connection, NM, "/org/freedesktop/NetworkManager", NM)?;
+    let devices: Vec<OwnedObjectPath> = manager.call("GetDevices", &())?;
+    let mut device_path = None;
+    for path in devices {
+        let device = Proxy::new(
+            &connection,
+            NM,
+            path.as_str(),
+            "org.freedesktop.NetworkManager.Device",
+        )?;
+        let name: String = device.get_property("Interface")?;
+        let kind: u32 = device.get_property("DeviceType")?;
+        if name == iface && kind == 2 {
+            device_path = Some(path.clone());
+            break;
+        }
+    }
+    let device_path = device_path.ok_or_else(|| anyhow!("设备上未找到无线网卡 {iface}"))?;
+    let wireless = Proxy::new(
+        &connection,
+        NM,
+        device_path.as_str(),
+        "org.freedesktop.NetworkManager.Device.Wireless",
+    )?;
+    let access_points: Vec<OwnedObjectPath> = wireless.call("GetAllAccessPoints", &())?;
+    let mut selected = None;
+    for path in access_points {
+        let point = Proxy::new(
+            &connection,
+            NM,
+            path.as_str(),
+            "org.freedesktop.NetworkManager.AccessPoint",
+        )?;
+        let bytes: Vec<u8> = point.get_property("Ssid")?;
+        if String::from_utf8_lossy(&bytes) == ssid {
+            let wpa: u32 = point.get_property("WpaFlags").unwrap_or(0);
+            let rsn: u32 = point.get_property("RsnFlags").unwrap_or(0);
+            selected = Some((path.clone(), (wpa | rsn) != 0));
+            break;
+        }
+    }
+    let (access_point, secured) =
+        selected.ok_or_else(|| anyhow!("扫描结果中没有 Wi-Fi「{ssid}」，请重新扫描"))?;
+
+    fn setting(
+        values: impl IntoIterator<Item = (&'static str, Value<'static>)>,
+    ) -> HashMap<String, OwnedValue> {
+        values
+            .into_iter()
+            .map(|(key, value)| {
+                (
+                    key.to_string(),
+                    OwnedValue::try_from(value).expect("owned D-Bus value"),
+                )
+            })
+            .collect()
+    }
+    let mut settings = HashMap::<String, HashMap<String, OwnedValue>>::new();
+    settings.insert(
+        "connection".into(),
+        setting([
+            ("id", Value::new(ssid.to_string())),
+            ("type", Value::new("802-11-wireless")),
+            ("interface-name", Value::new(iface.to_string())),
+        ]),
+    );
+    let mut wireless_settings = setting([
+        ("ssid", Value::new(ssid.as_bytes().to_vec())),
+        ("mode", Value::new("infrastructure")),
+    ]);
+    if secured {
+        wireless_settings.insert(
+            "security".into(),
+            OwnedValue::try_from(Value::new("802-11-wireless-security"))?,
+        );
+    }
+    settings.insert("802-11-wireless".into(), wireless_settings);
+    settings.insert("ipv4".into(), setting([("method", Value::new("auto"))]));
+    settings.insert("ipv6".into(), setting([("method", Value::new("auto"))]));
+    if secured {
+        settings.insert(
+            "802-11-wireless-security".into(),
+            setting([
+                ("key-mgmt", Value::new("wpa-psk")),
+                ("psk", Value::new(password.to_string())),
+            ]),
+        );
+    }
+    let options = HashMap::<String, OwnedValue>::new();
+    drop(wireless);
+    let modern: zbus::Result<(
+        OwnedObjectPath,
+        OwnedObjectPath,
+        HashMap<String, OwnedValue>,
+    )> = manager.call(
+        "AddAndActivateConnection2",
+        &(
+            settings.clone(),
+            device_path.clone(),
+            access_point.clone(),
+            options,
+        ),
+    );
+    if modern.is_err() {
+        let _: (OwnedObjectPath, OwnedObjectPath) = manager.call(
+            "AddAndActivateConnection",
+            &(settings, device_path, access_point),
+        )?;
+    }
+    Ok(format!("已连接到 Wi-Fi「{ssid}」"))
+}
+
+fn validate_wifi_credentials<'a>(ssid: &'a str, password: &str) -> Result<&'a str> {
+    let ssid = ssid.trim();
+    if ssid.is_empty() || ssid.len() > 32 || ssid.chars().any(char::is_control) {
+        bail!("Wi-Fi 名称无效");
+    }
+    if password.len() > 256 || password.chars().any(char::is_control) {
+        bail!("Wi-Fi 密码格式无效");
+    }
+    Ok(ssid)
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn connect_wifi(_iface: &str, _ssid: &str, _password: &str) -> Result<String> {
+    bail!("当前版本的 Wi-Fi 连接仅支持 Linux NetworkManager")
+}
+
+fn validate_wifi_iface(iface: &str) -> Result<&str> {
+    let iface = iface.trim();
+    if iface.is_empty()
+        || iface.len() > 64
+        || iface
+            .chars()
+            .any(|character| character.is_control() || character == '/')
+    {
+        bail!("无线网卡名称无效");
+    }
+    Ok(iface)
+}
+
+#[cfg(target_os = "linux")]
+fn split_nmcli_fields(line: &str) -> Vec<String> {
+    let mut fields = vec![String::new()];
+    let mut escaped = false;
+    for character in line.chars() {
+        if escaped {
+            fields
+                .last_mut()
+                .expect("at least one field")
+                .push(character);
+            escaped = false;
+        } else if character == '\\' {
+            escaped = true;
+        } else if character == ':' {
+            fields.push(String::new());
+        } else {
+            fields
+                .last_mut()
+                .expect("at least one field")
+                .push(character);
+        }
+    }
+    if escaped {
+        fields.last_mut().expect("at least one field").push('\\');
+    }
+    fields
+}
+
 pub fn validate_apply_request(req: &NetworkApplyRequest) -> Result<()> {
     let iface = req.iface.trim();
     if iface.is_empty() {
         bail!("网卡名称不能为空");
     }
-    if iface.len() > 64 || iface.chars().any(|c| c == '\n' || c == '\r' || c == ';' || c == '&' || c == '|') {
+    if iface.len() > 64
+        || iface
+            .chars()
+            .any(|c| c == '\n' || c == '\r' || c == ';' || c == '&' || c == '|')
+    {
         bail!("非法的网卡名称");
     }
     let mode = req.mode.trim().to_lowercase();
@@ -402,7 +738,13 @@ fn apply_platform_config(req: &NetworkApplyRequest) -> Result<()> {
 fn list_interfaces_linux() -> Result<Vec<NetworkInterfaceInfo>> {
     // Primary: NetworkManager (nmcli), standard on Kylin, UOS, Ubuntu Desktop
     if let Ok(out) = Command::new("nmcli")
-        .args(["-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device", "status"])
+        .args([
+            "-t",
+            "-f",
+            "DEVICE,TYPE,STATE,CONNECTION",
+            "device",
+            "status",
+        ])
         .output()
     {
         if out.status.success() {
@@ -422,7 +764,12 @@ fn list_interfaces_linux() -> Result<Vec<NetworkInterfaceInfo>> {
                 }
                 let mut info = NetworkInterfaceInfo {
                     name: dev.to_string(),
-                    connection_name: if conn == "--" { String::new() } else { conn.to_string() },
+                    wireless: dev_type == "wifi",
+                    connection_name: if conn == "--" {
+                        String::new()
+                    } else {
+                        conn.to_string()
+                    },
                     status: if state.eq_ignore_ascii_case("connected") {
                         "up".to_string()
                     } else {
@@ -432,7 +779,14 @@ fn list_interfaces_linux() -> Result<Vec<NetworkInterfaceInfo>> {
                     ..Default::default()
                 };
                 if let Ok(det) = Command::new("nmcli")
-                    .args(["-t", "-f", "GENERAL.HWADDR,IP4.ADDRESS,IP4.GATEWAY,IP4.DNS", "device", "show", dev])
+                    .args([
+                        "-t",
+                        "-f",
+                        "GENERAL.HWADDR,IP4.ADDRESS,IP4.GATEWAY,IP4.DNS",
+                        "device",
+                        "show",
+                        dev,
+                    ])
                     .output()
                 {
                     if det.status.success() {
@@ -460,7 +814,13 @@ fn list_interfaces_linux() -> Result<Vec<NetworkInterfaceInfo>> {
                 }
                 if !info.connection_name.is_empty() {
                     if let Ok(cm) = Command::new("nmcli")
-                        .args(["-g", "ipv4.method", "connection", "show", &info.connection_name])
+                        .args([
+                            "-g",
+                            "ipv4.method",
+                            "connection",
+                            "show",
+                            &info.connection_name,
+                        ])
                         .output()
                     {
                         if cm.status.success() {
@@ -499,9 +859,17 @@ fn list_interfaces_linux() -> Result<Vec<NetworkInterfaceInfo>> {
         }
         out.push(NetworkInterfaceInfo {
             name: name.clone(),
+            wireless: std::path::Path::new("/sys/class/net")
+                .join(name)
+                .join("wireless")
+                .exists(),
             connection_name: String::new(),
             mac: data.mac_address().to_string().to_lowercase(),
-            status: if ipv4.is_empty() { "down".into() } else { "up".into() },
+            status: if ipv4.is_empty() {
+                "down".into()
+            } else {
+                "up".into()
+            },
             mode: "unknown".into(),
             ipv4,
             prefix,
@@ -589,7 +957,9 @@ fn resolve_linux_connection(req: &NetworkApplyRequest) -> Result<String> {
         .context("读取 NetworkManager 连接配置失败")?;
     if out.status.success() {
         for line in String::from_utf8_lossy(&out.stdout).lines() {
-            let Some((name, device)) = line.rsplit_once(':') else { continue };
+            let Some((name, device)) = line.rsplit_once(':') else {
+                continue;
+            };
             let name = name.replace("\\:", ":");
             if device.trim() == req.iface.trim() && !name.trim().is_empty() {
                 return Ok(name);
@@ -599,11 +969,24 @@ fn resolve_linux_connection(req: &NetworkApplyRequest) -> Result<String> {
 
     let profile = req.iface.trim();
     let add = Command::new("nmcli")
-        .args(["connection", "add", "type", "ethernet", "ifname", profile, "con-name", profile])
+        .args([
+            "connection",
+            "add",
+            "type",
+            "ethernet",
+            "ifname",
+            profile,
+            "con-name",
+            profile,
+        ])
         .output()
         .context("创建 NetworkManager 连接配置失败")?;
     if !add.status.success() {
-        bail!("未找到网卡 {} 的 NetworkManager 连接配置，且创建失败: {}", profile, String::from_utf8_lossy(&add.stderr).trim());
+        bail!(
+            "未找到网卡 {} 的 NetworkManager 连接配置，且创建失败: {}",
+            profile,
+            String::from_utf8_lossy(&add.stderr).trim()
+        );
     }
     Ok(profile.to_string())
 }
@@ -640,7 +1023,11 @@ fn list_interfaces_windows() -> Result<Vec<NetworkInterfaceInfo>> {
             name: name.clone(),
             connection_name: name.clone(),
             mac: data.mac_address().to_string().to_lowercase(),
-            status: if ipv4.is_empty() { "down".into() } else { "up".into() },
+            status: if ipv4.is_empty() {
+                "down".into()
+            } else {
+                "up".into()
+            },
             mode: "unknown".into(),
             ipv4,
             prefix,
@@ -657,7 +1044,14 @@ fn apply_windows_netsh(req: &NetworkApplyRequest) -> Result<()> {
     let mode = req.mode.trim().to_lowercase();
     let status = if mode == "dhcp" {
         Command::new("netsh")
-            .args(["interface", "ip", "set", "address", &format!("name={iface}"), "source=dhcp"])
+            .args([
+                "interface",
+                "ip",
+                "set",
+                "address",
+                &format!("name={iface}"),
+                "source=dhcp",
+            ])
             .output()
             .context("执行 netsh set address dhcp 失败")?
     } else {
@@ -695,7 +1089,14 @@ fn apply_windows_netsh(req: &NetworkApplyRequest) -> Result<()> {
         .collect();
     if dns_list.is_empty() && mode == "dhcp" {
         let _ = Command::new("netsh")
-            .args(["interface", "ip", "set", "dns", &format!("name={iface}"), "source=dhcp"])
+            .args([
+                "interface",
+                "ip",
+                "set",
+                "dns",
+                &format!("name={iface}"),
+                "source=dhcp",
+            ])
             .output();
     } else if let Some((first, rest)) = dns_list.split_first() {
         let _ = Command::new("netsh")
@@ -747,7 +1148,11 @@ fn list_interfaces_macos() -> Result<Vec<NetworkInterfaceInfo>> {
             name: name.clone(),
             connection_name: name.clone(),
             mac: data.mac_address().to_string().to_lowercase(),
-            status: if ipv4.is_empty() { "down".into() } else { "up".into() },
+            status: if ipv4.is_empty() {
+                "down".into()
+            } else {
+                "up".into()
+            },
             mode: "unknown".into(),
             ipv4,
             prefix,
@@ -783,7 +1188,13 @@ fn apply_macos_networksetup(req: &NetworkApplyRequest) -> Result<()> {
             std::net::Ipv4Addr::from(m).to_string()
         };
         Command::new("networksetup")
-            .args(["-setmanual", service, req.ip.trim(), &mask, req.gateway.trim()])
+            .args([
+                "-setmanual",
+                service,
+                req.ip.trim(),
+                &mask,
+                req.gateway.trim(),
+            ])
             .output()
             .context("执行 networksetup -setmanual 失败")?
     };
@@ -827,18 +1238,59 @@ mod tests {
             dns: vec!["223.5.5.5".into(), "114.114.114.114".into()],
             rollback_sec: 60,
         };
-        let sig = sign_udp_net_config(&cred_hash, "nonce-abc", now, "uuid-1", "AA-BB-CC-DD-EE-FF", &cfg);
-        assert!(verify_udp_net_config(&cred_hash, "nonce-abc", now, "uuid-1", "aa:bb:cc:dd:ee:ff", &cfg, &sig).is_ok());
+        let sig = sign_udp_net_config(
+            &cred_hash,
+            "nonce-abc",
+            now,
+            "uuid-1",
+            "AA-BB-CC-DD-EE-FF",
+            &cfg,
+        );
+        assert!(verify_udp_net_config(
+            &cred_hash,
+            "nonce-abc",
+            now,
+            "uuid-1",
+            "aa:bb:cc:dd:ee:ff",
+            &cfg,
+            &sig
+        )
+        .is_ok());
 
         // Tampered IP must fail
         let mut tampered = cfg.clone();
         tampered.ip = "192.168.10.99".into();
-        assert!(verify_udp_net_config(&cred_hash, "nonce-abc", now, "uuid-1", "aa:bb:cc:dd:ee:ff", &tampered, &sig).is_err());
+        assert!(verify_udp_net_config(
+            &cred_hash,
+            "nonce-abc",
+            now,
+            "uuid-1",
+            "aa:bb:cc:dd:ee:ff",
+            &tampered,
+            &sig
+        )
+        .is_err());
 
         // Expired timestamp (> 60s) must fail
         let expired = now - 120;
-        let expired_sig = sign_udp_net_config(&cred_hash, "nonce-abc", expired, "uuid-1", "aa:bb:cc:dd:ee:ff", &cfg);
-        assert!(verify_udp_net_config(&cred_hash, "nonce-abc", expired, "uuid-1", "aa:bb:cc:dd:ee:ff", &cfg, &expired_sig).is_err());
+        let expired_sig = sign_udp_net_config(
+            &cred_hash,
+            "nonce-abc",
+            expired,
+            "uuid-1",
+            "aa:bb:cc:dd:ee:ff",
+            &cfg,
+        );
+        assert!(verify_udp_net_config(
+            &cred_hash,
+            "nonce-abc",
+            expired,
+            "uuid-1",
+            "aa:bb:cc:dd:ee:ff",
+            &cfg,
+            &expired_sig
+        )
+        .is_err());
     }
 
     #[test]
@@ -865,5 +1317,23 @@ mod tests {
             ..Default::default()
         };
         assert!(validate_apply_request(&bad_iface).is_err());
+    }
+
+    #[test]
+    fn wifi_validation_rejects_invalid_interface_and_ssid() {
+        assert!(validate_wifi_iface("wlan0").is_ok());
+        assert!(validate_wifi_iface("../wlan0").is_err());
+        assert!(validate_wifi_credentials("Office Wi-Fi", "password123").is_ok());
+        assert!(validate_wifi_credentials("", "password123").is_err());
+        assert!(validate_wifi_credentials("Office\nWi-Fi", "password123").is_err());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn nmcli_fields_keep_escaped_colons_and_spaces() {
+        assert_eq!(
+            split_nmcli_fields(r"*:Office\: North:87:WPA2"),
+            ["*", "Office: North", "87", "WPA2"]
+        );
     }
 }

@@ -38,6 +38,9 @@ func TestEnsureDeviceControlMenusVisibleAndIdempotent(t *testing.T) {
 	if err := gdb.Model(&AdminMenu{}).Where("name = ?", "opsWallpaper").Update("permissions", oldPermissions).Error; err != nil {
 		t.Fatal(err)
 	}
+	if err := gdb.Model(&AdminMenu{}).Where("name = ?", "opsControlSettings").Update("permissions", "GET:/opsDevice/list,GET:/custom/network").Error; err != nil {
+		t.Fatal(err)
+	}
 	// Run twice to assert the update preserves custom permissions and is idempotent.
 	if err := EnsureDeviceAndEnrollmentMenus(ctx, gdb); err != nil {
 		t.Fatal(err)
@@ -70,6 +73,18 @@ func TestEnsureDeviceControlMenusVisibleAndIdempotent(t *testing.T) {
 	permissions := byName["opsWallpaper"].Permissions
 	if !strings.Contains(permissions, oldPermissions) || strings.Count(permissions, "GET:/opsDevice/batchWallpaper/*") != 1 {
 		t.Fatalf("unexpected wallpaper permissions after upgrade: %s", permissions)
+	}
+	controlPermissions := byName["opsControlSettings"].Permissions
+	for _, permission := range []string{
+		"GET:/custom/network",
+		"GET:/opsDevice/network/info",
+		"POST:/opsDevice/network/apply",
+		"POST:/opsDevice/network/wifi/scan",
+		"POST:/opsDevice/network/wifi/connect",
+	} {
+		if !strings.Contains(controlPermissions, permission) {
+			t.Fatalf("missing control settings permission %s in %s", permission, controlPermissions)
+		}
 	}
 	if legacy, ok := byName["opsDeviceBatch"]; ok && legacy.Hidden != 1 {
 		t.Fatalf("expected legacy opsDeviceBatch to be hidden, got %d", legacy.Hidden)

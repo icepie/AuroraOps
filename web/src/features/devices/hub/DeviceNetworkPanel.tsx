@@ -30,6 +30,7 @@ const request = () => createApiClient(window.location.href);
 
 export interface NetworkInterfaceInfo {
   name: string;
+  wireless?: boolean;
   connectionName?: string;
   mac?: string;
   status?: string;
@@ -49,6 +50,13 @@ interface PendingRollbackInfo {
 interface NetworkInfoResp {
   interfaces?: NetworkInterfaceInfo[];
   pendingRollback?: PendingRollbackInfo;
+}
+
+interface WifiNetworkInfo {
+  ssid: string;
+  signal: number;
+  security: string;
+  inUse: boolean;
 }
 
 interface NetworkApplyResp {
@@ -114,6 +122,11 @@ export function DeviceNetworkPanel({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [interfaces, setInterfaces] = useState<NetworkInterfaceInfo[]>([]);
+  const [wifiNetworks, setWifiNetworks] = useState<WifiNetworkInfo[]>([]);
+  const [wifiIface, setWifiIface] = useState('');
+  const [wifiPassword, setWifiPassword] = useState('');
+  const [wifiLoading, setWifiLoading] = useState(false);
+  const [wifiConnecting, setWifiConnecting] = useState(false);
   const [pendingRollback, setPendingRollback] = useState<PendingRollbackInfo | null>(null);
   const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000));
 
@@ -167,6 +180,8 @@ export function DeviceNetworkPanel({
       });
       const list = Array.isArray(res.interfaces) ? res.interfaces : [];
       setInterfaces(list);
+      const wireless = list.filter((item) => item.wireless);
+      setWifiIface((current) => wireless.some((item) => item.name === current) ? current : wireless[0]?.name ?? '');
       setPendingRollback(res.pendingRollback?.active ? res.pendingRollback : null);
       if (list.length > 0 && !iface) {
         const primary = list.find((i) => i.status === 'up' && i.ipv4) ?? list[0];
@@ -178,6 +193,43 @@ export function DeviceNetworkPanel({
       setLoading(false);
     }
   }, [token, device.id, online, iface, selectInterface]);
+
+  async function scanWifi() {
+    if (!wifiIface || !online) return;
+    setWifiLoading(true);
+    try {
+      const result = await request()<{ networks?: WifiNetworkInfo[] }>('/opsDevice/network/wifi/scan', {
+        token,
+        method: 'POST',
+        body: { deviceId: device.id, iface: wifiIface },
+      });
+      setWifiNetworks(result.networks ?? []);
+      if (!result.networks?.length) appToast.warning('没有扫描到 Wi-Fi 网络');
+    } catch (err) {
+      appToast.error(err instanceof Error ? err.message : '扫描 Wi-Fi 失败');
+    } finally {
+      setWifiLoading(false);
+    }
+  }
+
+  async function connectWifi(ssid: string) {
+    if (!wifiIface || !ssid || !online) return;
+    setWifiConnecting(true);
+    try {
+      const result = await request()<{ message?: string }>('/opsDevice/network/wifi/connect', {
+        token,
+        method: 'POST',
+        body: { deviceId: device.id, iface: wifiIface, ssid, password: wifiPassword },
+      });
+      appToast.success(result.message || `已连接到 Wi-Fi「${ssid}」`);
+      setWifiPassword('');
+      window.setTimeout(() => void loadInterfaces(), 1800);
+    } catch (err) {
+      appToast.error(err instanceof Error ? err.message : '连接 Wi-Fi 失败');
+    } finally {
+      setWifiConnecting(false);
+    }
+  }
 
   useEffect(() => {
     setInterfaces([]);
@@ -456,6 +508,53 @@ export function DeviceNetworkPanel({
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-4 p-4">
+            <section className="space-y-3 rounded-lg border border-border-seam p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-xs font-semibold">Wi-Fi 连接</h3>
+                  <p className="mt-1 text-2xs text-muted-foreground">使用设备的 NetworkManager 扫描并连接无线网络</p>
+                </div>
+                <Button kind="secondary" disabled={!online || !wifiIface || wifiLoading} onClick={() => void scanWifi()}>
+                  {wifiLoading ? '扫描中…' : '扫描 Wi-Fi'}
+                </Button>
+              </div>
+              {interfaces.some((item) => item.wireless) ? (
+                <>
+                  <label className="block space-y-1 text-xs">
+                    <span className="font-medium text-muted-foreground">无线网卡</span>
+                    <select
+                      aria-label="无线网卡"
+                      value={wifiIface}
+                      onChange={(event) => { setWifiIface(event.target.value); setWifiNetworks([]); }}
+                      className="h-9 w-full rounded-md border border-border-seam bg-background px-3 text-xs"
+                    >
+                      {interfaces.filter((item) => item.wireless).map((item) => <option key={item.name} value={item.name}>{item.name}</option>)}
+                    </select>
+                  </label>
+                  <label className="block space-y-1 text-xs">
+                    <span className="font-medium text-muted-foreground">Wi-Fi 密码</span>
+                    <Input type="password" autoComplete="new-password" value={wifiPassword} onChange={(event) => setWifiPassword(event.target.value)} placeholder="开放网络可留空" />
+                  </label>
+                  {wifiNetworks.length > 0 && (
+                    <div className="space-y-1">
+                      {wifiNetworks.map((network) => (
+                        <div key={`${network.ssid}-${network.security}`} className="flex items-center justify-between gap-3 rounded-md bg-muted/30 px-3 py-2 text-xs">
+                          <div className="min-w-0">
+                            <span className="truncate font-medium">{network.ssid}</span>
+                            <span className="ml-2 text-2xs text-muted-foreground">{network.security} · 信号 {network.signal}%{network.inUse ? ' · 已连接' : ''}</span>
+                          </div>
+                          <Button kind="secondary" disabled={wifiConnecting} onClick={() => void connectWifi(network.ssid)}>
+                            {wifiConnecting ? '连接中…' : network.inUse ? '重新连接' : '连接'}
+                          </Button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </>
+              ) : (
+                <p className="text-2xs text-muted-foreground">设备未报告无线网卡，或当前客户端不支持读取无线设备。</p>
+              )}
+            </section>
             {channel === 'udp' && (
               <AlertBanner tone="info" icon={<Icon name="shield" size={14} />}>
                 UDP 救援模式会使用该设备的入网凭据哈希进行 HMAC-SHA256 签名，并在同局域网 18098/UDP

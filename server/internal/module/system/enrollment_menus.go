@@ -46,6 +46,35 @@ func EnsureDeviceAndEnrollmentMenus(ctx context.Context, db *gorm.DB) error {
 			}
 		}
 
+		var controlSettings AdminMenu
+		if err := tx.Where("name = ?", "opsControlSettings").First(&controlSettings).Error; err != nil {
+			return err
+		}
+		permissions := []string{
+			"GET:/opsDevice/network/info",
+			"POST:/opsDevice/network/apply",
+			"POST:/opsDevice/network/confirm",
+			"POST:/opsDevice/network/rollback",
+			"POST:/opsDevice/network/udp-apply",
+			"POST:/opsDevice/network/wifi/scan",
+			"POST:/opsDevice/network/wifi/connect",
+		}
+		updatedPermissions := controlSettings.Permissions
+		for _, permission := range permissions {
+			if strings.Contains(updatedPermissions, permission) {
+				continue
+			}
+			if strings.TrimSpace(updatedPermissions) != "" {
+				updatedPermissions += ","
+			}
+			updatedPermissions += permission
+		}
+		if updatedPermissions != controlSettings.Permissions {
+			if err := tx.Model(&controlSettings).Update("permissions", updatedPermissions).Error; err != nil {
+				return err
+			}
+		}
+
 		// Hide legacy opsDeviceBatch menu on existing installations (replaced by opsSchedule + opsWallpaper).
 		_ = tx.Model(&AdminMenu{}).Where("name = ? AND type = ?", "opsDeviceBatch", 2).Update("hidden", 1).Error
 

@@ -556,6 +556,60 @@ impl AgentChannel {
                                                             ..Default::default()
                                                         },
                                                     },
+                                                    "wifi_scan" => {
+                                                        let iface = payload
+                                                            .get("iface")
+                                                            .and_then(|value| value.as_str())
+                                                            .unwrap_or_default()
+                                                            .to_string();
+                                                        match crate::network::scan_wifi(&iface) {
+                                                            Ok(networks) => AgentFrame {
+                                                                frame_type: "network_res".into(),
+                                                                request_id: req_id,
+                                                                payload: Some(serde_json::json!({
+                                                                    "networks": networks
+                                                                })),
+                                                                ..Default::default()
+                                                            },
+                                                            Err(err) => AgentFrame {
+                                                                frame_type: "network_res".into(),
+                                                                request_id: req_id,
+                                                                error: Some(err.to_string()),
+                                                                ..Default::default()
+                                                            },
+                                                        }
+                                                    }
+                                                    "wifi_connect" => {
+                                                        let iface = payload
+                                                            .get("iface")
+                                                            .and_then(|value| value.as_str())
+                                                            .unwrap_or_default();
+                                                        let ssid = payload
+                                                            .get("ssid")
+                                                            .and_then(|value| value.as_str())
+                                                            .unwrap_or_default();
+                                                        let password = payload
+                                                            .get("password")
+                                                            .and_then(|value| value.as_str())
+                                                            .unwrap_or_default();
+                                                        match crate::network::connect_wifi(iface, ssid, password) {
+                                                            Ok(message) => AgentFrame {
+                                                                frame_type: "network_res".into(),
+                                                                request_id: req_id,
+                                                                payload: Some(serde_json::json!({
+                                                                    "ok": true,
+                                                                    "message": message
+                                                                })),
+                                                                ..Default::default()
+                                                            },
+                                                            Err(err) => AgentFrame {
+                                                                frame_type: "network_res".into(),
+                                                                request_id: req_id,
+                                                                error: Some(err.to_string()),
+                                                                ..Default::default()
+                                                            },
+                                                        }
+                                                    }
                                                     "apply" => {
                                                         match serde_json::from_value::<crate::network::NetworkApplyRequest>(
                                                             payload.get("config").cloned().unwrap_or(payload),

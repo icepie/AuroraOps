@@ -407,6 +407,8 @@ func New(deps Dependencies) *gin.Engine {
 					protected.POST("/opsDevice/files/delete", deps.Tunnel.FileDeleteHandler)
 
 					protected.GET("/opsDevice/network/info", deps.Tunnel.NetworkInfoHandler)
+					protected.POST("/opsDevice/network/wifi/scan", deps.Tunnel.NetworkWifiScanHandler)
+					protected.POST("/opsDevice/network/wifi/connect", deps.Tunnel.NetworkWifiConnectHandler)
 					protected.POST("/opsDevice/network/apply", deps.Tunnel.NetworkApplyHandler)
 					protected.POST("/opsDevice/network/confirm", deps.Tunnel.NetworkConfirmHandler)
 					protected.POST("/opsDevice/network/rollback", deps.Tunnel.NetworkRollbackHandler)

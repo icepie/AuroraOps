@@ -59,6 +59,52 @@ func (m *Manager) NetworkInfoHandler(c *gin.Context) {
 	response.OK(c, out)
 }
 
+func (m *Manager) NetworkWifiScanHandler(c *gin.Context) {
+	var req struct {
+		DeviceID uint64 `json:"deviceId" binding:"required"`
+		Iface    string `json:"iface" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.Fail(c, response.CodeBadRequest, "参数错误: "+err.Error())
+		return
+	}
+	resp, ok := m.sendNetworkRPC(c, req.DeviceID, map[string]string{
+		"action": "wifi_scan",
+		"iface":  strings.TrimSpace(req.Iface),
+	})
+	if !ok {
+		return
+	}
+	var out map[string]interface{}
+	_ = json.Unmarshal(resp.Payload, &out)
+	response.OK(c, out)
+}
+
+func (m *Manager) NetworkWifiConnectHandler(c *gin.Context) {
+	var req struct {
+		DeviceID uint64 `json:"deviceId" binding:"required"`
+		Iface    string `json:"iface" binding:"required"`
+		SSID     string `json:"ssid" binding:"required"`
+		Password string `json:"password"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.Fail(c, response.CodeBadRequest, "参数错误: "+err.Error())
+		return
+	}
+	resp, ok := m.sendNetworkRPC(c, req.DeviceID, map[string]string{
+		"action":   "wifi_connect",
+		"iface":    strings.TrimSpace(req.Iface),
+		"ssid":     req.SSID,
+		"password": req.Password,
+	})
+	if !ok {
+		return
+	}
+	var out map[string]interface{}
+	_ = json.Unmarshal(resp.Payload, &out)
+	response.OK(c, out)
+}
+
 type networkApplyHTTPRequest struct {
 	DeviceID       uint64   `json:"deviceId" binding:"required"`
 	Iface          string   `json:"iface" binding:"required"`
