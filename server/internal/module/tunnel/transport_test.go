@@ -163,6 +163,27 @@ func TestServeTCPAuthAndDisconnectTracking(t *testing.T) {
 	}
 	<-doneCollect
 
+	go func() {
+		req, err := tr.ReadFrame(2 * time.Second)
+		if err != nil || req.Type != agentproto.FrameNetworkReq {
+			return
+		}
+		_ = tr.WriteFrame(agentproto.Frame{
+			Type:      agentproto.FrameNetworkRes,
+			RequestID: req.RequestID,
+			Payload:   json.RawMessage(`{"interfaces":[{"name":"eno2"}]}`),
+		})
+	}()
+	networkCtx, cancelNetwork := context.WithTimeout(ctx, 2*time.Second)
+	defer cancelNetwork()
+	networkRes, err := mgr.SendRPC(networkCtx, 42, agentproto.Frame{
+		Type:    agentproto.FrameNetworkReq,
+		Payload: json.RawMessage(`{"action":"list"}`),
+	})
+	if err != nil || networkRes.Type != agentproto.FrameNetworkRes {
+		t.Fatalf("network RPC got %+v, %v", networkRes, err)
+	}
+
 	// Close and ensure explicit disconnect is recorded
 	beforeClose := time.Now().Add(-time.Second)
 	_ = tr.Close()

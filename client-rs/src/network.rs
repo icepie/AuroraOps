@@ -514,11 +514,7 @@ fn list_interfaces_linux() -> Result<Vec<NetworkInterfaceInfo>> {
 
 #[cfg(target_os = "linux")]
 fn apply_linux_nmcli(req: &NetworkApplyRequest) -> Result<()> {
-    let conn = if !req.connection_name.trim().is_empty() {
-        req.connection_name.trim().to_string()
-    } else {
-        req.iface.trim().to_string()
-    };
+    let conn = resolve_linux_connection(req)?;
     let mode = req.mode.trim().to_lowercase();
     let dns_str = req
         .dns
@@ -575,6 +571,41 @@ fn apply_linux_nmcli(req: &NetworkApplyRequest) -> Result<()> {
         );
     }
     Ok(())
+}
+
+/// Resolve a NetworkManager profile from the interface name when the caller
+/// did not provide one. Desktop installs commonly use localized profile names
+/// such as `有线连接 2` for an interface named `eno2`.
+#[cfg(target_os = "linux")]
+fn resolve_linux_connection(req: &NetworkApplyRequest) -> Result<String> {
+    let requested = req.connection_name.trim();
+    if !requested.is_empty() {
+        return Ok(requested.to_string());
+    }
+
+    let out = Command::new("nmcli")
+        .args(["-t", "-f", "NAME,DEVICE", "connection", "show"])
+        .output()
+        .context("读取 NetworkManager 连接配置失败")?;
+    if out.status.success() {
+        for line in String::from_utf8_lossy(&out.stdout).lines() {
+            let Some((name, device)) = line.rsplit_once(':') else { continue };
+            let name = name.replace("\\:", ":");
+            if device.trim() == req.iface.trim() && !name.trim().is_empty() {
+                return Ok(name);
+            }
+        }
+    }
+
+    let profile = req.iface.trim();
+    let add = Command::new("nmcli")
+        .args(["connection", "add", "type", "ethernet", "ifname", profile, "con-name", profile])
+        .output()
+        .context("创建 NetworkManager 连接配置失败")?;
+    if !add.status.success() {
+        bail!("未找到网卡 {} 的 NetworkManager 连接配置，且创建失败: {}", profile, String::from_utf8_lossy(&add.stderr).trim());
+    }
+    Ok(profile.to_string())
 }
 
 #[cfg(target_os = "windows")]
