@@ -512,7 +512,7 @@ export function DeviceNetworkPanel({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="text-xs font-semibold">Wi-Fi 连接</h3>
-                  <p className="mt-1 text-2xs text-muted-foreground">使用设备的 NetworkManager 扫描并连接无线网络</p>
+                  <p className="mt-1 text-2xs text-muted-foreground">使用设备原生无线 API 扫描并连接网络</p>
                 </div>
                 <Button kind="secondary" disabled={!online || !wifiIface || wifiLoading} onClick={() => void scanWifi()}>
                   {wifiLoading ? '扫描中…' : '扫描 Wi-Fi'}
@@ -543,8 +543,8 @@ export function DeviceNetworkPanel({
                             <span className="truncate font-medium">{network.ssid}</span>
                             <span className="ml-2 text-2xs text-muted-foreground">{network.security} · 信号 {network.signal}%{network.inUse ? ' · 已连接' : ''}</span>
                           </div>
-                          <Button kind="secondary" disabled={wifiConnecting} onClick={() => void connectWifi(network.ssid)}>
-                            {wifiConnecting ? '连接中…' : network.inUse ? '重新连接' : '连接'}
+                          <Button kind="secondary" disabled={wifiConnecting || network.security === '企业网'} onClick={() => void connectWifi(network.ssid)}>
+                            {network.security === '企业网' ? '需企业凭据' : wifiConnecting ? '连接中…' : network.inUse ? '重新连接' : '连接'}
                           </Button>
                         </div>
                       ))}

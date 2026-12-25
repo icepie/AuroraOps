@@ -297,9 +297,19 @@ pub fn scan_wifi(iface: &str) -> Result<Vec<WifiNetworkInfo>> {
     Ok(networks)
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "windows")]
+pub fn scan_wifi(iface: &str) -> Result<Vec<WifiNetworkInfo>> {
+    scan_wifi_windows(iface)
+}
+
+#[cfg(target_os = "macos")]
+pub fn scan_wifi(iface: &str) -> Result<Vec<WifiNetworkInfo>> {
+    scan_wifi_macos(iface)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
 pub fn scan_wifi(_iface: &str) -> Result<Vec<WifiNetworkInfo>> {
-    bail!("当前版本的 Wi-Fi 扫描仅支持 Linux NetworkManager")
+    bail!("当前平台暂不支持 Wi-Fi 扫描")
 }
 
 /// Connect a Wi-Fi profile using NetworkManager's system D-Bus API.
@@ -365,7 +375,12 @@ fn scan_wifi_dbus(iface: &str) -> Result<Vec<WifiNetworkInfo>> {
         let signal: u8 = point.get_property("Strength").unwrap_or(0);
         let wpa: u32 = point.get_property("WpaFlags").unwrap_or(0);
         let rsn: u32 = point.get_property("RsnFlags").unwrap_or(0);
-        let security = if (wpa | rsn) == 0 {
+        let flags = wpa | rsn;
+        let security = if flags & 0x200 != 0 {
+            "企业网"
+        } else if flags & 0x400 != 0 {
+            "WPA3"
+        } else if flags == 0 {
             "开放"
         } else {
             "WPA/WPA2"
@@ -517,9 +532,360 @@ fn validate_wifi_credentials<'a>(ssid: &'a str, password: &str) -> Result<&'a st
     Ok(ssid)
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "windows")]
+pub fn connect_wifi(iface: &str, ssid: &str, password: &str) -> Result<String> {
+    connect_wifi_windows(iface, ssid, password)
+}
+
+#[cfg(target_os = "macos")]
+pub fn connect_wifi(iface: &str, ssid: &str, password: &str) -> Result<String> {
+    connect_wifi_macos(iface, ssid, password)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
 pub fn connect_wifi(_iface: &str, _ssid: &str, _password: &str) -> Result<String> {
-    bail!("当前版本的 Wi-Fi 连接仅支持 Linux NetworkManager")
+    bail!("当前平台暂不支持 Wi-Fi 连接")
+}
+
+#[cfg(target_os = "windows")]
+struct WlanClient(windows_sys::Win32::Foundation::HANDLE);
+
+#[cfg(target_os = "windows")]
+impl WlanClient {
+    fn open() -> Result<Self> {
+        use std::ptr::null;
+        use windows_sys::Win32::NetworkManagement::WiFi::WlanOpenHandle;
+
+        let mut negotiated = 0;
+        let mut handle = std::ptr::null_mut();
+        let status = unsafe { WlanOpenHandle(2, null(), &mut negotiated, &mut handle) };
+        if status != 0 {
+            bail!("打开 Windows WLAN API 失败，错误码 {status}");
+        }
+        Ok(Self(handle))
+    }
+}
+
+#[cfg(target_os = "windows")]
+impl Drop for WlanClient {
+    fn drop(&mut self) {
+        unsafe {
+            windows_sys::Win32::NetworkManagement::WiFi::WlanCloseHandle(self.0, std::ptr::null());
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn windows_wifi_adapters(
+    client: &WlanClient,
+) -> Result<Vec<windows_sys::Win32::NetworkManagement::WiFi::WLAN_INTERFACE_INFO>> {
+    use std::ptr::null;
+    use windows_sys::Win32::NetworkManagement::WiFi::{
+        WlanEnumInterfaces, WlanFreeMemory, WLAN_INTERFACE_INFO, WLAN_INTERFACE_INFO_LIST,
+    };
+
+    let mut list: *mut WLAN_INTERFACE_INFO_LIST = std::ptr::null_mut();
+    let status = unsafe { WlanEnumInterfaces(client.0, null(), &mut list) };
+    if status != 0 {
+        bail!("读取 Windows 无线网卡失败，错误码 {status}");
+    }
+    if list.is_null() {
+        return Ok(Vec::new());
+    }
+    let count = unsafe { (*list).dwNumberOfItems as usize };
+    let first = unsafe { (*list).InterfaceInfo.as_ptr() };
+    let adapters = unsafe { std::slice::from_raw_parts(first, count) }.to_vec();
+    unsafe { WlanFreeMemory(list.cast()) };
+    Ok(adapters)
+}
+
+#[cfg(target_os = "windows")]
+fn windows_adapter_name(
+    adapter: &windows_sys::Win32::NetworkManagement::WiFi::WLAN_INTERFACE_INFO,
+) -> String {
+    let end = adapter
+        .strInterfaceDescription
+        .iter()
+        .position(|value| *value == 0)
+        .unwrap_or(adapter.strInterfaceDescription.len());
+    String::from_utf16_lossy(&adapter.strInterfaceDescription[..end])
+}
+
+#[cfg(target_os = "windows")]
+fn find_windows_wifi_adapter(
+    client: &WlanClient,
+    iface: &str,
+) -> Result<windows_sys::Win32::NetworkManagement::WiFi::WLAN_INTERFACE_INFO> {
+    windows_wifi_adapters(client)?
+        .into_iter()
+        .find(|adapter| windows_adapter_name(adapter) == iface)
+        .ok_or_else(|| anyhow!("未找到无线网卡 {iface}"))
+}
+
+#[cfg(target_os = "windows")]
+fn scan_wifi_windows(iface: &str) -> Result<Vec<WifiNetworkInfo>> {
+    use windows_sys::Win32::NetworkManagement::WiFi::{
+        WlanFreeMemory, WlanGetAvailableNetworkList, WlanScan, WLAN_AVAILABLE_NETWORK_LIST,
+    };
+
+    let client = WlanClient::open()?;
+    let adapter = find_windows_wifi_adapter(&client, iface)?;
+    let scan_status = unsafe {
+        WlanScan(
+            client.0,
+            &adapter.InterfaceGuid,
+            std::ptr::null(),
+            std::ptr::null(),
+            std::ptr::null(),
+        )
+    };
+    if scan_status != 0 {
+        bail!("扫描 Wi-Fi 失败，Windows WLAN API 错误码 {scan_status}");
+    }
+    std::thread::sleep(Duration::from_millis(900));
+    let mut list: *mut WLAN_AVAILABLE_NETWORK_LIST = std::ptr::null_mut();
+    let status = unsafe {
+        WlanGetAvailableNetworkList(
+            client.0,
+            &adapter.InterfaceGuid,
+            0,
+            std::ptr::null(),
+            &mut list,
+        )
+    };
+    if status != 0 {
+        bail!("读取 Wi-Fi 列表失败，Windows WLAN API 错误码 {status}");
+    }
+    if list.is_null() {
+        return Ok(Vec::new());
+    }
+    let count = unsafe { (*list).dwNumberOfItems as usize };
+    let first = unsafe { (*list).Network.as_ptr() };
+    let mut networks = Vec::with_capacity(count);
+    for network in unsafe { std::slice::from_raw_parts(first, count) } {
+        let length = network.dot11Ssid.uSSIDLength.min(32) as usize;
+        let ssid = String::from_utf8_lossy(&network.dot11Ssid.ucSSID[..length])
+            .trim()
+            .to_string();
+        if ssid.is_empty() {
+            continue;
+        }
+        networks.push(WifiNetworkInfo {
+            ssid,
+            signal: network.wlanSignalQuality.min(100) as u8,
+            security: if matches!(network.dot11DefaultAuthAlgorithm, 3 | 6 | 8 | 11) {
+                "企业网".into()
+            } else if network.dot11DefaultAuthAlgorithm == 9 {
+                "WPA3".into()
+            } else if network.bSecurityEnabled != 0 {
+                "WPA/WPA2".into()
+            } else {
+                "开放".into()
+            },
+            in_use: network.dwFlags
+                & windows_sys::Win32::NetworkManagement::WiFi::WLAN_AVAILABLE_NETWORK_CONNECTED
+                != 0,
+        });
+    }
+    unsafe { WlanFreeMemory(list.cast()) };
+    networks.sort_by(|left, right| {
+        right
+            .signal
+            .cmp(&left.signal)
+            .then_with(|| left.ssid.cmp(&right.ssid))
+    });
+    Ok(networks)
+}
+
+#[cfg(target_os = "windows")]
+fn connect_wifi_windows(iface: &str, ssid: &str, password: &str) -> Result<String> {
+    use windows_sys::Win32::NetworkManagement::WiFi::{
+        dot11_BSS_type_infrastructure, wlan_connection_mode_profile, WlanConnect, WlanSetProfile,
+        WLAN_CONNECTION_PARAMETERS,
+    };
+
+    let ssid = validate_wifi_credentials(ssid, password)?;
+    let client = WlanClient::open()?;
+    let adapter = find_windows_wifi_adapter(&client, iface)?;
+    let security_type = scan_wifi_windows(iface)?
+        .into_iter()
+        .find(|network| network.ssid == ssid)
+        .map(|network| network.security)
+        .ok_or_else(|| anyhow!("扫描结果中没有 Wi-Fi「{ssid}」，请重新扫描"))?;
+    if security_type == "企业网" {
+        bail!("Windows WLAN 企业认证网络需要额外的企业凭据配置")
+    }
+    let escape = |value: &str| {
+        value
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+            .replace('"', "&quot;")
+            .replace('\'', "&apos;")
+    };
+    let auth = if password.is_empty() {
+        "open"
+    } else if security_type == "WPA3" {
+        "WPA3SAE"
+    } else {
+        "WPA2PSK"
+    };
+    let encryption = if password.is_empty() { "none" } else { "AES" };
+    let security = if password.is_empty() {
+        String::new()
+    } else {
+        format!("<sharedKey><keyType>passPhrase</keyType><protected>false</protected><keyMaterial>{}</keyMaterial></sharedKey>", escape(password))
+    };
+    let profile = format!("<WLANProfile xmlns=\"http://www.microsoft.com/networking/WLAN/profile/v1\"><name>{}</name><SSIDConfig><SSID><name>{}</name></SSID></SSIDConfig><connectionType>ESS</connectionType><connectionMode>auto</connectionMode><MSM><security><authEncryption><authentication>{auth}</authentication><encryption>{encryption}</encryption><useOneX>false</useOneX></authEncryption>{security}</security></MSM></WLANProfile>", escape(ssid), escape(ssid));
+    let profile_utf16: Vec<u16> = profile.encode_utf16().chain(std::iter::once(0)).collect();
+    let profile_name: Vec<u16> = ssid.encode_utf16().chain(std::iter::once(0)).collect();
+    let mut reason = 0;
+    let set_status = unsafe {
+        WlanSetProfile(
+            client.0,
+            &adapter.InterfaceGuid,
+            0,
+            profile_utf16.as_ptr(),
+            std::ptr::null(),
+            1,
+            std::ptr::null(),
+            &mut reason,
+        )
+    };
+    if set_status != 0 {
+        bail!("保存 Windows Wi-Fi 配置失败，错误码 {set_status}，原因 {reason}");
+    }
+    let parameters = WLAN_CONNECTION_PARAMETERS {
+        wlanConnectionMode: wlan_connection_mode_profile,
+        strProfile: profile_name.as_ptr(),
+        pDot11Ssid: std::ptr::null_mut(),
+        pDesiredBssidList: std::ptr::null_mut(),
+        dot11BssType: dot11_BSS_type_infrastructure,
+        dwFlags: 0,
+    };
+    let status = unsafe {
+        WlanConnect(
+            client.0,
+            &adapter.InterfaceGuid,
+            &parameters,
+            std::ptr::null(),
+        )
+    };
+    if status != 0 {
+        bail!("连接 Wi-Fi 失败，Windows WLAN API 错误码 {status}");
+    }
+    Ok(format!("已连接到 Wi-Fi「{ssid}」"))
+}
+
+#[cfg(target_os = "macos")]
+fn macos_wifi_interface(iface: &str) -> Result<objc2::rc::Retained<objc2_core_wlan::CWInterface>> {
+    use objc2::rc::Retained;
+    use objc2_core_wlan::CWWiFiClient;
+    use objc2_foundation::NSString;
+
+    let client = unsafe { CWWiFiClient::sharedWiFiClient() };
+    let name = NSString::from_str(iface);
+    unsafe { client.interfaceWithName(Some(&name)) }
+        .ok_or_else(|| anyhow!("未找到 macOS 无线网卡 {iface}"))
+}
+
+#[cfg(target_os = "macos")]
+fn macos_wifi_interfaces() -> Result<Vec<String>> {
+    use objc2_core_wlan::CWWiFiClient;
+
+    let client = unsafe { CWWiFiClient::sharedWiFiClient() };
+    let names =
+        unsafe { client.interfaceNames() }.ok_or_else(|| anyhow!("读取 CoreWLAN 无线网卡失败"))?;
+    let mut interfaces = Vec::with_capacity(names.count());
+    for index in 0..names.count() {
+        interfaces.push(names.objectAtIndex(index).to_string());
+    }
+    Ok(interfaces)
+}
+
+#[cfg(target_os = "macos")]
+fn scan_wifi_macos(iface: &str) -> Result<Vec<WifiNetworkInfo>> {
+    use objc2_core_wlan::CWNetwork;
+    use objc2_foundation::NSSet;
+
+    let interface = macos_wifi_interface(iface)?;
+    let access_points = unsafe { interface.scanForNetworksWithName_error(None) }
+        .map_err(|error| anyhow!("CoreWLAN 扫描 Wi-Fi 失败: {}", error.localizedDescription()))?;
+    let current_ssid = unsafe { interface.ssid() }.map(|ssid| ssid.to_string());
+    let points: objc2::rc::Retained<NSSet<CWNetwork>> = access_points;
+    let points = points.allObjects();
+    let mut networks = Vec::with_capacity(points.count());
+    for index in 0..points.count() {
+        let point = points.objectAtIndex(index);
+        let Some(ssid) = (unsafe { point.ssid() }) else {
+            continue;
+        };
+        let ssid = ssid.to_string();
+        if ssid.is_empty() {
+            continue;
+        }
+        let rssi = unsafe { point.rssiValue() };
+        let signal = (((rssi + 100).clamp(0, 70) * 100) / 70) as u8;
+        let security = unsafe {
+            if point.supportsSecurity(objc2_core_wlan::CWSecurity::WPA3Personal)
+                || point.supportsSecurity(objc2_core_wlan::CWSecurity::WPA3Transition)
+            {
+                "WPA3"
+            } else if point.supportsSecurity(objc2_core_wlan::CWSecurity::WPA2Enterprise)
+                || point.supportsSecurity(objc2_core_wlan::CWSecurity::Enterprise)
+            {
+                "企业网"
+            } else if point.supportsSecurity(objc2_core_wlan::CWSecurity::None) {
+                "开放"
+            } else {
+                "WPA/WPA2"
+            }
+        };
+        networks.push(WifiNetworkInfo {
+            in_use: current_ssid.as_deref() == Some(ssid.as_str()),
+            ssid,
+            signal,
+            security: security.into(),
+        });
+    }
+    networks.sort_by(|left, right| {
+        right
+            .signal
+            .cmp(&left.signal)
+            .then_with(|| left.ssid.cmp(&right.ssid))
+    });
+    Ok(networks)
+}
+
+#[cfg(target_os = "macos")]
+fn connect_wifi_macos(iface: &str, ssid: &str, password: &str) -> Result<String> {
+    use objc2_core_wlan::CWNetwork;
+    use objc2_foundation::NSString;
+
+    let ssid = validate_wifi_credentials(ssid, password)?;
+    let interface = macos_wifi_interface(iface)?;
+    let networks = unsafe { interface.scanForNetworksWithName_error(None) }
+        .map_err(|error| anyhow!("CoreWLAN 扫描 Wi-Fi 失败: {}", error.localizedDescription()))?;
+    for index in 0..networks.count() {
+        let point: objc2::rc::Retained<CWNetwork> = networks.objectAtIndex(index);
+        let Some(point_ssid) = (unsafe { point.ssid() }) else {
+            continue;
+        };
+        if point_ssid.to_string() != ssid {
+            continue;
+        }
+        let password = if password.is_empty() {
+            None
+        } else {
+            Some(NSString::from_str(password))
+        };
+        unsafe { interface.associateToNetwork_password_error(&point, password.as_deref()) }
+            .map_err(|error| {
+                anyhow!("CoreWLAN 连接 Wi-Fi 失败: {}", error.localizedDescription())
+            })?;
+        return Ok(format!("已连接到 Wi-Fi「{ssid}」"));
+    }
+    bail!("扫描结果中没有 Wi-Fi「{ssid}」，请重新扫描")
 }
 
 fn validate_wifi_iface(iface: &str) -> Result<&str> {
@@ -1005,6 +1371,9 @@ fn prefix_to_netmask(prefix: u8) -> String {
 
 #[cfg(target_os = "windows")]
 fn list_interfaces_windows() -> Result<Vec<NetworkInterfaceInfo>> {
+    let wifi_adapters = WlanClient::open()
+        .and_then(|client| windows_wifi_adapters(&client))
+        .unwrap_or_default();
     let nets = sysinfo::Networks::new_with_refreshed_list();
     let mut out = Vec::new();
     for (name, data) in &nets {
@@ -1021,6 +1390,9 @@ fn list_interfaces_windows() -> Result<Vec<NetworkInterfaceInfo>> {
         }
         out.push(NetworkInterfaceInfo {
             name: name.clone(),
+            wireless: wifi_adapters
+                .iter()
+                .any(|adapter| windows_adapter_name(adapter) == *name),
             connection_name: name.clone(),
             mac: data.mac_address().to_string().to_lowercase(),
             status: if ipv4.is_empty() {
@@ -1033,6 +1405,19 @@ fn list_interfaces_windows() -> Result<Vec<NetworkInterfaceInfo>> {
             prefix,
             gateway: String::new(),
             dns: Vec::new(),
+        });
+    }
+    for adapter in wifi_adapters {
+        let name = windows_adapter_name(&adapter);
+        if out.iter().any(|interface| interface.name == name) {
+            continue;
+        }
+        out.push(NetworkInterfaceInfo {
+            name: name.clone(),
+            wireless: true,
+            connection_name: name,
+            status: "down".into(),
+            ..Default::default()
         });
     }
     Ok(out)
@@ -1129,6 +1514,7 @@ fn apply_windows_netsh(req: &NetworkApplyRequest) -> Result<()> {
 
 #[cfg(target_os = "macos")]
 fn list_interfaces_macos() -> Result<Vec<NetworkInterfaceInfo>> {
+    let wireless_interfaces = macos_wifi_interfaces().unwrap_or_default();
     let nets = sysinfo::Networks::new_with_refreshed_list();
     let mut out = Vec::new();
     for (name, data) in &nets {
@@ -1146,6 +1532,7 @@ fn list_interfaces_macos() -> Result<Vec<NetworkInterfaceInfo>> {
         }
         out.push(NetworkInterfaceInfo {
             name: name.clone(),
+            wireless: wireless_interfaces.iter().any(|iface| iface == name),
             connection_name: name.clone(),
             mac: data.mac_address().to_string().to_lowercase(),
             status: if ipv4.is_empty() {
