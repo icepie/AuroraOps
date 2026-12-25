@@ -3,10 +3,17 @@
 .agents
 .claude
 .codex
+.worktrees
 .gocache
 .run
+dist
+temp
+docs
+client-go
+client-rs
 logs
 storage
+server/configs/config.yaml
 server/temp
 server/logs
 server/storage/cache

@@ -14,4 +14,11 @@ web/.npmrc
 logs/
 storage/
 .worktrees/
-server/temp/
+/temp/
+/server/temp/
+/client-go/temp/
+/server/configs/config.yaml
+/client-rs/target/
+/client-rs/target-*/
+/client-rs/cua-driver-bridge/target/
+/client-rs/cua-driver-bridge/Cargo.lock

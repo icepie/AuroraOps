@@ -41,7 +41,6 @@ import { bundleSegment, formatDuration, rowTarget, rowVerb, workKindOf } from '.
 import { readPanelSelection } from '../src/features/agent/rdev/panel-selection';
 import { AgentFilePreview } from '../src/features/agent/rdev/agent-file-preview';
 import { createFileReadCache } from '../src/features/agent/rdev/file-read-cache';
-import { deriveNameFromPath, joinPath, normalizePathInput, toBreadcrumb, validateProjectPath } from '../src/features/agent/rdev/path-utils';
 import {
   composerDraftKey,
   discardComposerTextDraft,
@@ -532,25 +531,6 @@ describe('AgentConnectionError', () => {
     );
     expect(setup).toContain('服务器未配置 Agent');
     expect(setup).not.toContain('missing key');
-  });
-});
-
-describe('path-utils', () => {
-  it('normalizes root-trailing separators and joins with the base separator', () => {
-    expect(normalizePathInput('/home/user/')).toBe('/home/user');
-    expect(normalizePathInput('/')).toBe('/');
-    expect(normalizePathInput('C:\\work\\')).toBe('C:\\work');
-    expect(joinPath('/home/user', 'notes.md')).toBe('/home/user/notes.md');
-    expect(joinPath('C:\\work', 'notes.md')).toBe('C:\\work\\notes.md');
-    expect(deriveNameFromPath('/home/user/project')).toBe('project');
-  });
-
-  it('validates absolute/non-root paths and builds breadcrumbs', () => {
-    expect(validateProjectPath('relative/path')).toBe('absolute');
-    expect(validateProjectPath('/')).toBe('root');
-    expect(validateProjectPath('\\\\server\\share')).toBe('unc');
-    expect(validateProjectPath('/home/user')).toBeNull();
-    expect(toBreadcrumb('/a/b').map((c) => c.path)).toEqual(['/', '/a', '/a/b']);
   });
 });
 

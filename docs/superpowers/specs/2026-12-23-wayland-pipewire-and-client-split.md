@@ -70,6 +70,6 @@
 - **协议层**（`client-go/internal/agent/desktop.go`、`client-rs/src/desktop.rs`）：
   - `DesktopConfigPatch` 新增可选 `requestId`（非 0 递增、支持 32 位回绕防乱序覆盖）。
   - 支持 `fps: 0` 暂停视频帧采集与发送（保持控制会话存活），后续收到 `fps: 1..=60` 立即恢复并推送首帧。
-- **前端调度层**（`web/src/features/ops/previewBandwidth.ts`）：
+- **前端调度层（待接入）**：
   - 不可见设备直接下发 `fps: 0` 暂停；
   - 可见设备先保留至多 `100 Kbps` 基础份额，剩余总预算按 **放大窗口 4x : 缩略图 1x** 权重注水分配，单设备达到分辨率/帧率需求上限后将余量让渡给其他设备。

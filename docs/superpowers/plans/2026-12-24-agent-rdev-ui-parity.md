@@ -71,7 +71,7 @@
 - [x] `stream-batch`：SSE 文本/推理增量按 16ms 合并（32K 上限、类型变化/未知字段即边界、最终 flush），聊天与 live 重连两条流都接入
 - [x] `transcript-resize`：观察视口与内容尺寸，贴底时持续跟随、用户上翻时以 `data-thread-message` 锚点保持视口位置（加载更早消息、展开 diff/图片不跳动）
 - [x] `connection-error`：聊天流失败在时间线上方显示可读错误条（`agent not configured:` 走配置引导文案），发送新消息/切换线程时清除
-- [x] `path-utils`：Windows/POSIX 路径判断、规范化、拼接、面包屑、项目路径校验（纯函数，含测试）
+- [ ] 创建设备端项目时接入 Windows/POSIX 路径浏览与校验
 - [x] 实时轮次状态转换抽离：`stream-transitions`（`createLiveTurn` / `applyTurnEvent` + 交互事件 `applyTodosEvent` / `applyUserMessageEvent` / `applyQueueEvent` / `applyApprovalEvent` / `applyAskEvent`），页面 `applyAgentEvent` 统一走纯转换（审批/提问 dedupe、resolved 按 id 移除、无关事件保持引用）；带 5 条单测
 - [ ] 其余 SSE 适配层：`thread-sink` / `protocol` / `pending-response` / `queue-actions` / `use-agent-connection` / `use-workspace-history` / `workspace-history` / `use-thread-models`：**不逐文件移植**——均为 rdev WS/RPC 协议实现，AuroraOps 已用 REST + `stream-transitions` 纯转换 + `stream-batch` 等价覆盖
 - [x] 文件预览补充：CSV 表格（引号/转义/CRLF/内嵌换行解析，200 行/64 列上限与截断提示）、Markdown 渲染、HTML 沙箱（CSP + `sandbox="allow-scripts"`，不继承源）、`.diff/.patch` 走 Pierre diff
@@ -162,7 +162,7 @@
 | panel-shortcut | ✅ 已移植 |
 | panel-terminal | ❌ 未移植 |
 | participants | ❌ 未移植 |
-| path-utils | ✅ 已移植 |
+| 创建设备端项目的路径浏览 | 待接入 |
 | pending-response | ❌ 未移植 |
 | protocol | ❌ 未移植 |
 | queue-actions | ❌ 未移植 |
