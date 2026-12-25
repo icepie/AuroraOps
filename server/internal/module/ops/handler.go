@@ -30,6 +30,8 @@ type Handler struct {
 	wallpaperSecret         []byte
 	fileSource              FileSourceFunc
 	wallpaperEnforceRunning atomic.Bool
+	wallpaperJobsMu         sync.Mutex
+	wallpaperJobs           map[string]*wallpaperJob
 	tamperMu                sync.Mutex
 	uninstallTokens         map[string]uninstallPrepareEntry
 }
@@ -158,8 +160,12 @@ func (h *Handler) DeviceList(c *gin.Context) {
 	groupNames := h.loadGroupNames(c)
 	locMeta := h.loadLocationMeta(ctx)
 	items := make([]deviceListItem, 0, len(devices))
+	forDelivery := c.Query("delivery") == "true"
 	for _, d := range devices {
 		online := h.onlineStatus(d.ID, d.HeartbeatAt)
+		if forDelivery {
+			online = h.tunnel != nil && h.tunnel.HasAgentChannel(d.ID)
+		}
 		lm := locMeta[d.LocationID]
 		items = append(items, deviceListItem{
 			OpsDevice:    d,

@@ -10,6 +10,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -26,6 +27,7 @@ import (
 	"auroraops/internal/pkg/agentproto"
 	"auroraops/internal/pkg/response"
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 const maxWallpaperBytes = 32 << 20 // 32 MiB
@@ -346,8 +348,16 @@ func (h *Handler) applyWallpaperToDevice(ctx context.Context, dev OpsDevice, dow
 			OK      bool   `json:"ok"`
 			Message string `json:"message"`
 		}
-		_ = json.Unmarshal(nativeResp.Payload, &out)
+		if err := json.Unmarshal(nativeResp.Payload, &out); err != nil {
+			return scheduledItemResult{DeviceID: dev.ID, DeviceName: dev.Name, Message: "无法读取终端壁纸回执"}
+		}
 		msg := strings.TrimSpace(out.Message)
+		if !out.OK {
+			if msg == "" {
+				msg = "终端未能应用壁纸"
+			}
+			return scheduledItemResult{DeviceID: dev.ID, DeviceName: dev.Name, Message: msg}
+		}
 		if msg == "" {
 			msg = "壁纸已通过系统 API 下发并生效"
 		}
@@ -374,7 +384,9 @@ func (h *Handler) applyWallpaperToDevice(ctx context.Context, dev OpsDevice, dow
 		Stderr   string `json:"stderr"`
 		Error    string `json:"error"`
 	}
-	_ = json.Unmarshal(resp.Payload, &execOut)
+	if err := json.Unmarshal(resp.Payload, &execOut); err != nil && resp.Error == "" {
+		return scheduledItemResult{DeviceID: dev.ID, DeviceName: dev.Name, Message: "无法读取终端壁纸回执"}
+	}
 	if resp.Error != "" || execOut.Error != "" || execOut.ExitCode != 0 {
 		msg := strings.TrimSpace(execOut.Stderr)
 		if strings.HasPrefix(msg, "#< CLIXML") {
@@ -390,6 +402,9 @@ func (h *Handler) applyWallpaperToDevice(ctx context.Context, dev OpsDevice, dow
 			msg = strings.TrimSpace(execOut.Error)
 		}
 		if msg == "" {
+			msg = strings.TrimSpace(resp.Error)
+		}
+		if msg == "" {
 			msg = fmt.Sprintf("退出码 %d", execOut.ExitCode)
 		}
 		if len(msg) > 220 {
@@ -403,8 +418,11 @@ func (h *Handler) applyWallpaperToDevice(ctx context.Context, dev OpsDevice, dow
 // GetWallpaperPolicy returns the global auto-wallpaper policy.
 func (h *Handler) GetWallpaperPolicy(c *gin.Context) {
 	var pol OpsWallpaperPolicy
-	if err := h.db.WithContext(c.Request.Context()).Where("id = ?", 1).First(&pol).Error; err != nil {
+	if err := h.db.WithContext(c.Request.Context()).Where("id = ?", 1).First(&pol).Error; errors.Is(err, gorm.ErrRecordNotFound) {
 		pol = OpsWallpaperPolicy{ID: 1, Fit: "fill"}
+	} else if err != nil {
+		response.Fail(c, response.CodeInternal, "无法读取壁纸策略")
+		return
 	}
 	response.OK(c, pol)
 }
@@ -607,31 +625,6 @@ func (h *Handler) SaveWallpaperPreset(c *gin.Context) {
 			return
 		}
 	}
-	// If this preset enables auto-apply, also sync it into the active global policy while preserving enforce settings.
-	if preset.AutoOnEnroll || preset.AutoOnOnline {
-		var existingPol OpsWallpaperPolicy
-		_ = h.db.WithContext(c.Request.Context()).Where("id = ?", 1).First(&existingPol).Error
-		intervalMin := existingPol.EnforceIntervalMin
-		if intervalMin < 5 {
-			intervalMin = 30
-		}
-		pol := OpsWallpaperPolicy{
-			ID:                 1,
-			ServerFilePath:     preset.ServerFilePath,
-			Fit:                preset.Fit,
-			WatermarkJSON:      preset.WatermarkJSON,
-			AutoOnEnroll:       preset.AutoOnEnroll,
-			AutoOnOnline:       preset.AutoOnOnline,
-			EnforceEnabled:     existingPol.EnforceEnabled,
-			EnforceIntervalMin: intervalMin,
-			LastEnforceAt:      existingPol.LastEnforceAt,
-			LastEnforceSummary: existingPol.LastEnforceSummary,
-			PublicBaseURL:      resolveWallpaperBaseURL(c),
-			Version:            time.Now().UnixMilli(),
-			UpdatedBy:          updatedBy,
-		}
-		_ = h.db.WithContext(c.Request.Context()).Save(&pol).Error
-	}
 	response.OK(c, preset)
 }
 
@@ -678,24 +671,24 @@ func (h *Handler) readServerFileBytes(ctx context.Context, relPath string) ([]by
 	return io.ReadAll(io.LimitReader(rc, maxWallpaperBytes+1))
 }
 
-func (h *Handler) applyPolicyForDevice(ctx context.Context, deviceID uint64, pol OpsWallpaperPolicy) {
+func (h *Handler) applyPolicyForDevice(ctx context.Context, deviceID uint64, pol OpsWallpaperPolicy) bool {
 	if h.fileSource == nil || h.tunnel == nil || !h.tunnel.HasAgentChannel(deviceID) {
-		return
+		return false
 	}
 	var dev OpsDevice
 	if err := h.db.WithContext(ctx).First(&dev, deviceID).Error; err != nil {
-		return
+		return false
 	}
 	rc, _, origName, err := h.fileSource(ctx, pol.ServerFilePath)
 	if err != nil {
 		slog.Warn("auto wallpaper open server file failed", "deviceId", deviceID, "path", pol.ServerFilePath, "err", err)
-		return
+		return false
 	}
 	baseBytes, readErr := io.ReadAll(io.LimitReader(rc, maxWallpaperBytes+1))
 	_ = rc.Close()
-	if readErr != nil || len(baseBytes) == 0 {
+	if readErr != nil || len(baseBytes) == 0 || len(baseBytes) > maxWallpaperBytes {
 		slog.Warn("auto wallpaper read server file failed", "deviceId", deviceID, "err", readErr)
-		return
+		return false
 	}
 
 	finalBytes := baseBytes
@@ -708,14 +701,15 @@ func (h *Handler) applyPolicyForDevice(ctx context.Context, deviceID uint64, pol
 			finalBytes = rendered
 			finalName = "wallpaper.png"
 		} else {
-			slog.Warn("auto wallpaper watermark render failed, falling back to base image", "deviceId", deviceID, "err", renderErr)
+			slog.Warn("auto wallpaper watermark render failed", "deviceId", deviceID, "err", renderErr)
+			return false
 		}
 	}
 
 	storedName, ext, err := h.stageWallpaperFromReader(bytes.NewReader(finalBytes), finalName)
 	if err != nil {
 		slog.Warn("auto wallpaper stage failed", "deviceId", deviceID, "err", err)
-		return
+		return false
 	}
 	exp := time.Now().Add(15 * time.Minute).Unix()
 	sig := h.signWallpaper(storedName, exp)
@@ -737,182 +731,7 @@ func (h *Handler) applyPolicyForDevice(ctx context.Context, deviceID uint64, pol
 		AppliedSHA256: appliedHash,
 	}
 	_ = h.db.WithContext(ctx).Where("device_id = ?", deviceID).Assign(rec).FirstOrCreate(&rec).Error
-}
-
-// BatchWallpaper pushes a wallpaper image to selected online devices.
-// When watermarkJson is provided, renders per-device dynamic watermarks (e.g. {deviceName} · 内部专用) on the server.
-func (h *Handler) BatchWallpaper(c *gin.Context) {
-	var deviceIDs []uint64
-	var fit, serverFilePath, watermarkJSON string
-	var src io.ReadCloser
-	var origName string
-
-	ct := strings.ToLower(c.ContentType())
-	if strings.Contains(ct, "multipart/form-data") {
-		idsRaw := strings.TrimSpace(c.PostForm("deviceIds"))
-		_ = json.Unmarshal([]byte(idsRaw), &deviceIDs)
-		fit = strings.TrimSpace(c.DefaultPostForm("fit", "fill"))
-		serverFilePath = strings.TrimSpace(c.PostForm("serverFilePath"))
-		watermarkJSON = strings.TrimSpace(c.PostForm("watermarkJson"))
-		if fh, err := c.FormFile("file"); err == nil && fh != nil {
-			f, err := fh.Open()
-			if err != nil {
-				response.Fail(c, response.CodeBadRequest, "读取壁纸文件失败")
-				return
-			}
-			src = f
-			origName = fh.Filename
-		}
-	} else {
-		var req struct {
-			DeviceIDs      []uint64 `json:"deviceIds"`
-			Fit            string   `json:"fit"`
-			ServerFilePath string   `json:"serverFilePath"`
-			WatermarkJSON  string   `json:"watermarkJson"`
-		}
-		if err := c.ShouldBindJSON(&req); err != nil {
-			response.Fail(c, response.CodeBadRequest, "请求参数无效")
-			return
-		}
-		deviceIDs = req.DeviceIDs
-		fit = strings.TrimSpace(req.Fit)
-		serverFilePath = strings.TrimSpace(req.ServerFilePath)
-		watermarkJSON = strings.TrimSpace(req.WatermarkJSON)
-	}
-
-	if len(deviceIDs) == 0 {
-		response.Fail(c, response.CodeBadRequest, "请至少选择一台目标设备")
-		return
-	}
-	if src == nil && serverFilePath != "" {
-		if h.fileSource == nil {
-			response.Fail(c, response.CodeInternal, "服务端文件库未就绪")
-			return
-		}
-		rc, _, name, err := h.fileSource(c.Request.Context(), serverFilePath)
-		if err != nil {
-			response.Fail(c, response.CodeNotFound, err.Error())
-			return
-		}
-		src = rc
-		origName = name
-	}
-	if src == nil {
-		response.Fail(c, response.CodeBadRequest, "请上传壁纸图片或从服务端文件库选择")
-		return
-	}
-	baseBytes, readErr := io.ReadAll(io.LimitReader(src, maxWallpaperBytes+1))
-	_ = src.Close()
-	if readErr != nil || len(baseBytes) == 0 || len(baseBytes) > maxWallpaperBytes {
-		response.Fail(c, response.CodeBadRequest, "壁纸文件读取失败或超过 32 MiB 限制")
-		return
-	}
-
-	var devices []OpsDevice
-	dq := h.db.WithContext(c.Request.Context()).Where("id IN ?", deviceIDs)
-	allowedDepts, scoped, ok := h.callerAllowedDepartments(c)
-	if !ok {
-		return
-	}
-	if scoped {
-		if len(allowedDepts) == 0 {
-			response.Fail(c, response.CodeForbidden, "无权操作所选设备")
-			return
-		}
-		dq = dq.Where("department_id IN ?", allowedDepts)
-	}
-	_ = dq.Find(&devices).Error
-	byID := make(map[uint64]OpsDevice, len(devices))
-	for _, d := range devices {
-		byID[d.ID] = d
-	}
-
-	rule := parseWatermarkRule(watermarkJSON)
-	var logoBytes []byte
-	if rule != nil && rule.LogoServerFilePath != "" {
-		logoBytes, _ = h.readServerFileBytes(c.Request.Context(), rule.LogoServerFilePath)
-	}
-
-	baseURL := resolveWallpaperBaseURL(c)
-	// Fast path: if no dynamic per-device variables, stage once and reuse storedName across all devices,
-	// while still building each device's download URL using its own connected AgentBaseURL (fixes cross-subnet/NAT!).
-	var sharedStoredName, sharedExt, sharedSig string
-	var sharedExp int64
-	if rule == nil || !rule.hasDynamicVariables() {
-		finalBytes := baseBytes
-		finalName := origName
-		if rule != nil {
-			if rendered, err := RenderWallpaperWithWatermark(baseBytes, *rule, rule.Text, logoBytes); err == nil {
-				finalBytes = rendered
-				finalName = "wallpaper.png"
-			}
-		}
-		storedName, ext, err := h.stageWallpaperFromReader(bytes.NewReader(finalBytes), finalName)
-		if err != nil {
-			response.Fail(c, response.CodeBadRequest, err.Error())
-			return
-		}
-		sharedStoredName = storedName
-		sharedExt = ext
-		sharedExp = time.Now().Add(15 * time.Minute).Unix()
-		sharedSig = h.signWallpaper(storedName, sharedExp)
-	}
-
-	results := make([]scheduledItemResult, len(deviceIDs))
-	var wg sync.WaitGroup
-	sem := make(chan struct{}, 16)
-	for i, id := range deviceIDs {
-		wg.Add(1)
-		go func(idx int, devID uint64) {
-			defer wg.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
-			dev, ok := byID[devID]
-			if !ok {
-				results[idx] = scheduledItemResult{DeviceID: devID, OK: false, Message: "设备不存在"}
-				return
-			}
-			var devURL, devExt string
-			if sharedStoredName != "" {
-				devURL = h.resolveDeviceWallpaperURL(dev.ID, baseURL, sharedStoredName, sharedExp, sharedSig)
-				devExt = sharedExt
-			} else if rule != nil {
-				deptName, locName := h.lookupDeviceMetaNames(c.Request.Context(), dev)
-				resolvedText := ResolveWatermarkText(rule.Text, dev, deptName, locName)
-				rendered, err := RenderWallpaperWithWatermark(baseBytes, *rule, resolvedText, logoBytes)
-				if err != nil {
-					results[idx] = scheduledItemResult{DeviceID: dev.ID, DeviceName: dev.Name, OK: false, Message: err.Error()}
-					return
-				}
-				storedName, ext, err := h.stageWallpaperFromReader(bytes.NewReader(rendered), "wallpaper.png")
-				if err != nil {
-					results[idx] = scheduledItemResult{DeviceID: dev.ID, DeviceName: dev.Name, OK: false, Message: err.Error()}
-					return
-				}
-				exp := time.Now().Add(15 * time.Minute).Unix()
-				sig := h.signWallpaper(storedName, exp)
-				devURL = h.resolveDeviceWallpaperURL(dev.ID, baseURL, storedName, exp, sig)
-				devExt = ext
-			}
-			results[idx] = h.applyWallpaperToDevice(c.Request.Context(), dev, devURL, devExt, fit)
-		}(i, id)
-	}
-	wg.Wait()
-
-	var succ, fail int
-	for _, r := range results {
-		if r.OK {
-			succ++
-		} else {
-			fail++
-		}
-	}
-	response.OK(c, gin.H{
-		"total":     len(results),
-		"succeeded": succ,
-		"failed":    fail,
-		"results":   results,
-	})
+	return res.OK
 }
 
 // StartWallpaperEnforcer runs a 1-minute background loop that periodically checks online
@@ -961,6 +780,9 @@ func (h *Handler) cleanupExpiredWallpapers(maxAge time.Duration) {
 func (h *Handler) tickWallpaperEnforcer(ctx context.Context, now time.Time) {
 	// Always sweep expired staged wallpapers (>30m old; signed URLs expire after 15m).
 	h.cleanupExpiredWallpapers(30 * time.Minute)
+	h.wallpaperJobsMu.Lock()
+	h.expireWallpaperJobs(now)
+	h.wallpaperJobsMu.Unlock()
 
 	var pol OpsWallpaperPolicy
 	if err := h.db.WithContext(ctx).Where("id = ?", 1).First(&pol).Error; err != nil {
@@ -1002,9 +824,9 @@ func (h *Handler) inspectDeviceWallpaper(ctx context.Context, dev OpsDevice) (ob
 	return obs, true
 }
 
-func (h *Handler) runWallpaperComplianceCheck(ctx context.Context, pol OpsWallpaperPolicy, deviceIDs []uint64, autoRestore bool) (checked, matched, restored, failed int) {
+func (h *Handler) runWallpaperComplianceCheck(ctx context.Context, pol OpsWallpaperPolicy, deviceIDs []uint64, autoRestore bool) (checked, matched, restored, failed int, busy bool) {
 	if !h.wallpaperEnforceRunning.CompareAndSwap(false, true) {
-		return 0, 0, 0, 0
+		return 0, 0, 0, 0, true
 	}
 	defer h.wallpaperEnforceRunning.Store(false)
 
@@ -1057,9 +879,7 @@ func (h *Handler) runWallpaperComplianceCheck(ctx context.Context, pol OpsWallpa
 
 			canResolveURL := pol.PublicBaseURL != "" || (h.tunnel != nil && h.tunnel.AgentBaseURL(d.ID) != "")
 			if needsRestore && autoRestore && strings.TrimSpace(pol.ServerFilePath) != "" && canResolveURL {
-				h.applyPolicyForDevice(ctx, d.ID, pol)
-				var after OpsWallpaperApplied
-				if h.db.WithContext(ctx).Where("device_id = ?", d.ID).First(&after).Error == nil && after.Status == "succeeded" {
+				if h.applyPolicyForDevice(ctx, d.ID, pol) {
 					drift = "matched"
 					mu.Lock()
 					checked++
@@ -1096,6 +916,9 @@ func (h *Handler) runWallpaperComplianceCheck(ctx context.Context, pol OpsWallpa
 
 			mu.Lock()
 			checked++
+			if !ok {
+				failed++
+			}
 			if drift == "matched" {
 				matched++
 			}
@@ -1109,13 +932,22 @@ func (h *Handler) runWallpaperComplianceCheck(ctx context.Context, pol OpsWallpa
 		"last_enforce_at":      &now,
 		"last_enforce_summary": summary,
 	}).Error
-	return checked, matched, restored, failed
+	return checked, matched, restored, failed, false
 }
 
 // WallpaperStatusList returns per-device observed wallpaper and compliance records.
 func (h *Handler) WallpaperStatusList(c *gin.Context) {
 	var list []OpsWallpaperApplied
-	_ = h.db.WithContext(c.Request.Context()).Order("device_id ASC").Find(&list).Error
+	q := h.db.WithContext(c.Request.Context())
+	if allowed, scoped, ok := h.callerAllowedDepartments(c); !ok {
+		return
+	} else if scoped {
+		q = q.Where("device_id IN (?)", h.db.Model(&OpsDevice{}).Select("id").Where("department_id IN ?", allowed))
+	}
+	if err := q.Order("device_id ASC").Find(&list).Error; err != nil {
+		response.Fail(c, response.CodeInternal, "无法读取终端壁纸状态")
+		return
+	}
 	response.OK(c, gin.H{"list": list})
 }
 
@@ -1125,10 +957,22 @@ func (h *Handler) WallpaperCheckNow(c *gin.Context) {
 		DeviceIDs   []uint64 `json:"deviceIds"`
 		AutoRestore bool     `json:"autoRestore"`
 	}
-	_ = c.ShouldBindJSON(&req)
+	if c.Request.ContentLength != 0 {
+		if err := c.ShouldBindJSON(&req); err != nil {
+			response.Fail(c, response.CodeBadRequest, "巡检参数无效")
+			return
+		}
+	}
 	var pol OpsWallpaperPolicy
-	if err := h.db.WithContext(c.Request.Context()).Where("id = ?", 1).First(&pol).Error; err != nil {
+	if err := h.db.WithContext(c.Request.Context()).Where("id = ?", 1).First(&pol).Error; errors.Is(err, gorm.ErrRecordNotFound) {
 		pol = OpsWallpaperPolicy{ID: 1, Fit: "fill"}
+	} else if err != nil {
+		response.Fail(c, response.CodeInternal, "无法读取壁纸策略")
+		return
+	}
+	if req.AutoRestore && strings.TrimSpace(pol.ServerFilePath) == "" {
+		response.Fail(c, response.CodeBadRequest, "请先保存用于恢复的壁纸策略")
+		return
 	}
 	if pol.PublicBaseURL == "" {
 		pol.PublicBaseURL = resolveWallpaperBaseURL(c)
@@ -1148,7 +992,10 @@ func (h *Handler) WallpaperCheckNow(c *gin.Context) {
 		if len(targetIDs) > 0 {
 			sq = sq.Where("id IN ?", targetIDs)
 		}
-		_ = sq.Find(&scopedDevs).Error
+		if err := sq.Find(&scopedDevs).Error; err != nil {
+			response.Fail(c, response.CodeInternal, "无法读取巡检目标")
+			return
+		}
 		targetIDs = make([]uint64, 0, len(scopedDevs))
 		for _, d := range scopedDevs {
 			targetIDs = append(targetIDs, d.ID)
@@ -1158,7 +1005,11 @@ func (h *Handler) WallpaperCheckNow(c *gin.Context) {
 			return
 		}
 	}
-	checked, matched, restored, failed := h.runWallpaperComplianceCheck(c.Request.Context(), pol, targetIDs, req.AutoRestore)
+	checked, matched, restored, failed, busy := h.runWallpaperComplianceCheck(c.Request.Context(), pol, targetIDs, req.AutoRestore)
+	if busy {
+		response.Fail(c, http.StatusConflict, "已有壁纸巡检正在进行，请稍后重试")
+		return
+	}
 	response.OK(c, gin.H{
 		"checked":  checked,
 		"matched":  matched,

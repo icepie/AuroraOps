@@ -48,11 +48,11 @@ export function getDynamicRoutes(token: string, signal?: AbortSignal) {
 }
 
 export function getDevices(token: string, filters: DeviceFilters, signal?: AbortSignal) {
-  const { name, status, groupId, locationId, departmentId, page, pageSize } = filters;
+  const { name, status, groupId, locationId, departmentId, delivery, page, pageSize } = filters;
   return request()<PageData<DeviceRow>>('/opsDevice/list', {
     token,
     signal,
-    query: { name: name.trim(), status, groupId, locationId: locationId ?? '', departmentId: departmentId ?? '', page, pageSize },
+    query: { name: name.trim(), status, groupId, locationId: locationId ?? '', departmentId: departmentId ?? '', delivery: delivery ? 'true' : undefined, page, pageSize },
   });
 }
 

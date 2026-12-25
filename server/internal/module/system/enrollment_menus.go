@@ -23,12 +23,27 @@ func EnsureDeviceAndEnrollmentMenus(ctx context.Context, db *gorm.DB) error {
 			{Title: "终端控制", Name: "opsDeviceTerminal", Path: "terminal", Permissions: "GET:/opsDevice/view", Sort: 15},
 			{Title: "文件管理", Name: "opsDeviceFiles", Path: "files", Permissions: "GET:/opsDevice/view", Sort: 16},
 			{Title: "定时任务", Name: "opsSchedule", Path: "schedule", Permissions: "GET:/opsSchedule/list,POST:/opsSchedule/save,POST:/opsSchedule/*/toggle,POST:/opsSchedule/*/delete,POST:/opsSchedule/*/run,GET:/opsSchedule/*/runs,GET:/opsDevice/list", Sort: 17},
-			{Title: "壁纸设置", Name: "opsWallpaper", Path: "wallpaper", Permissions: "GET:/opsDevice/list,POST:/opsDevice/batchWallpaper,GET:/opsDevice/wallpaperPolicy,POST:/opsDevice/wallpaperPolicy,GET:/opsDevice/wallpaperPresets,POST:/opsDevice/wallpaperPresets/save,POST:/opsDevice/wallpaperPresets/*/delete,GET:/opsDevice/wallpaperStatus,POST:/opsDevice/wallpaperCheck,GET:/serverFiles/list", Sort: 18},
+			{Title: "壁纸设置", Name: "opsWallpaper", Path: "wallpaper", Permissions: "GET:/opsDevice/list,POST:/opsDevice/batchWallpaper,GET:/opsDevice/batchWallpaper/*,GET:/opsDevice/wallpaperPolicy,POST:/opsDevice/wallpaperPolicy,GET:/opsDevice/wallpaperPresets,POST:/opsDevice/wallpaperPresets/save,POST:/opsDevice/wallpaperPresets/*/delete,GET:/opsDevice/wallpaperStatus,POST:/opsDevice/wallpaperCheck,GET:/serverFiles/list", Sort: 18},
 			{Title: "协助与消息", Name: "opsChat", Path: "chat", Permissions: "GET:/opsChat/conversations,GET:/opsChat/messages,GET:/opsChat/attachment/*,POST:/opsChat/send,POST:/opsChat/upload,POST:/opsChat/read,POST:/opsChat/clear,POST:/opsChat/support/handle", Sort: 19},
 			{Title: "其他设置", Name: "opsControlSettings", Path: "control-settings", Permissions: "GET:/opsDevice/list", Sort: 20},
 			{Title: "性能监控", Name: "opsDeviceTelemetry", Path: "telemetry", Permissions: "GET:/opsDevice/view", Sort: 21, Hidden: 1},
 		}); err != nil {
 			return err
+		}
+
+		var wallpaper AdminMenu
+		if err := tx.Where("name = ?", "opsWallpaper").First(&wallpaper).Error; err != nil {
+			return err
+		}
+		const receiptPermission = "GET:/opsDevice/batchWallpaper/*"
+		if !strings.Contains(wallpaper.Permissions, receiptPermission) {
+			separator := ","
+			if strings.TrimSpace(wallpaper.Permissions) == "" {
+				separator = ""
+			}
+			if err := tx.Model(&wallpaper).Update("permissions", wallpaper.Permissions+separator+receiptPermission).Error; err != nil {
+				return err
+			}
 		}
 
 		// Hide legacy opsDeviceBatch menu on existing installations (replaced by opsSchedule + opsWallpaper).

@@ -3,6 +3,7 @@ package system
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"auroraops/internal/config"
@@ -32,7 +33,15 @@ func TestEnsureDeviceControlMenusVisibleAndIdempotent(t *testing.T) {
 	if err := EnsureDeviceAndEnrollmentMenus(ctx, gdb); err != nil {
 		t.Fatal(err)
 	}
-	// Run a second time to assert idempotency.
+	// Simulate an upgraded installation with an existing customized wallpaper menu.
+	const oldPermissions = "POST:/opsDevice/batchWallpaper,GET:/custom/list"
+	if err := gdb.Model(&AdminMenu{}).Where("name = ?", "opsWallpaper").Update("permissions", oldPermissions).Error; err != nil {
+		t.Fatal(err)
+	}
+	// Run twice to assert the update preserves custom permissions and is idempotent.
+	if err := EnsureDeviceAndEnrollmentMenus(ctx, gdb); err != nil {
+		t.Fatal(err)
+	}
 	if err := EnsureDeviceAndEnrollmentMenus(ctx, gdb); err != nil {
 		t.Fatal(err)
 	}
@@ -57,6 +66,10 @@ func TestEnsureDeviceControlMenusVisibleAndIdempotent(t *testing.T) {
 		if !m.Builtin {
 			t.Fatalf("expected %s to be marked builtin", name)
 		}
+	}
+	permissions := byName["opsWallpaper"].Permissions
+	if !strings.Contains(permissions, oldPermissions) || strings.Count(permissions, "GET:/opsDevice/batchWallpaper/*") != 1 {
+		t.Fatalf("unexpected wallpaper permissions after upgrade: %s", permissions)
 	}
 	if legacy, ok := byName["opsDeviceBatch"]; ok && legacy.Hidden != 1 {
 		t.Fatalf("expected legacy opsDeviceBatch to be hidden, got %d", legacy.Hidden)

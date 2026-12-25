@@ -361,6 +361,7 @@ func New(deps Dependencies) *gin.Engine {
 				protected.POST("/opsDevice/batchPower", deps.OpsH.BatchPower)
 				protected.POST("/opsDevice/batchExec", deps.OpsH.BatchExec)
 				protected.POST("/opsDevice/batchWallpaper", deps.OpsH.BatchWallpaper)
+				protected.GET("/opsDevice/batchWallpaper/:jobId", deps.OpsH.GetWallpaperJob)
 				protected.GET("/opsDevice/wallpaperPolicy", deps.OpsH.GetWallpaperPolicy)
 				protected.POST("/opsDevice/wallpaperPolicy", deps.OpsH.SaveWallpaperPolicy)
 				protected.GET("/opsDevice/wallpaperPresets", deps.OpsH.ListWallpaperPresets)
@@ -418,6 +419,7 @@ func New(deps Dependencies) *gin.Engine {
 				protected.GET("/opsDesktop/config", deps.OpsH.DesktopConfigGet)
 				protected.POST("/opsDesktop/config", deps.OpsH.DesktopConfigSave)
 				if deps.SoftwareH != nil {
+					deps.SoftwareH.SetDeviceScope(deps.OpsH.FilterAccessibleDeviceIDs)
 					protected.GET("/opsSoftware/packages", deps.SoftwareH.ListPackages)
 					protected.POST("/opsSoftware/inspect", deps.SoftwareH.InspectUpload)
 					protected.POST("/opsSoftware/packages", deps.SoftwareH.CreatePackage)

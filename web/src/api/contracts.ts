@@ -88,6 +88,7 @@ export interface DeviceFilters {
   groupId: string;
   locationId?: string;
   departmentId?: string;
+  delivery?: boolean;
   page: number;
   pageSize: number;
 }

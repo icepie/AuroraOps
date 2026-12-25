@@ -1,10 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createApiClient } from '../../api/client';
-import { getDevices } from '../../api/operations';
-import { OsIcon } from '../../components/bb/os-icon';
+import type { DeviceRow } from '../../api/contracts';
 import { TerminalLogViewer } from '../../components/bb/TerminalLogViewer';
-import { PageContent, PageHeader, PageShell, SearchField, SingleSelect } from '../../components/patterns';
+import { ConfirmDialog, PageContent, PageHeader, PageShell, SearchField, SingleSelect } from '../../components/patterns';
 import {
   appToast,
   Badge,
@@ -23,8 +22,8 @@ import {
 } from '../../components/ui';
 import { useSession } from '../../state/session';
 import { ServerFilePickerDialog } from '../serverfiles/ServerFilePickerDialog';
-import { overlayDeviceStatuses } from '../devices/status-stream';
-import { useDeviceStatus } from '../devices/use-device-status';
+import { DeliveryTargets, useDeliveryDevices } from '../devices/DeliveryTargets';
+import { matchesDeploymentPackage, normalizeDeploymentArch, normalizeDeploymentPlatform } from './deployment-compatibility';
 import {
   SOFTWARE_CATEGORIES,
   SoftwareEditorDialog,
@@ -44,6 +43,7 @@ export interface SoftwareTask {
   succeeded: number;
   failed: number;
   queued: number;
+  running?: number;
   status: string;
   createdBy: string;
   createdAt: string;
@@ -70,6 +70,7 @@ export interface SoftwareTaskItem {
 
 const STAGE_LABELS: Record<string, string> = {
   queued: '排队等待设备上线',
+  running: '等待终端回报',
   matching: '匹配安装包',
   downloading: '正在下载并校验安装包',
   installing: '正在执行安装脚本',
@@ -89,20 +90,15 @@ function formatBytes(n: number): string {
   return `${val >= 100 || idx === 0 ? val.toFixed(0) : val.toFixed(1)} ${units[idx]}`;
 }
 
-function normDevicePlatform(osName?: string): string {
-  const s = (osName ?? '').toLowerCase();
-  if (s.includes('win')) return 'windows';
-  if (s.includes('mac') || s.includes('darwin')) return 'macos';
-  return 'linux';
-}
-
-function normDeviceArch(arch?: string): string {
-  const s = (arch ?? '').toLowerCase().trim();
-  if (s === 'x86_64' || s === 'amd64') return 'amd64';
-  if (s === 'aarch64' || s === 'arm64') return 'arm64';
-  if (s === 'loongarch64' || s === 'loong64') return 'loong64';
-  return s || 'all';
-}
+type TaskDetail = { task: SoftwareTask; items: SoftwareTaskItem[] };
+type DeployConfirmation = {
+  name: string;
+  online: number;
+  total: number;
+  retry: boolean;
+  body: { packageId: number; deviceIds: number[]; installArgs: string; customCommand: string; timeoutSec: number }
+    | { retryTaskId: number; deviceIds: number[] };
+};
 
 export function SoftwareDeployPage() {
   const { session } = useSession();
@@ -128,8 +124,11 @@ export function SoftwareDeployPage() {
   const [onlineFilter, setOnlineFilter] = useState('all');
   const [deployArgs, setDeployArgs] = useState('');
   const [deployCustomCmd, setDeployCustomCmd] = useState('');
-  const [deployTimeout, setDeployTimeout] = useState(180);
-  const [activeTask, setActiveTask] = useState<{ task: SoftwareTask; items: SoftwareTaskItem[] } | null>(null);
+  const [deployTimeout, setDeployTimeout] = useState('180');
+  const [compatibleOnly, setCompatibleOnly] = useState(true);
+  const [activeTaskId, setActiveTaskId] = useState<number | null>(null);
+  const [confirmation, setConfirmation] = useState<DeployConfirmation | null>(null);
+  const [deletePackage, setDeletePackage] = useState<SoftwarePackage | null>(null);
   const [workspaceTab, setWorkspaceTab] = useState<'catalog' | 'deploy' | 'tasks'>('catalog');
 
   const packagesQ = useQuery({
@@ -141,25 +140,40 @@ export function SoftwareDeployPage() {
   const tasksQ = useQuery({
     queryKey: ['software-tasks', session?.id],
     queryFn: ({ signal }) => api<{ list: SoftwareTask[] }>('/opsSoftware/tasks', { token, signal }),
-    enabled: Boolean(token),
+    enabled: Boolean(token) && workspaceTab === 'tasks',
+    refetchInterval: (query) => workspaceTab === 'tasks' &&
+      (!query.state.data || query.state.data.list.some((task) => task.status === 'running' || task.status === 'queued')) ? 5000 : false,
   });
 
-  const devicesQ = useQuery({
-    queryKey: ['software-devices', session?.id],
-    queryFn: ({ signal }) =>
-      getDevices(token, { name: '', status: '', groupId: '', page: 1, pageSize: 200 }, signal),
-    enabled: Boolean(token),
+  const taskKey = (id: number | null) => ['software-task', session?.id, id] as const;
+  const taskQ = useQuery({
+    queryKey: taskKey(activeTaskId),
+    queryFn: ({ signal }) => api<TaskDetail>(`/opsSoftware/tasks/${activeTaskId}`, { token, signal }),
+    enabled: Boolean(token && activeTaskId) && workspaceTab === 'tasks',
+    refetchInterval: (query) => {
+      if (workspaceTab !== 'tasks') return false;
+      const items = query.state.data?.items;
+      if (!items || items.some((item) => item.status === 'running')) return 2000;
+      return items.some((item) => item.status === 'queued') ? 5000 : false;
+    },
   });
-
-  const rawDevices = devicesQ.data?.list ?? [];
-  const live = useDeviceStatus(token, window.location.href, rawDevices.map((d) => d.id));
-  const devices = useMemo(() => overlayDeviceStatuses(rawDevices, live), [rawDevices, live]);
-
+  const activeTask = taskQ.data;
+  const { devices, query: devicesQ } = useDeliveryDevices(session, workspaceTab !== 'catalog');
   const packages = packagesQ.data?.list ?? [];
-  const selectedPkg = useMemo(
-    () => packages.find((p) => p.id === selectedPkgId) ?? packages[0] ?? null,
-    [packages, selectedPkgId],
-  );
+  const selectedPkg = packages.find((p) => p.id === selectedPkgId) ?? null;
+
+  function selectPackage(id: number) {
+    if (selectedPkgId === id) return;
+    setSelectedPkgId(id);
+    setSelectedDeviceIds([]);
+    setDeployArgs('');
+    setDeployCustomCmd('');
+    setDeployTimeout('180');
+    setCompatibleOnly(true);
+  }
+
+  const compatible = (device: DeviceRow) =>
+    Boolean(selectedPkg && matchesDeploymentPackage(selectedPkg, device, deployCustomCmd));
 
   const categoryCounts = useMemo(() => {
     const counts: Record<string, number> = { all: packages.length };
@@ -184,8 +198,9 @@ export function SoftwareDeployPage() {
   const filteredDevices = useMemo(() => {
     const q = deviceFilter.trim().toLowerCase();
     return devices.filter((d) => {
-      if (osFilter !== 'all' && normDevicePlatform(d.osName) !== osFilter) return false;
-      if (archFilter !== 'all' && normDeviceArch(d.architecture) !== archFilter) return false;
+      if (compatibleOnly && !compatible(d)) return false;
+      if (osFilter !== 'all' && normalizeDeploymentPlatform(d.osName) !== osFilter) return false;
+      if (archFilter !== 'all' && normalizeDeploymentArch(d.architecture) !== archFilter) return false;
       if (onlineFilter === 'online' && !d.online) return false;
       if (onlineFilter === 'offline' && d.online) return false;
       if (q && !`${d.name} ${d.hostname} ${d.ip} ${d.osName} ${d.architecture}`.toLowerCase().includes(q)) {
@@ -193,7 +208,7 @@ export function SoftwareDeployPage() {
       }
       return true;
     });
-  }, [devices, deviceFilter, osFilter, archFilter, onlineFilter]);
+  }, [devices, deviceFilter, osFilter, archFilter, onlineFilter, selectedPkg, compatibleOnly, deployCustomCmd]);
 
   const fromServerFileMutation = useMutation({
     mutationFn: async (serverFilePath: string) =>
@@ -205,7 +220,7 @@ export function SoftwareDeployPage() {
     onSuccess: async (pkg) => {
       appToast.success(`已从服务端文件库导入「${pkg.name}」`);
       setServerPickerOpen(false);
-      setSelectedPkgId(pkg.id);
+      selectPackage(pkg.id);
       await queryClient.invalidateQueries({ queryKey: ['software-packages'] });
     },
     onError: (err) => appToast.error(err instanceof Error ? err.message : '导入失败'),
@@ -234,39 +249,17 @@ export function SoftwareDeployPage() {
     onSuccess: async (res) => {
       appToast.success(`已合并 ${res.merged} 个应用到「${res.package.name}」（共 ${res.package.artifacts?.length ?? 0} 个安装包）`);
       setExportSelectedIds([]);
-      setSelectedPkgId(res.package.id);
+      selectPackage(res.package.id);
       await queryClient.invalidateQueries({ queryKey: ['software-packages'] });
     },
     onError: (err) => appToast.error(err instanceof Error ? err.message : '合并应用失败'),
   });
 
-  // Auto-poll activeTask every 2s while any item is still running asynchronously.
-  useEffect(() => {
-    if (!activeTask || !token) return;
-    const hasRunning =
-      activeTask.task.status === 'running' ||
-      activeTask.items.some((it) => it.status === 'running');
-    if (!hasRunning) return;
-    const timer = window.setInterval(async () => {
-      try {
-        const detail = await api<{ task: SoftwareTask; items: SoftwareTaskItem[] }>(
-          `/opsSoftware/tasks/${activeTask.task.id}`,
-          { token },
-        );
-        setActiveTask(detail);
-        if (detail.task.status !== 'running') {
-          void queryClient.invalidateQueries({ queryKey: ['software-tasks'] });
-        }
-      } catch {
-        // ignore transient poll errors
-      }
-    }, 2000);
-    return () => window.clearInterval(timer);
-  }, [activeTask, token, api, queryClient]);
-
   const deletePkgMutation = useMutation({
     mutationFn: (id: number) => api(`/opsSoftware/packages/${id}/delete`, { method: 'POST', token }),
-    onSuccess: async () => {
+    onSuccess: async (_, id) => {
+      setDeletePackage(null);
+      if (selectedPkgId === id) selectPackage(0);
       appToast.success('已删除软件包');
       await queryClient.invalidateQueries({ queryKey: ['software-packages'] });
     },
@@ -329,78 +322,63 @@ export function SoftwareDeployPage() {
   });
 
   const deployMutation = useMutation({
-    mutationFn: async () => {
-      if (!selectedPkg) throw new Error('请先选择或上传软件包');
-      if (selectedDeviceIds.length === 0) throw new Error('请至少选择一台目标设备');
-      return api<{ task: SoftwareTask; items: SoftwareTaskItem[] }>('/opsSoftware/deploy', {
-        method: 'POST',
-        token,
-        body: {
-          packageId: selectedPkg.id,
-          deviceIds: selectedDeviceIds,
-          installArgs: deployArgs.trim(),
-          customCommand: deployCustomCmd.trim(),
-          timeoutSec: deployTimeout,
-        },
-      });
-    },
-    onSuccess: async (res) => {
-      setActiveTask(res);
+    mutationFn: (body: DeployConfirmation['body']) => api<TaskDetail>('/opsSoftware/deploy', {
+      method: 'POST',
+      token,
+      body,
+    }),
+    onSuccess: async (result) => {
+      queryClient.setQueryData(taskKey(result.task.id), result);
+      setActiveTaskId(result.task.id);
+      setConfirmation(null);
+      setSelectedDeviceIds([]);
       setWorkspaceTab('tasks');
-      appToast.success(
-        `下发任务已提交：成功 ${res.task.succeeded} 台 · 离线排队 ${res.task.queued ?? 0} 台 · 失败 ${res.task.failed} 台`,
-      );
+      appToast.success(`已提交下发任务 #${result.task.id}`);
       await queryClient.invalidateQueries({ queryKey: ['software-tasks'] });
     },
-    onError: (err) => appToast.error(err instanceof Error ? err.message : '下发失败'),
   });
-
-  const toggleDevice = (id: number) => {
-    setSelectedDeviceIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
-  };
 
   const toggleExportPkg = (id: number) => {
     setExportSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   };
 
-  const pkgMatchesDevice = (pkg: SoftwarePackage, dPlat: string, dArch: string): boolean => {
-    const hasScript = Boolean(
-      pkg.installScripts?.some(
-        (s) => (s.platform === 'all' || s.platform === dPlat) && (s.arch === 'all' || s.arch === dArch),
-      ),
-    );
-    if (hasScript) return true;
-    if (pkg.artifacts && pkg.artifacts.length > 0) {
-      return pkg.artifacts.some(
-        (a) =>
-          (a.platform === 'all' || a.platform === dPlat) &&
-          (a.arch === 'all' || dArch === 'all' || a.arch === dArch),
-      );
-    }
-    const pkgPlat = pkg.platform || 'all';
-    const pkgArch = pkg.arch || 'all';
-    return (
-      (pkgPlat === 'all' || pkgPlat === dPlat) &&
-      (pkgArch === 'all' || dArch === 'all' || pkgArch === dArch)
-    );
-  };
+  const selectedSet = new Set(selectedDeviceIds);
+  const chosen = devices.filter((device) => selectedSet.has(device.id));
+  const onlineCount = chosen.filter((device) => device.online).length;
+  const targetsValid = chosen.length === selectedDeviceIds.length && chosen.every(compatible);
+  const timeout = Number(deployTimeout);
+  const validTimeout = Number.isInteger(timeout) && timeout >= 15 && timeout <= 600;
+  const retryDevices = activeTask?.items.filter((item) =>
+    item.status === 'failed' && devices.some((device) => device.id === item.deviceId),
+  ) ?? [];
+  const retryPackage = packages.find((pkg) => pkg.id === activeTask?.task.packageId);
 
-  const matchCurrentPackageDevices = () => {
-    if (!selectedPkg) return;
-    setOsFilter('all');
-    setArchFilter('all');
-    const matchedIds = devices
-      .filter((d) => pkgMatchesDevice(selectedPkg, normDevicePlatform(d.osName), normDeviceArch(d.architecture)))
-      .map((d) => d.id);
-    setSelectedDeviceIds(matchedIds);
-    appToast.message(`已按「${selectedPkg.name}」关联安装包匹配选中 ${matchedIds.length} 台兼容设备`);
-  };
+  function confirmDeployment() {
+    if (!selectedPkg || !targetsValid || !validTimeout || !chosen.length || chosen.length > 100) return;
+    deployMutation.reset();
+    setConfirmation({
+      name: selectedPkg.name, online: onlineCount, total: chosen.length, retry: false,
+      body: { packageId: selectedPkg.id, deviceIds: selectedDeviceIds, installArgs: deployArgs.trim(),
+        customCommand: deployCustomCmd.trim(), timeoutSec: timeout },
+    });
+  }
+
+  function confirmRetry() {
+    if (!activeTask || !retryPackage || retryDevices.length === 0) return;
+    const ids = new Set(retryDevices.map((item) => item.deviceId));
+    deployMutation.reset();
+    setConfirmation({
+      name: retryPackage.name, total: ids.size,
+      online: devices.filter((device) => ids.has(device.id) && device.online).length,
+      retry: true, body: { retryTaskId: activeTask.task.id, deviceIds: [...ids] },
+    });
+  }
 
   return (
     <PageShell>
       <PageHeader
-        title="软件商店与下发"
-        subtitle="分类管理安装包与多平台自定义脚本，支持自动解析、离线排队、注册/上线自动安装与 .aospkg 跨服务端导入导出。"
+        title="软件下发"
+        subtitle="选择软件与目标终端，并在任务中查看每台终端的安装结果。"
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <input
@@ -463,17 +441,18 @@ export function SoftwareDeployPage() {
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border-seam bg-card px-4 py-2.5">
           <SegmentedControl<'catalog' | 'deploy' | 'tasks'>
             ariaLabel="软件下发工作区切换"
+            className="max-w-full overflow-x-auto"
             value={workspaceTab}
             onChange={setWorkspaceTab}
             options={[
               { value: 'catalog', label: `软件仓库 (${packages.length})` },
               {
                 value: 'deploy',
-                label: selectedPkg ? `批量下发 · ${selectedPkg.name}` : '批量下发',
+                label: '选择终端',
               },
               {
                 value: 'tasks',
-                label: `任务监控与历史 (${tasksQ.data?.list?.length ?? 0})`,
+                label: '下发任务',
               },
             ]}
           />
@@ -576,8 +555,7 @@ export function SoftwareDeployPage() {
                     return (
                       <div
                         key={pkg.id}
-                        onClick={() => setSelectedPkgId(pkg.id)}
-                        className={`flex cursor-pointer flex-col justify-between rounded-xl border p-3.5 transition-all ${
+                        className={`flex flex-col justify-between rounded-xl border p-3.5 transition-all ${
                           active
                             ? 'border-primary bg-primary/[0.06] shadow-xs'
                             : 'border-border-seam bg-card hover:border-border-strong hover:bg-state-hover'
@@ -661,7 +639,7 @@ export function SoftwareDeployPage() {
                             className="h-7 px-2.5 text-xs"
                             onClick={(e) => {
                               e.stopPropagation();
-                              setSelectedPkgId(pkg.id);
+                              selectPackage(pkg.id);
                               setWorkspaceTab('deploy');
                             }}
                           >
@@ -695,7 +673,8 @@ export function SoftwareDeployPage() {
                             className="h-7 px-2 text-xs text-destructive"
                             onClick={(e) => {
                               e.stopPropagation();
-                              deletePkgMutation.mutate(pkg.id);
+                              deletePkgMutation.reset();
+                              setDeletePackage(pkg);
                             }}
                           >
                             <Icon name="delete" size={12} />
@@ -709,38 +688,26 @@ export function SoftwareDeployPage() {
             </CardContent>
           </Card>
 
-          {/* Tab 2: Target Device Picker (OS + Arch + Offline Queue) & Deploy */}
-          <Card className={cn(workspaceTab !== 'deploy' && 'hidden')}>
+          {workspaceTab === 'deploy' && !selectedPkg && (
+            <Card className="p-8">
+              <Empty title={selectedPkgId ? '所选软件已不可用' : '请选择要下发的软件'}
+                action={<Button kind="primary" onClick={() => setWorkspaceTab('catalog')}>返回软件仓库</Button>} />
+            </Card>
+          )}
+          {workspaceTab === 'deploy' && selectedPkg && (
+          <Card>
             <CardHeader className="flex flex-wrap items-center justify-between gap-2 border-b border-border-seam">
-              <CardTitle className="text-sm">
-                下发安装{selectedPkg ? ` · ${selectedPkg.name}` : ''}
-              </CardTitle>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {selectedPkg && (
-                  <Button kind="secondary" className="h-7 px-2 text-xs" onClick={matchCurrentPackageDevices}>
-                    按包匹配
-                  </Button>
-                )}
-                <Button
-                  kind="quiet"
-                  className="h-7 px-2 text-xs"
-                  onClick={() => setSelectedDeviceIds(filteredDevices.filter((d) => d.online).map((d) => d.id))}
-                >
-                  全选在线
-                </Button>
-                <Button
-                  kind="quiet"
-                  className="h-7 px-2 text-xs"
-                  onClick={() => setSelectedDeviceIds(filteredDevices.map((d) => d.id))}
-                >
-                  全选含离线
-                </Button>
-                <Button kind="quiet" className="h-7 px-2 text-xs" onClick={() => setSelectedDeviceIds([])}>
-                  清空 ({selectedDeviceIds.length})
-                </Button>
+              <div className="min-w-0">
+                <CardTitle className="text-base">{selectedPkg.name}{selectedPkg.version ? ` · ${selectedPkg.version}` : ''}</CardTitle>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {selectedPkg.artifacts?.length
+                    ? selectedPkg.artifacts.map((item) => `${item.platform} / ${item.arch}`).filter((value, index, values) => values.indexOf(value) === index).join(' · ')
+                    : `${selectedPkg.platform} / ${selectedPkg.arch}`}
+                </p>
               </div>
+              <Button kind="secondary" onClick={() => setWorkspaceTab('catalog')}>更换软件</Button>
             </CardHeader>
-            <CardContent className="space-y-3 pt-3">
+            <CardContent className="space-y-4 pt-4">
               {/* OS / CPU Arch / Online Filters */}
               <div className="grid gap-2 sm:grid-cols-3">
                 <SingleSelect
@@ -788,73 +755,45 @@ export function SoftwareDeployPage() {
                 ariaLabel="筛选目标设备"
               />
 
-              <div className="max-h-60 space-y-1.5 overflow-y-auto pr-1">
-                {filteredDevices.map((d) => {
-                  const checked = selectedDeviceIds.includes(d.id);
-                  const dPlat = normDevicePlatform(d.osName);
-                  const dArch = normDeviceArch(d.architecture);
-                  const compatible = !selectedPkg || pkgMatchesDevice(selectedPkg, dPlat, dArch);
-                  return (
-                    <button
-                      key={d.id}
-                      type="button"
-                      onClick={() => toggleDevice(d.id)}
-                      className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-left text-xs transition-colors ${
-                        checked
-                          ? 'border-primary bg-primary/[0.06]'
-                          : 'border-border-seam hover:bg-state-hover'
-                      } ${!compatible ? 'opacity-65' : ''}`}
-                    >
-                      <span className="flex min-w-0 items-center gap-2">
-                        <OsIcon osName={d.osName} className="size-4 shrink-0" />
-                        <span className="min-w-0">
-                          <span className="block truncate font-medium text-foreground">{d.name}</span>
-                          <span className="block truncate font-mono text-[11px] text-muted-foreground">
-                            {d.ip || d.hostname} · {dPlat}/{dArch}
-                          </span>
-                        </span>
-                      </span>
-                      <span className="flex shrink-0 items-center gap-1.5">
-                        {!compatible && (
-                          <Badge pill tone="destructive">
-                            不兼容
-                          </Badge>
-                        )}
-                        <Badge pill tone={d.online ? 'positive' : 'warning'}>
-                          {d.online ? '在线' : '离线排队'}
-                        </Badge>
-                      </span>
-                    </button>
-                  );
-                })}
-                {filteredDevices.length === 0 && (
-                  <p className="py-4 text-center text-xs text-muted-foreground">无匹配目标设备</p>
-                )}
-              </div>
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" className="size-4 accent-primary" checked={compatibleOnly}
+                  onChange={(event) => setCompatibleOnly(event.target.checked)} />
+                仅显示兼容终端
+              </label>
+              <DeliveryTargets devices={devices} filtered={filteredDevices} selected={selectedDeviceIds}
+                onChange={setSelectedDeviceIds} eligible={compatible}
+                details={(device) => !compatible(device) && <Badge pill tone="destructive">不兼容</Badge>}
+                loading={devicesQ.isPending} error={devicesQ.isError} reload={() => void devicesQ.refetch()} limit={100}
+              />
 
-              <div className="grid gap-2.5 border-t border-border-seam pt-3 sm:grid-cols-3">
+              <details key={selectedPkg.id} className="rounded-lg border border-border-seam p-3">
+                <summary className="cursor-pointer text-sm font-medium">高级安装选项</summary>
+                <div className="mt-3 grid gap-2.5 sm:grid-cols-3">
                 <div className="space-y-1 sm:col-span-2">
-                  <label className="block text-[11px] text-muted-foreground">临时静默参数（选填）</label>
+                  <label htmlFor="deploy-args" className="block text-[11px] text-muted-foreground">临时静默参数（选填）</label>
                   <Input
+                    id="deploy-args"
                     value={deployArgs}
                     onChange={(e) => setDeployArgs(e.target.value)}
                     placeholder="留空按软件包默认参数"
                   />
                 </div>
                 <div className="space-y-1">
-                  <label className="block text-[11px] text-muted-foreground">超时时间（秒）</label>
+                  <label htmlFor="deploy-timeout" className="block text-[11px] text-muted-foreground">超时时间（秒）</label>
                   <Input
+                    id="deploy-timeout"
                     type="number"
                     min={15}
                     max={600}
                     value={deployTimeout}
-                    onChange={(e) => setDeployTimeout(Number(e.target.value) || 180)}
+                    onChange={(e) => setDeployTimeout(e.target.value)}
                     placeholder="180"
                   />
                 </div>
                 <div className="space-y-1 sm:col-span-3">
-                  <label className="block text-[11px] text-muted-foreground">临时自定义命令（选填）</label>
+                  <label htmlFor="deploy-command" className="block text-[11px] text-muted-foreground">临时自定义命令（选填）</label>
                   <Input
+                    id="deploy-command"
                     value={deployCustomCmd}
                     onChange={(e) => setDeployCustomCmd(e.target.value)}
                     placeholder="留空则按分系统/架构脚本或默认安装方式执行"
@@ -862,29 +801,29 @@ export function SoftwareDeployPage() {
                 </div>
               </div>
 
-              <div className="flex items-center justify-between gap-2 pt-1">
-                <span className="text-xs text-muted-foreground">
-                  已选 {selectedDeviceIds.length} 台 · 离线设备将自动入队，上线即装
+              </details>
+              {!validTimeout && <Feedback tone="warning" title="超时请填写 15 至 600 秒的整数。" />}
+              {!targetsValid && <Feedback tone="warning" title="部分已选终端不可用或与当前软件配置不兼容，请调整选择。" />}
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-seam pt-4">
+                <span className="text-sm text-muted-foreground">
+                  在线 {onlineCount} 台 · 待上线 {chosen.length - onlineCount} 台
                 </span>
-                <Button
-                  kind="primary"
-                  disabled={!selectedPkg || selectedDeviceIds.length === 0 || deployMutation.isPending}
-                  onClick={() => deployMutation.mutate()}
-                >
-                  <Icon name="download" size={14} />
-                  <span>{deployMutation.isPending ? '下发中…' : '开始批量下发'}</span>
+                <Button kind="primary" disabled={!selectedDeviceIds.length || !targetsValid || !validTimeout || devicesQ.isError || deployMutation.isPending}
+                  onClick={confirmDeployment}>
+                  确认下发（{selectedDeviceIds.length} 台）
                 </Button>
               </div>
             </CardContent>
           </Card>
+          )}
         </div>
 
         {/* Tab 3: Active Task Result + Recent Tasks */}
-        {workspaceTab === 'tasks' && !activeTask && (tasksQ.data?.list?.length ?? 0) === 0 && (
+        {workspaceTab === 'tasks' && tasksQ.isSuccess && !activeTaskId && tasksQ.data.list.length === 0 && (
           <Card className="p-8">
             <Empty
               title="暂无软件下发任务"
-              text="在「软件仓库」选择软件包并点击「下发」后，可在此实时查看每台设备的下载、校验与安装日志。"
+              text="在「软件仓库」选择软件包并点击「下发」后，可在此查看每台终端的任务状态和安装日志。"
               action={
                 <Button kind="primary" onClick={() => setWorkspaceTab('catalog')}>
                   前往软件仓库
@@ -894,6 +833,11 @@ export function SoftwareDeployPage() {
           </Card>
         )}
 
+        {workspaceTab === 'tasks' && tasksQ.isPending && <p role="status" className="text-sm text-muted-foreground">正在加载下发任务…</p>}
+        {workspaceTab === 'tasks' && tasksQ.isError && <div className="flex items-center gap-2"><Feedback tone="destructive" title="任务列表加载失败。" /><Button onClick={() => void tasksQ.refetch()}>重新加载</Button></div>}
+        {workspaceTab === 'tasks' && activeTaskId && taskQ.isPending && <p role="status" className="text-sm text-muted-foreground">正在加载任务 #{activeTaskId}…</p>}
+        {workspaceTab === 'tasks' && taskQ.isError && <div className="flex items-center gap-2"><Feedback tone="destructive" title="任务详情刷新失败。" /><Button onClick={() => void taskQ.refetch()}>重试</Button></div>}
+
         {workspaceTab === 'tasks' && activeTask && (
           <Card>
             <CardHeader className="flex flex-wrap flex-row items-center justify-between gap-2 border-b border-border-seam">
@@ -901,41 +845,17 @@ export function SoftwareDeployPage() {
                 <CardTitle className="text-sm">
                   下发回执 #{activeTask.task.id} · {activeTask.task.packageName}
                 </CardTitle>
-                {(activeTask.task.status === 'running' ||
-                  activeTask.items.some((it) => it.status === 'running')) && (
-                  <Badge pill tone="info">
-                    <span className="mr-1 inline-block size-1.5 animate-pulse rounded-full bg-current" />
-                    实时同步中
-                  </Badge>
-                )}
+                {activeTask.items.some((it) => it.status === 'running' || it.status === 'queued') && <Badge pill tone="info">自动刷新</Badge>}
               </div>
               <div className="flex flex-wrap items-center gap-2 text-xs">
                 <Badge pill tone="positive">成功 {activeTask.task.succeeded}</Badge>
-                {(activeTask.task.queued ?? 0) > 0 && (
-                  <Badge pill tone="warning">待上线 {activeTask.task.queued}</Badge>
-                )}
+                <Badge pill tone="info">执行中 {activeTask.items.filter((item) => item.status === 'running').length}</Badge>
+                <Badge pill tone="warning">待上线 {activeTask.task.queued}</Badge>
+                <Badge pill tone={activeTask.task.failed > 0 ? 'destructive' : 'neutral'}>失败 {activeTask.task.failed}</Badge>
                 {activeTask.task.failed > 0 && (
-                  <>
-                    <Badge pill tone="destructive">失败 {activeTask.task.failed}</Badge>
-                    <Button
-                      kind="secondary"
-                      className="h-7 px-2 text-xs"
-                      disabled={deployMutation.isPending}
-                      onClick={() => {
-                        const failedIds = activeTask.items
-                          .filter((it) => it.status === 'failed')
-                          .map((it) => it.deviceId);
-                        if (failedIds.length > 0) {
-                          setSelectedPkgId(activeTask.task.packageId);
-                          setSelectedDeviceIds(failedIds);
-                          setWorkspaceTab('deploy');
-                          appToast.message(`已勾选 ${failedIds.length} 台失败设备，可直接点击「开始批量下发」重试`);
-                        }
-                      }}
-                    >
-                      选中失败设备重试
-                    </Button>
-                  </>
+                  <Button kind="secondary" disabled={!retryPackage || !retryDevices.length || deployMutation.isPending} onClick={confirmRetry}>
+                    {!retryPackage ? '软件包已不可用' : retryDevices.length ? `重试失败终端（${retryDevices.length}）` : '没有可重试的终端'}
+                  </Button>
                 )}
               </div>
             </CardHeader>
@@ -978,6 +898,8 @@ export function SoftwareDeployPage() {
                     <p className="mt-1.5 text-muted-foreground">{it.message}</p>
 
                     {(it.command || it.stdout || it.stderr || it.status === 'running') && (
+                      <details className="mt-2">
+                        <summary className="cursor-pointer text-sm">查看安装日志</summary>
                       <TerminalLogViewer
                         title={`#${it.deviceId} ${it.deviceName} · 安装终端`}
                         command={it.command}
@@ -986,6 +908,7 @@ export function SoftwareDeployPage() {
                         running={it.status === 'running'}
                         height={190}
                       />
+                      </details>
                     )}
                   </div>
                 );
@@ -1001,7 +924,7 @@ export function SoftwareDeployPage() {
               <CardTitle className="text-sm">历史下发任务</CardTitle>
             </CardHeader>
             <CardContent className="divide-y divide-border-seam pt-2">
-              {tasksQ.data!.list.slice(0, 10).map((t) => (
+              {tasksQ.data!.list.map((t) => (
                 <div key={t.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-xs">
                   <div>
                     <span className="font-medium text-foreground">#{t.id} {t.packageName}</span>
@@ -1011,16 +934,13 @@ export function SoftwareDeployPage() {
                     <Badge pill tone={t.failed === 0 ? 'positive' : 'warning'}>
                       成功 {t.succeeded} / {t.total}
                     </Badge>
+                    {Boolean(t.running) && <Badge pill tone="info">执行中 {t.running}</Badge>}
                     {(t.queued ?? 0) > 0 && <Badge pill tone="warning">待上线 {t.queued}</Badge>}
+                    {t.failed > 0 && <Badge pill tone="destructive">失败 {t.failed}</Badge>}
                     <Button
                       kind="quiet"
-                      onClick={async () => {
-                        const detail = (await api(`/opsSoftware/tasks/${t.id}`, { token })) as {
-                          task: SoftwareTask;
-                          items: SoftwareTaskItem[];
-                        };
-                        setActiveTask(detail);
-                      }}
+                      aria-pressed={activeTaskId === t.id}
+                      onClick={() => setActiveTaskId(t.id)}
                     >
                       查看详情
                     </Button>
@@ -1031,6 +951,27 @@ export function SoftwareDeployPage() {
           </Card>
         )}
       </PageContent>
+
+      {confirmation && (
+        <ConfirmDialog
+          title={confirmation.retry ? '确认重试软件下发' : '确认软件下发'}
+          description={`${confirmation.name} · 共 ${confirmation.total} 台，在线 ${confirmation.online} 台，离线 ${confirmation.total - confirmation.online} 台。`}
+          confirmText={confirmation.retry ? '提交重试任务' : '提交下发任务'}
+          pending={deployMutation.isPending}
+          error={deployMutation.error && <Feedback tone="destructive" title={deployMutation.error.message} />}
+          onCancel={() => setConfirmation(null)}
+          onConfirm={() => deployMutation.mutate(confirmation.body)}
+        >
+          {confirmation.retry && <p>重试将沿用原任务的安装参数和超时，使用该软件条目当前的安装包与脚本。</p>}
+          <p>终端离线时，安装将在恢复上线后执行。</p>
+        </ConfirmDialog>
+      )}
+      {deletePackage && (
+        <ConfirmDialog title="删除软件" description={`删除「${deletePackage.name}」后，等待上线的安装任务将无法使用此软件包。`}
+          destructive confirmText="删除" pending={deletePkgMutation.isPending}
+          error={deletePkgMutation.error && <Feedback title={deletePkgMutation.error.message} />}
+          onCancel={() => setDeletePackage(null)} onConfirm={() => deletePkgMutation.mutate(deletePackage.id)} />
+      )}
 
       {editorOpen && token && (
         <SoftwareEditorDialog
@@ -1043,7 +984,7 @@ export function SoftwareDeployPage() {
           onSaved={async (pkg) => {
             setEditorOpen(false);
             setEditingPkg(null);
-            setSelectedPkgId(pkg.id);
+            selectPackage(pkg.id);
             await queryClient.invalidateQueries({ queryKey: ['software-packages'] });
           }}
         />

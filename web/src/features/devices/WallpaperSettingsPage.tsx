@@ -7,10 +7,9 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { createApiClient } from '../../api/client';
-import { getDevices } from '../../api/operations';
-import { OsIcon } from '../../components/bb/os-icon';
-import { PageContent, PageHeader, PageShell, SingleSelect } from '../../components/patterns';
+import { ApiError, createApiClient } from '../../api/client';
+import { DeliveryTargets, useDeliveryDevices } from './DeliveryTargets';
+import { ConfirmDialog, PageContent, PageHeader, PageShell, SearchField, SingleSelect } from '../../components/patterns';
 import {
   appToast,
   Badge,
@@ -19,6 +18,7 @@ import {
   CardContent,
   CardHeader,
   CardTitle,
+  Feedback,
   Icon,
   Input,
   SegmentedControl,
@@ -27,8 +27,6 @@ import {
 import { useSession } from '../../state/session';
 import { useBranding } from '../settings/branding';
 import { ServerFilePickerDialog } from '../serverfiles/ServerFilePickerDialog';
-import { overlayDeviceStatuses } from './status-stream';
-import { useDeviceStatus } from './use-device-status';
 import {
   DEFAULT_WATERMARK_CONFIG,
   WATERMARK_VARIABLES,
@@ -47,6 +45,52 @@ interface WallpaperPushResult {
   deviceName: string;
   ok: boolean;
   message: string;
+}
+
+interface WallpaperReceipt {
+  jobId: string;
+  status: 'running' | 'completed';
+  total: number;
+  succeeded: number;
+  failed: number;
+  results: WallpaperPushResult[];
+}
+
+type WallpaperCheck = { deviceIds?: number[]; autoRestore: boolean; count: number };
+type WallpaperPush = { deviceIds: number[]; count: number } | { retryJobId: string; count: number; deviceIds: number[] };
+
+function imageFromURL(url: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = () => reject(new Error('无法读取图片，请选择有效的图片文件'));
+    image.src = url;
+  });
+}
+
+async function rasterLogo(url: string): Promise<File> {
+  const img = await imageFromURL(url);
+  const canvas = document.createElement('canvas');
+  const ratio = Math.min(1, 1024 / Math.max(img.naturalWidth, img.naturalHeight));
+  canvas.width = Math.max(1, Math.round(img.naturalWidth * ratio));
+  canvas.height = Math.max(1, Math.round(img.naturalHeight * ratio));
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('无法转换水印标志');
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
+  if (!blob) throw new Error('无法转换水印标志');
+  return new File([blob], `logo-${Date.now()}.png`, { type: 'image/png' });
+}
+
+function readWatermark(json?: string): WallpaperWatermarkConfig {
+  if (!json) return { ...DEFAULT_WATERMARK_CONFIG };
+  try {
+    const parsed = JSON.parse(json) as Partial<WallpaperWatermarkConfig>;
+    return { ...DEFAULT_WATERMARK_CONFIG, ...parsed,
+      logoUrl: parsed.logoUrl && !parsed.logoUrl.startsWith('blob:') ? parsed.logoUrl : '' };
+  } catch {
+    return { ...DEFAULT_WATERMARK_CONFIG };
+  }
 }
 
 interface WallpaperPolicy {
@@ -131,7 +175,13 @@ export function WallpaperSettingsPage() {
   const [fit, setFit] = useState<FitMode>('fill');
   const [dragging, setDragging] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [uploadingFile, setUploadingFile] = useState(false);
+  const [previewError, setPreviewError] = useState('');
+  const [previewAttempt, setPreviewAttempt] = useState(0);
+  const [previewDeniedFor, setPreviewDeniedFor] = useState('');
+  const [loadingLocal, setLoadingLocal] = useState(false);
+  const [previewPath, setPreviewPath] = useState('');
+  const imageRevision = useRef(0);
+  const studioTouched = useRef(false);
 
   // Auto-apply policy toggles, periodic enforcement & named presets
   const [autoOnEnroll, setAutoOnEnroll] = useState(false);
@@ -139,13 +189,15 @@ export function WallpaperSettingsPage() {
   const [enforceEnabled, setEnforceEnabled] = useState(false);
   const [enforceIntervalMin, setEnforceIntervalMin] = useState(30);
   const [policyHydrated, setPolicyHydrated] = useState(false);
+  const [useStudioForPolicy, setUseStudioForPolicy] = useState(false);
+  const [presetToDelete, setPresetToDelete] = useState<WallpaperPreset | null>(null);
   const [activePresetId, setActivePresetId] = useState<number | null>(null);
   const [presetModalOpen, setPresetModalOpen] = useState(false);
   const [presetName, setPresetName] = useState('');
   const [presetDesc, setPresetDesc] = useState('');
 
   const policyQ = useQuery({
-    queryKey: ['ops-wallpaper-policy'],
+    queryKey: ['ops-wallpaper-policy', session?.id],
     enabled: Boolean(token),
     queryFn: ({ signal }) =>
       createApiClient(window.location.href)<WallpaperPolicy>('/opsDevice/wallpaperPolicy', {
@@ -155,7 +207,7 @@ export function WallpaperSettingsPage() {
   });
 
   const presetsQ = useQuery({
-    queryKey: ['ops-wallpaper-presets'],
+    queryKey: ['ops-wallpaper-presets', session?.id],
     enabled: Boolean(token),
     queryFn: ({ signal }) =>
       createApiClient(window.location.href)<{ list: WallpaperPreset[] }>(
@@ -165,7 +217,7 @@ export function WallpaperSettingsPage() {
   });
 
   const statusQ = useQuery({
-    queryKey: ['ops-wallpaper-status'],
+    queryKey: ['ops-wallpaper-status', session?.id],
     enabled: Boolean(token),
     queryFn: ({ signal }) =>
       createApiClient(window.location.href)<{ list: WallpaperDeviceStatus[] }>(
@@ -190,27 +242,13 @@ export function WallpaperSettingsPage() {
     if (policyQ.data.enforceIntervalMin && policyQ.data.enforceIntervalMin >= 5) {
       setEnforceIntervalMin(policyQ.data.enforceIntervalMin);
     }
-    if (policyQ.data.fit) {
-      setFit(policyQ.data.fit);
-    }
-    if (policyQ.data.serverFilePath && !serverFilePath && !file) {
-      setServerFilePath(policyQ.data.serverFilePath);
-    }
-    if (policyQ.data.watermarkJson) {
-      try {
-        const parsed = JSON.parse(policyQ.data.watermarkJson) as Partial<WallpaperWatermarkConfig>;
-        setWm((prev) => ({
-          ...prev,
-          ...parsed,
-          // Never restore stale ephemeral blob: URLs across reloads
-          logoUrl: parsed.logoUrl && !parsed.logoUrl.startsWith('blob:') ? parsed.logoUrl : prev.logoUrl,
-        }));
-      } catch {
-        // ignore invalid saved watermark JSON
-      }
+    if (!studioTouched.current) {
+      setFit(policyQ.data.fit || 'fill');
+      setServerFilePath(policyQ.data.serverFilePath || '');
+      setWm(readWatermark(policyQ.data.watermarkJson));
     }
     setPolicyHydrated(true);
-  }, [policyQ.data, policyHydrated, serverFilePath, file]);
+  }, [policyQ.data, policyHydrated]);
 
   // Watermark Studio state
   const [wm, setWm] = useState<WallpaperWatermarkConfig>(() => ({
@@ -223,125 +261,184 @@ export function WallpaperSettingsPage() {
   const [deviceSearch, setDeviceSearch] = useState('');
   const [osFilter, setOsFilter] = useState<'all' | 'windows' | 'linux'>('all');
   const [driftFilter, setDriftFilter] = useState<'all' | 'drifted' | 'matched' | 'online'>('all');
-  const [workspaceTab, setWorkspaceTab] = useState<'studio' | 'policy' | 'rollout'>('studio');
-  const [results, setResults] = useState<WallpaperPushResult[]>([]);
+  const [workspaceTab, setWorkspaceTab] = useState<'studio' | 'policy' | 'rollout' | 'receipt'>('studio');
+  const [jobId, setJobId] = useState<string | null>(null);
+  const [pushConfirmation, setPushConfirmation] = useState<WallpaperPush | null>(null);
+  const [checkConfirmation, setCheckConfirmation] = useState<WallpaperCheck | null>(null);
+  const [checkScope, setCheckScope] = useState<'all' | 'selected'>('all');
+  const [resultFilter, setResultFilter] = useState<'all' | 'failed'>('all');
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const logoInputRef = useRef<HTMLInputElement>(null);
   const monitorRef = useRef<HTMLDivElement>(null);
 
-  const devicesQ = useQuery({
-    queryKey: ['ops-devices-all-for-wallpaper'],
-    enabled: Boolean(token),
-    queryFn: ({ signal }) =>
-      getDevices(token, { name: '', status: '', groupId: '', page: 1, pageSize: 500 }, signal),
-  });
-
-  const rawDevices = devicesQ.data?.list ?? [];
-  const live = useDeviceStatus(token, window.location.href, rawDevices.map((d) => d.id));
-  const devices = useMemo(() => overlayDeviceStatuses(rawDevices, live), [rawDevices, live]);
-
-  // Clean up object URLs on change/unmount
+  const { devices, query: devicesQ } = useDeliveryDevices(session, workspaceTab !== 'studio');
+  const api = createApiClient(window.location.href);
+  const jobStorageKey = session ? `auroraops.wallpaper.latest.${session.id}` : null;
   useEffect(() => {
-    return () => {
-      if (previewUrl.startsWith('blob:')) {
-        URL.revokeObjectURL(previewUrl);
-      }
-    };
+    setJobId(jobStorageKey ? sessionStorage.getItem(jobStorageKey) : null);
+  }, [jobStorageKey]);
+  const jobKey = (id: string | null) => ['wallpaper-job', session?.id, id] as const;
+  const receiptQ = useQuery({
+    queryKey: jobKey(jobId),
+    enabled: Boolean(token && jobId),
+    queryFn: ({ signal }) => api<WallpaperReceipt>(`/opsDevice/batchWallpaper/${jobId}`, { token, signal }),
+    refetchInterval: (query) => query.state.data?.status === 'running' &&
+      !(query.state.error instanceof ApiError && [403, 404].includes(query.state.error.code)) ? 2000 : false,
+    retry: (count, error) => count < 2 && !(error instanceof ApiError && [403, 404].includes(error.code)),
+
+  });
+  const receipt = receiptQ.data;
+  const results = receipt?.results ?? [];
+
+  useEffect(() => {
+    if (receipt?.status === 'completed') void queryClient.invalidateQueries({ queryKey: ['ops-wallpaper-status'] });
+  }, [receipt?.jobId, receipt?.status, queryClient]);
+
+  useEffect(() => () => {
+    imageRevision.current++;
+  }, []);
+
+  useEffect(() => () => {
+    if (previewUrl.startsWith('blob:')) URL.revokeObjectURL(previewUrl);
   }, [previewUrl]);
 
-  // Load authenticated blob preview when selecting a wallpaper from Server Files
   useEffect(() => {
     if (!serverFilePath || !token) return;
-    let cancelled = false;
+    const controller = new AbortController();
     let createdUrl = '';
-    (async () => {
+    setPreviewPath('');
+    setPreviewDeniedFor('');
+    setPreviewError('');
+    void (async () => {
       try {
-        const res = await fetch(
+        const response = await fetch(
           `/admin/serverFiles/download?path=${encodeURIComponent(serverFilePath)}`,
-          { headers: { Authorization: `Bearer ${token}` }, credentials: 'same-origin' },
+          { headers: { Authorization: `Bearer ${token}` }, credentials: 'same-origin', signal: controller.signal },
         );
-        if (!res.ok || cancelled) return;
-        const blob = await res.blob();
-        if (cancelled) return;
+        if (response.status === 403) {
+          if (!controller.signal.aborted) setPreviewDeniedFor(serverFilePath);
+          return;
+        }
+        if (!response.ok) throw new Error('无法加载服务端图片，请检查文件和读取权限');
+        const blob = await response.blob();
+        if (controller.signal.aborted) return;
         createdUrl = URL.createObjectURL(blob);
+        const image = await imageFromURL(createdUrl);
+        if (controller.signal.aborted) return;
         setPreviewUrl(createdUrl);
-      } catch {
-        // ignore preview load failure
+        setPreviewPath(serverFilePath);
+        setImageDims({ w: image.naturalWidth, h: image.naturalHeight });
+      } catch (error) {
+        if (!controller.signal.aborted) setPreviewError(error instanceof Error ? error.message : '加载图片失败');
       }
     })();
     return () => {
-      cancelled = true;
+      controller.abort();
       if (createdUrl) URL.revokeObjectURL(createdUrl);
     };
-  }, [serverFilePath, token]);
+  }, [serverFilePath, token, previewAttempt]);
 
-  const uploadToServerWallpaperDir = async (f: File, subDir = '壁纸'): Promise<string | null> => {
-    try {
-      const form = new FormData();
-      form.set('path', subDir);
-      form.set('file', f);
-      const res = await fetch('/admin/serverFiles/upload', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
-        body: form,
-        credentials: 'same-origin',
-      });
-      const json = (await res.json()) as { code: number; data?: { path?: string } };
-      if (res.ok && json.code === 0) {
-        return json.data?.path || `${subDir}/${f.name}`;
-      }
-    } catch {
-      // ignore
-    }
-    return null;
+  const [archivedLogoUrl, setArchivedLogoUrl] = useState('');
+  useEffect(() => {
+    const path = wm.logoServerFilePath;
+    setArchivedLogoUrl('');
+    if (!path || wm.logoUrl || !token) return;
+    const controller = new AbortController();
+    let url = '';
+    void fetch(`/admin/serverFiles/download?path=${encodeURIComponent(path)}`, {
+      headers: { Authorization: `Bearer ${token}` }, signal: controller.signal,
+    }).then(async (response) => {
+      if (!response.ok) throw new Error('无法预览水印标志');
+      const blob = await response.blob();
+      if (controller.signal.aborted) return;
+      url = URL.createObjectURL(blob);
+      await imageFromURL(url);
+      if (!controller.signal.aborted) setArchivedLogoUrl(url);
+    }).catch(() => {
+      if (!controller.signal.aborted) appToast.warning('无法预览水印标志，请确认文件仍可读取');
+    });
+    return () => {
+      controller.abort();
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [wm.logoServerFilePath, wm.logoUrl, token]);
+
+  useEffect(() => () => {
+    if (wm.logoUrl.startsWith('blob:')) URL.revokeObjectURL(wm.logoUrl);
+  }, [wm.logoUrl]);
+
+  const uploadToServerWallpaperDir = async (f: File, subDir = '壁纸'): Promise<string> => {
+    const form = new FormData();
+    form.set('path', subDir);
+    form.set('file', f, `${Date.now()}-${crypto.randomUUID?.() ?? Math.random().toString(36).slice(2)}-${f.name}`);
+    const data = await api<{ path: string }>('/serverFiles/upload', { method: 'POST', token, body: form });
+    if (!data?.path) throw new Error('服务端未返回归档文件路径');
+    return data.path;
   };
 
   const applyLocalFile = async (f: File) => {
-    const isImage =
-      f.type.startsWith('image/') || /\.(png|jpe?g|webp|bmp|gif)$/i.test(f.name);
-    if (!isImage) {
-      appToast.error('请选择图片文件（PNG / JPG / WebP / BMP）');
+    if (!/\.(png|jpe?g|webp|bmp)$/i.test(f.name) || f.size > 32 * 1024 * 1024) {
+      setPreviewError('请选择 32 MiB 以内的 PNG、JPG、WebP 或 BMP 图片');
       return;
     }
-    setImageDims(null);
-    setPreviewUrl(URL.createObjectURL(f));
-    setUploadingFile(true);
+    studioTouched.current = true;
+    const revision = ++imageRevision.current;
+    const url = URL.createObjectURL(f);
+    setLoadingLocal(true);
+    setPreviewError('');
     try {
-      const storedPath = await uploadToServerWallpaperDir(f);
-      if (storedPath) {
-        setServerFilePath(storedPath);
-        setFile(null);
-        appToast.success(`已归档至服务端文件「${storedPath}」`);
+      const decoded = await imageFromURL(url);
+      if (revision !== imageRevision.current) {
+        URL.revokeObjectURL(url);
         return;
       }
+      setPreviewUrl(url);
+      setPreviewPath('');
+      setImageDims({ w: decoded.naturalWidth, h: decoded.naturalHeight });
+      setServerFilePath('');
+      setFile(f);
+    } catch (error) {
+      URL.revokeObjectURL(url);
+      if (revision === imageRevision.current) setPreviewError((error as Error).message);
     } finally {
-      setUploadingFile(false);
+      if (revision === imageRevision.current) setLoadingLocal(false);
     }
-    setFile(f);
-    setServerFilePath('');
   };
 
   const clearWallpaper = () => {
+    studioTouched.current = true;
+    imageRevision.current++;
+    setLoadingLocal(false);
     setFile(null);
     setServerFilePath('');
     setPreviewUrl('');
+    setPreviewPath('');
+    setPreviewError('');
     setImageDims(null);
   };
 
-  const watermarkActive =
-    wm.mode !== 'off' &&
-    Boolean(previewUrl) &&
-    ((wm.mode === 'text' && wm.text.trim().length > 0) ||
-      (wm.mode === 'logo' && Boolean(wm.logoUrl)) ||
-      (wm.mode === 'both' && (wm.text.trim().length > 0 || Boolean(wm.logoUrl))));
+  const selectServerWallpaper = (path: string) => {
+    if (path === serverFilePath && !file && previewPath === path) return;
+    clearWallpaper();
+    setServerFilePath(path);
+    setPreviewAttempt((attempt) => attempt + 1);
+  };
+
+  const logoPreview = wm.logoUrl || archivedLogoUrl;
+  const hasLogo = (wm.mode === 'logo' || wm.mode === 'both') && Boolean(logoPreview || wm.logoServerFilePath);
+  const hasText = (wm.mode === 'text' || wm.mode === 'both') && wm.text.trim().length > 0;
+  const previewReady = Boolean(previewUrl && (file || (serverFilePath && previewPath === serverFilePath)));
+  const previewDenied = Boolean(serverFilePath && previewDeniedFor === serverFilePath);
+  const sourceReady = previewReady || previewDenied;
+  const watermarkActive = previewReady && (hasLogo || hasText);
 
   const handleDownloadWatermarkedPreview = async () => {
     if (!previewUrl || !watermarkActive) return;
     setCompositing(true);
     try {
       const baseName = file?.name || serverFilePath.split('/').pop() || 'wallpaper.png';
-      const composited = await renderWatermarkedWallpaper(previewUrl, baseName, wm);
+      const composited = await renderWatermarkedWallpaper(previewUrl, baseName, { ...wm, logoUrl: logoPreview });
       const url = URL.createObjectURL(composited);
       const a = document.createElement('a');
       a.href = url;
@@ -356,64 +453,41 @@ export function WallpaperSettingsPage() {
     }
   };
 
-  const buildWatermarkJsonPayload = () =>
-    JSON.stringify({
-      ...wm,
-      logoUrl: wm.logoUrl.startsWith('blob:') ? '' : wm.logoUrl,
-    });
+  function validateWatermark() {
+    if ((wm.mode === 'logo' || wm.mode === 'both') && !hasLogo) throw new Error('请为水印选择标志图片');
+    if ((wm.mode === 'text' || wm.mode === 'both') && !hasText) throw new Error('请输入水印文字');
+  }
+
+  const prepareStudio = async () => {
+    if ((!file && !serverFilePath) || !sourceReady || loadingLocal) throw new Error('请先选择有效的壁纸图片');
+    validateWatermark();
+    const path = file ? await uploadToServerWallpaperDir(file) : serverFilePath;
+    const logoPath = hasLogo
+      ? (wm.logoServerFilePath || await uploadToServerWallpaperDir(await rasterLogo(logoPreview), '壁纸/logos'))
+      : '';
+    return { serverFilePath: path, fit, watermarkJson: JSON.stringify({ ...wm, logoUrl: '', logoServerFilePath: logoPath }) };
+  };
 
   const applyPresetToStudio = (preset: WallpaperPreset) => {
     setActivePresetId(preset.id);
     setPresetName(preset.name);
     setPresetDesc(preset.description || '');
-    setServerFilePath(preset.serverFilePath || '');
-    setFile(null);
-    setFit((preset.fit || 'fill') as FitMode);
-    setAutoOnEnroll(Boolean(preset.autoOnEnroll));
-    setAutoOnOnline(Boolean(preset.autoOnOnline));
-    if (preset.watermarkJson) {
-      try {
-        const parsed = JSON.parse(preset.watermarkJson) as Partial<WallpaperWatermarkConfig>;
-        setWm({
-          ...DEFAULT_WATERMARK_CONFIG,
-          ...parsed,
-          logoUrl: parsed.logoUrl && !parsed.logoUrl.startsWith('blob:') ? parsed.logoUrl : '',
-        });
-      } catch {
-        setWm({ ...DEFAULT_WATERMARK_CONFIG });
-      }
-    } else {
-      setWm({ ...DEFAULT_WATERMARK_CONFIG });
-    }
+    selectServerWallpaper(preset.serverFilePath);
+    setFit(preset.fit || 'fill');
+    setWm(readWatermark(preset.watermarkJson));
+    setWorkspaceTab('studio');
     appToast.success(`已载入壁纸预设「${preset.name}」`);
   };
 
   const savePresetMutation = useMutation({
     mutationFn: async () => {
-      let targetPath = serverFilePath;
-      if (!targetPath && file) {
-        const archived = await uploadToServerWallpaperDir(file);
-        if (archived) {
-          targetPath = archived;
-          setServerFilePath(archived);
-          setFile(null);
-        }
-      }
-      if (!targetPath) {
-        throw new Error('请先上传或选择壁纸图片');
-      }
-      return createApiClient(window.location.href)<WallpaperPreset>('/opsDevice/wallpaperPresets/save', {
-        method: 'POST',
-        token,
+      const original = presetsQ.data?.list.find((preset) => preset.id === activePresetId);
+      return api<WallpaperPreset>('/opsDevice/wallpaperPresets/save', {
+        method: 'POST', token,
         body: {
-          id: activePresetId ?? 0,
-          name: presetName.trim(),
-          description: presetDesc.trim(),
-          serverFilePath: targetPath,
-          fit,
-          watermarkJson: buildWatermarkJsonPayload(),
-          autoOnEnroll,
-          autoOnOnline,
+          ...await prepareStudio(),
+          id: activePresetId ?? 0, name: presetName.trim(), description: presetDesc.trim(),
+          autoOnEnroll: original?.autoOnEnroll ?? false, autoOnOnline: original?.autoOnOnline ?? false,
         },
       });
     },
@@ -421,20 +495,16 @@ export function WallpaperSettingsPage() {
       setActivePresetId(saved.id);
       setPresetModalOpen(false);
       await queryClient.invalidateQueries({ queryKey: ['ops-wallpaper-presets'] });
-      await queryClient.invalidateQueries({ queryKey: ['ops-wallpaper-policy'] });
       appToast.success(`已保存壁纸预设「${saved.name}」`);
     },
     onError: (err) => appToast.error(err instanceof Error ? err.message : '保存预设失败'),
   });
 
   const deletePresetMutation = useMutation({
-    mutationFn: (id: number) =>
-      createApiClient(window.location.href)(`/opsDevice/wallpaperPresets/${id}/delete`, {
-        method: 'POST',
-        token,
-      }),
+    mutationFn: (id: number) => api(`/opsDevice/wallpaperPresets/${id}/delete`, { method: 'POST', token }),
     onSuccess: async (_, id) => {
       if (activePresetId === id) setActivePresetId(null);
+      setPresetToDelete(null);
       await queryClient.invalidateQueries({ queryKey: ['ops-wallpaper-presets'] });
       appToast.success('已删除壁纸预设');
     },
@@ -443,154 +513,73 @@ export function WallpaperSettingsPage() {
 
   const savePolicyMutation = useMutation({
     mutationFn: async () => {
-      let targetPath = serverFilePath;
-      if (!targetPath && file) {
-        const archived = await uploadToServerWallpaperDir(file);
-        if (archived) {
-          targetPath = archived;
-          setServerFilePath(archived);
-          setFile(null);
-        }
+      if (!policyHydrated) throw new Error('请先加载已保存的壁纸策略');
+      const source = useStudioForPolicy ? await prepareStudio() : {
+        serverFilePath: policyQ.data?.serverFilePath ?? '',
+        fit: policyQ.data?.fit ?? 'fill',
+        watermarkJson: policyQ.data?.watermarkJson ?? '',
+      };
+      if ((autoOnEnroll || autoOnOnline || enforceEnabled) && !source.serverFilePath) {
+        throw new Error('请先配置壁纸，并选择「使用当前配置」');
       }
-      if ((autoOnEnroll || autoOnOnline || enforceEnabled) && !targetPath) {
-        throw new Error('请先上传或从服务端文件库选择一张壁纸，再开启自动/定时壁纸策略');
-      }
-      return createApiClient(window.location.href)<WallpaperPolicy>('/opsDevice/wallpaperPolicy', {
-        method: 'POST',
-        token,
-        body: {
-          serverFilePath: targetPath,
-          fit,
-          watermarkJson: buildWatermarkJsonPayload(),
-          autoOnEnroll,
-          autoOnOnline,
-          enforceEnabled,
-          enforceIntervalMin,
-        },
+      return api<WallpaperPolicy>('/opsDevice/wallpaperPolicy', {
+        method: 'POST', token,
+        body: { ...source, autoOnEnroll, autoOnOnline, enforceEnabled, enforceIntervalMin },
       });
     },
-    onSuccess: async (saved) => {
-      await queryClient.invalidateQueries({ queryKey: ['ops-wallpaper-policy'] });
-      if (saved.autoOnEnroll || saved.autoOnOnline || saved.enforceEnabled) {
-        appToast.success('已保存壁纸设置与自动/定时巡检策略');
-      } else {
-        appToast.success('已保存壁纸设置，下次打开将自动恢复');
-      }
+    onSuccess: (saved) => {
+      queryClient.setQueryData(['ops-wallpaper-policy', session?.id], saved);
+      setUseStudioForPolicy(false);
+      setEnforceIntervalMin(saved.enforceIntervalMin);
+      appToast.success('壁纸策略已保存');
     },
     onError: (err) => appToast.error(err instanceof Error ? err.message : '保存壁纸设置失败'),
   });
 
   const checkNowMutation = useMutation({
-    mutationFn: (autoRestore: boolean) =>
-      createApiClient(window.location.href)<{
-        checked: number;
-        matched: number;
-        restored: number;
-        failed: number;
-      }>('/opsDevice/wallpaperCheck', {
-        method: 'POST',
-        token,
-        body: {
-          deviceIds: selectedIds.length > 0 ? selectedIds : undefined,
-          autoRestore,
-        },
+    mutationFn: (request: WallpaperCheck) =>
+      api<{ checked: number; matched: number; restored: number; failed: number }>('/opsDevice/wallpaperCheck', {
+        method: 'POST', token, body: { deviceIds: request.deviceIds, autoRestore: request.autoRestore },
       }),
-    onSuccess: async (res, autoRestore) => {
-      await queryClient.invalidateQueries({ queryKey: ['ops-wallpaper-status'] });
-      await queryClient.invalidateQueries({ queryKey: ['ops-wallpaper-policy'] });
-      appToast.success(
-        autoRestore
-          ? `巡检完成：共 ${res.checked} 台，合规 ${res.matched}，已自动恢复 ${res.restored}${res.failed ? `，失败 ${res.failed}` : ''}`
-          : `读取完成：共检查 ${res.checked} 台在线设备，合规 ${res.matched} 台`,
-      );
+    onSuccess: async (res) => {
+      setCheckConfirmation(null);
+      appToast[res.failed ? 'warning' : 'success'](`巡检完成：检查 ${res.checked} 台，合规 ${res.matched} 台，恢复 ${res.restored} 台，失败 ${res.failed} 台`);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['ops-wallpaper-status'] }),
+        queryClient.invalidateQueries({ queryKey: ['ops-wallpaper-policy'] }),
+      ]);
     },
-    onError: (err) => appToast.error(err instanceof Error ? err.message : '巡检设备壁纸失败'),
   });
 
   const pushMutation = useMutation({
-    mutationFn: async (targetIds: number[]) => {
-      let pushFile = file;
-      let pushServerPath = serverFilePath;
-      const isDynamic = watermarkActive && hasDynamicWatermarkVars(wm.text);
-
-      // Static watermark without dynamic variables can be composited client-side if no server logo path;
-      // Dynamic watermarks ({deviceName} etc.) are sent as watermarkJson so the server renders per-device!
-      let sendWatermarkJson = '';
-      if (watermarkActive) {
-        if (isDynamic || wm.mode === 'text' || wm.logoServerFilePath) {
-          sendWatermarkJson = buildWatermarkJsonPayload();
-        } else if (previewUrl) {
-          const baseName = file?.name || serverFilePath.split('/').pop() || 'wallpaper.png';
-          const composited = await renderWatermarkedWallpaper(previewUrl, baseName, wm);
-          // Send composited wallpaper directly to /batchWallpaper so the server stages it
-          // in its dedicated internal storage/wallpapers/ directory rather than Server File Manager.
-          pushFile = composited;
-          pushServerPath = '';
-        }
+    mutationFn: async (request: WallpaperPush) => {
+      if ('retryJobId' in request) {
+        return api<WallpaperReceipt>('/opsDevice/batchWallpaper', {
+          method: 'POST', token, body: { retryJobId: request.retryJobId, deviceIds: request.deviceIds },
+        });
       }
-
+      if (!sourceReady || loadingLocal) throw new Error('请先选择有效的壁纸图片');
+      validateWatermark();
       const form = new FormData();
-      form.set('deviceIds', JSON.stringify(targetIds));
+      form.set('async', 'true');
+      form.set('deviceIds', JSON.stringify(request.deviceIds));
       form.set('fit', fit);
-      if (sendWatermarkJson) {
-        form.set('watermarkJson', sendWatermarkJson);
+      if (hasLogo || hasText) {
+        form.set('watermarkJson', JSON.stringify({ ...wm, logoUrl: '' }));
+        if (hasLogo && !wm.logoServerFilePath) form.set('logo', await rasterLogo(logoPreview));
       }
-      if (pushFile) {
-        form.set('file', pushFile);
-      } else if (pushServerPath) {
-        form.set('serverFilePath', pushServerPath);
-      } else {
-        throw new Error('请先选择壁纸图片');
-      }
-      const res = await fetch('/admin/opsDevice/batchWallpaper', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
-        body: form,
-        credentials: 'same-origin',
-      });
-      const json = (await res.json()) as {
-        code: number;
-        message?: string;
-        data?: {
-          total: number;
-          succeeded: number;
-          failed: number;
-          results: WallpaperPushResult[];
-        };
-      };
-      if (!res.ok || json.code !== 0 || !json.data) {
-        throw new Error(json.message || '下发壁纸失败');
-      }
-      // Persist last pushed wallpaper & watermark rules so reopening the page restores them automatically
-      if (pushServerPath) {
-        try {
-          await createApiClient(window.location.href)('/opsDevice/wallpaperPolicy', {
-            method: 'POST',
-            token,
-            body: {
-              serverFilePath: pushServerPath,
-              fit,
-              watermarkJson: buildWatermarkJsonPayload(),
-              autoOnEnroll,
-              autoOnOnline,
-            },
-          });
-          await queryClient.invalidateQueries({ queryKey: ['ops-wallpaper-policy'] });
-        } catch {
-          // best-effort persist
-        }
-      }
-      return json.data;
+      if (file) form.set('file', file);
+      else if (serverFilePath) form.set('serverFilePath', serverFilePath);
+      return api<WallpaperReceipt>('/opsDevice/batchWallpaper', { method: 'POST', token, body: form });
     },
-    onSuccess: (d) => {
-      setResults(d.results);
-      if (d.failed === 0) {
-        appToast.success(`壁纸下发完成，全部 ${d.succeeded} 台终端已即时生效`);
-      } else {
-        appToast.warning(`壁纸下发结束：成功 ${d.succeeded} 台，失败 ${d.failed} 台`);
-      }
+    onSuccess: (record) => {
+      queryClient.setQueryData(jobKey(record.jobId), record);
+      setJobId(record.jobId);
+      if (jobStorageKey) sessionStorage.setItem(jobStorageKey, record.jobId);
+      setPushConfirmation(null);
+      setResultFilter('all');
+      setWorkspaceTab('receipt');
     },
-    onError: (err) => appToast.error(err instanceof Error ? err.message : '下发壁纸失败'),
   });
 
   // Pointer drag handler for single-mode watermark positioning on the 16:9 monitor
@@ -633,8 +622,8 @@ export function WallpaperSettingsPage() {
     const q = deviceSearch.trim().toLowerCase();
     return devices.filter((d) => {
       const osLower = (d.osName || '').toLowerCase();
-      if (osFilter === 'windows' && !osLower.includes('win')) return false;
-      if (osFilter === 'linux' && osLower.includes('win')) return false;
+      if (osFilter === 'windows' && (!osLower.includes('win') || osLower.includes('darwin'))) return false;
+      if (osFilter === 'linux' && !/linux|kylin|uos|ubuntu|debian|centos|麒麟|统信/.test(osLower)) return false;
       if (q) {
         const hay = `${d.name} ${d.hostname} ${d.ip} ${d.osName}`.toLowerCase();
         if (!hay.includes(q)) return false;
@@ -643,12 +632,6 @@ export function WallpaperSettingsPage() {
     });
   }, [devices, deviceSearch, osFilter]);
 
-  const toggleDevice = (id: number) => {
-    setSelectedIds((prev) =>
-      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
-    );
-  };
-
   const onDrop = (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     setDragging(false);
@@ -656,17 +639,12 @@ export function WallpaperSettingsPage() {
     if (f) void applyLocalFile(f);
   };
 
-  const failedIds = useMemo(
-    () => results.filter((r) => !r.ok).map((r) => r.deviceId),
-    [results],
-  );
-  const succeededCount = useMemo(
-    () => results.filter((r) => r.ok).length,
-    [results],
-  );
-
-  const showWmLogo = (wm.mode === 'logo' || wm.mode === 'both') && Boolean(wm.logoUrl);
-  const showWmText = (wm.mode === 'text' || wm.mode === 'both') && wm.text.trim().length > 0;
+  const onlineIds = new Set(devices.filter((d) => d.online).map((d) => d.id));
+  const onlineSelected = selectedIds.filter((id) => onlineIds.has(id));
+  const retryIds = results.filter((result) => !result.ok && onlineIds.has(result.deviceId)).map((result) => result.deviceId);
+  const retryCount = retryIds.length;
+  const showWmLogo = hasLogo && Boolean(logoPreview);
+  const showWmText = hasText;
   const sampleDevice = useMemo(() => {
     if (selectedIds.length > 0) {
       const found = devices.find((d) => d.id === selectedIds[0]);
@@ -696,90 +674,26 @@ export function WallpaperSettingsPage() {
 
   return (
     <PageShell>
-      <PageHeader
-        title="壁纸设置"
-        subtitle="向受管 Windows 与信创（银河麒麟 / UOS / Linux）终端统一下发壁纸与动态水印，支持合规巡检与漂移自动恢复。"
-        actions={
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              kind="secondary"
-              disabled={!file && !serverFilePath}
-              onClick={() => {
-                if (!activePresetId) {
-                  setPresetName('');
-                  setPresetDesc('');
-                }
-                setPresetModalOpen(true);
-              }}
-            >
-              <Icon name="plus" size={14} />
-              <span>{activePresetId ? '更新预设' : '存为预设'}</span>
-            </Button>
-            <Button
-              kind="secondary"
-              disabled={savePolicyMutation.isPending}
-              onClick={() => savePolicyMutation.mutate()}
-            >
-              <Icon name="check" size={14} />
-              <span>{savePolicyMutation.isPending ? '保存中…' : '保存策略'}</span>
-            </Button>
-            <Button
-              kind="primary"
-              disabled={(!file && !serverFilePath) || pushMutation.isPending || compositing}
-              onClick={() => {
-                if (selectedIds.length === 0) {
-                  setWorkspaceTab('rollout');
-                  appToast.message('请先选择目标终端后再下发壁纸');
-                  return;
-                }
-                setWorkspaceTab('rollout');
-                pushMutation.mutate(selectedIds);
-              }}
-            >
-              <Icon name="monitor" size={14} />
-              <span>
-                {pushMutation.isPending
-                  ? '正在合成并下发…'
-                  : selectedIds.length > 0
-                    ? `立即下发 (${selectedIds.length} 台)`
-                    : '选择终端并下发'}
-              </span>
-            </Button>
-          </div>
-        }
-      />
+      <PageHeader title="壁纸设置" subtitle="配置壁纸和水印，选择在线终端下发，或为终端设置自动应用策略。" />
 
       <PageContent size="wide" className="space-y-4">
-        {/* Compact KPI + 3-Tab Navigation Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border-seam bg-card px-4 py-2.5">
-          <SegmentedControl<'studio' | 'policy' | 'rollout'>
+        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-border-seam bg-card px-4 py-2.5">
+          <SegmentedControl<'studio' | 'policy' | 'rollout' | 'receipt'>
             ariaLabel="壁纸工作区切换"
+            className="max-w-full overflow-x-auto"
             value={workspaceTab}
             onChange={setWorkspaceTab}
             options={[
-              { value: 'studio', label: '壁纸与水印工作台' },
-              { value: 'policy', label: `合规策略与预设 (${presets.length})` },
-              {
-                value: 'rollout',
-                label: `目标终端与下发 (${selectedIds.length}/${devices.length})`,
-              },
+              { value: 'studio', label: '配置壁纸' },
+              { value: 'rollout', label: '选择终端' },
+              { value: 'receipt', label: '下发回执' },
+              { value: 'policy', label: '自动策略' },
             ]}
           />
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <Badge pill tone="positive">
-              已合规 {matchedCount}
-            </Badge>
-            <Badge pill tone={driftedDevices.length > 0 ? 'warning' : 'neutral'}>
-              已漂移 {driftedDevices.length}
-            </Badge>
-            <Badge pill tone="info">
-              在线 {onlineCount} / {devices.length}
-            </Badge>
-          </div>
         </div>
 
         {/* Saved Wallpaper Presets Strip (shown in Policy tab, or quick bar when switching) */}
-        {workspaceTab === 'policy' && presets.length > 0 && (
+        {workspaceTab === 'studio' && presets.length > 0 && (
           <div className="rounded-xl border border-border-seam bg-card px-4 py-3">
             <div className="mb-2 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
@@ -826,8 +740,6 @@ export function WallpaperSettingsPage() {
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span className="font-medium text-foreground">{p.name}</span>
                           {hasDyn && <Badge pill tone="info">动态水印</Badge>}
-                          {p.autoOnEnroll && <Badge pill tone="positive">注册自动</Badge>}
-                          {p.autoOnOnline && <Badge pill tone="positive">上线自动</Badge>}
                         </div>
                         {p.description && (
                           <p className="text-[10px] text-muted-foreground">{p.description}</p>
@@ -836,7 +748,7 @@ export function WallpaperSettingsPage() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => deletePresetMutation.mutate(p.id)}
+                      onClick={() => { deletePresetMutation.reset(); setPresetToDelete(p); }}
                       title="删除预设"
                       className="ml-1 cursor-pointer rounded p-1 text-muted-foreground opacity-60 transition-opacity hover:bg-state-hover hover:text-destructive group-hover:opacity-100"
                     >
@@ -877,7 +789,7 @@ export function WallpaperSettingsPage() {
                   <input
                     ref={fileInputRef}
                     type="file"
-                    accept=".jpg,.jpeg,.png,.bmp,.webp,image/*"
+                    accept=".jpg,.jpeg,.png,.bmp,.webp"
                     className="hidden"
                     onChange={(e) => {
                       const f = e.target.files?.[0];
@@ -888,11 +800,11 @@ export function WallpaperSettingsPage() {
                   <Button
                     kind="secondary"
                     className="h-8 text-xs"
-                    disabled={uploadingFile}
+                    disabled={loadingLocal}
                     onClick={() => fileInputRef.current?.click()}
                   >
                     <Icon name="plus" size={13} />
-                    <span>{uploadingFile ? '上传归档中…' : '上传壁纸到库'}</span>
+                    <span>{loadingLocal ? '正在读取图片…' : '选择本地图片'}</span>
                   </Button>
                   <Button kind="secondary" className="h-8 text-xs" onClick={() => setPickerOpen(true)}>
                     <Icon name="folder" size={13} />
@@ -907,7 +819,11 @@ export function WallpaperSettingsPage() {
               </div>
             </CardHeader>
 
-            <CardContent className="space-y-5 p-5">
+            <CardContent className="space-y-5 p-4 sm:p-5">
+              {presetsQ.isError && <Feedback tone="destructive" title="预设加载失败" retry={() => void presetsQ.refetch()} />}
+              {previewError && <Feedback title={previewError} tone="destructive" retry={serverFilePath ? () => setPreviewAttempt((value) => value + 1) : undefined} />}
+              {previewDenied && <Feedback tone="info" title="当前账号无权预览此文件，下发时由服务端校验图片。" />}
+              {serverFilePath && !sourceReady && !previewError && <p className="text-sm text-muted-foreground" role="status">正在加载服务端图片…</p>}
               {/* Realistic 16:9 Monitor Bezel with Drag & Drop + Interactive Draggable Watermark */}
               <div className="mx-auto max-w-2xl">
                 <div
@@ -931,7 +847,7 @@ export function WallpaperSettingsPage() {
                     !previewUrl && 'cursor-pointer hover:border-zinc-700',
                   )}
                 >
-                  {previewUrl ? (
+                  {previewReady ? (
                     <>
                       {fit === 'tile' ? (
                         <div
@@ -986,7 +902,7 @@ export function WallpaperSettingsPage() {
                         >
                           {showWmLogo && (
                             <img
-                              src={wm.logoUrl}
+                              src={logoPreview}
                               alt="水印 Logo"
                               draggable={false}
                               style={{ width: `${Math.max(24, wm.logoScalePct * 5.2)}px` }}
@@ -1021,7 +937,7 @@ export function WallpaperSettingsPage() {
                             >
                               {showWmLogo && (
                                 <img
-                                  src={wm.logoUrl}
+                                  src={logoPreview}
                                   alt=""
                                   draggable={false}
                                   style={{ width: `${Math.max(18, wm.logoScalePct * 3.2)}px` }}
@@ -1045,36 +961,6 @@ export function WallpaperSettingsPage() {
                         </div>
                       )}
 
-                      {/* Simulated Desktop Icons */}
-                      <div className="pointer-events-none absolute top-4 left-4 flex flex-col gap-3">
-                        {['此电脑', 'AuroraOps'].map((label) => (
-                          <div key={label} className="flex flex-col items-center gap-1">
-                            <div className="flex size-8 items-center justify-center rounded-lg bg-white/15 text-white backdrop-blur-md">
-                              <Icon name={label === '此电脑' ? 'device' : 'shield'} size={15} />
-                            </div>
-                            <span className="rounded bg-black/40 px-1.5 py-0.5 text-[9px] text-white/95 backdrop-blur-sm">
-                              {label}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-
-                      {/* Simulated OS Taskbar */}
-                      <div className="pointer-events-none absolute inset-x-0 bottom-0 flex h-8 items-center justify-between bg-zinc-950/70 px-3 text-[10px] text-white/85 backdrop-blur-md">
-                        <div className="flex items-center gap-2">
-                          <span className="size-3.5 rounded-sm bg-sky-400/90" />
-                          <span className="h-3.5 w-20 rounded-full bg-white/15" />
-                        </div>
-                        <div className="flex items-center gap-2 font-mono text-[10px] opacity-85">
-                          <span>{FIT_MODES.find((m) => m.value === fit)?.label}</span>
-                          {watermarkActive && (
-                            <span className="text-sky-300">
-                              {wm.layout === 'tile' ? '平铺水印' : `水印 (${wm.xPct}%, ${wm.yPct}%)`}
-                            </span>
-                          )}
-                          <span>15:30</span>
-                        </div>
-                      </div>
                     </>
                   ) : (
                     <div className="flex size-full flex-col items-center justify-center gap-2.5 p-6 text-center text-zinc-400">
@@ -1098,6 +984,41 @@ export function WallpaperSettingsPage() {
                 <div className="mx-auto h-1.5 w-36 rounded-full bg-zinc-800/60" />
               </div>
 
+              {/* Display Mode Cards */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-medium text-foreground">画面适配模式</span>
+                  <span className="text-[11px] text-muted-foreground">
+                    实时预览不同分辨率终端上的展示效果
+                  </span>
+                </div>
+                <div className="grid gap-2 sm:grid-cols-5">
+                  {FIT_MODES.map((m) => {
+                    const active = fit === m.value;
+                    return (
+                      <button
+                        key={m.value}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => { studioTouched.current = true; setFit(m.value); }}
+                        className={cn(
+                          'flex cursor-pointer flex-col items-start rounded-xl border p-2.5 text-left transition-colors',
+                          active
+                            ? 'border-primary bg-primary/10 text-foreground'
+                            : 'border-border-seam bg-surface-recessed text-muted-foreground hover:border-foreground/25 hover:text-foreground',
+                        )}
+                      >
+                        <span className="text-xs font-medium text-foreground">{m.label}</span>
+                        <span className="mt-1 text-[10px] leading-snug text-muted-foreground">
+                          {m.desc}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              <details className="rounded-xl border border-border-seam p-3">
+                <summary className="cursor-pointer text-sm font-medium">水印设置{wm.mode !== 'off' ? ' · 已配置' : ''}</summary>
               {/* Watermark Studio Panel */}
               <div className="space-y-3 rounded-xl border border-border-seam bg-surface-recessed p-3.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1113,7 +1034,7 @@ export function WallpaperSettingsPage() {
                     <SegmentedControl<WatermarkMode>
                       ariaLabel="水印类型"
                       value={wm.mode}
-                      onChange={(mode) => setWm((prev) => ({ ...prev, mode }))}
+                      onChange={(mode) => { studioTouched.current = true; setWm((prev) => ({ ...prev, mode })); }}
                       options={[
                         { value: 'off', label: '关闭' },
                         { value: 'text', label: '文字' },
@@ -1250,7 +1171,7 @@ export function WallpaperSettingsPage() {
                         <div className="flex items-center gap-2.5">
                           <div className="flex size-9 items-center justify-center overflow-hidden rounded-md border border-border-seam bg-surface-recessed">
                             {wm.logoUrl ? (
-                              <img src={wm.logoUrl} alt="Logo" className="max-h-7 max-w-7 object-contain" />
+                              <img src={logoPreview} alt="Logo" className="max-h-7 max-w-7 object-contain" />
                             ) : (
                               <Icon name="shield" size={16} className="text-muted-foreground" />
                             )}
@@ -1267,17 +1188,16 @@ export function WallpaperSettingsPage() {
                             type="file"
                             accept=".png,.svg,.webp,.jpg,.jpeg,image/*"
                             className="hidden"
-                            onChange={async (e) => {
-                              const f = e.target.files?.[0];
-                              if (!f) return;
-                              const localUrl = URL.createObjectURL(f);
-                              setWm((prev) => ({ ...prev, logoUrl: localUrl }));
-                              const stored = await uploadToServerWallpaperDir(f, '壁纸/logos');
-                              if (stored) {
-                                setWm((prev) => ({ ...prev, logoServerFilePath: stored }));
-                                appToast.success(`Logo 已归档至「${stored}」`);
-                              }
+                            onChange={(e) => {
+                              const file = e.currentTarget.files?.[0];
                               e.currentTarget.value = '';
+                              if (!file) return;
+                              if (file.size > 4 * 1024 * 1024) {
+                                appToast.error('请选择 4 MiB 以内的标志图片');
+                                return;
+                              }
+                              const localUrl = URL.createObjectURL(file);
+                              setWm((prev) => ({ ...prev, logoUrl: localUrl, logoServerFilePath: '' }));
                             }}
                           />
                           <Button
@@ -1291,7 +1211,7 @@ export function WallpaperSettingsPage() {
                             kind="quiet"
                             className="h-7 px-2 text-xs"
                             onClick={() =>
-                              setWm((prev) => ({ ...prev, logoUrl: branding.logoUrl }))
+                              setWm((prev) => ({ ...prev, logoUrl: branding.logoUrl, logoServerFilePath: '' }))
                             }
                           >
                             使用品牌 Logo
@@ -1372,69 +1292,51 @@ export function WallpaperSettingsPage() {
                 )}
               </div>
 
-              {/* Display Mode Cards */}
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-medium text-foreground">画面适配模式</span>
-                  <span className="text-[11px] text-muted-foreground">
-                    实时预览不同分辨率终端上的展示效果
-                  </span>
-                </div>
-                <div className="grid gap-2 sm:grid-cols-5">
-                  {FIT_MODES.map((m) => {
-                    const active = fit === m.value;
-                    return (
-                      <button
-                        key={m.value}
-                        type="button"
-                        onClick={() => setFit(m.value)}
-                        className={cn(
-                          'flex cursor-pointer flex-col items-start rounded-xl border p-2.5 text-left transition-colors',
-                          active
-                            ? 'border-primary bg-primary/10 text-foreground'
-                            : 'border-border-seam bg-surface-recessed text-muted-foreground hover:border-foreground/25 hover:text-foreground',
-                        )}
-                      >
-                        <span className="text-xs font-medium text-foreground">{m.label}</span>
-                        <span className="mt-1 text-[10px] leading-snug text-muted-foreground">
-                          {m.desc}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
+              </details>
+              <div className="flex flex-wrap justify-end gap-2 border-t border-border-seam pt-4">
+                <Button kind="secondary" disabled={!sourceReady || loadingLocal} onClick={() => { if (!activePresetId) { setPresetName(''); setPresetDesc(''); } setPresetModalOpen(true); }}>
+                  {activePresetId ? '更新预设' : '存为预设'}
+                </Button>
+                <Button kind="primary" disabled={!sourceReady || loadingLocal} onClick={() => setWorkspaceTab('rollout')}>选择终端</Button>
               </div>
             </CardContent>
           </Card>
 
-          {/* Tab 2: Auto-Apply & Drift Enforcement Policy Card */}
-          <Card className={cn('overflow-hidden', workspaceTab !== 'policy' && 'hidden')}>
-            <CardContent className="p-4">
+          {workspaceTab === 'policy' && (
+          <Card>
+            <CardHeader className="border-b border-border-seam">
+              <CardTitle className="text-base">自动应用和合规策略</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-4 p-4">
+              {policyQ.isPending && <p role="status" className="text-sm text-muted-foreground">正在加载已保存策略…</p>}
+              {policyQ.isError && <Feedback tone="destructive" title="策略加载失败" retry={() => void policyQ.refetch()} />}
               <div className="space-y-3 rounded-xl border border-border-seam bg-surface-recessed p-3.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="space-y-0.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-xs font-semibold text-foreground">自动壁纸策略</span>
-                      {policyQ.data?.serverFilePath && (policyQ.data.autoOnEnroll || policyQ.data.autoOnOnline) && (
-                        <Badge pill tone="positive">
-                          已启用 · {policyQ.data.serverFilePath.split('/').pop()}
-                        </Badge>
-                      )}
-                    </div>
-                    <p className="text-[11px] text-muted-foreground">
-                      开启后将使用当前选定壁纸（含水印合成结果）与适配模式自动下发，已应用同版本壁纸的设备自动去重。
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="min-w-0 space-y-1">
+                    <p className="break-all text-sm font-medium">
+                      已保存壁纸 · {policyQ.data?.serverFilePath?.split('/').pop() || '未设置'}
                     </p>
+                    {policyQ.data?.serverFilePath && (
+                      <p className="text-xs text-muted-foreground">
+                        {FIT_MODES.find((mode) => mode.value === policyQ.data.fit)?.label}
+                        {policyQ.data.autoOnEnroll ? ' · 注册自动应用' : ''}
+                        {policyQ.data.autoOnOnline ? ' · 上线自动应用' : ''}
+                        {policyQ.data.enforceEnabled ? ` · 每 ${policyQ.data.enforceIntervalMin} 分钟检查` : ''}
+                      </p>
+                    )}
+                    {policyQ.data?.lastEnforceSummary && <p className="text-xs text-muted-foreground">{policyQ.data.lastEnforceSummary}</p>}
                   </div>
-                  <Button
-                    kind="secondary"
-                    className="h-8 px-3 text-xs"
-                    disabled={savePolicyMutation.isPending}
-                    onClick={() => savePolicyMutation.mutate()}
-                  >
-                    <Icon name="check" size={13} />
-                    <span>{savePolicyMutation.isPending ? '保存中…' : '保存自动策略'}</span>
+                  <Button kind="primary" disabled={!policyHydrated || savePolicyMutation.isPending || (useStudioForPolicy && !sourceReady)}
+                    onClick={() => savePolicyMutation.mutate()}>
+                    {savePolicyMutation.isPending ? '保存中…' : '保存策略'}
                   </Button>
                 </div>
+                <label className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" className="size-4 accent-primary"
+                    disabled={!sourceReady || loadingLocal || savePolicyMutation.isPending} checked={useStudioForPolicy}
+                    onChange={(event) => setUseStudioForPolicy(event.target.checked)} />
+                  使用当前配置{file || serverFilePath ? ` · ${file?.name ?? serverFilePath.split('/').pop()}` : ''}
+                </label>
 
                 <div className="grid gap-2.5 sm:grid-cols-2">
                   <button
@@ -1557,239 +1459,156 @@ export function WallpaperSettingsPage() {
                         onValueChange={(v) => setEnforceIntervalMin(v)}
                       />
                     </div>
-                    <Button
-                      kind="quiet"
-                      className="h-7 px-2 text-xs"
-                      disabled={checkNowMutation.isPending}
-                      onClick={() => checkNowMutation.mutate(false)}
-                      title="仅读取并检测终端当前壁纸状态"
-                    >
-                      <Icon name="search" size={12} />
-                      <span>读取检查</span>
-                    </Button>
-                    <Button
-                      kind="secondary"
-                      className="h-7 px-2 text-xs"
-                      disabled={checkNowMutation.isPending}
-                      onClick={() => checkNowMutation.mutate(true)}
-                      title="检测并自动恢复已被篡改或未下发的终端壁纸"
-                    >
-                      <Icon name="refresh" size={12} />
-                      <span>{checkNowMutation.isPending ? '巡检中…' : '巡检并恢复'}</span>
-                    </Button>
                   </div>
                 </div>
               </div>
-            </CardContent>
-          </Card>
 
-          {/* Tab 3: Target Device Rollout Selector */}
-          <Card className={cn('flex flex-col overflow-hidden', workspaceTab !== 'rollout' && 'hidden')}>
-            <CardHeader className="border-b border-border-seam py-3">
-              <div className="w-full space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <CardTitle className="text-sm whitespace-nowrap">
-                    目标终端{' '}
-                    <span className="font-normal text-muted-foreground">
-                      (已选 {selectedIds.length} / {devices.length})
-                    </span>
-                  </CardTitle>
-                  <div className="flex shrink-0 flex-wrap items-center gap-2.5 text-xs whitespace-nowrap">
-                    {driftedDevices.length > 0 && (
-                      <button
-                        type="button"
-                        className="cursor-pointer font-medium text-amber-500 hover:underline"
-                        onClick={() => setSelectedIds(driftedDevices.map((d) => d.id))}
-                      >
-                        仅选已漂移 ({driftedDevices.length})
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      className="cursor-pointer text-primary hover:underline"
-                      onClick={() =>
-                        setSelectedIds(rolloutDevices.filter((d) => d.online).map((d) => d.id))
-                      }
-                    >
-                      选当前在线
-                    </button>
-                    <button
-                      type="button"
-                      className="cursor-pointer text-muted-foreground hover:text-foreground"
-                      onClick={() => setSelectedIds([])}
-                    >
-                      清空
-                    </button>
-                  </div>
-                </div>
-
+              <section className="space-y-3 rounded-xl border border-border-seam p-4">
+                <h3 className="text-sm font-medium">终端壁纸巡检</h3>
+                {statusQ.isError
+                  ? <Feedback title="终端合规状态加载失败" tone="destructive" retry={() => void statusQ.refetch()} />
+                  : <p className="text-xs text-muted-foreground">已合规 {matchedCount} 台 · 已漂移 {driftedDevices.length} 台</p>}
+                <SingleSelect id="wallpaper-check-scope" label="巡检范围" value={checkScope}
+                  options={[
+                    { value: 'all', label: `全部有权限的在线终端（${onlineCount} 台）` },
+                    { value: 'selected', label: `已选在线终端（${onlineSelected.length} 台）` },
+                  ]}
+                  onValueChange={(value) => setCheckScope(value as typeof checkScope)} />
                 <div className="flex flex-wrap items-center gap-2">
-                  <Input
-                    value={deviceSearch}
-                    onChange={(e) => setDeviceSearch(e.target.value)}
-                    placeholder="筛选设备名、主机名或 IP…"
-                    className="h-8 min-w-[200px] flex-1 text-xs"
-                  />
-                  <SegmentedControl
-                    ariaLabel="按操作系统筛选"
-                    value={osFilter}
-                    onChange={(v) => setOsFilter(v as typeof osFilter)}
-                    options={[
-                      { value: 'all', label: '全部系统' },
-                      { value: 'windows', label: 'Windows' },
-                      { value: 'linux', label: '信创 / Linux' },
-                    ]}
-                  />
-                  <SegmentedControl
-                    ariaLabel="按合规状态筛选"
-                    value={driftFilter}
-                    onChange={(v) => setDriftFilter(v as typeof driftFilter)}
-                    options={[
-                      { value: 'all', label: '全部状态' },
-                      { value: 'drifted', label: '已漂移' },
-                      { value: 'matched', label: '已合规' },
-                      { value: 'online', label: '仅在线' },
-                    ]}
-                  />
+                  {[false, true].map((autoRestore) => (
+                    <Button key={String(autoRestore)} kind={autoRestore ? 'secondary' : 'quiet'}
+                      disabled={devicesQ.isPending || devicesQ.isError || checkNowMutation.isPending ||
+                        (checkScope === 'selected' ? !onlineSelected.length : !onlineCount) ||
+                        (autoRestore && !policyQ.data?.serverFilePath)}
+                      onClick={() => {
+                        checkNowMutation.reset();
+                        setCheckConfirmation({
+                          autoRestore, deviceIds: checkScope === 'selected' ? onlineSelected : undefined,
+                          count: checkScope === 'selected' ? onlineSelected.length : onlineCount,
+                        });
+                      }}>
+                      {autoRestore ? '巡检并恢复' : '只读检查'}
+                    </Button>
+                  ))}
                 </div>
+              </section>
+            </CardContent>
+          </Card>
+          )}
+
+          {workspaceTab === 'rollout' && (
+          <Card>
+            <CardHeader className="flex flex-wrap items-center justify-between gap-2 border-b border-border-seam">
+              <div>
+                <CardTitle className="text-base">选择目标终端</CardTitle>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {file?.name || serverFilePath.split('/').pop() || '请先配置壁纸'} · {FIT_MODES.find((mode) => mode.value === fit)?.label}
+                </p>
               </div>
+              <Button kind="secondary" onClick={() => setWorkspaceTab('studio')}>返回配置</Button>
             </CardHeader>
-
-            <CardContent className="flex-1 overflow-y-auto p-3">
-              <div className="grid max-h-[540px] grid-cols-1 gap-2 overflow-y-auto pr-0.5 sm:grid-cols-2 lg:grid-cols-3">
-                {rolloutDevices.length === 0 ? (
-                  <p className="col-span-full py-10 text-center text-xs text-muted-foreground">
-                    暂无符合条件的受管终端
-                  </p>
-                ) : (
-                  rolloutDevices.map((d) => {
-                    const checked = selectedIds.includes(d.id);
-                    const wpStatus = statusByDeviceId.get(d.id);
-                    const curFile = wpStatus?.currentPath
-                      ? wpStatus.currentPath.split(/[\\/]/).pop()
-                      : '';
-                    return (
-                      <button
-                        key={d.id}
-                        type="button"
-                        onClick={() => toggleDevice(d.id)}
-                        className={cn(
-                          'flex w-full cursor-pointer items-center justify-between gap-2.5 rounded-xl border px-3 py-2.5 text-left transition-colors',
-                          checked
-                            ? 'border-primary bg-primary/10'
-                            : 'border-border-seam bg-surface-recessed hover:bg-state-hover',
-                        )}
-                      >
-                        <div className="flex min-w-0 items-center gap-2.5">
-                          <OsIcon os={d.osName} className="size-4.5 shrink-0" />
-                          <div className="min-w-0">
-                            <p className="truncate text-xs font-medium text-foreground">
-                              {d.name || d.hostname || `设备 #${d.id}`}
-                            </p>
-                            <p className="truncate text-[11px] text-muted-foreground">
-                              {d.ip || '—'} · {d.osName || '未知系统'}
-                            </p>
-                            {wpStatus && (wpStatus.driftStatus || curFile) && (
-                              <p
-                                className={cn(
-                                  'mt-0.5 truncate text-[10px]',
-                                  wpStatus.driftStatus === 'drifted'
-                                    ? 'text-amber-500'
-                                    : wpStatus.driftStatus === 'matched'
-                                      ? 'text-emerald-500'
-                                      : 'text-muted-foreground',
-                                )}
-                                title={wpStatus.currentPath || wpStatus.message}
-                              >
-                                {wpStatus.driftStatus === 'matched'
-                                  ? '壁纸已合规'
-                                  : wpStatus.driftStatus === 'drifted'
-                                    ? '壁纸已被修改'
-                                    : wpStatus.driftStatus === 'pending'
-                                      ? '待下发'
-                                      : '已检测'}
-                                {curFile ? ` · ${curFile}` : ''}
-                              </p>
-                            )}
-                          </div>
-                        </div>
-
-                        <div className="flex shrink-0 items-center gap-2">
-                          <Badge pill tone={d.online ? 'positive' : 'neutral'}>
-                            {d.online ? '在线' : '离线'}
-                          </Badge>
-                          <span
-                            className={cn(
-                              'flex size-4 items-center justify-center rounded border text-[10px]',
-                              checked
-                                ? 'border-primary bg-primary text-primary-foreground'
-                                : 'border-muted-foreground/40 bg-background',
-                            )}
-                          >
-                            {checked ? '✓' : ''}
-                          </span>
-                        </div>
-                      </button>
-                    );
-                  })
-                )}
+            <CardContent className="space-y-4 pt-4">
+              <div className="grid gap-2 sm:grid-cols-3">
+                <SearchField value={deviceSearch} onChange={setDeviceSearch} onClear={() => setDeviceSearch('')}
+                  ariaLabel="筛选目标终端" placeholder="设备名、主机名或 IP" />
+                <SingleSelect id="wallpaper-os" label="操作系统" value={osFilter}
+                  options={[
+                    { value: 'all', label: '全部系统' },
+                    { value: 'windows', label: 'Windows' },
+                    { value: 'linux', label: '信创 / Linux' },
+                  ]}
+                  onValueChange={(value) => setOsFilter(value as typeof osFilter)} />
+                <SingleSelect id="wallpaper-status" label="终端状态" value={driftFilter}
+                  options={[
+                    { value: 'all', label: '全部状态' },
+                    { value: 'online', label: '仅在线' },
+                    { value: 'drifted', label: '已漂移' },
+                    { value: 'matched', label: '已合规' },
+                  ]}
+                  onValueChange={(value) => setDriftFilter(value as typeof driftFilter)} />
+              </div>
+              <DeliveryTargets devices={devices} filtered={rolloutDevices} selected={selectedIds}
+                onChange={setSelectedIds} eligible={(device) => device.online}
+                details={(device) => {
+                  const status = statusByDeviceId.get(device.id)?.driftStatus;
+                  return status === 'drifted' ? <Badge pill tone="warning">已漂移</Badge>
+                    : status === 'matched' ? <Badge pill tone="positive">已合规</Badge> : null;
+                }}
+                loading={devicesQ.isPending} error={devicesQ.isError} reload={() => void devicesQ.refetch()}
+              />
+              {selectedIds.length !== onlineSelected.length && (
+                <Feedback tone="warning" title={`有 ${selectedIds.length - onlineSelected.length} 台已选终端离线或不可用，本次仅下发给在线终端。`} />
+              )}
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-seam pt-4">
+                <span className="text-sm text-muted-foreground">本次目标 · {onlineSelected.length} 台在线</span>
+                <Button kind="primary" disabled={!sourceReady || loadingLocal || !onlineSelected.length || devicesQ.isError ||
+                    pushMutation.isPending || (receipt?.status === 'running' && !(receiptQ.error instanceof ApiError && [403, 404].includes(receiptQ.error.code)))}
+                  onClick={() => {
+                    pushMutation.reset();
+                    setPushConfirmation({ deviceIds: onlineSelected, count: onlineSelected.length });
+                  }}>
+                  确认下发（{onlineSelected.length} 台）
+                </Button>
               </div>
             </CardContent>
           </Card>
+          )}
         </div>
 
-        {/* Push Receipt Panel */}
-        {results.length > 0 && (
+        {workspaceTab === 'receipt' && (
           <Card>
-            <CardHeader className="border-b border-border-seam py-3">
-              <div className="flex w-full flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <CardTitle className="text-sm">本次壁纸下发回执</CardTitle>
-                  <Badge pill tone={failedIds.length === 0 ? 'positive' : 'warning'}>
-                    成功 {succeededCount} / {results.length}
-                  </Badge>
-                </div>
-                {failedIds.length > 0 && (
-                  <Button
-                    kind="secondary"
-                    className="h-7 px-2.5 text-xs"
-                    disabled={pushMutation.isPending}
-                    onClick={() => pushMutation.mutate(failedIds)}
-                  >
-                    <Icon name="refresh" size={12} />
-                    <span>重试失败设备 ({failedIds.length})</span>
-                  </Button>
-                )}
-              </div>
+            <CardHeader className="flex flex-wrap items-center justify-between gap-2 border-b border-border-seam">
+              <CardTitle className="text-base">壁纸下发回执</CardTitle>
+              <Button kind="quiet" onClick={() => setWorkspaceTab('rollout')}>返回选择终端</Button>
             </CardHeader>
-            <CardContent className="grid gap-2.5 p-4 sm:grid-cols-2 lg:grid-cols-3">
-              {results.map((r) => (
-                <div
-                  key={r.deviceId}
-                  className="space-y-1 rounded-lg border border-border-seam bg-surface-recessed p-3 text-xs"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="truncate font-medium text-foreground">
-                      #{r.deviceId} {r.deviceName || '未知设备'}
-                    </span>
-                    <Badge pill tone={r.ok ? 'positive' : 'destructive'}>
-                      {r.ok ? '成功' : '失败'}
-                    </Badge>
+            <CardContent className="space-y-4 pt-4">
+              {!jobId && <p className="py-6 text-center text-sm text-muted-foreground">提交下发后可在这里查看进度和逐台结果。</p>}
+              {jobId && receiptQ.isPending && <p role="status" className="text-sm text-muted-foreground">正在读取回执…</p>}
+              {receiptQ.isError && <Feedback tone="destructive" title={receiptQ.error.message} retry={() => void receiptQ.refetch()} />}
+              {receipt && (
+                <>
+                  <div className="flex flex-wrap items-center gap-2" role="status">
+                    {receipt.status === 'running' && <Badge pill tone="info">执行中 {receipt.total - receipt.succeeded - receipt.failed}</Badge>}
+                    <Badge pill tone="positive">成功 {receipt.succeeded}</Badge>
+                    <Badge pill tone={receipt.failed ? 'destructive' : 'neutral'}>失败 {receipt.failed}</Badge>
+                    <span className="text-xs text-muted-foreground">共 {receipt.total} 台</span>
                   </div>
-                  <p
-                    className={cn(
-                      'break-all text-[11px] leading-relaxed',
-                      r.ok ? 'text-muted-foreground' : 'text-destructive',
-                    )}
-                  >
-                    {r.message}
-                  </p>
-                </div>
-              ))}
+                  {receipt.total > 0 && (
+                    <progress className="h-2 w-full accent-primary" aria-label="壁纸下发进度"
+                      max={receipt.total} value={receipt.succeeded + receipt.failed} />
+                  )}
+                  {receipt.failed > 0 && (
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <SegmentedControl<'all' | 'failed'> ariaLabel="回执筛选" value={resultFilter}
+                        onChange={setResultFilter} options={[{ value: 'all', label: '全部结果' }, { value: 'failed', label: '仅失败' }]} />
+                      {receipt.status === 'completed' && (
+                        <Button kind="secondary" disabled={!retryCount || pushMutation.isPending}
+                          onClick={() => {
+                            pushMutation.reset();
+                            setPushConfirmation({ retryJobId: receipt.jobId, count: retryCount, deviceIds: retryIds });
+                          }}>
+                          {retryCount ? `重试在线的失败终端（${retryCount} 台）` : '等待失败终端恢复在线'}
+                        </Button>
+                      )}
+                    </div>
+                  )}
+                  <div className="divide-y divide-border-seam">
+                    {results.filter((result) => resultFilter === 'all' || !result.ok).map((result) => (
+                      <div key={result.deviceId} className="flex items-start justify-between gap-3 py-2.5">
+                        <div className="min-w-0">
+                          <p className="text-sm font-medium">{result.deviceName || `终端 #${result.deviceId}`}</p>
+                          <p className="break-words text-xs text-muted-foreground">{result.message}</p>
+                        </div>
+                        <Badge pill tone={result.ok ? 'positive' : 'destructive'}>{result.ok ? '成功' : '失败'}</Badge>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
             </CardContent>
           </Card>
         )}
-      </PageContent>
+    </PageContent>
 
       {pickerOpen && (
         <ServerFilePickerDialog
@@ -1798,18 +1617,42 @@ export function WallpaperSettingsPage() {
           initialPath="壁纸"
           onClose={() => setPickerOpen(false)}
           onSelect={(entry) => {
-            setServerFilePath(entry.path);
-            setFile(null);
-            setImageDims(null);
+            selectServerWallpaper(entry.path);
             setPickerOpen(false);
           }}
         />
       )}
 
+      {pushConfirmation && (
+        <ConfirmDialog
+          title={'retryJobId' in pushConfirmation ? '重试壁纸下发' : '确认下发壁纸'}
+          description={'retryJobId' in pushConfirmation
+            ? `使用原批次的壁纸、适配与水印，重试当前在线的 ${pushConfirmation.count} 台失败终端。`
+            : `将「${file?.name ?? serverFilePath.split('/').pop()}」下发至 ${pushConfirmation.count} 台在线终端。`}
+          confirmText="提交下发" pending={pushMutation.isPending}
+          error={pushMutation.error && <Feedback tone="destructive" title={pushMutation.error.message} />}
+          onCancel={() => setPushConfirmation(null)} onConfirm={() => pushMutation.mutate(pushConfirmation)}
+        />
+      )}
+      {checkConfirmation && (
+        <ConfirmDialog title={checkConfirmation.autoRestore ? '确认巡检并恢复' : '确认只读检查'}
+          description={`${checkConfirmation.deviceIds ? '已选在线终端' : '全部有权限的在线终端'} · 当前 ${checkConfirmation.count} 台。`}
+          pending={checkNowMutation.isPending}
+          error={checkNowMutation.error && <Feedback tone="destructive" title={checkNowMutation.error.message} />}
+          onCancel={() => setCheckConfirmation(null)} onConfirm={() => checkNowMutation.mutate(checkConfirmation)}>
+          {checkConfirmation.autoRestore && `需要恢复的终端将使用已保存的壁纸「${policyQ.data?.serverFilePath.split('/').pop()}」。`}
+        </ConfirmDialog>
+      )}
+      {presetToDelete && (
+        <ConfirmDialog title="删除壁纸预设" description={`删除「${presetToDelete.name}」？`}
+          destructive confirmText="删除" pending={deletePresetMutation.isPending}
+          onCancel={() => setPresetToDelete(null)} onConfirm={() => deletePresetMutation.mutate(presetToDelete.id)} />
+      )}
+
       {presetModalOpen && (
         <AdminDialog
           title={activePresetId ? '更新壁纸预设' : '保存为壁纸预设'}
-          caption="保存当前壁纸、动态水印规则、画面适配模式与自动下发开关，方便随时一键复用。"
+          caption="保存当前图片、水印和适配方式，方便再次载入。"
           onClose={() => setPresetModalOpen(false)}
           pending={savePresetMutation.isPending}
         >

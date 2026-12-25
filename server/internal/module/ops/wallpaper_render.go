@@ -330,8 +330,25 @@ func buildWatermarkStamp(rule WallpaperWatermarkRule, text string, canvasW, canv
 }
 
 // RenderWallpaperWithWatermark composites a resolved watermark rule onto baseBytes and returns PNG bytes.
+func wallpaperDimensionsSupported(config image.Config) bool {
+	return config.Width > 0 && config.Height > 0 &&
+		config.Width <= 40_000_000/config.Height
+}
+
+func decodeWallpaperImage(data []byte) (image.Image, error) {
+	config, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	if !wallpaperDimensionsSupported(config) {
+		return nil, fmt.Errorf("图片分辨率超过 4000 万像素")
+	}
+	decoded, _, err := image.Decode(bytes.NewReader(data))
+	return decoded, err
+}
+
 func RenderWallpaperWithWatermark(baseBytes []byte, rule WallpaperWatermarkRule, resolvedText string, logoBytes []byte) ([]byte, error) {
-	srcImg, _, err := image.Decode(bytes.NewReader(baseBytes))
+	srcImg, err := decodeWallpaperImage(baseBytes)
 	if err != nil {
 		return nil, fmt.Errorf("解码基础壁纸失败: %w", err)
 	}
@@ -341,8 +358,11 @@ func RenderWallpaperWithWatermark(baseBytes []byte, rule WallpaperWatermarkRule,
 	draw.Draw(dst, dst.Bounds(), srcImg, b.Min, draw.Src)
 
 	var logoImg image.Image
-	if len(logoBytes) > 0 {
-		logoImg, _, _ = image.Decode(bytes.NewReader(logoBytes))
+	if rule.Mode == "logo" || rule.Mode == "both" {
+		logoImg, err = decodeWallpaperImage(logoBytes)
+		if err != nil {
+			return nil, fmt.Errorf("解码水印标志失败: %w", err)
+		}
 	}
 
 	stamp := buildWatermarkStamp(rule, resolvedText, canvasW, canvasH, logoImg)

@@ -103,6 +103,7 @@ type Task struct {
 	Total       int        `gorm:"not null" json:"total"`
 	Succeeded   int        `gorm:"not null" json:"succeeded"`
 	Failed      int        `gorm:"not null" json:"failed"`
+	Running     int        `gorm:"-" json:"running"`
 	Queued      int        `gorm:"not null;default:0" json:"queued"`
 	Status      string     `gorm:"size:24;not null" json:"status"`
 	CreatedBy   string     `gorm:"size:64" json:"createdBy"`
@@ -153,7 +154,9 @@ type Handler struct {
 	signSecret     []byte
 	fileSource     FileSourceFunc
 	auditLog       AuditLogFunc
+	scopeDevices   func(*gin.Context, []uint64) []uint64
 	baseURLMu      sync.RWMutex
+	taskCountsMu   sync.Mutex
 	defaultBaseURL string
 }
 
@@ -165,6 +168,10 @@ func (h *Handler) WithFileSource(fn FileSourceFunc) *Handler {
 func (h *Handler) WithAuditLog(fn AuditLogFunc) *Handler {
 	h.auditLog = fn
 	return h
+}
+
+func (h *Handler) SetDeviceScope(filter func(*gin.Context, []uint64) []uint64) {
+	h.scopeDevices = filter
 }
 
 func (h *Handler) WithDefaultBaseURL(u string) *Handler {
@@ -205,6 +212,7 @@ func NewHandler(db *gorm.DB, tun *tunnel.Manager, dir, signSecret string) (*Hand
 		_, _ = rand.Read(buf)
 		secret = hex.EncodeToString(buf)
 	}
+	handler := &Handler{db: db, tunnel: tun, dir: dir, signSecret: []byte(secret)}
 	if db != nil {
 		_ = db.AutoMigrate(&Package{}, &Artifact{}, &Task{}, &TaskItem{})
 		migrateLegacyArtifacts(db)
@@ -218,13 +226,14 @@ func NewHandler(db *gorm.DB, tun *tunnel.Manager, dir, signSecret string) (*Hand
 				"code":     "interrupted",
 				"message":  "服务端重启导致任务中断，请重新下发",
 			}).Error
+		var runningTasks []uint64
+		if err := db.Model(&Task{}).Where("status IN ?", []string{"running", "queued"}).Pluck("id", &runningTasks).Error; err == nil {
+			for _, taskID := range runningTasks {
+				handler.recomputeTaskCounts(context.Background(), taskID)
+			}
+		}
 	}
-	return &Handler{
-		db:         db,
-		tunnel:     tun,
-		dir:        dir,
-		signSecret: []byte(secret),
-	}, nil
+	return handler, nil
 }
 
 func (h *Handler) root(create bool) (*os.Root, error) {
@@ -840,6 +849,7 @@ func (h *Handler) AgentDownload(c *gin.Context) {
 }
 
 type deployReq struct {
+	RetryTaskID   uint64   `json:"retryTaskId"`
 	PackageID     uint64   `json:"packageId"`
 	DeviceIDs     []uint64 `json:"deviceIds"`
 	InstallArgs   string   `json:"installArgs"`
@@ -865,7 +875,7 @@ func resolveServerBaseURL(c *gin.Context, override string) string {
 }
 
 func isWindowsDevice(dev ops.OpsDevice) bool {
-	return strings.Contains(strings.ToLower(dev.OsName), "win")
+	return devicePlatform(dev) == "windows"
 }
 
 func buildInstallCommand(pkg Package, downloadURL string, isWin bool, argsOverride, customCmd string) string {
@@ -1141,61 +1151,53 @@ func buildReadableInstallCommand(pkg Package, dev ops.OpsDevice, downloadURL, ar
 	)
 }
 
+func deploymentMismatch(pkg Package, dev ops.OpsDevice, customCmd string) (string, string) {
+	platform, arch := devicePlatform(dev), deviceArch(dev)
+	if strings.TrimSpace(customCmd) != "" || matchPlatformScript(pkg.InstallScripts, platform, arch) != nil {
+		return "", ""
+	}
+	if len(pkg.Artifacts) > 0 {
+		if selectBestArtifact(pkg.Artifacts, platform, arch) == nil {
+			return "no_matching_artifact", fmt.Sprintf("应用「%s」未包含适配 %s/%s 的安装包", pkg.Name, platform, arch)
+		}
+		return "", ""
+	}
+	if !packageMatchesDevice(pkg, dev) {
+		pkgPlatform, pkgArch := normalizePlatform(pkg.Platform), normalizeArch(pkg.Arch)
+		code := "platform_mismatch"
+		if pkgPlatform == "all" || pkgPlatform == platform {
+			code = "arch_mismatch"
+		}
+		return code, fmt.Sprintf("软件包不兼容当前设备（软件包：%s/%s，目标设备：%s/%s）", pkgPlatform, pkgArch, platform, arch)
+	}
+	return "", ""
+}
+
 func (h *Handler) executeForDevice(ctx context.Context, pkg Package, dev ops.OpsDevice, baseURL, installArgs, customCmd string, timeoutSec int) TaskItem {
 	h.hydratePackageFull(ctx, &pkg)
 	devPlat := devicePlatform(dev)
 	devArch := deviceArch(dev)
-	matchedScript := matchPlatformScript(pkg.InstallScripts, devPlat, devArch)
+	if code, message := deploymentMismatch(pkg, dev, customCmd); code != "" {
+		return TaskItem{PackageID: pkg.ID, DeviceID: dev.ID, DeviceName: dev.Name,
+			Status: "failed", Code: code, Message: message, ExitCode: -1}
+	}
 
-	// Select best matching Artifact from 1:N artifacts list when present.
 	execPkg := pkg
-	var selectedArt *Artifact
-	if len(pkg.Artifacts) > 0 {
-		selectedArt = selectBestArtifact(pkg.Artifacts, devPlat, devArch)
-		if selectedArt != nil {
-			execPkg.Platform = selectedArt.Platform
-			execPkg.Arch = selectedArt.Arch
-			execPkg.Version = selectedArt.Version
-			execPkg.Filename = selectedArt.Filename
-			execPkg.Size = selectedArt.Size
-			execPkg.SHA256 = selectedArt.SHA256
-			execPkg.InstallPreset = selectedArt.InstallPreset
-			if strings.TrimSpace(selectedArt.InstallArgs) != "" {
-				execPkg.InstallArgs = selectedArt.InstallArgs
-			}
-			execPkg.StorageName = selectedArt.StorageName
-		} else if strings.TrimSpace(customCmd) == "" && matchedScript == nil {
-			return TaskItem{
-				PackageID:  pkg.ID,
-				DeviceID:   dev.ID,
-				DeviceName: dev.Name,
-				Status:     "failed",
-				OK:         false,
-				Code:       "no_matching_artifact",
-				Message:    fmt.Sprintf("应用「%s」未包含适配 %s/%s 的安装包", pkg.Name, devPlat, devArch),
-				ExitCode:   -1,
-			}
-		} else {
-			// Script-only fallback when no artifact matches
-			execPkg.StorageName = ""
+	selectedArt := selectBestArtifact(pkg.Artifacts, devPlat, devArch)
+	if selectedArt != nil {
+		execPkg.Platform = selectedArt.Platform
+		execPkg.Arch = selectedArt.Arch
+		execPkg.Version = selectedArt.Version
+		execPkg.Filename = selectedArt.Filename
+		execPkg.Size = selectedArt.Size
+		execPkg.SHA256 = selectedArt.SHA256
+		execPkg.InstallPreset = selectedArt.InstallPreset
+		if strings.TrimSpace(selectedArt.InstallArgs) != "" {
+			execPkg.InstallArgs = selectedArt.InstallArgs
 		}
-	} else if strings.TrimSpace(customCmd) == "" && matchedScript == nil && !packageMatchesDevice(pkg, dev) {
-		pkgPlat := normalizePlatform(pkg.Platform)
-		pkgArch := normalizeArch(pkg.Arch)
-		code := "platform_mismatch"
-		if pkgPlat == "all" || pkgPlat == devPlat {
-			code = "arch_mismatch"
-		}
-		return TaskItem{
-			PackageID:  pkg.ID,
-			DeviceID:   dev.ID,
-			DeviceName: dev.Name,
-			Status:     "failed",
-			OK:         false,
-			Code:       code,
-			Message:    fmt.Sprintf("软件包不兼容当前设备（软件包：%s/%s，目标设备：%s/%s）", pkgPlat, pkgArch, devPlat, devArch),
-			ExitCode:   -1,
-		}
+		execPkg.StorageName = selectedArt.StorageName
+	} else if len(pkg.Artifacts) > 0 {
+		execPkg.StorageName = ""
 	}
 
 	effectiveBaseURL := strings.TrimSpace(baseURL)
@@ -1243,17 +1245,19 @@ func (h *Handler) executeForDevice(ctx context.Context, pkg Package, dev ops.Ops
 		}
 	}
 	var out struct {
-		ExitCode   int    `json:"exitCode"`
+		ExitCode   *int   `json:"exitCode"`
 		Stdout     string `json:"stdout"`
 		Stderr     string `json:"stderr"`
 		TimedOut   bool   `json:"timedOut"`
 		DurationMs int64  `json:"durationMs"`
 		Error      string `json:"error"`
 	}
-	if len(resp.Payload) > 0 {
-		_ = json.Unmarshal(resp.Payload, &out)
+	parseErr := json.Unmarshal(resp.Payload, &out)
+	exitCode := -1
+	if out.ExitCode != nil {
+		exitCode = *out.ExitCode
 	}
-	ok := resp.Error == "" && !out.TimedOut && out.Error == "" && out.ExitCode == 0
+	ok := parseErr == nil && resp.Error == "" && !out.TimedOut && out.Error == "" && exitCode == 0
 	status := "succeeded"
 	code := "ok"
 	msg := fmt.Sprintf("安装成功（耗时 %d ms）", out.DurationMs)
@@ -1271,9 +1275,12 @@ func (h *Handler) executeForDevice(ctx context.Context, pkg Package, dev ops.Ops
 			if msg == "" {
 				msg = "执行失败"
 			}
-		} else if out.ExitCode != 0 {
+		} else if parseErr != nil || out.ExitCode == nil {
+			code = "invalid_receipt"
+			msg = "无法读取终端安装回执"
+		} else if exitCode != 0 {
 			code = "nonzero_exit"
-			msg = fmt.Sprintf("退出码 %d", out.ExitCode)
+			msg = fmt.Sprintf("退出码 %d", exitCode)
 			combined := strings.ToLower(out.Stderr + "\n" + out.Stdout)
 			if strings.Contains(combined, "sudo: a password is required") || strings.Contains(combined, "sudo: 需要密码") {
 				code = "permission_denied"
@@ -1292,7 +1299,7 @@ func (h *Handler) executeForDevice(ctx context.Context, pkg Package, dev ops.Ops
 		Code:       code,
 		Message:    msg,
 		Command:    readableCmd,
-		ExitCode:   out.ExitCode,
+		ExitCode:   exitCode,
 		Stdout:     out.Stdout,
 		Stderr:     out.Stderr,
 		DurationMs: out.DurationMs,
@@ -1349,6 +1356,11 @@ func (h *Handler) OnDeviceOnline(ctx context.Context, deviceID uint64) {
 		}
 	}
 
+	h.drainQueuedInstalls(ctx, dev)
+}
+
+func (h *Handler) drainQueuedInstalls(ctx context.Context, dev ops.OpsDevice) {
+	deviceID := dev.ID
 	// 2. Drain queued TaskItems for this device.
 	var queued []TaskItem
 	if err := h.db.WithContext(ctx).Where("device_id = ? AND status = ?", deviceID, "queued").Order("id ASC").Find(&queued).Error; err != nil || len(queued) == 0 {
@@ -1358,30 +1370,42 @@ func (h *Handler) OnDeviceOnline(ctx context.Context, deviceID uint64) {
 		if !h.tunnel.HasAgentChannel(deviceID) {
 			return
 		}
-		res := h.db.WithContext(ctx).Model(&TaskItem{}).Where("id = ? AND status = ?", it.ID, "queued").Update("status", "running")
+		res := h.db.WithContext(ctx).Model(&TaskItem{}).Where("id = ? AND status = ?", it.ID, "queued").Updates(map[string]any{"status": "running", "stage": "running", "code": "running", "message": "正在执行软件安装"})
 		if res.Error != nil || res.RowsAffected == 0 {
 			continue
 		}
-		var pkg Package
-		if err := h.db.WithContext(ctx).First(&pkg, it.PackageID).Error; err != nil {
-			continue
-		}
-		baseURL := it.ServerBaseURL
-		if baseURL == "" {
-			baseURL = h.getLastBaseURL()
-		}
-		out := h.executeForDevice(ctx, pkg, dev, baseURL, it.InstallArgs, it.CustomCommand, 180)
-		_ = h.db.WithContext(ctx).Model(&TaskItem{}).Where("id = ?", it.ID).Updates(map[string]any{
-			"status":      out.Status,
-			"ok":          out.OK,
-			"code":        out.Code,
-			"message":     out.Message,
-			"exit_code":   out.ExitCode,
-			"stdout":      out.Stdout,
-			"stderr":      out.Stderr,
-			"duration_ms": out.DurationMs,
-		}).Error
 		h.recomputeTaskCounts(ctx, it.TaskID)
+		var pkg Package
+		var task Task
+		out := TaskItem{Status: "failed", ExitCode: -1, Code: "package_unavailable", Message: "软件包已删除或无法读取"}
+		switch {
+		case h.db.WithContext(ctx).First(&pkg, it.PackageID).Error != nil:
+		case h.db.WithContext(ctx).First(&task, it.TaskID).Error != nil:
+			out.Code, out.Message = "task_unavailable", "无法读取原任务"
+		default:
+			baseURL := it.ServerBaseURL
+			if baseURL == "" {
+				baseURL = h.getLastBaseURL()
+			}
+			timeout := task.TimeoutSec
+			if timeout <= 0 {
+				timeout = 180
+			}
+			out = h.executeForDevice(ctx, pkg, dev, baseURL, it.InstallArgs, it.CustomCommand, timeout)
+		}
+		h.finishTaskItem(ctx, it.ID, out)
+		h.recomputeTaskCounts(ctx, it.TaskID)
+	}
+}
+
+func (h *Handler) finishTaskItem(ctx context.Context, id uint64, out TaskItem) {
+	err := h.db.WithContext(ctx).Model(&TaskItem{}).Where("id = ?", id).Updates(map[string]any{
+		"status": out.Status, "stage": out.Status, "progress": 100,
+		"ok": out.OK, "code": out.Code, "message": out.Message, "exit_code": out.ExitCode,
+		"command": out.Command, "stdout": out.Stdout, "stderr": out.Stderr, "duration_ms": out.DurationMs,
+	}).Error
+	if err != nil {
+		slog.Error("save software installation result", "taskItemId", id, "error", err)
 	}
 }
 
@@ -1415,42 +1439,113 @@ func (h *Handler) enqueueAutoInstall(ctx context.Context, pkg Package, dev ops.O
 	_ = h.db.WithContext(ctx).Create(&item).Error
 }
 
-func (h *Handler) recomputeTaskCounts(ctx context.Context, taskID uint64) {
-	var items []TaskItem
-	if err := h.db.WithContext(ctx).Where("task_id = ?", taskID).Find(&items).Error; err != nil {
-		return
-	}
-	var succ, fail, queued int
+func summarizeTask(task *Task, items []TaskItem) {
+	task.Succeeded, task.Failed, task.Queued, task.Running = 0, 0, 0, 0
 	for _, it := range items {
 		switch it.Status {
 		case "succeeded":
-			succ++
-		case "queued", "running":
-			queued++
+			task.Succeeded++
+		case "queued":
+			task.Queued++
+		case "running":
+			task.Running++
 		default:
-			fail++
+			task.Failed++
 		}
 	}
-	status := "completed"
-	if queued > 0 {
-		status = "queued"
+	switch {
+	case task.Running > 0:
+		task.Status, task.FinishedAt = "running", nil
+	case task.Queued > 0:
+		task.Status, task.FinishedAt = "queued", nil
+	default:
+		task.Status = "completed"
+		if task.FinishedAt == nil {
+			now := time.Now()
+			task.FinishedAt = &now
+		}
 	}
-	now := time.Now()
-	_ = h.db.WithContext(ctx).Model(&Task{}).Where("id = ?", taskID).Updates(map[string]any{
-		"succeeded":   succ,
-		"failed":      fail,
-		"queued":      queued,
-		"status":      status,
-		"finished_at": &now,
-	}).Error
+}
+
+func (h *Handler) recomputeTaskCounts(ctx context.Context, taskID uint64) {
+	h.taskCountsMu.Lock()
+	defer h.taskCountsMu.Unlock()
+	var items []TaskItem
+	if err := h.db.WithContext(ctx).Select("status").Where("task_id = ?", taskID).Find(&items).Error; err != nil {
+		slog.Error("read software task counts", "taskId", taskID, "error", err)
+		return
+	}
+	task := Task{}
+	summarizeTask(&task, items)
+	if err := h.db.WithContext(ctx).Model(&Task{}).Where("id = ?", taskID).Updates(map[string]any{
+		"succeeded": task.Succeeded, "failed": task.Failed, "queued": task.Queued,
+		"status": task.Status, "finished_at": task.FinishedAt,
+	}).Error; err != nil {
+		slog.Error("save software task counts", "taskId", taskID, "error", err)
+	}
+}
+
+func (h *Handler) retryRequest(c *gin.Context, taskID uint64, selected []uint64) (deployReq, bool) {
+	var task Task
+	db := h.db.WithContext(c.Request.Context())
+	if err := db.First(&task, taskID).Error; err != nil {
+		response.Fail(c, response.CodeNotFound, "未找到原下发任务")
+		return deployReq{}, false
+	}
+	var items []TaskItem
+	query := db.Where("task_id = ? AND status = ?", taskID, "failed")
+	if len(selected) > 0 {
+		query = query.Where("device_id IN ?", selected)
+	}
+	if err := query.Order("id").Find(&items).Error; err != nil {
+		response.Fail(c, response.CodeInternal, "无法读取失败终端")
+		return deployReq{}, false
+	}
+	req := deployReq{RetryTaskID: taskID, PackageID: task.PackageID, TimeoutSec: task.TimeoutSec}
+	for _, item := range items {
+		req.DeviceIDs = append(req.DeviceIDs, item.DeviceID)
+	}
+	if len(req.DeviceIDs) > 0 {
+		var existing []uint64
+		if err := db.Model(&ops.OpsDevice{}).Where("id IN ?", req.DeviceIDs).Pluck("id", &existing).Error; err != nil {
+			response.Fail(c, response.CodeInternal, "无法读取失败终端")
+			return deployReq{}, false
+		}
+		req.DeviceIDs = existing
+		if h.scopeDevices != nil {
+			req.DeviceIDs = h.scopeDevices(c, req.DeviceIDs)
+		}
+	}
+	if c.Writer.Written() {
+		return deployReq{}, false
+	}
+	if len(req.DeviceIDs) == 0 {
+		response.Fail(c, response.CodeBadRequest, "没有可重试的失败终端")
+		return deployReq{}, false
+	}
+	// All items in a manual deployment share the request's installation overrides.
+	req.InstallArgs, req.CustomCommand = items[0].InstallArgs, items[0].CustomCommand
+	req.ServerBaseURL = items[0].ServerBaseURL
+	return req, true
 }
 
 // Deploy concurrently pushes a software package to online devices and queues offline devices.
 func (h *Handler) Deploy(c *gin.Context) {
 	var req deployReq
-	if err := c.ShouldBindJSON(&req); err != nil || req.PackageID == 0 {
+	if err := c.ShouldBindJSON(&req); err != nil || (req.PackageID == 0 && req.RetryTaskID == 0) {
 		response.Fail(c, response.CodeBadRequest, "请选择有效的软件包")
 		return
+	}
+	if len(req.DeviceIDs) > 100 {
+		response.Fail(c, response.CodeBadRequest, "每批最多选择 100 台目标设备")
+		return
+	}
+	if req.RetryTaskID != 0 {
+		var ok bool
+		req, ok = h.retryRequest(c, req.RetryTaskID, req.DeviceIDs)
+		if !ok {
+			return
+		}
 	}
 	if len(req.DeviceIDs) == 0 || len(req.DeviceIDs) > 100 {
 		response.Fail(c, response.CodeBadRequest, "请选择 1 到 100 台目标设备")
@@ -1477,6 +1572,21 @@ func (h *Handler) Deploy(c *gin.Context) {
 			uniqueIDs = append(uniqueIDs, id)
 		}
 	}
+	if len(uniqueIDs) == 0 {
+		response.Fail(c, response.CodeBadRequest, "请选择有效的目标设备")
+		return
+	}
+	if h.scopeDevices != nil {
+		allowed := h.scopeDevices(c, uniqueIDs)
+		if c.Writer.Written() {
+			return
+		}
+		if len(allowed) != len(uniqueIDs) {
+			response.Fail(c, response.CodeForbidden, "部分目标终端不存在或无权操作，请刷新后重新选择")
+			return
+		}
+	}
+	h.hydratePackageFull(c.Request.Context(), &pkg)
 	var devices []ops.OpsDevice
 	if err := h.db.WithContext(c.Request.Context()).Where("id IN ?", uniqueIDs).Find(&devices).Error; err != nil {
 		response.Fail(c, response.CodeInternal, err.Error())
@@ -1502,7 +1612,7 @@ func (h *Handler) Deploy(c *gin.Context) {
 	if claims, ok := middleware.CurrentClaims(c); ok && claims != nil {
 		createdBy = claims.Username
 	}
-	previewCmd := fmt.Sprintf("%s (%s %s)", pkg.Filename, pkg.InstallPreset, strings.TrimSpace(req.InstallArgs))
+	previewCmd := fmt.Sprintf("%s (%s)", pkg.Filename, pkg.InstallPreset)
 	task := Task{
 		PackageID:   pkg.ID,
 		PackageName: pkg.Name,
@@ -1513,11 +1623,6 @@ func (h *Handler) Deploy(c *gin.Context) {
 		Status:      "running",
 		CreatedBy:   createdBy,
 	}
-	if err := h.db.WithContext(c.Request.Context()).Create(&task).Error; err != nil {
-		response.Fail(c, response.CodeInternal, err.Error())
-		return
-	}
-
 	items := make([]TaskItem, len(uniqueIDs))
 	type runJob struct {
 		itemIdx int
@@ -1529,20 +1634,27 @@ func (h *Handler) Deploy(c *gin.Context) {
 		d, exists := byID[id]
 		if !exists {
 			items[idx] = TaskItem{
-				TaskID:    task.ID,
-				PackageID: pkg.ID,
-				DeviceID:  id,
-				Status:    "failed",
-				OK:        false,
-				Code:      "not_found",
-				Message:   "设备不存在",
-				ExitCode:  -1,
+				PackageID:   pkg.ID,
+				DeviceID:    id,
+				Status:      "failed",
+				OK:          false,
+				Code:        "not_found",
+				Message:     "设备不存在",
+				ExitCode:    -1,
+				InstallArgs: req.InstallArgs, CustomCommand: req.CustomCommand, ServerBaseURL: baseURL,
+			}
+			continue
+		}
+		if code, message := deploymentMismatch(pkg, d, req.CustomCommand); code != "" {
+			items[idx] = TaskItem{
+				PackageID: pkg.ID, DeviceID: d.ID, DeviceName: d.Name, Status: "failed",
+				Code: code, Message: message, ExitCode: -1, InstallArgs: req.InstallArgs,
+				CustomCommand: req.CustomCommand, ServerBaseURL: baseURL,
 			}
 			continue
 		}
 		if h.tunnel == nil || !h.tunnel.HasAgentChannel(d.ID) {
 			items[idx] = TaskItem{
-				TaskID:        task.ID,
 				PackageID:     pkg.ID,
 				DeviceID:      d.ID,
 				DeviceName:    d.Name,
@@ -1558,14 +1670,13 @@ func (h *Handler) Deploy(c *gin.Context) {
 			continue
 		}
 		items[idx] = TaskItem{
-			TaskID:        task.ID,
 			PackageID:     pkg.ID,
 			DeviceID:      d.ID,
 			DeviceName:    d.Name,
 			Status:        "running",
 			OK:            false,
 			Code:          "running",
-			Message:       "正在下发安装包并执行…",
+			Message:       "正在执行软件安装",
 			ExitCode:      -1,
 			InstallArgs:   req.InstallArgs,
 			CustomCommand: req.CustomCommand,
@@ -1574,13 +1685,30 @@ func (h *Handler) Deploy(c *gin.Context) {
 		onlineJobs = append(onlineJobs, runJob{itemIdx: idx, dev: d})
 	}
 
-	if err := h.db.WithContext(c.Request.Context()).Create(&items).Error; err != nil {
-		slog.Warn("failed to persist software deploy items", "taskId", task.ID, "error", err)
+	summarizeTask(&task, items)
+	if err := h.db.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(&task).Error; err != nil {
+			return err
+		}
+		for i := range items {
+			items[i].TaskID = task.ID
+		}
+		return tx.Create(&items).Error
+	}); err != nil {
+		slog.Error("save software deployment", "error", err)
+		response.Fail(c, response.CodeInternal, "无法保存下发任务，请重试")
+		return
+	}
+
+	if h.tunnel != nil {
+		for _, it := range items {
+			if it.Status == "queued" && h.tunnel.HasAgentChannel(it.DeviceID) {
+				go h.drainQueuedInstalls(context.Background(), byID[it.DeviceID])
+			}
+		}
 	}
 
 	if len(onlineJobs) == 0 {
-		h.recomputeTaskCounts(c.Request.Context(), task.ID)
-		_ = h.db.WithContext(c.Request.Context()).First(&task, task.ID).Error
 		response.OK(c, gin.H{"task": task, "items": items})
 		return
 	}
@@ -1598,87 +1726,71 @@ func (h *Handler) Deploy(c *gin.Context) {
 				sem <- struct{}{}
 				defer func() { <-sem }()
 				itemID := persistedItems[j.itemIdx].ID
-				pCopy := p
-				h.hydratePackageFull(bgCtx, &pCopy)
-				devPlat, devArch := devicePlatform(j.dev), deviceArch(j.dev)
-				matchedArt := selectBestArtifact(pCopy.Artifacts, devPlat, devArch)
-				previewPkg := pCopy
-				previewURL := fmt.Sprintf("%s/admin/opsSoftware/packages/%d/agent-download?exp=0&sig=***", bURL, pCopy.ID)
-				artLabel := pCopy.Filename
-				if matchedArt != nil {
-					previewPkg.Filename = matchedArt.Filename
-					previewPkg.SHA256 = matchedArt.SHA256
-					previewPkg.InstallPreset = matchedArt.InstallPreset
-					previewPkg.StorageName = matchedArt.StorageName
-					previewURL = fmt.Sprintf("%s/admin/opsSoftware/artifacts/%d/agent-download?exp=0&sig=***", bURL, matchedArt.ID)
-					artLabel = fmt.Sprintf("%s (%s/%s)", matchedArt.Filename, matchedArt.Platform, matchedArt.Arch)
+				packageForPreview := p
+				h.hydratePackageFull(bgCtx, &packageForPreview)
+				devicePlatformName, deviceArchitecture := devicePlatform(j.dev), deviceArch(j.dev)
+				matchedArtifact := selectBestArtifact(packageForPreview.Artifacts, devicePlatformName, deviceArchitecture)
+				previewPackage := packageForPreview
+				previewURL := fmt.Sprintf("%s/admin/opsSoftware/packages/%d/agent-download?exp=0&sig=***", bURL, packageForPreview.ID)
+				artifactName := packageForPreview.Filename
+				if matchedArtifact != nil {
+					previewPackage.Filename = matchedArtifact.Filename
+					previewPackage.SHA256 = matchedArtifact.SHA256
+					previewPackage.InstallPreset = matchedArtifact.InstallPreset
+					previewPackage.StorageName = matchedArtifact.StorageName
+					previewURL = fmt.Sprintf("%s/admin/opsSoftware/artifacts/%d/agent-download?exp=0&sig=***", bURL, matchedArtifact.ID)
+					artifactName = fmt.Sprintf("%s (%s/%s)", matchedArtifact.Filename, matchedArtifact.Platform, matchedArtifact.Arch)
 				}
-				previewCmd := buildReadableInstallCommand(previewPkg, j.dev, previewURL, args, custom)
-				startLog := fmt.Sprintf("[%s] 目标设备：%s (%s/%s)\n[%s] 匹配安装包：%s\n[%s] 正在下载校验并执行安装命令…\n",
-					time.Now().Format("15:04:05"), j.dev.Name, devPlat, devArch,
-					time.Now().Format("15:04:05"), artLabel,
-					time.Now().Format("15:04:05"))
-				_ = h.db.WithContext(bgCtx).Model(&TaskItem{}).Where("id = ?", itemID).Updates(map[string]any{
-					"stage":    "downloading",
-					"progress": 15,
-					"command":  previewCmd,
-					"stdout":   startLog,
-				}).Error
-
-				// Smooth stage progress updater while remote download & install is running.
-				doneProg := make(chan struct{})
+				previewCommand := buildReadableInstallCommand(previewPackage, j.dev, previewURL, args, custom)
+				startLog := fmt.Sprintf("[%s] 目标终端：%s (%s/%s)\n[%s] 匹配安装包：%s\n[%s] 正在下载、校验并执行安装命令…\n",
+					time.Now().Format("15:04:05"), j.dev.Name, devicePlatformName, deviceArchitecture,
+					time.Now().Format("15:04:05"), artifactName, time.Now().Format("15:04:05"))
+				if err := h.db.WithContext(bgCtx).Model(&TaskItem{}).Where("id = ?", itemID).Updates(map[string]any{
+					"stage": "downloading", "progress": 15, "command": previewCommand, "stdout": startLog,
+				}).Error; err != nil {
+					slog.Error("update software installation progress", "taskItemId", itemID, "error", err)
+				}
+				progressDone := make(chan struct{})
 				go func(id uint64) {
 					ticker := time.NewTicker(3 * time.Second)
 					defer ticker.Stop()
-					prog := 15
+					progress := 15
 					for {
 						select {
-						case <-doneProg:
+						case <-progressDone:
 							return
 						case <-ticker.C:
-							if prog < 55 {
-								prog += 10
-								_ = h.db.WithContext(bgCtx).Model(&TaskItem{}).Where("id = ? AND status = ?", id, "running").Updates(map[string]any{
-									"stage":    "downloading",
-									"progress": prog,
-								}).Error
-							} else if prog < 90 {
-								prog += 5
-								_ = h.db.WithContext(bgCtx).Model(&TaskItem{}).Where("id = ? AND status = ?", id, "running").Updates(map[string]any{
-									"stage":    "installing",
-									"progress": prog,
-								}).Error
+							if progress < 55 {
+								progress += 10
+								if err := h.db.WithContext(bgCtx).Model(&TaskItem{}).Where("id = ? AND status = ?", id, "running").Updates(map[string]any{
+									"stage": "downloading", "progress": progress,
+								}).Error; err != nil {
+									slog.Error("update software download progress", "taskItemId", id, "error", err)
+								}
+							} else if progress < 90 {
+								progress += 5
+								if err := h.db.WithContext(bgCtx).Model(&TaskItem{}).Where("id = ? AND status = ?", id, "running").Updates(map[string]any{
+									"stage": "installing", "progress": progress,
+								}).Error; err != nil {
+									slog.Error("update software installation progress", "taskItemId", id, "error", err)
+								}
 							}
 						}
 					}
 				}(itemID)
-
 				out := h.executeForDevice(bgCtx, p, j.dev, bURL, args, custom, tSec)
-				close(doneProg)
-
-				fullStdout := startLog + out.Stdout
+				close(progressDone)
+				combinedOutput := startLog + out.Stdout
 				if out.OK {
-					fullStdout += fmt.Sprintf("\n[%s] ✓ 安装完成（耗时 %d ms）", time.Now().Format("15:04:05"), out.DurationMs)
+					combinedOutput += fmt.Sprintf("\n[%s] ✓ 安装完成（耗时 %d ms）", time.Now().Format("15:04:05"), out.DurationMs)
 				} else {
-					fullStdout += fmt.Sprintf("\n[%s] ✗ 执行失败：%s", time.Now().Format("15:04:05"), out.Message)
+					combinedOutput += fmt.Sprintf("\n[%s] ✗ 执行失败：%s", time.Now().Format("15:04:05"), out.Message)
 				}
-				finalCmd := out.Command
-				if finalCmd == "" {
-					finalCmd = previewCmd
+				if out.Command == "" {
+					out.Command = previewCommand
 				}
-				_ = h.db.WithContext(bgCtx).Model(&TaskItem{}).Where("id = ?", itemID).Updates(map[string]any{
-					"status":      out.Status,
-					"stage":       out.Status,
-					"progress":    100,
-					"ok":          out.OK,
-					"code":        out.Code,
-					"message":     out.Message,
-					"command":     finalCmd,
-					"exit_code":   out.ExitCode,
-					"stdout":      fullStdout,
-					"stderr":      out.Stderr,
-					"duration_ms": out.DurationMs,
-				}).Error
+				out.Stdout = combinedOutput
+				h.finishTaskItem(bgCtx, itemID, out)
 				if h.auditLog != nil {
 					st := "ok"
 					if !out.OK {
@@ -1708,6 +1820,11 @@ func (h *Handler) ListTasks(c *gin.Context) {
 		response.Fail(c, response.CodeInternal, err.Error())
 		return
 	}
+	for i := range tasks {
+		if tasks[i].Status == "running" {
+			tasks[i].Running = max(0, tasks[i].Total-tasks[i].Succeeded-tasks[i].Failed-tasks[i].Queued)
+		}
+	}
 	response.OK(c, gin.H{"list": tasks})
 }
 
@@ -1724,7 +1841,11 @@ func (h *Handler) GetTask(c *gin.Context) {
 		return
 	}
 	var items []TaskItem
-	_ = h.db.WithContext(c.Request.Context()).Where("task_id = ?", id).Order("id ASC").Find(&items).Error
+	if err := h.db.WithContext(c.Request.Context()).Where("task_id = ?", id).Order("id ASC").Find(&items).Error; err != nil {
+		response.Fail(c, response.CodeInternal, "无法读取下发明细")
+		return
+	}
+	summarizeTask(&task, items)
 	response.OK(c, gin.H{
 		"task":  task,
 		"items": items,

@@ -57,11 +57,11 @@ func normalizeArch(raw string) string {
 func normalizePlatform(raw string) string {
 	s := strings.ToLower(strings.TrimSpace(raw))
 	switch {
-	case strings.Contains(s, "win"):
-		return "windows"
 	case strings.Contains(s, "mac") || strings.Contains(s, "darwin"):
 		return "macos"
-	case strings.Contains(s, "linux") || strings.Contains(s, "kylin") || strings.Contains(s, "uos") || strings.Contains(s, "ubuntu") || strings.Contains(s, "debian") || strings.Contains(s, "centos"):
+	case strings.Contains(s, "win"):
+		return "windows"
+	case strings.Contains(s, "linux") || strings.Contains(s, "kylin") || strings.Contains(s, "uos") || strings.Contains(s, "ubuntu") || strings.Contains(s, "debian") || strings.Contains(s, "centos") || strings.Contains(s, "麒麟") || strings.Contains(s, "统信"):
 		return "linux"
 	case s == "all" || s == "":
 		return "all"
