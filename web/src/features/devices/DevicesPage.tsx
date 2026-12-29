@@ -43,7 +43,7 @@ import {
   SearchField,
   type DataTableColumn,
 } from '../../components/patterns';
-import { flattenLocationChoices } from '../locations/data';
+import { flattenLocationChoices } from '../../api/org-tree';
 import { useAccess } from '../../state/access';
 import { useSession } from '../../state/session';
 import { DeviceActionMenu, type DeviceSingleActionHandlers } from './DeviceActionMenu';

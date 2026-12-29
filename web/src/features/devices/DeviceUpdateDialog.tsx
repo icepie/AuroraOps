@@ -4,7 +4,7 @@ import type { DeviceRow } from '../../api/contracts';
 import { AlertBanner, Badge, Icon, PendingRows, appToast } from '../../components/ui';
 import { SingleSelect } from '../../components/patterns';
 import { AdminDialog, FormActions } from '../../components/patterns/FormDialog';
-import { Failed } from '../admin';
+import { Failed } from '../../components/patterns/QueryFeedback';
 import { getAdminReleases, pushReleaseUpdate, type ClientRelease } from '../releases/data';
 
 function normalizeDevicePlatform(osName?: string): 'windows' | 'linux' | 'macos' {

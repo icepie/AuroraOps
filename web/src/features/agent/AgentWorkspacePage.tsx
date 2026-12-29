@@ -35,10 +35,9 @@ import {
   type AgentToolCall,
 } from '../../api/agent';
 import { getDevice, getDevices } from '../../api/operations';
-import { overlayDeviceStatuses } from '../devices/status-stream';
-import { useDeviceStatus } from '../devices/use-device-status';
-import { DeviceRail } from '../devices/DeviceRail';
-import { useDeviceRailGroups } from '../devices/use-device-rail-groups';
+import { overlayDeviceStatuses } from '../../lib/device-status/status-stream';
+import { useDeviceStatus } from '../../state/use-device-status';
+import { DeviceRail, useDeviceRailGroups } from '../../components/patterns/device-rail';
 import { useAccess } from '../../state/access';
 import { useSession } from '../../state/session';
 import {

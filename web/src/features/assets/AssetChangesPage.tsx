@@ -34,10 +34,10 @@ import {
 } from '../../components/patterns';
 import { useAccess } from '../../state/access';
 import { useSession } from '../../state/session';
-import { Unavailable } from '../admin';
+import { Unavailable } from '../../components/patterns/QueryFeedback';
 import { AdminDialog, FormActions } from '../../components/patterns/FormDialog';
-import { timeLabel } from '../devices/device-model';
-import { SnapshotDiffDialog } from '../inventory/HardwareChangesAuditTab';
+import { timeLabel } from '../../lib/device-format';
+import { SnapshotDiffDialog } from '../../components/patterns/hardware';
 import { AssetStatStrip } from './AssetStatStrip';
 import {
   GitHubDiffStat,

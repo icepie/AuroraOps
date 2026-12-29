@@ -21,8 +21,11 @@ import {
   cn,
 } from '../../components/ui';
 import { useSession } from '../../state/session';
-import { ServerFilePickerDialog } from '../serverfiles/ServerFilePickerDialog';
-import { DeliveryTargets, useDeliveryDevices } from '../devices/DeliveryTargets';
+import {
+  DeliveryTargets,
+  ServerFilePickerDialog,
+  useDeliveryDevices,
+} from '../../components/patterns/delivery';
 import { matchesDeploymentPackage, normalizeDeploymentArch, normalizeDeploymentPlatform } from './deployment-compatibility';
 import {
   SOFTWARE_CATEGORIES,

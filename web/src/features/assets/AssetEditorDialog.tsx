@@ -10,8 +10,8 @@ import { getDevices, getLocationOptions } from '../../api/operations';
 import { AlertBanner, Icon, Input, appToast } from '../../components/ui';
 import { FormField, SingleSelect } from '../../components/patterns';
 import { AdminDialog, areDraftsDifferent, FormActions } from '../../components/patterns/FormDialog';
-import { Failed } from '../admin';
-import { flattenLocationChoices } from '../locations/data';
+import { Failed } from '../../components/patterns/QueryFeedback';
+import { flattenLocationChoices } from '../../api/org-tree';
 
 export interface AssetEditorDialogProps {
   initial: Partial<InventoryManualAsset>;

@@ -31,8 +31,8 @@ import {
 import { useAccess } from '../../state/access';
 import { useSession } from '../../state/session';
 import { AdminDialog, areDraftsDifferent, FormActions } from '../../components/patterns/FormDialog';
-import { Failed } from '../admin';
-import { flattenLocationChoices } from '../locations/data';
+import { Failed } from '../../components/patterns/QueryFeedback';
+import { flattenLocationChoices } from '../../api/org-tree';
 
 const ASSET_TYPE_LABELS: Record<string, string> = Object.fromEntries(
   MANUAL_ASSET_TYPES.map((t) => [t.value, t.label]),

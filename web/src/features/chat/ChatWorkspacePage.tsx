@@ -50,8 +50,7 @@ import {
 import { dayKey, formatBytes, formatClock, formatDayLabel } from '../../lib/format';
 import { useAccess } from '../../state/access';
 import { useSession } from '../../state/session';
-import { DeviceRail } from '../devices/DeviceRail';
-import { useDeviceRailGroups } from '../devices/use-device-rail-groups';
+import { DeviceRail, useDeviceRailGroups } from '../../components/patterns/device-rail';
 import { AttachmentBubble } from './AttachmentBubble';
 import { BroadcastNoticeDialog } from './BroadcastNoticeDialog';
 import { SupportRequestCard } from './SupportRequestCard';

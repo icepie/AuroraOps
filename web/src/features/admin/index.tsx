@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState, type FormEvent, type ReactNode } from 'react';
+import { useId, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError } from '../../api/client';
 import { AccountAvatar } from '../../components/AccountAvatar';
@@ -93,17 +93,8 @@ export function Pager({ page, count, total, setPage }: { page: number; count: nu
     />
   );
 }
-export function Unavailable() {
-  return <Feedback title="没有访问权限">如需操作此页面，请联系管理员。</Feedback>;
-}
-export function Failed({ error, retry }: { error: unknown; retry?: () => void }) {
-  return <Feedback title="操作未完成" retry={retry}>{api.message(error, '请求失败，请稍后重试。')}</Feedback>;
-}
-export function useExpired(...errors: unknown[]) {
-  const { invalidate } = useSession();
-  const expired = errors.some((error) => error instanceof ApiError && error.code === 401);
-  useEffect(() => { if (expired) invalidate(); }, [expired, invalidate]);
-}
+import { Failed, Unavailable, useExpired } from '../../components/patterns/QueryFeedback';
+export { Failed, Unavailable, useExpired };
 const STATUS_OPTIONS: readonly SingleSelectOption<number>[] = [
   { value: 1, label: '启用' },
   { value: 2, label: '停用' },

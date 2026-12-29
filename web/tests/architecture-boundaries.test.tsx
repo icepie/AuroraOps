@@ -70,10 +70,16 @@ describe('UI component architecture boundaries', () => {
     expect(violations).toEqual([]);
   });
 
-  it('keeps components/rich and patterns/conversation free of features/* imports', () => {
+  it('keeps components/rich and shared patterns free of features/* imports', () => {
     const dirs = [
       path.join(SRC_ROOT, 'components/rich'),
       path.join(SRC_ROOT, 'components/patterns/conversation'),
+      path.join(SRC_ROOT, 'components/patterns/device-rail'),
+      path.join(SRC_ROOT, 'components/patterns/delivery'),
+      path.join(SRC_ROOT, 'components/patterns/hardware'),
+      path.join(SRC_ROOT, 'state'),
+      path.join(SRC_ROOT, 'lib'),
+      path.join(SRC_ROOT, 'api'),
     ];
     const violations: string[] = [];
     for (const dir of dirs) {
@@ -82,6 +88,39 @@ describe('UI component architecture boundaries', () => {
           if (spec.includes('/features/')) {
             violations.push(`${path.relative(SRC_ROOT, file)} -> ${spec}`);
           }
+        }
+      }
+    }
+    expect(violations).toEqual([]);
+  });
+
+  it('prevents cross-feature coupling for decoupled modules (chat, agent, assets, software, enrollment, monitor, serverfiles)', () => {
+    const decoupled = ['chat', 'agent', 'assets', 'software', 'enrollment', 'monitor', 'serverfiles'];
+    const featuresRoot = path.join(SRC_ROOT, 'features');
+    const violations: string[] = [];
+    for (const feat of decoupled) {
+      for (const file of walkFiles(path.join(featuresRoot, feat))) {
+        for (const spec of listImportSpecifiers(file)) {
+          if (!spec.startsWith('.')) continue;
+          const resolved = path.normalize(path.join(path.dirname(file), spec));
+          if (!resolved.startsWith(featuresRoot + path.sep)) continue;
+          const targetFeat = path.relative(featuresRoot, resolved).split(path.sep)[0];
+          if (targetFeat !== feat) {
+            violations.push(`${path.relative(featuresRoot, file)} -> ${targetFeat}`);
+          }
+        }
+      }
+    }
+    expect(violations).toEqual([]);
+  });
+
+  it('keeps assets <-> inventory cycle broken', () => {
+    const invFiles = walkFiles(path.join(SRC_ROOT, 'features/inventory'));
+    const violations: string[] = [];
+    for (const file of invFiles) {
+      for (const spec of listImportSpecifiers(file)) {
+        if (spec.includes('../assets')) {
+          violations.push(`${path.relative(SRC_ROOT, file)} -> ${spec}`);
         }
       }
     }

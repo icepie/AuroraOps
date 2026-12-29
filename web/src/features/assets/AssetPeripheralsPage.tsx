@@ -32,9 +32,9 @@ import {
 } from '../../components/patterns';
 import { useAccess } from '../../state/access';
 import { useSession } from '../../state/session';
-import { Failed, Unavailable } from '../admin';
-import { timeLabel } from '../devices/device-model';
-import { SnapshotDiffDialog } from '../inventory/HardwareChangesAuditTab';
+import { Failed, Unavailable } from '../../components/patterns/QueryFeedback';
+import { timeLabel } from '../../lib/device-format';
+import { SnapshotDiffDialog } from '../../components/patterns/hardware';
 import { AssetDetailDrawer } from './AssetDetailDrawer';
 import { AssetEditorDialog } from './AssetEditorDialog';
 

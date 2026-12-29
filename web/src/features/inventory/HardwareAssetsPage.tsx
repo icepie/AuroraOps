@@ -33,11 +33,11 @@ import {
 } from '../../components/patterns';
 import { useAccess } from '../../state/access';
 import { useSession } from '../../state/session';
-import { Failed, Unavailable } from '../admin';
+import { Failed, Unavailable } from '../../components/patterns/QueryFeedback';
+import { DeviceDepartmentFilter, useDeviceDepartments } from '../../components/patterns/device-rail';
+import { deviceId, timeLabel } from '../../lib/device-format';
+import { flattenLocationChoices } from '../../api/org-tree';
 import * as api from '../admin/data';
-import { DeviceDepartmentFilter, useDeviceDepartments } from '../devices/DeviceDepartment';
-import { deviceId, timeLabel } from '../devices/device-model';
-import { flattenLocationChoices } from '../locations/data';
 import { AssetScopeTree } from './AssetScopeTree';
 import { DeviceHardwareDrawer, type HardwareDrawerTarget } from './DeviceHardwareDrawer';
 import { HardwareChangesAuditTab, SnapshotDiffDialog } from './HardwareChangesAuditTab';

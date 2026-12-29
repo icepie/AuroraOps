@@ -1,5 +1,13 @@
-import { ApiError, createApiClient } from '../../api/client';
+import { createApiClient } from '../../api/client';
 import type { PageData } from '../../api/contracts';
+import {
+  flattenTree,
+  getDepartmentOptions,
+  type Department,
+} from '../../api/org-tree';
+import { apiErrorMessage } from '../../components/patterns/QueryFeedback';
+
+export type { Department };
 
 export type Role = {
   id: number; name: string; key: string; dataScope: number; customDept: string; pid: number;
@@ -26,7 +34,7 @@ export type HardwareRecord = {
   completeness?: string; lastCollectedAt?: string | null;
   unackedChangeCount?: number; manualAssetCount?: number;
 };
-export type Department = { value: number; label: string; icon?: string; children?: Department[] | null };
+
 type Options = { token: string; signal?: AbortSignal };
 const request = () => createApiClient(window.location.href);
 const read = <T>(path: `/${string}`, o: Options, query?: Record<string, number | string>) =>
@@ -79,7 +87,7 @@ export const saveMenu = (token: string, menu: Menu, fields: Pick<Menu, 'title' |
   write('/menu/edit', token, menuEditPayload(menu, fields));
 export const writeMenu = (token: string, draft: object) => write('/menu/edit', token, draft);
 export const removeMenu = (token: string, id: number) => write('/menu/delete', token, { id });
-export const departments = (o: Options) => read<{ list: Department[] | null }>('/dept/option', o);
+export const departments = getDepartmentOptions;
 export const deleteRole = (token: string, id: number) => write('/role/delete', token, { id });
 export const deletePost = (token: string, id: number) => write('/post/delete', token, { id });
 export const setAccountStatus = (token: string, id: number, status: AccountStatus) => write('/member/status', token, { id, status });
@@ -90,17 +98,8 @@ export const saveAccount = (token: string, account: Account, password: string) =
 export const saveGrants = (token: string, id: number, menuIds: number[], expectedMenuIds?: number[]) =>
   write('/role/updatePermissions', token, { id, menuIds, ...(expectedMenuIds === undefined ? {} : { expectedMenuIds }) });
 
-export function flatten<T extends { children?: T[] | null }>(items: T[] | null | undefined, depth = 0): { item: T; depth: number }[] {
-  return (items ?? []).flatMap((item) => [{ item, depth }, ...flatten(item.children, depth + 1)]);
-}
-
-export function message(error: unknown, fallback: string) {
-  if (error instanceof ApiError) {
-    if (error.code === 403) return '当前账号没有执行此操作的权限。';
-    if (error.code < 500) return error.message;
-  }
-  return fallback;
-}
+export const flatten = flattenTree;
+export const message = apiErrorMessage;
 
 // Preserve unlisted, disabled, or hidden grants unless the operator explicitly changes that ID.
 export function toggleGrant(current: ReadonlySet<number>, id: number, checked: boolean) {

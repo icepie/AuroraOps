@@ -39,6 +39,7 @@ import {
 import {
   ConfirmDialog,
   DataTable,
+  DeviceScopeTreePanel as DeviceScopeSidebar,
   FilterBar,
   FilterDropdown,
   FloatingBatchBar,
@@ -52,11 +53,10 @@ import {
 } from '../../components/patterns';
 import { useAccess } from '../../state/access';
 import { useSession } from '../../state/session';
-import { Failed, Unavailable } from '../admin';
+import { Failed, Unavailable } from '../../components/patterns/QueryFeedback';
 import { AdminDialog, FormActions } from '../../components/patterns/FormDialog';
-import { useDeviceDepartments } from '../devices/DeviceDepartment';
-import { DeviceScopeSidebar } from '../devices/DeviceScopeSidebar';
-import { SnapshotDiffDialog } from '../inventory/HardwareChangesAuditTab';
+import { useDeviceDepartments } from '../../components/patterns/device-rail';
+import { SnapshotDiffDialog } from '../../components/patterns/hardware';
 import { AssetDetailDrawer, type AssetDrawerTab } from './AssetDetailDrawer';
 import { AssetEditorDialog } from './AssetEditorDialog';
 import { AssetExportDialog, type ExportColumnDef } from './AssetExportDialog';

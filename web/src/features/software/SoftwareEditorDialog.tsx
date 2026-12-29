@@ -12,7 +12,7 @@ import {
   SegmentedControl,
 } from '../../components/ui';
 import { AdminDialog, FormActions } from '../../components/patterns/FormDialog';
-import { ServerFilePickerDialog } from '../serverfiles/ServerFilePickerDialog';
+import { ServerFilePickerDialog } from '../../components/patterns/delivery';
 
 export interface SoftwareArtifact {
   id: number;

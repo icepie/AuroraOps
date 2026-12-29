@@ -1,19 +1,13 @@
 /* Remote desktop session and common controls for Airhand, RDev/Weylus and MJPEG. */
 import type { AirhandAudioStatus } from './airhand/AirhandCanvas';
-import { AirhandControls } from './protocols/AirhandControls';
 import { DesktopFullscreenBar } from './protocols/DesktopFullscreenBar';
-import {
-  DesktopScaleControl,
-  DesktopSvgIcon,
-  type DesktopScaleMode,
-} from './protocols/DesktopZoomControl';
+import type { DesktopScaleMode } from './protocols/DesktopZoomControl';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Device } from '../../api/contracts';
 import { createApiClient } from '../../api/client';
 import { batchDevicePower } from '../../api/operations';
 import { buildAdminWSUrl } from '../../api/telemetry';
-import { SingleSelect } from '../../components/patterns';
-import { Badge, Button, Card, Icon, Input, Tooltip, appToast, cn } from '../../components/ui';
+import { Badge, Button, Card, Icon, appToast, cn } from '../../components/ui';
 import { useSession } from '../../state/session';
 import { useDesktopClipboard } from './desktop-clipboard';
 import {
@@ -56,148 +50,35 @@ import {
 import { formatRate } from './monitor-primitives';
 import {
   AirhandDesktopStage,
-  DesktopProtocolBar,
   MjpegDesktopStage,
   WeylusDesktopStage,
   supportsWebCodecs,
   type AirhandDisplayInfo,
   type AirhandSessionApi,
   type AirhandStats,
-  type DesktopProtocolKind,
 } from './protocols';
 
-import { clampFloat, clampInt, loadDesktopSettings, saveDesktopSettings, type DesktopSettings } from './desktop-settings';
+import { clampInt, loadDesktopSettings, saveDesktopSettings, type DesktopSettings } from './desktop-settings';
+
+import { DesktopToolbar } from './desktop/DesktopToolbar';
+import { DesktopOptionsPanel } from './desktop/DesktopOptionsPanel';
+import {
+  DEVICE_SOURCES_STORAGE_KEY,
+  WEYLUS_SOURCES_STORAGE_KEY,
+  GPU_MOD_CODES,
+  GPU_MOD_FLAGS,
+  SPECIAL_KEYS,
+  isFormField,
+  isGpuModifier,
+  loadStringMap,
+  saveStringMap,
+  withAutoOption,
+  type DesktopProtocol,
+  type DesktopState,
+  type SpecialKeyCombo,
+} from './desktop/desktop-helpers';
 
 const request = () => createApiClient(window.location.href);
-
-const DEVICE_SOURCES_STORAGE_KEY = 'auroraops.desktop.device-sources.v1';
-const WEYLUS_SOURCES_STORAGE_KEY = 'auroraops.desktop.weylus-sources.v1';
-
-type DesktopState = 'idle' | 'connecting' | 'connected' | 'closed' | 'error';
-type DesktopProtocol = DesktopProtocolKind;
-function loadStringMap(key: string): Record<string, string> {
-  try {
-    const raw = window.localStorage.getItem(key);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw) as unknown;
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
-    const out: Record<string, string> = {};
-    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
-      if (typeof v === 'string' && v.trim()) out[k] = v.trim();
-    }
-    return out;
-  } catch {
-    return {};
-  }
-}
-
-function saveStringMap(key: string, map: Record<string, string>) {
-  try {
-    window.localStorage.setItem(key, JSON.stringify(map));
-  } catch {
-    /* ignore */
-  }
-}
-
-function isFormField(target: EventTarget | null): boolean {
-  return (
-    target instanceof HTMLInputElement ||
-    target instanceof HTMLTextAreaElement ||
-    target instanceof HTMLSelectElement
-  );
-}
-
-const GPU_MOD_CODES: Record<'ctrlKey' | 'altKey' | 'shiftKey' | 'metaKey', ReadonlySet<string>> = {
-  ctrlKey: new Set(['ControlLeft', 'ControlRight', 'Control']),
-  altKey: new Set(['AltLeft', 'AltRight', 'Alt', 'AltGraph']),
-  shiftKey: new Set(['ShiftLeft', 'ShiftRight', 'Shift']),
-  metaKey: new Set(['MetaLeft', 'MetaRight', 'Meta', 'OSLeft', 'OSRight']),
-};
-const GPU_MOD_FLAGS = ['ctrlKey', 'altKey', 'shiftKey', 'metaKey'] as const;
-
-function isGpuModifier(held: Record<string, unknown>): boolean {
-  const code = String(held.code || held.key || '');
-  return GPU_MOD_FLAGS.some((flag) => GPU_MOD_CODES[flag].has(code));
-}
-
-function InlineSwitch({
-  checked,
-  disabled,
-  label,
-  title,
-  onChange,
-}: {
-  checked: boolean;
-  disabled?: boolean;
-  label: string;
-  title?: string;
-  onChange: (next: boolean) => void;
-}) {
-  return (
-    <label
-      title={title}
-      className={cn(
-        'inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap select-none text-xs text-foreground',
-        disabled && 'cursor-not-allowed opacity-50',
-      )}
-    >
-      <button
-        type="button"
-        role="switch"
-        aria-checked={checked}
-        aria-label={label}
-        disabled={disabled}
-        onClick={() => onChange(!checked)}
-        className={cn(
-          'relative inline-flex h-4 w-7 shrink-0 items-center rounded-full border border-transparent transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
-          checked ? 'bg-primary' : 'bg-input',
-        )}
-      >
-        <span
-          className={cn(
-            'pointer-events-none block size-3 rounded-full bg-background shadow-xs transition-transform',
-            checked ? 'translate-x-3' : 'translate-x-0.5',
-          )}
-        />
-      </button>
-      <span>{label}</span>
-    </label>
-  );
-}
-
-const SPECIAL_KEYS: {
-  label: string;
-  keys: { key: string; code: string; ctrlKey?: boolean; altKey?: boolean; metaKey?: boolean }[];
-}[] = [
-  {
-    label: 'Ctrl+Alt+Del',
-    keys: [
-      { key: 'Control', code: 'ControlLeft', ctrlKey: true },
-      { key: 'Alt', code: 'AltLeft', ctrlKey: true, altKey: true },
-      { key: 'Delete', code: 'Delete', ctrlKey: true, altKey: true },
-    ],
-  },
-  {
-    label: 'Alt+Tab',
-    keys: [
-      { key: 'Alt', code: 'AltLeft', altKey: true },
-      { key: 'Tab', code: 'Tab', altKey: true },
-    ],
-  },
-  {
-    label: 'Win',
-    keys: [{ key: 'Meta', code: 'MetaLeft', metaKey: true }],
-  },
-  {
-    label: 'Esc',
-    keys: [{ key: 'Escape', code: 'Escape' }],
-  },
-];
-
-function withAutoOption(options: WeylusSelectOption[] | undefined): WeylusSelectOption[] {
-  const filtered = (options || []).filter((o) => o && o.value && o.value !== 'auto');
-  return [{ value: 'auto', label: '自动' }, ...filtered];
-}
 
 export function DesktopWorkspace({
   device,
@@ -2048,595 +1929,122 @@ export function DesktopWorkspace({
       data-desktop-workspace=""
       data-desktop-protocol={protocol}
     >
-      {/* Slim Single-Row Primary Control Bar (Stitch v2 aligned) */}
-      <div className="flex min-h-[42px] flex-wrap items-center justify-between gap-x-2.5 gap-y-1.5 border-b border-border-seam bg-sidebar/95 px-3 py-1.5">
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          <Badge dot tone={statusTone}>
-            {statusLabel}
-          </Badge>
-          {immersive && <span className="max-w-44 truncate font-semibold">{device.name}</span>}
-          {!isOfflineIdle && (
-            <DesktopProtocolBar
-              protocol={protocol}
-              connected={state === 'connected'}
-              airhandTransport={airhandStats?.transport}
-              allowSessionSwitch={allowSessionSwitch}
-              supportedProtocols={supportedProtocols}
-              onSelectProtocol={(p) => {
-                setDisconnected(false);
-                setForceMjpeg(p === 'mjpeg');
-                setRequestedProtocol(p);
-                setConnectSeq((n) => n + 1);
-              }}
-            />
-          )}
-          {frameLine && (
-            <Tooltip label={[streamInfo, frameLine].filter(Boolean).join(' · ')}>
-              <span className="hidden cursor-help items-center rounded-md bg-timeline-accent/10 px-2 py-0.5 font-mono text-2xs text-timeline-accent tabular-nums xl:inline-flex">
-                {frameParts.map((x, i) => (
-                  <span key={i} className="inline-flex items-center">
-                    {i > 0 && <span className="px-1 opacity-50">·</span>}
-                    <span className="inline-block text-right" style={{ minWidth: `${x.ch}ch` }}>
-                      {x.text}
-                    </span>
-                  </span>
-                ))}
-              </span>
-            </Tooltip>
-          )}
-          {protocol === 'weylus' && !settings.gpuEnableVideo && state === 'connected' && (
-            <Badge pill tone="warning">
-              视频已暂停
-            </Badge>
-          )}
-          {protocol === 'mjpeg' && meta?.viewOnly && (
-            <Badge pill tone="warning">
-              仅查看
-            </Badge>
-          )}
-          {controlling && (
-            <span className="inline-flex items-center gap-1.5 rounded-md bg-success/10 px-2 py-0.5 text-2xs text-success-foreground">
-              <span aria-hidden="true" className="size-1.5 rounded-full bg-success" />
-              <span>正在控制中</span>
-              <button
-                type="button"
-                onClick={() => updateSettings({ control: false })}
-                className="cursor-pointer rounded text-muted-foreground underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                释放控制
-              </button>
-            </span>
-          )}
-          {!online && !isOfflineIdle && (
-            <Badge pill tone="warning">
-              设备离线
-            </Badge>
-          )}
-        </div>
+      {/* Slim Single-Row Primary Control Bar */}
+      <DesktopToolbar
+        deviceName={device.name}
+        immersive={immersive}
+        online={online}
+        isOfflineIdle={isOfflineIdle}
+        state={state}
+        statusLabel={statusLabel}
+        statusTone={statusTone}
+        protocol={protocol}
+        airhandTransport={airhandStats?.transport}
+        allowSessionSwitch={allowSessionSwitch}
+        supportedProtocols={supportedProtocols}
+        onSelectProtocol={(p) => {
+          setDisconnected(false);
+          setForceMjpeg(p === 'mjpeg');
+          setRequestedProtocol(p);
+          setConnectSeq((n) => n + 1);
+        }}
+        frameLine={frameLine}
+        streamInfo={streamInfo}
+        frameParts={frameParts}
+        gpuEnableVideo={settings.gpuEnableVideo}
+        meta={meta}
+        controlling={controlling}
+        onReleaseControl={() => updateSettings({ control: false })}
+        audioStatus={audioStatus}
+        audioAllowed={audioAllowed}
+        onToggleAudio={() => airhandApiRef.current?.setAudio(!audioStatus.enabled)}
+        onClipboardPush={() => void handleClipboardPush()}
+        onClipboardPull={handleClipboardPull}
+        hasFrame={hasFrame}
+        onScreenshot={handleScreenshot}
+        scaleMode={scaleMode}
+        onScaleModeChange={handleScaleModeChange}
+        settingsOpen={settingsOpen}
+        onToggleSettings={() => setSettingsOpen((v) => !v)}
+        onToggleImmersive={onToggleImmersive}
+        isFullscreen={isFullscreen}
+        onToggleFullscreen={handleFullscreen}
+        onDisconnect={() => {
+          releaseAllKeys();
+          setDisconnected(true);
+          clipboard.stop();
+          closeWeylusVideo();
+          try {
+            wsRef.current?.close();
+          } catch {
+            /* ignore */
+          }
+          setState('closed');
+        }}
+        onReconnect={() => {
+          setDisconnected(false);
+          setConnectSeq((s) => s + 1);
+        }}
+      />
 
-        <div className="session-actions" role="group" aria-label="远程桌面操作">
-          {protocol === 'airhand' && (
-            <Button
-              kind={audioStatus.enabled ? 'secondary' : 'quiet'}
-              disabled={state !== 'connected' || !audioAllowed || !audioStatus.available}
-              aria-pressed={audioStatus.enabled}
-              title={
-                !audioAllowed
-                  ? '请在远程桌面设置中启用系统声音'
-                  : !audioStatus.available
-                    ? '当前客户端未提供音频能力'
-                    : audioStatus.message || '播放远程设备的系统声音'
-              }
-              onClick={() => airhandApiRef.current?.setAudio(!audioStatus.enabled)}
-              className="h-7 gap-1.5 px-2 text-xs"
-            >
-              <DesktopSvgIcon
-                name={audioStatus.enabled ? 'volumeOn' : 'volumeOff'}
-                size={14}
-                className={cn(
-                  audioStatus.enabled
-                    ? audioStatus.state === 'error'
-                      ? 'text-destructive'
-                      : 'text-success'
-                    : 'text-muted-foreground',
-                )}
-              />
-              <span>
-                {audioStatus.enabled
-                  ? audioStatus.state === 'starting'
-                    ? '声音连接中…'
-                    : audioStatus.state === 'error'
-                      ? '声音异常 · 关闭'
-                      : '声音已开启'
-                  : '开启声音'}
-              </span>
-            </Button>
-          )}
-          <Tooltip label="将本地剪贴板文本发送到远程设备">
-            <Button
-              kind="quiet"
-              size="icon"
-              aria-label="发送剪贴板"
-              disabled={state !== 'connected'}
-              onClick={() => void handleClipboardPush()}
-              className="size-7"
-            >
-              <Icon name="export" size={14} />
-            </Button>
-          </Tooltip>
-          <Tooltip label="读取远程设备剪贴板文本到本地">
-            <Button
-              kind="quiet"
-              size="icon"
-              aria-label="读取剪贴板"
-              disabled={state !== 'connected'}
-              onClick={handleClipboardPull}
-              className="size-7"
-            >
-              <Icon name="copy" size={14} />
-            </Button>
-          </Tooltip>
-          <Tooltip label="保存当前画面截图">
-            <Button
-              kind="quiet"
-              size="icon"
-              aria-label="截图"
-              disabled={!hasFrame}
-              onClick={handleScreenshot}
-              className="size-7"
-            >
-              <DesktopSvgIcon name="camera" size={14} />
-            </Button>
-          </Tooltip>
-          <span className="session-separator" aria-hidden="true" />
-          <DesktopScaleControl mode={scaleMode} onChange={handleScaleModeChange} />
-          <Button
-            kind={settingsOpen ? 'secondary' : 'quiet'}
-            aria-expanded={settingsOpen}
-            onClick={() => setSettingsOpen((v) => !v)}
-            className="h-7 px-2 text-xs"
-          >
-            <Icon name="settings" size={13} />
-            <span>显示与控制</span>
-          </Button>
-          {onToggleImmersive && (
-            <Tooltip label={immersive ? '退出沉浸视图，恢复设备列表' : '沉浸模式：扩大远程画面'}>
-              <Button
-                kind={immersive ? 'secondary' : 'quiet'}
-                onClick={onToggleImmersive}
-                className="h-7 px-2 text-xs"
-              >
-                <span>{immersive ? '退出沉浸' : '沉浸'}</span>
-              </Button>
-            </Tooltip>
-          )}
-          <Tooltip label={isFullscreen ? '退出全屏' : '全屏显示'}>
-            <Button kind="quiet" size="icon" aria-label="全屏" onClick={handleFullscreen} className="size-7">
-              <DesktopSvgIcon name={isFullscreen ? 'minimize' : 'maximize'} size={14} />
-            </Button>
-          </Tooltip>
-          {state === 'connected' || state === 'connecting' ? (
-            <Button
-              kind="quiet"
-              className="h-7 px-2 text-xs text-destructive-text hover:bg-surface-destructive"
-              onClick={() => {
-                releaseAllKeys();
-                setDisconnected(true);
-                clipboard.stop();
-                closeWeylusVideo();
-                try {
-                  wsRef.current?.close();
-                } catch {
-                  /* ignore */
-                }
-                setState('closed');
-              }}
-            >
-              断开
-            </Button>
-          ) : (
-            <Button
-              onClick={() => {
-                setDisconnected(false);
-                setConnectSeq((s) => s + 1);
-              }}
-              className="h-7 px-2 text-xs"
-            >
-              <Icon name="refresh" size={13} />
-              <span>连接</span>
-            </Button>
-          )}
-        </div>
-      </div>
-
-      {/* Row 2: RDev Collapsible Display & Control Options Panel */}
+      {/* Row 2: Collapsible Display & Control Options Panel */}
       {settingsOpen && (
-        <div
-          data-desktop-options-panel=""
-          className="flex max-h-[38vh] flex-wrap items-center gap-x-3.5 gap-y-2 overflow-auto border-b border-border-seam bg-background px-3.5 py-2.5 text-xs"
-        >
-          {/* Source selector */}
-          {sourceSelectOptions.length > 0 && (
-            <SingleSelect
-              label="画面来源"
-              layout="inline"
-              size="compact"
-              value={protocol === 'weylus' ? weylusSourceIdx : selectedSource}
-              options={sourceSelectOptions}
-              onValueChange={(val) => {
-                if (protocol === 'weylus') {
-                  updateWeylusSource(val, weylusSources[Number(val)]);
-                } else {
-                  updateDeviceSource(val);
-                }
-              }}
-            />
-          )}
-
-          {/* Weylus primary controls (aligned with RDev Desktop.tsx) */}
-          {protocol === 'weylus' && (
-            <>
-              <SingleSelect
-                label="视频编码"
-                layout="inline"
-                size="compact"
-                value={settings.encoder}
-                options={weylusEncoders}
-                onValueChange={(encoder) => updateSettings({ encoder })}
-              />
-              <Button
-                kind="quiet"
-                disabled={state !== 'connected'}
-                onClick={() => sendRaw('GetCapturableList')}
-                className="h-7 px-2 text-xs"
-              >
-                <Icon name="refresh" size={12} />
-                <span>刷新来源</span>
-              </Button>
-              <Button
-                kind={settings.gpuAdvancedOpen ? 'secondary' : 'quiet'}
-                aria-expanded={settings.gpuAdvancedOpen}
-                onClick={() => updateSettings({ gpuAdvancedOpen: !settings.gpuAdvancedOpen })}
-                className="h-7 px-2 text-xs"
-              >
-                <span>高级</span>
-              </Button>
-            </>
-          )}
-
-          {protocol === 'airhand' && (
-            <AirhandControls
-              quality={airhandQuality}
-              maxFps={airhandMaxFps}
-              connected={state === 'connected'}
-              update={(patch) => setAirhandQuality((current) => ({ ...current, ...patch }))}
-              onRequestKeyframe={() => airhandApiRef.current?.requestKeyframe()}
-            />
-          )}
-          {protocol === 'mjpeg' && (
-            <>
-              <SingleSelect
-                label="模式"
-                layout="inline"
-                size="compact"
-                value={settings.mode}
-                options={[
-                  { value: 'auto', label: '自适应' },
-                  { value: 'manual', label: '手动' },
-                ]}
-                onValueChange={(mode) => updateSettings({ mode })}
-              />
-              <label className="inline-flex items-center gap-1.5 whitespace-nowrap text-muted-foreground">
-                <span>帧率</span>
-                <Input
-                  type="number"
-                  min={1}
-                  max={240}
-                  value={fpsDraft}
-                  onChange={(e) => setFpsDraft(e.target.value)}
-                  onBlur={() => {
-                    const clamped = clampInt(fpsDraft, 1, 240, settings.fps);
-                    setFpsDraft(String(clamped));
-                    if (clamped !== settings.fps) updateSettings({ fps: clamped });
-                  }}
-                  className="h-7 w-16 px-2 text-xs tabular-nums"
-                />
-              </label>
-              <label className="inline-flex items-center gap-1.5 whitespace-nowrap text-muted-foreground">
-                <span>画质</span>
-                <Input
-                  type="number"
-                  min={20}
-                  max={95}
-                  value={qualityDraft}
-                  onChange={(e) => setQualityDraft(e.target.value)}
-                  onBlur={() => {
-                    const clamped = clampInt(qualityDraft, 20, 95, settings.quality);
-                    setQualityDraft(String(clamped));
-                    if (clamped !== settings.quality) updateSettings({ quality: clamped });
-                  }}
-                  className="h-7 w-16 px-2 text-xs tabular-nums"
-                />
-              </label>
-              <fieldset
-                disabled={settings.mode !== 'manual'}
-                className={cn(
-                  'm-0 flex flex-wrap items-center gap-2.5 border-0 p-0',
-                  settings.mode !== 'manual' && 'opacity-45',
-                )}
-              >
-                <label className="inline-flex items-center gap-1.5 whitespace-nowrap text-muted-foreground">
-                  <span>最大宽</span>
-                  <Input
-                    type="number"
-                    min={0}
-                    max={15360}
-                    placeholder="0"
-                    value={maxWidthDraft}
-                    onChange={(e) => setMaxWidthDraft(e.target.value)}
-                    onBlur={() => {
-                      const clamped = clampInt(maxWidthDraft, 0, 15360, settings.maxWidth);
-                      setMaxWidthDraft(String(clamped));
-                      if (clamped !== settings.maxWidth) updateSettings({ maxWidth: clamped });
-                    }}
-                    className="h-7 w-20 px-2 text-xs tabular-nums"
-                  />
-                </label>
-                <label className="inline-flex items-center gap-1.5 whitespace-nowrap text-muted-foreground">
-                  <span>最大高</span>
-                  <Input
-                    type="number"
-                    min={0}
-                    max={8640}
-                    placeholder="0"
-                    value={maxHeightDraft}
-                    onChange={(e) => setMaxHeightDraft(e.target.value)}
-                    onBlur={() => {
-                      const clamped = clampInt(maxHeightDraft, 0, 8640, settings.maxHeight);
-                      setMaxHeightDraft(String(clamped));
-                      if (clamped !== settings.maxHeight) updateSettings({ maxHeight: clamped });
-                    }}
-                    className="h-7 w-20 px-2 text-xs tabular-nums"
-                  />
-                </label>
-              </fieldset>
-            </>
-          )}
-
-          {/* Core RDev control switches */}
-          <InlineSwitch
-            label="控制"
-            checked={settings.control && (protocol !== 'mjpeg' || !meta?.viewOnly)}
-            disabled={protocol === 'mjpeg' && Boolean(meta?.viewOnly)}
-            onChange={(control) => {
-              updateSettings({ control });
-              if (control) {
-                const target = protocol === 'weylus' ? overlayRef.current : protocol === 'airhand' ? airhandApiRef.current?.canvas : canvasRef.current;
-                target?.focus({ preventScroll: true });
-              }
-            }}
-          />
-
-          {protocol !== 'airhand' && (
-            <>
-              <InlineSwitch
-                label="显示光标"
-                checked={settings.showCursor}
-                onChange={(showCursor) => updateSettings({ showCursor })}
-              />
-
-              <InlineSwitch
-                label="锁定指针"
-                title="点击画布锁定指针，按 Esc 释放；远端光标跟随相对移动。"
-                checked={settings.pointerLock}
-                onChange={(pointerLock) =>
-                  updateSettings({
-                    pointerLock,
-                    ...(pointerLock ? { globalMouse: false } : {}),
-                  })
-                }
-              />
-
-              <InlineSwitch
-                label="整页鼠标"
-                title="鼠标在页面任意位置移动都会驱动远端光标，不再限制在画布内。"
-                checked={settings.globalMouse}
-                onChange={(globalMouse) =>
-                  updateSettings({
-                    globalMouse,
-                    ...(globalMouse ? { pointerLock: false } : {}),
-                  })
-                }
-              />
-
-              <InlineSwitch
-                label="防休眠"
-                title="远程协助期间阻止受管设备息屏或进入休眠"
-                checked={sessionOpts.preventSleep}
-                onChange={(preventSleep) => updateSessionOpts({ preventSleep })}
-              />
-
-              <InlineSwitch
-                label="断开锁屏"
-                title="远程会话断开后自动锁定受管设备桌面"
-                checked={sessionOpts.lockOnDisconnect}
-                onChange={(lockOnDisconnect) => updateSessionOpts({ lockOnDisconnect })}
-              />
-            </>
-          )}
-
-          <SingleSelect
-            label="视图"
-            layout="inline"
-            size="compact"
-            value={scaleMode}
-            options={[
-              { value: 'fit', label: '等比缩放' },
-              { value: 'fill', label: '拉伸铺满' },
-              { value: 'actual', label: '原始 1:1' },
-            ]}
-            onValueChange={(v) => handleScaleModeChange(v as DesktopScaleMode)}
-          />
-
-          {protocol !== 'airhand' && (
-            <>
-              <SingleSelect
-                label="剪贴板同步"
-                layout="inline"
-                size="compact"
-                disabled={!clipCaps}
-                value={settings.clipboardMode}
-                options={[
-                  { value: 'off', label: '关闭' },
-                  { value: 'remote-to-local', label: '远程 → 本地' },
-                  { value: 'local-to-remote', label: '本地 → 远程' },
-                  { value: 'bidirectional', label: '双向' },
-                ]}
-                onValueChange={(clipboardMode) => updateSettings({ clipboardMode })}
-              />
-
-              {clipStatus && (
-                <span className="max-w-56 truncate text-2xs text-muted-foreground" title={clipStatus}>
-                  {clipStatus}
-                </span>
-              )}
-            </>
-          )}
-
-          {/* Special Key Combos */}
-          <div className="flex flex-wrap items-center gap-1 border-l border-border-seam pl-3">
-            <span className="mr-1 text-muted-foreground">组合键</span>
-            {SPECIAL_KEYS.map((combo) => (
-              <Button
-                key={combo.label}
-                kind="quiet"
-                disabled={!controlling}
-                onClick={() => sendSpecialKeyCombo(combo)}
-                className="h-7 px-2 font-mono text-2xs"
-              >
-                {combo.label}
-              </Button>
-            ))}
-          </div>
-
-          {/* RDev GPU Advanced Options Row */}
-          {protocol === 'weylus' && settings.gpuAdvancedOpen && (
-            <div
-              data-desktop-gpu-advanced=""
-              className="flex w-full flex-wrap items-center gap-x-3.5 gap-y-2 border-t border-border-seam pt-2"
-            >
-              <InlineSwitch
-                label="视频"
-                checked={settings.gpuEnableVideo}
-                onChange={(gpuEnableVideo) => updateSettings({ gpuEnableVideo })}
-              />
-              <InlineSwitch
-                label="低延迟"
-                checked={settings.lowLatency}
-                onChange={(lowLatency) => updateSettings({ lowLatency })}
-              />
-              <InlineSwitch
-                label="拉伸"
-                checked={settings.gpuStretch}
-                onChange={(gpuStretch) => updateSettings({ gpuStretch })}
-              />
-              <InlineSwitch
-                label="鼠标"
-                checked={settings.gpuEnableMouse}
-                onChange={(gpuEnableMouse) => updateSettings({ gpuEnableMouse })}
-              />
-              <InlineSwitch
-                label="手写笔"
-                checked={settings.gpuEnablePen}
-                onChange={(gpuEnablePen) => updateSettings({ gpuEnablePen })}
-              />
-              <InlineSwitch
-                label="触控"
-                checked={settings.gpuEnableTouch}
-                onChange={(gpuEnableTouch) => updateSettings({ gpuEnableTouch })}
-              />
-
-              <label className="inline-flex items-center gap-1.5 whitespace-nowrap text-muted-foreground">
-                <span>分辨率</span>
-                <input
-                  type="range"
-                  aria-label="分辨率"
-                  min={0}
-                  max={4}
-                  step={0.05}
-                  value={settings.gpuScale}
-                  onChange={(e) =>
-                    updateSettings({ gpuScale: clampFloat(e.target.value, 0, 4, 1.5) })
-                  }
-                  onPointerUp={() => sendWeylusConfig()}
-                  onKeyUp={() => sendWeylusConfig()}
-                  className="w-24 accent-primary"
-                />
-                <output className="min-w-16 font-mono text-2xs text-foreground tabular-nums">
-                  {gpuScaleLabel}
-                </output>
-              </label>
-
-              <label className="inline-flex items-center gap-1.5 whitespace-nowrap text-muted-foreground">
-                <span>帧率</span>
-                <input
-                  type="range"
-                  aria-label="GPU 帧率"
-                  min={0}
-                  max={240}
-                  step={1}
-                  value={settings.gpuFrameRate}
-                  onChange={(e) =>
-                    updateSettings({ gpuFrameRate: clampInt(e.target.value, 0, 240, 60) })
-                  }
-                  onPointerUp={() => sendWeylusConfig()}
-                  onKeyUp={() => sendWeylusConfig()}
-                  className="w-24 accent-primary"
-                />
-                <output className="min-w-10 font-mono text-2xs text-foreground tabular-nums">
-                  {settings.gpuFrameRate}
-                </output>
-              </label>
-
-              <SingleSelect
-                label="鼠标输入"
-                layout="inline"
-                size="compact"
-                value={settings.pointerBackend}
-                options={weylusPointerOpts}
-                onValueChange={(pointerBackend) => updateSettings({ pointerBackend })}
-              />
-
-              <SingleSelect
-                label="键盘输入"
-                layout="inline"
-                size="compact"
-                value={settings.keyboardBackend}
-                options={weylusKeyboardOpts}
-                onValueChange={(keyboardBackend) => updateSettings({ keyboardBackend })}
-              />
-
-              <label className="inline-flex items-center gap-1.5 whitespace-nowrap text-muted-foreground">
-                <span>最小压感</span>
-                <input
-                  type="range"
-                  aria-label="最小压感"
-                  min={0}
-                  max={1}
-                  step={0.01}
-                  value={settings.gpuMinPressure}
-                  onChange={(e) =>
-                    updateSettings({ gpuMinPressure: clampFloat(e.target.value, 0, 1, 0) })
-                  }
-                  className="w-24 accent-primary"
-                />
-                <output className="min-w-8 font-mono text-2xs text-foreground tabular-nums">
-                  {Math.round(settings.gpuMinPressure * 100)}%
-                </output>
-              </label>
-            </div>
-          )}
-        </div>
+        <DesktopOptionsPanel
+          protocol={protocol}
+          state={state}
+          settings={settings}
+          updateSettings={updateSettings}
+          sessionOpts={sessionOpts}
+          updateSessionOpts={updateSessionOpts}
+          sourceSelectOptions={sourceSelectOptions}
+          selectedSourceValue={protocol === 'weylus' ? weylusSourceIdx : selectedSource}
+          onSelectSource={(val) => {
+            if (protocol === 'weylus') {
+              updateWeylusSource(val, weylusSources[Number(val)]);
+            } else {
+              updateDeviceSource(val);
+            }
+          }}
+          weylusEncoders={weylusEncoders}
+          weylusPointerOpts={weylusPointerOpts}
+          weylusKeyboardOpts={weylusKeyboardOpts}
+          onRefreshWeylusSources={() => sendRaw('GetCapturableList')}
+          onSendWeylusConfig={() => sendWeylusConfig()}
+          gpuScaleLabel={gpuScaleLabel}
+          airhandQuality={airhandQuality}
+          airhandMaxFps={airhandMaxFps}
+          onUpdateAirhandQuality={(patch) =>
+            setAirhandQuality((current) => ({ ...current, ...patch }))
+          }
+          onRequestAirhandKeyframe={() => airhandApiRef.current?.requestKeyframe()}
+          fpsDraft={fpsDraft}
+          setFpsDraft={setFpsDraft}
+          qualityDraft={qualityDraft}
+          setQualityDraft={setQualityDraft}
+          maxWidthDraft={maxWidthDraft}
+          setMaxWidthDraft={setMaxWidthDraft}
+          maxHeightDraft={maxHeightDraft}
+          setMaxHeightDraft={setMaxHeightDraft}
+          meta={meta}
+          onToggleControl={(control) => {
+            updateSettings({ control });
+            if (control) {
+              const target =
+                protocol === 'weylus'
+                  ? overlayRef.current
+                  : protocol === 'airhand'
+                    ? airhandApiRef.current?.canvas
+                    : canvasRef.current;
+              target?.focus({ preventScroll: true });
+            }
+          }}
+          scaleMode={scaleMode}
+          onScaleModeChange={handleScaleModeChange}
+          clipCaps={clipCaps}
+          clipStatus={clipStatus}
+          controlling={controlling}
+          onSendSpecialKeyCombo={(combo: SpecialKeyCombo) => sendSpecialKeyCombo(combo)}
+        />
       )}
 
       {errorMsg && hasFrame && (

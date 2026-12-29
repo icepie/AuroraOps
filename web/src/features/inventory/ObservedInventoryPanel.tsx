@@ -29,7 +29,7 @@ import {
 } from '../../components/ui';
 import { useAccess } from '../../state/access';
 import { useSession } from '../../state/session';
-import { timeLabel } from '../devices/device-model';
+import { timeLabel } from '../../lib/device-format';
 
 const CATEGORY_LABELS: Record<string, string> = INVENTORY_CATEGORY_LABELS;
 

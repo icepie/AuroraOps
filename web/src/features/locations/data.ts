@@ -1,5 +1,8 @@
 import { createApiClient } from '../../api/client';
 import type { LocationChoice } from '../../api/contracts';
+import { flattenLocationChoices } from '../../api/org-tree';
+
+export { flattenLocationChoices };
 
 export type LocationType = '' | 'campus' | 'building' | 'floor' | 'room' | 'rack' | 'area';
 
@@ -137,17 +140,6 @@ export function flattenLocationTree(
   return nodes.flatMap((node) => [
     { node, depth },
     ...flattenLocationTree(node.children, depth + 1),
-  ]);
-}
-
-export function flattenLocationChoices(
-  nodes: LocationChoice[] | null | undefined,
-  depth = 0,
-): { item: LocationChoice; depth: number }[] {
-  if (!nodes?.length || depth > 16) return [];
-  return nodes.flatMap((item) => [
-    { item, depth },
-    ...flattenLocationChoices(item.children, depth + 1),
   ]);
 }
 

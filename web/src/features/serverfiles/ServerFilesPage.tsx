@@ -15,24 +15,10 @@ import {
   PendingRows,
 } from '../../components/ui';
 import { AdminDialog, FormActions } from '../../components/patterns/FormDialog';
+import type { ServerFileEntry, ServerStorageInfo } from '../../components/patterns/delivery';
 import { useSession } from '../../state/session';
 
-export interface ServerStorageInfo {
-  driver: 'local' | 's3';
-  location: string;
-  endpoint?: string;
-  bucket?: string;
-  prefix?: string;
-}
-
-export interface ServerFileEntry {
-  name: string;
-  path: string;
-  isDir: boolean;
-  size: number;
-  modTime: string;
-  mimeType?: string;
-}
+export type { ServerFileEntry, ServerStorageInfo };
 
 interface ListResponse {
   path: string;

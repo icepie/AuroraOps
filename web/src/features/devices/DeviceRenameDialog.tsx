@@ -4,7 +4,7 @@ import { renameDevice } from '../../api/operations';
 import { AlertBanner, Icon, Input, appToast } from '../../components/ui';
 import { FormField } from '../../components/patterns';
 import { AdminDialog, areDraftsDifferent, FormActions } from '../../components/patterns/FormDialog';
-import { Failed } from '../admin';
+import { Failed } from '../../components/patterns/QueryFeedback';
 
 export interface RenameDeviceTarget {
   id: number;

@@ -31,9 +31,9 @@ import {
 } from '../../components/patterns';
 import { useAccess } from '../../state/access';
 import { useSession } from '../../state/session';
-import { deviceId, timeLabel } from '../devices/device-model';
-import { overlayDeviceStatuses } from '../devices/status-stream';
-import { useDeviceStatus } from '../devices/use-device-status';
+import { deviceId, timeLabel } from '../../lib/device-format';
+import { overlayDeviceStatuses } from '../../lib/device-status/status-stream';
+import { useDeviceStatus } from '../../state/use-device-status';
 import * as monitor from '../monitor/data';
 
 const routeIcons: Record<string, IconName> = {

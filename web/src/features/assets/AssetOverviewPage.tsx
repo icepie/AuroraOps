@@ -28,8 +28,8 @@ import {
 import { PageContent, PageHeader, PageShell } from '../../components/patterns';
 import { useAccess } from '../../state/access';
 import { useSession } from '../../state/session';
-import { Unavailable } from '../admin';
-import { timeLabel } from '../devices/device-model';
+import { Unavailable } from '../../components/patterns/QueryFeedback';
+import { timeLabel } from '../../lib/device-format';
 import { AssetStatStrip, ChangeCountBadges } from './AssetStatStrip';
 
 const ASSET_TYPE_LABELS: Record<string, string> = Object.fromEntries(

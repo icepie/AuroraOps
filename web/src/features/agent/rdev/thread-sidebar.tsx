@@ -3,8 +3,7 @@ import { useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } fro
 import { Link } from 'react-router-dom';
 import type { AgentThread } from '../../../api/agent';
 import type { DeviceRow } from '../../../api/contracts';
-import { DeviceRail } from '../../devices/DeviceRail';
-import type { useDeviceRailGroups } from '../../devices/use-device-rail-groups';
+import { DeviceRail, type useDeviceRailGroups } from '../../../components/patterns/device-rail';
 import { OsIcon } from '../../../components/bb/os-icon';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../../components/bb/tooltip';
 import {

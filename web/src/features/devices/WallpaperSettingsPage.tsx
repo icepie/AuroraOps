@@ -26,7 +26,7 @@ import {
 } from '../../components/ui';
 import { useSession } from '../../state/session';
 import { useBranding } from '../settings/branding';
-import { ServerFilePickerDialog } from '../serverfiles/ServerFilePickerDialog';
+import { ServerFilePickerDialog } from '../../components/patterns/delivery';
 import {
   DEFAULT_WATERMARK_CONFIG,
   WATERMARK_VARIABLES,
@@ -37,130 +37,24 @@ import {
   type WatermarkMode,
 } from './wallpaper-watermark';
 import { AdminDialog, FormActions } from '../../components/patterns/FormDialog';
-
-type FitMode = 'fill' | 'fit' | 'stretch' | 'center' | 'tile';
-
-interface WallpaperPushResult {
-  deviceId: number;
-  deviceName: string;
-  ok: boolean;
-  message: string;
-}
-
-interface WallpaperReceipt {
-  jobId: string;
-  status: 'running' | 'completed';
-  total: number;
-  succeeded: number;
-  failed: number;
-  results: WallpaperPushResult[];
-}
-
-type WallpaperCheck = { deviceIds?: number[]; autoRestore: boolean; count: number };
-type WallpaperPush = { deviceIds: number[]; count: number } | { retryJobId: string; count: number; deviceIds: number[] };
-
-function imageFromURL(url: string): Promise<HTMLImageElement> {
-  return new Promise((resolve, reject) => {
-    const image = new Image();
-    image.onload = () => resolve(image);
-    image.onerror = () => reject(new Error('无法读取图片，请选择有效的图片文件'));
-    image.src = url;
-  });
-}
-
-async function rasterLogo(url: string): Promise<File> {
-  const img = await imageFromURL(url);
-  const canvas = document.createElement('canvas');
-  const ratio = Math.min(1, 1024 / Math.max(img.naturalWidth, img.naturalHeight));
-  canvas.width = Math.max(1, Math.round(img.naturalWidth * ratio));
-  canvas.height = Math.max(1, Math.round(img.naturalHeight * ratio));
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('无法转换水印标志');
-  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
-  if (!blob) throw new Error('无法转换水印标志');
-  return new File([blob], `logo-${Date.now()}.png`, { type: 'image/png' });
-}
-
-function readWatermark(json?: string): WallpaperWatermarkConfig {
-  if (!json) return { ...DEFAULT_WATERMARK_CONFIG };
-  try {
-    const parsed = JSON.parse(json) as Partial<WallpaperWatermarkConfig>;
-    return { ...DEFAULT_WATERMARK_CONFIG, ...parsed,
-      logoUrl: parsed.logoUrl && !parsed.logoUrl.startsWith('blob:') ? parsed.logoUrl : '' };
-  } catch {
-    return { ...DEFAULT_WATERMARK_CONFIG };
-  }
-}
-
-interface WallpaperPolicy {
-  id: number;
-  serverFilePath: string;
-  fit: FitMode;
-  watermarkJson?: string;
-  autoOnEnroll: boolean;
-  autoOnOnline: boolean;
-  enforceEnabled: boolean;
-  enforceIntervalMin: number;
-  lastEnforceAt?: string;
-  lastEnforceSummary?: string;
-  version: number;
-  updatedBy?: string;
-  updatedAt?: string;
-}
-
-interface WallpaperDeviceStatus {
-  deviceId: number;
-  policyVersion: number;
-  status: string;
-  message: string;
-  currentPath: string;
-  driftStatus: 'matched' | 'drifted' | 'unknown' | 'pending' | string;
-  checkedAt?: string;
-}
-
-interface WallpaperPreset {
-  id: number;
-  name: string;
-  description: string;
-  serverFilePath: string;
-  fit: FitMode;
-  watermarkJson?: string;
-  autoOnEnroll: boolean;
-  autoOnOnline: boolean;
-  updatedBy?: string;
-  updatedAt?: string;
-}
-
-const FIT_MODES: Array<{ value: FitMode; label: string; desc: string }> = [
-  { value: 'fill', label: '填充（推荐）', desc: '等比缩放铺满全屏，无黑边' },
-  { value: 'fit', label: '适应屏幕', desc: '完整显示画面，边缘留黑' },
-  { value: 'stretch', label: '拉伸铺满', desc: '强制拉伸至屏幕宽高' },
-  { value: 'center', label: '居中显示', desc: '按原图尺寸居中展示' },
-  { value: 'tile', label: '平铺', desc: '重复平铺铺满桌面' },
-];
-
-const WATERMARK_ANCHORS: Array<{ label: string; xPct: number; yPct: number }> = [
-  { label: '左上', xPct: 14, yPct: 14 },
-  { label: '右上', xPct: 86, yPct: 14 },
-  { label: '居中', xPct: 50, yPct: 50 },
-  { label: '左下', xPct: 14, yPct: 84 },
-  { label: '右下', xPct: 86, yPct: 84 },
-];
-
-const WATERMARK_COLORS = ['#ffffff', '#0f172a', '#38bdf8', '#facc15', '#f43f5e'];
-
-function formatBytes(n: number): string {
-  if (!Number.isFinite(n) || n <= 0) return '';
-  const units = ['B', 'KiB', 'MiB', 'GiB'];
-  let idx = 0;
-  let val = n;
-  while (val >= 1024 && idx < units.length - 1) {
-    val /= 1024;
-    idx++;
-  }
-  return `${val >= 100 || idx === 0 ? val.toFixed(0) : val.toFixed(1)} ${units[idx]}`;
-}
+import { formatBytes } from '../../lib/format';
+import {
+  FIT_MODES,
+  WATERMARK_ANCHORS,
+  WATERMARK_COLORS,
+  imageFromURL,
+  rasterLogo,
+  readWatermark,
+  type FitMode,
+  type WallpaperCheck,
+  type WallpaperDeviceStatus,
+  type WallpaperPolicy,
+  type WallpaperPreset,
+  type WallpaperPush,
+  type WallpaperReceipt,
+} from './wallpaper/wallpaper-helpers';
+import { WallpaperPresetsStrip } from './wallpaper/WallpaperPresetsStrip';
+import { WallpaperMonitorPreview } from './wallpaper/WallpaperMonitorPreview';
 
 export function WallpaperSettingsPage() {
   const { session } = useSession();
@@ -695,73 +589,22 @@ export function WallpaperSettingsPage() {
           />
         </div>
 
-        {/* Saved Wallpaper Presets Strip (shown in Policy tab, or quick bar when switching) */}
-        {workspaceTab === 'studio' && presets.length > 0 && (
-          <div className="rounded-xl border border-border-seam bg-card px-4 py-3">
-            <div className="mb-2 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-semibold text-foreground">壁纸预设 ({presets.length})</span>
-                <span className="text-[11px] text-muted-foreground">
-                  点击一键载入壁纸、动态水印规则与适配模式
-                </span>
-              </div>
-              {activePresetId && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActivePresetId(null);
-                    setPresetName('');
-                    setPresetDesc('');
-                  }}
-                  className="cursor-pointer text-[11px] text-muted-foreground hover:text-foreground"
-                >
-                  新建预设模式
-                </button>
-              )}
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {presets.map((p) => {
-                const active = activePresetId === p.id;
-                const hasDyn = Boolean(p.watermarkJson && hasDynamicWatermarkVars(p.watermarkJson));
-                return (
-                  <div
-                    key={p.id}
-                    className={cn(
-                      'group flex items-center gap-2 rounded-lg border px-3 py-2 text-xs transition-colors',
-                      active
-                        ? 'border-primary bg-primary/10 text-foreground'
-                        : 'border-border-seam bg-surface-recessed hover:border-foreground/25',
-                    )}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => applyPresetToStudio(p)}
-                      className="flex cursor-pointer items-center gap-2 text-left"
-                    >
-                      <Icon name="monitor" size={14} className={active ? 'text-primary' : 'text-muted-foreground'} />
-                      <div>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="font-medium text-foreground">{p.name}</span>
-                          {hasDyn && <Badge pill tone="info">动态水印</Badge>}
-                        </div>
-                        {p.description && (
-                          <p className="text-[10px] text-muted-foreground">{p.description}</p>
-                        )}
-                      </div>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => { deletePresetMutation.reset(); setPresetToDelete(p); }}
-                      title="删除预设"
-                      className="ml-1 cursor-pointer rounded p-1 text-muted-foreground opacity-60 transition-opacity hover:bg-state-hover hover:text-destructive group-hover:opacity-100"
-                    >
-                      <Icon name="delete" size={12} />
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
+        {/* Saved Wallpaper Presets Strip */}
+        {workspaceTab === 'studio' && (
+          <WallpaperPresetsStrip
+            presets={presets}
+            activePresetId={activePresetId}
+            onResetPreset={() => {
+              setActivePresetId(null);
+              setPresetName('');
+              setPresetDesc('');
+            }}
+            onApplyPreset={applyPresetToStudio}
+            onDeletePreset={(p) => {
+              deletePresetMutation.reset();
+              setPresetToDelete(p);
+            }}
+          />
         )}
 
         <div className="space-y-4">
@@ -833,199 +676,39 @@ export function WallpaperSettingsPage() {
               {previewError && <Feedback title={previewError} tone="destructive" retry={serverFilePath ? () => setPreviewAttempt((value) => value + 1) : undefined} />}
               {previewDenied && <Feedback tone="info" title="当前账号无权预览此文件，下发时由服务端校验图片。" />}
               {serverFilePath && !sourceReady && !previewError && <p className="text-sm text-muted-foreground" role="status">正在加载服务端图片…</p>}
-              {/* Realistic 16:9 Monitor Bezel with Drag & Drop + Interactive Draggable Watermark */}
-              <div className="mx-auto max-w-2xl">
-                <div
-                  ref={monitorRef}
-                  onDragOver={(e) => {
-                    e.preventDefault();
-                    setDragging(true);
-                  }}
-                  onDragLeave={(e) => {
-                    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-                      setDragging(false);
-                    }
-                  }}
-                  onDrop={onDrop}
-                  onClick={() => {
-                    if (!previewUrl) fileInputRef.current?.click();
-                  }}
-                  className={cn(
-                    'relative aspect-video w-full overflow-hidden rounded-2xl border-[6px] border-zinc-800 bg-zinc-950 shadow-xl transition-all select-none',
-                    dragging && 'ring-2 ring-primary ring-offset-2 ring-offset-background',
-                    !previewUrl && 'cursor-pointer hover:border-zinc-700',
-                  )}
-                >
-                  {previewReady ? (
-                    <>
-                      {fit === 'tile' ? (
-                        <div
-                          className="size-full"
-                          style={{
-                            backgroundImage: `url(${previewUrl})`,
-                            backgroundRepeat: 'repeat',
-                            backgroundSize: '180px auto',
-                          }}
-                        />
-                      ) : (
-                        <img
-                          src={previewUrl}
-                          alt="壁纸实时预览"
-                          draggable={false}
-                          onLoad={(e) =>
-                            setImageDims({
-                              w: e.currentTarget.naturalWidth,
-                              h: e.currentTarget.naturalHeight,
-                            })
-                          }
-                          className={cn(
-                            'size-full transition-all duration-200',
-                            fit === 'fill' && 'object-cover',
-                            fit === 'fit' && 'object-contain',
-                            fit === 'stretch' && 'object-fill',
-                            fit === 'center' && 'object-none object-center',
-                          )}
-                        />
-                      )}
-
-                      {/* Live Watermark Overlay (Draggable in single mode, tiled grid in tile mode) */}
-                      {watermarkActive && wm.layout === 'single' && (
-                        <div
-                          onPointerDown={handleWatermarkPointerDown}
-                          onPointerMove={handleWatermarkPointerMove}
-                          onPointerUp={handleWatermarkPointerUp}
-                          onPointerCancel={handleWatermarkPointerUp}
-                          style={{
-                            left: `${wm.xPct}%`,
-                            top: `${wm.yPct}%`,
-                            opacity: wm.opacity,
-                            transform: `translate(-50%, -50%) rotate(${wm.angle}deg)`,
-                          }}
-                          title="按住鼠标可直接拖拽调整水印位置"
-                          className={cn(
-                            'absolute z-10 flex cursor-grab flex-col items-center gap-1 rounded-md border border-dashed px-2 py-1 transition-shadow active:cursor-grabbing',
-                            wmDragging
-                              ? 'border-sky-400 bg-black/25 shadow-lg'
-                              : 'border-white/30 hover:border-sky-400/80 hover:bg-black/15',
-                          )}
-                        >
-                          {showWmLogo && (
-                            <img
-                              src={logoPreview}
-                              alt="水印 Logo"
-                              draggable={false}
-                              style={{ width: `${Math.max(24, wm.logoScalePct * 5.2)}px` }}
-                              className="h-auto object-contain"
-                            />
-                          )}
-                          {showWmText && (
-                            <div
-                              style={{
-                                color: wm.color,
-                                fontSize: `${Math.max(10, wm.fontSizePct * 3.6)}px`,
-                                textShadow: '0 1px 4px rgba(0,0,0,0.55)',
-                              }}
-                              className="whitespace-pre-wrap text-center font-semibold leading-tight"
-                            >
-                              {previewWatermarkText}
-                            </div>
-                          )}
-                        </div>
-                      )}
-
-                      {watermarkActive && wm.layout === 'tile' && (
-                        <div
-                          className="pointer-events-none absolute inset-0 z-10 grid grid-cols-3 grid-rows-3 items-center justify-items-center overflow-hidden p-4"
-                          style={{ opacity: wm.opacity }}
-                        >
-                          {Array.from({ length: 9 }).map((_, idx) => (
-                            <div
-                              key={idx}
-                              style={{ transform: `rotate(${wm.angle}deg)` }}
-                              className="flex flex-col items-center gap-0.5"
-                            >
-                              {showWmLogo && (
-                                <img
-                                  src={logoPreview}
-                                  alt=""
-                                  draggable={false}
-                                  style={{ width: `${Math.max(18, wm.logoScalePct * 3.2)}px` }}
-                                  className="h-auto object-contain"
-                                />
-                              )}
-                              {showWmText && (
-                                <div
-                                  style={{
-                                    color: wm.color,
-                                    fontSize: `${Math.max(9, wm.fontSizePct * 2.6)}px`,
-                                    textShadow: '0 1px 3px rgba(0,0,0,0.45)',
-                                  }}
-                                  className="whitespace-pre-wrap text-center font-semibold leading-tight"
-                                >
-                                  {previewWatermarkText}
-                                </div>
-                              )}
-                            </div>
-                          ))}
-                        </div>
-                      )}
-
-                    </>
-                  ) : (
-                    <div className="flex size-full flex-col items-center justify-center gap-2.5 p-6 text-center text-zinc-400">
-                      <div className="flex size-12 items-center justify-center rounded-2xl border border-zinc-700/80 bg-zinc-900 text-zinc-300">
-                        <Icon name="monitor" size={24} />
-                      </div>
-                      <div className="space-y-1">
-                        <p className="text-sm font-medium text-zinc-200">
-                          拖拽壁纸图片到此处，或点击上传
-                        </p>
-                        <p className="text-xs text-zinc-400">
-                          支持 PNG / JPG / WebP / BMP，建议分辨率 1920×1080 或更高
-                        </p>
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                {/* Minimal Monitor Stand */}
-                <div className="mx-auto h-3 w-20 rounded-b-md bg-zinc-800/80" />
-                <div className="mx-auto h-1.5 w-36 rounded-full bg-zinc-800/60" />
-              </div>
-
-              {/* Display Mode Cards */}
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-medium text-foreground">画面适配模式</span>
-                  <span className="text-[11px] text-muted-foreground">
-                    实时预览不同分辨率终端上的展示效果
-                  </span>
-                </div>
-                <div className="grid gap-2 sm:grid-cols-5">
-                  {FIT_MODES.map((m) => {
-                    const active = fit === m.value;
-                    return (
-                      <button
-                        key={m.value}
-                        type="button"
-                        aria-pressed={active}
-                        onClick={() => { studioTouched.current = true; setFit(m.value); }}
-                        className={cn(
-                          'flex cursor-pointer flex-col items-start rounded-xl border p-2.5 text-left transition-colors',
-                          active
-                            ? 'border-primary bg-primary/10 text-foreground'
-                            : 'border-border-seam bg-surface-recessed text-muted-foreground hover:border-foreground/25 hover:text-foreground',
-                        )}
-                      >
-                        <span className="text-xs font-medium text-foreground">{m.label}</span>
-                        <span className="mt-1 text-[10px] leading-snug text-muted-foreground">
-                          {m.desc}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
+              <WallpaperMonitorPreview
+                monitorRef={monitorRef}
+                previewUrl={previewUrl}
+                previewReady={previewReady}
+                fit={fit}
+                onSelectFit={(nextFit) => {
+                  studioTouched.current = true;
+                  setFit(nextFit);
+                }}
+                dragging={dragging}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setDragging(true);
+                }}
+                onDragLeave={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                    setDragging(false);
+                  }
+                }}
+                onDrop={onDrop}
+                onPickLocalFile={() => fileInputRef.current?.click()}
+                onImageLoaded={setImageDims}
+                watermarkActive={watermarkActive}
+                wm={wm}
+                wmDragging={wmDragging}
+                showWmLogo={showWmLogo}
+                showWmText={showWmText}
+                logoPreview={logoPreview}
+                previewWatermarkText={previewWatermarkText}
+                onWatermarkPointerDown={handleWatermarkPointerDown}
+                onWatermarkPointerMove={handleWatermarkPointerMove}
+                onWatermarkPointerUp={handleWatermarkPointerUp}
+              />
               <details className="rounded-xl border border-border-seam p-3">
                 <summary className="cursor-pointer text-sm font-medium">水印设置{wm.mode !== 'off' ? ' · 已配置' : ''}</summary>
               {/* Watermark Studio Panel */}

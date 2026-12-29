@@ -20,7 +20,6 @@ import {
   type InventoryObservedItem,
   type UnifiedAssetRow,
 } from '../../api/inventory';
-import { OsIcon } from '../../components/bb/os-icon';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../../components/bb/tabs';
 import {
   AlertBanner,
@@ -42,16 +41,16 @@ import {
   appToast,
   cn,
 } from '../../components/ui';
-import { Drawer } from '../../components/patterns';
+import { EntityDetailDrawer } from '../../components/patterns';
 import { useAccess } from '../../state/access';
 import { useSession } from '../../state/session';
-import { timeLabel } from '../devices/device-model';
+import { timeLabel } from '../../lib/device-format';
 import {
   GitHubDiffStat,
   HardwareDiffCard,
   HardwareDiffView,
   fromChangeEvents,
-} from './HardwareDiffView';
+} from '../../components/patterns/hardware';
 
 const ASSET_TYPE_LABELS: Record<string, string> = Object.fromEntries(
   MANUAL_ASSET_TYPES.map((t) => [t.value, t.label]),
@@ -326,68 +325,57 @@ export function AssetDetailDrawer({
   );
 
   return (
-    <Drawer
+    <EntityDetailDrawer
       open={Boolean(row)}
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
-      title={
+      name={row?.assetName ?? ''}
+      osName={row?.osName}
+      online={row?.online}
+      titleBadges={
         row ? (
-          <span className="flex items-center gap-2">
-            {row.online !== undefined && (
-              <span
-                className={cn(
-                  'size-2 shrink-0 rounded-full',
-                  row.online ? 'bg-success' : 'bg-muted-foreground/40',
-                )}
-              />
-            )}
-            {row.osName && <OsIcon osName={row.osName} className="size-4 shrink-0" />}
-            <span className="truncate">{row.assetName}</span>
-            {row.enrolled ? (
-              canBatchUpdate && row.assetId > 0 ? (
-                <MenuRoot>
-                  <MenuTrigger asChild>
-                    <button
-                      type="button"
-                      disabled={quickStatusMutation.isPending}
-                      className="inline-flex items-center gap-0.5 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                      title="点击快速切换生命周期状态"
+          row.enrolled ? (
+            canBatchUpdate && row.assetId > 0 ? (
+              <MenuRoot>
+                <MenuTrigger asChild>
+                  <button
+                    type="button"
+                    disabled={quickStatusMutation.isPending}
+                    className="inline-flex items-center gap-0.5 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    title="点击快速切换生命周期状态"
+                  >
+                    <Badge pill tone={lifecycleMeta.tone}>
+                      {lifecycleMeta.label} ▾
+                    </Badge>
+                  </button>
+                </MenuTrigger>
+                <MenuContent align="start">
+                  {LIFECYCLE_STATUS_OPTIONS.map((opt) => (
+                    <MenuItem
+                      key={opt.value}
+                      disabled={opt.value === row.lifecycleStatus || quickStatusMutation.isPending}
+                      onSelect={() => quickStatusMutation.mutate(opt.value)}
                     >
-                      <Badge pill tone={lifecycleMeta.tone}>
-                        {lifecycleMeta.label} ▾
-                      </Badge>
-                    </button>
-                  </MenuTrigger>
-                  <MenuContent align="start">
-                    {LIFECYCLE_STATUS_OPTIONS.map((opt) => (
-                      <MenuItem
-                        key={opt.value}
-                        disabled={opt.value === row.lifecycleStatus || quickStatusMutation.isPending}
-                        onSelect={() => quickStatusMutation.mutate(opt.value)}
-                      >
-                        <span>{opt.label}</span>
-                        {opt.value === row.lifecycleStatus && (
-                          <Icon name="check" size={13} className="ml-auto text-primary" />
-                        )}
-                      </MenuItem>
-                    ))}
-                  </MenuContent>
-                </MenuRoot>
-              ) : (
-                <Badge pill tone={lifecycleMeta.tone}>
-                  {lifecycleMeta.label}
-                </Badge>
-              )
+                      <span>{opt.label}</span>
+                      {opt.value === row.lifecycleStatus && (
+                        <Icon name="check" size={13} className="ml-auto text-primary" />
+                      )}
+                    </MenuItem>
+                  ))}
+                </MenuContent>
+              </MenuRoot>
             ) : (
-              <Badge pill tone="warning">
-                待建档
+              <Badge pill tone={lifecycleMeta.tone}>
+                {lifecycleMeta.label}
               </Badge>
-            )}
-          </span>
-        ) : (
-          ''
-        )
+            )
+          ) : (
+            <Badge pill tone="warning">
+              待建档
+            </Badge>
+          )
+        ) : null
       }
       subtitle={
         row
@@ -1088,6 +1076,6 @@ export function AssetDetailDrawer({
           )}
         </Tabs>
       )}
-    </Drawer>
+    </EntityDetailDrawer>
   );
 }

@@ -4,10 +4,9 @@ import type { Choice, DeviceRow, LocationChoice } from '../../api/contracts';
 import { saveDevice } from '../../api/operations';
 import { AlertBanner, Icon, Input, appToast } from '../../components/ui';
 import { FormField, SingleSelect } from '../../components/patterns';
-import { flattenLocationChoices } from '../locations/data';
+import { flattenLocationChoices, flattenTree as flatten, type Department } from '../../api/org-tree';
 import { AdminDialog, areDraftsDifferent, FormActions } from '../../components/patterns/FormDialog';
-import { flatten, type Department } from '../admin/data';
-import { Failed } from '../admin';
+import { Failed } from '../../components/patterns/QueryFeedback';
 
 function normalizeMacInput(raw: string): string {
   return raw.trim().toUpperCase();

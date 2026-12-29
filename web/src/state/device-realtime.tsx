@@ -12,7 +12,7 @@ import {
   startDeviceStatusStream,
   visibleDeviceIDs,
   type DeviceStatuses,
-} from '../features/devices/status-stream';
+} from '../lib/device-status/status-stream';
 
 interface DeviceRealtimeContextValue {
   token: string | undefined;

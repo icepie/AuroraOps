@@ -14,8 +14,8 @@ import {
   type DataTableColumn,
 } from '../../components/patterns';
 import { useSession } from '../../state/session';
-import { Failed } from '../admin';
-import { timeLabel } from '../devices/device-model';
+import { Failed } from '../../components/patterns/QueryFeedback';
+import { timeLabel } from '../../lib/device-format';
 import type { HardwareDrawerTarget } from './DeviceHardwareDrawer';
 
 const CATEGORY_PILLS: Array<{ value: string; label: string }> = [

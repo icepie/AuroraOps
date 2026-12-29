@@ -34,8 +34,8 @@ import { PageContent, PageHeader, PageShell, SingleSelect } from '../../../compo
 import { useAccess } from '../../../state/access';
 import { useSession } from '../../../state/session';
 import { AdminDialog, areDraftsDifferent, FormActions } from '../../../components/patterns/FormDialog';
-import { Failed } from '../../admin';
-import { flattenLocationChoices } from '../../locations/data';
+import { Failed } from '../../../components/patterns/QueryFeedback';
+import { flattenLocationChoices } from '../../../api/org-tree';
 import { DeviceObservedInventorySection } from '../../inventory/ObservedInventoryPanel';
 import { departmentChoices, useDeviceDepartments } from '../DeviceDepartment';
 import { DeviceRenameDialog } from '../DeviceRenameDialog';

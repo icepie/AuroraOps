@@ -5,9 +5,7 @@ import { saveDevice, saveDeviceDepartment } from '../../api/operations';
 import { AlertBanner, Icon, appToast } from '../../components/ui';
 import { SingleSelect } from '../../components/patterns';
 import { AdminDialog, areDraftsDifferent, FormActions } from '../../components/patterns/FormDialog';
-import type { Department } from '../admin/data';
-import { flatten } from '../admin/data';
-import { flattenLocationChoices } from '../locations/data';
+import { flattenLocationChoices, flattenTree as flatten, type Department } from '../../api/org-tree';
 
 export function DeviceAssignDialog({
   device,

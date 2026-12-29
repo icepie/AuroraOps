@@ -32,7 +32,7 @@ import {
   type DataTableColumn,
 } from '../../components/patterns';
 import { CatalogIcon, defaultLocationIcon } from '../../components/icon-library';
-import { StatusDot } from '../devices/monitor-primitives';
+import { StatusDot } from '../../components/bb/status-dot';
 import { useAccess } from '../../state/access';
 import { useSession } from '../../state/session';
 import { AdminDialog, areDraftsDifferent, FormActions } from '../../components/patterns/FormDialog';

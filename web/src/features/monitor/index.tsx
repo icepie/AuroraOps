@@ -25,7 +25,7 @@ import {
   PageShell,
   type DataTableColumn,
 } from '../../components/patterns';
-import { Failed, Unavailable, useExpired } from '../admin';
+import { Failed, Unavailable, useExpired } from '../../components/patterns/QueryFeedback';
 import { useAccess } from '../../state/access';
 import { useSession } from '../../state/session';
 import * as monitor from './data';

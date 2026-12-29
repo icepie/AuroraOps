@@ -29,7 +29,7 @@ import {
 import { useAccess } from '../../state/access';
 import { useSession } from '../../state/session';
 import { AdminDialog } from '../../components/patterns/FormDialog';
-import { timeLabel } from '../devices/device-model';
+import { timeLabel } from '../../lib/device-format';
 
 export interface HardwareDrawerTarget {
   deviceId: number;

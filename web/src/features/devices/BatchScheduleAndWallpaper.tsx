@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createApiClient } from '../../api/client';
 import { SingleSelect } from '../../components/patterns';
 import { Badge, Button, Checkbox, Icon, Input, appToast } from '../../components/ui';
-import { ServerFilePickerDialog } from '../serverfiles/ServerFilePickerDialog';
+import { ServerFilePickerDialog } from '../../components/patterns/delivery';
 
 interface ScheduledTask {
   id: number;
