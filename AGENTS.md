@@ -13,7 +13,7 @@
 
 1. 服务端通过构造函数显式传递配置、数据库、RBAC 和 JWT 依赖。
 2. 管理接口保持 `/admin/*` 路径和 `{code, message, data, timestamp}` 响应结构，统一使用 `server/internal/pkg/response`。新增管理接口挂载在 `server/internal/router/router.go` 的 JWT + Casbin 受保护路由组。
-3. 客户端涉及设备通道或安装包的改动，检查对应的版本、操作系统、架构和服务入口。Linux 兼容构建以 [客户端打包与验收](docs/客户端打包与验收.md) 为准。
+3. 客户端涉及设备通道或安装包的改动，检查对应的版本、操作系统、架构和服务入口。Linux 兼容构建以 [客户端打包与验收](docs/客户端打包与验收.md) 为准。构建或部署 Linux `client-rs`（含银河麒麟 / Debian 11 glibc 2.31）时，默认开启 `--features embedded-rdev-desktop` 并设置对应架构的 `RDEV_DESKTOP_DIST_SUFFIX`（如 `bullseye-amd64`、`bullseye-arm64`），部署后核验远程桌面 `supportedProtocols` 同时包含 `airhand`、`weylus`、`mjpeg` 三协议；银河麒麟开启 KySec 时需对新部署二进制执行 `kysec_set -n exectl -v verified`。
 4. Web 生产构建保留官方 `@vitejs/plugin-legacy` 的 JavaScript 兼容输出。银河麒麟和 UOS 实机的浏览器、样式兼容需单独验证。
 5. 本地配置、证书、私钥、真实凭据、运行数据和构建产物留在版本库之外。新增服务端配置键更新 `server/configs/config.example.yaml`。
 
