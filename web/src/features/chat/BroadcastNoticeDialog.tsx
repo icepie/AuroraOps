@@ -1,9 +1,8 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { OsIcon } from '../../components/bb/os-icon';
-import { SingleSelect } from '../../components/patterns';
+import { AdminDialog, FormActions, SingleSelect } from '../../components/patterns';
 import { appToast, Badge, Button, Checkbox, Input } from '../../components/ui';
-import { AdminDialog, FormActions } from '../admin/AdminDialog';
 import { sendChatMessage, type ConversationSummary } from './api';
 
 function normOS(osName?: string): string {

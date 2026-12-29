@@ -1,6 +1,14 @@
 /* Barrel export for reusable admin page layout & CRUD pattern components. */
 export { ConfirmDialog, type ConfirmDialogProps } from './ConfirmDialog';
 export { Drawer, type DrawerProps } from './Drawer';
+export {
+  AdminDialog,
+  FormActions,
+  FormDialog,
+  areDraftsDifferent,
+  type FormActionsProps,
+  type FormDialogProps,
+} from './FormDialog';
 export { IconPicker, type IconPickerProps } from './IconPicker';
 export {
   DataTable,

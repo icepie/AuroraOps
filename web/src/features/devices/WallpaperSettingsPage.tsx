@@ -36,7 +36,7 @@ import {
   type WallpaperWatermarkConfig,
   type WatermarkMode,
 } from './wallpaper-watermark';
-import { AdminDialog, FormActions } from '../admin/AdminDialog';
+import { AdminDialog, FormActions } from '../../components/patterns/FormDialog';
 
 type FitMode = 'fill' | 'fit' | 'stretch' | 'center' | 'tile';
 

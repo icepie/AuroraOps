@@ -1,96 +1,12 @@
-import AnsiToHtml from 'ansi-to-html';
-import { highlight, type LanguageName } from 'sugar-high';
-import { lang } from 'sugar-high/lang';
-import { cn } from '../../../components/bb/utils';
+import {
+  cn,
+  copyText,
+  highlightMarkdownCode,
+  renderAnsiOutput,
+} from '../../../components/rich/utils';
 import type { Translator } from './types';
 
-export { cn };
-
-export async function copyText(text: string): Promise<void> {
-  if (navigator.clipboard?.writeText) {
-    await navigator.clipboard.writeText(text);
-    return;
-  }
-  const el = document.createElement('textarea');
-  el.value = text;
-  el.style.position = 'fixed';
-  el.style.opacity = '0';
-  document.body.appendChild(el);
-  el.select();
-  document.execCommand('copy');
-  document.body.removeChild(el);
-}
-
-const EXTRA_LANGUAGE_ALIASES: Record<string, LanguageName> = {
-  console: 'shell',
-  shellscript: 'shell',
-  h: 'c',
-  hpp: 'cpp',
-  hh: 'cpp',
-  hxx: 'cpp',
-  less: 'css',
-};
-
-const highlightCache = new Map<string, string>();
-let highlightCacheChars = 0;
-
-export function highlightMarkdownCode({
-  code,
-  language,
-}: {
-  code: string;
-  language: string | null;
-}): string {
-  if (code.length > 128_000) {
-    return code.replace(/[&<>]/g, (c) => (c === '&' ? '&amp;' : c === '<' ? '&lt;' : '&gt;'));
-  }
-  const key = language === null ? `:${code}` : `${language.length}:${language}:${code}`;
-  const cached = highlightCache.get(key);
-  if (cached !== undefined) return cached;
-  const resolved = language === null ? undefined : (lang(language) ?? EXTRA_LANGUAGE_ALIASES[language]);
-  const html = highlight(code, { lang: resolved });
-  const entryChars = key.length + html.length;
-  if (entryChars <= 4_000_000) {
-    highlightCache.set(key, html);
-    highlightCacheChars += entryChars;
-    for (const [oldK, oldV] of highlightCache) {
-      if (highlightCache.size <= 128 && highlightCacheChars <= 4_000_000) break;
-      highlightCache.delete(oldK);
-      highlightCacheChars -= oldK.length + oldV.length;
-    }
-  }
-  return html;
-}
-
-const ansiColors: Record<number, string> = {
-  0: '#27272a',
-  1: '#ef4444',
-  2: '#22c55e',
-  3: '#eab308',
-  4: '#3b82f6',
-  5: '#a855f7',
-  6: '#06b6d4',
-  7: '#e4e4e7',
-  8: '#71717a',
-  9: '#f87171',
-  10: '#4ade80',
-  11: '#facc15',
-  12: '#60a5fa',
-  13: '#c084fc',
-  14: '#22d3ee',
-  15: '#fafafa',
-};
-
-export function renderAnsiOutput(text: string): string {
-  return new AnsiToHtml({
-    fg: 'var(--muted-foreground)',
-    bg: 'transparent',
-    colors: ansiColors,
-    newline: true,
-    escapeXML: true,
-    stream: false,
-  }).toHtml(text);
-}
+export { cn, copyText, highlightMarkdownCode, renderAnsiOutput };
 
 const ZH_DICT: Record<string, string> = {
   'agent.actionsLabel': '操作',

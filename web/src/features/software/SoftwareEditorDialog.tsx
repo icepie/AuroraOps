@@ -11,7 +11,7 @@ import {
   Input,
   SegmentedControl,
 } from '../../components/ui';
-import { AdminDialog, FormActions } from '../admin/AdminDialog';
+import { AdminDialog, FormActions } from '../../components/patterns/FormDialog';
 import { ServerFilePickerDialog } from '../serverfiles/ServerFilePickerDialog';
 
 export interface SoftwareArtifact {

@@ -3,7 +3,7 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import type { DeviceRow } from '../../api/contracts';
 import { AlertBanner, Badge, Icon, PendingRows, appToast } from '../../components/ui';
 import { SingleSelect } from '../../components/patterns';
-import { AdminDialog, FormActions } from '../admin/AdminDialog';
+import { AdminDialog, FormActions } from '../../components/patterns/FormDialog';
 import { Failed } from '../admin';
 import { getAdminReleases, pushReleaseUpdate, type ClientRelease } from '../releases/data';
 

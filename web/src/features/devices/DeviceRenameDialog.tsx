@@ -3,7 +3,7 @@ import { useMutation } from '@tanstack/react-query';
 import { renameDevice } from '../../api/operations';
 import { AlertBanner, Icon, Input, appToast } from '../../components/ui';
 import { FormField } from '../../components/patterns';
-import { AdminDialog, areDraftsDifferent, FormActions } from '../admin/AdminDialog';
+import { AdminDialog, areDraftsDifferent, FormActions } from '../../components/patterns/FormDialog';
 import { Failed } from '../admin';
 
 export interface RenameDeviceTarget {

@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { createApiClient } from '../../api/client';
 import { Button, Empty, Icon, PendingRows } from '../../components/ui';
-import { AdminDialog } from '../admin/AdminDialog';
+import { AdminDialog } from '../../components/patterns/FormDialog';
 import type { ServerFileEntry, ServerStorageInfo } from './ServerFilesPage';
 
 interface ListResponse {

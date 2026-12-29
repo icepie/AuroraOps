@@ -28,7 +28,7 @@ import {
 } from '../../components/ui';
 import { useAccess } from '../../state/access';
 import { useSession } from '../../state/session';
-import { AdminDialog } from '../admin/AdminDialog';
+import { AdminDialog } from '../../components/patterns/FormDialog';
 import { timeLabel } from '../devices/device-model';
 
 export interface HardwareDrawerTarget {

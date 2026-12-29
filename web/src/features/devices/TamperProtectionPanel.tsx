@@ -28,7 +28,7 @@ import {
   appToast,
 } from '../../components/ui';
 import { useSession } from '../../state/session';
-import { AdminDialog } from '../admin/AdminDialog';
+import { AdminDialog } from '../../components/patterns/FormDialog';
 
 function copyText(text: string, label: string) {
   if (!text) return;

@@ -116,6 +116,7 @@ export {
   SkeletonTableRows,
   type PanelLoadingSkeletonVariant,
 } from './skeleton';
+export { StatusDot, type StatusDotProps } from './status-dot';
 export {
   DataTableWrap,
   Table,

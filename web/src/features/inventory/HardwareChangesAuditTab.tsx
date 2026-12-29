@@ -26,7 +26,7 @@ import {
 import { FilterDropdown, FormField, SingleSelect } from '../../components/patterns';
 import { useAccess } from '../../state/access';
 import { useSession } from '../../state/session';
-import { AdminDialog, FormActions } from '../admin/AdminDialog';
+import { AdminDialog, FormActions } from '../../components/patterns/FormDialog';
 import {
   GitHubDiffStat,
   HardwareDiffCard,

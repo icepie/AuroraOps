@@ -53,7 +53,7 @@ import {
 import { useAccess } from '../../state/access';
 import { useSession } from '../../state/session';
 import { Failed, Unavailable } from '../admin';
-import { AdminDialog, FormActions } from '../admin/AdminDialog';
+import { AdminDialog, FormActions } from '../../components/patterns/FormDialog';
 import { useDeviceDepartments } from '../devices/DeviceDepartment';
 import { DeviceScopeSidebar } from '../devices/DeviceScopeSidebar';
 import { SnapshotDiffDialog } from '../inventory/HardwareChangesAuditTab';

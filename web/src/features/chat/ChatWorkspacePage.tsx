@@ -6,14 +6,29 @@ import {
   useState,
   type ClipboardEvent,
   type DragEvent,
-  type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import type { DeviceRow } from '../../api/contracts';
 import { getDevice } from '../../api/operations';
-import { OsIcon } from '../../components/bb/os-icon';
-import { ConfirmDialog, PaneHeader, SplitWorkspace } from '../../components/patterns';
+import { ConfirmDialog } from '../../components/patterns';
+import {
+  ComposerFrame,
+  DayDivider,
+  DropZoneOverlay,
+  ScrollToBottomButton,
+  useAutoStickScroll,
+  useComposerTextDraft,
+} from '../../components/patterns/conversation';
+import {
+  DeviceIdentityHeader,
+  DockableDevicePanel,
+  PaneHeader,
+  SplitWorkspace,
+  useResizableSplit,
+  type DevicePanelTab,
+} from '../../components/patterns/workspace';
+import { Markdown } from '../../components/rich/markdown';
 import {
   Badge,
   Button,
@@ -28,24 +43,20 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-  Textarea,
   Tooltip,
   appToast,
   cn,
 } from '../../components/ui';
+import { dayKey, formatBytes, formatClock, formatDayLabel } from '../../lib/format';
 import { useAccess } from '../../state/access';
 import { useSession } from '../../state/session';
 import { DeviceRail } from '../devices/DeviceRail';
 import { useDeviceRailGroups } from '../devices/use-device-rail-groups';
-import { AgentRightPanel, type AgentRightPanelTab } from '../agent/rdev/right-panel';
-import { ImagePreview } from '../agent/rdev/image-preview';
-import { Markdown } from '../agent/rdev/markdown';
-import { ScrollToBottomButton } from '../agent/rdev/scroll-to-bottom-button';
-import { useComposerTextDraft } from '../agent/rdev/use-composer-text-draft';
+import { AttachmentBubble } from './AttachmentBubble';
 import { BroadcastNoticeDialog } from './BroadcastNoticeDialog';
+import { SupportRequestCard } from './SupportRequestCard';
 import {
   clearChatConversation,
-  fetchAttachmentBlob,
   handleSupportAction,
   listConversations,
   listMessages,
@@ -53,45 +64,9 @@ import {
   openChatWS,
   sendChatMessage,
   uploadChatAttachment,
-  type ChatAttachment,
   type ChatMessage,
   type ConversationSummary,
 } from './api';
-
-function formatBytes(n: number) {
-  if (!n || n < 1024) return `${n || 0} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-  return `${(n / (1024 * 1024)).toFixed(2)} MB`;
-}
-
-function formatClock(iso?: string) {
-  if (!iso) return '';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
-  return d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
-}
-
-function dayKey(iso?: string) {
-  if (!iso) return '';
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? '' : d.toDateString();
-}
-
-function formatDayLabel(iso?: string) {
-  if (!iso) return '';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
-  const today = new Date();
-  const yesterday = new Date(today.getTime() - 86_400_000);
-  if (d.toDateString() === today.toDateString()) return '今天';
-  if (d.toDateString() === yesterday.toDateString()) return '昨天';
-  return d.toLocaleDateString('zh-CN', {
-    year: d.getFullYear() === today.getFullYear() ? undefined : 'numeric',
-    month: 'long',
-    day: 'numeric',
-    weekday: 'short',
-  });
-}
 
 /** Consecutive messages from the same sender within 5 minutes share one meta line. */
 function isContinuation(prev: ChatMessage | undefined, cur: ChatMessage) {
@@ -106,99 +81,6 @@ function levelBadge(level: ChatMessage['level']) {
   if (level === 'urgent') return <Badge tone="destructive">紧急</Badge>;
   if (level === 'warning') return <Badge tone="warning">警告</Badge>;
   return null;
-}
-
-function AttachmentBubble({
-  token,
-  att,
-}: {
-  token: string;
-  att: ChatAttachment;
-}) {
-  const [thumbUrl, setThumbUrl] = useState('');
-  const [downloading, setDownloading] = useState(false);
-
-  useEffect(() => {
-    if (!att.isImage || !token) return;
-    let alive = true;
-    let objectUrl = '';
-    void fetchAttachmentBlob(token, att.adminUrl)
-      .then((blob) => {
-        if (!alive) return;
-        objectUrl = URL.createObjectURL(blob);
-        setThumbUrl(objectUrl);
-      })
-      .catch(() => {});
-    return () => {
-      alive = false;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
-  }, [att.adminUrl, att.isImage, token]);
-
-  async function handleDownload() {
-    setDownloading(true);
-    try {
-      const blob = await fetchAttachmentBlob(token, att.adminUrl, true);
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = att.fileName;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
-    } catch (err) {
-      appToast.error(err instanceof Error ? err.message : '下载失败');
-    } finally {
-      setDownloading(false);
-    }
-  }
-
-  if (att.isImage) {
-    return (
-      <div className="mt-1.5 space-y-1">
-        {thumbUrl ? (
-          /* Reuse the agent page's image preview: thumbnail button + zoomable lightbox. */
-          <ImagePreview
-            src={thumbUrl}
-            name={att.fileName}
-            sent
-            className="max-h-52 max-w-[260px]"
-          />
-        ) : (
-          <div className="flex h-24 w-40 items-center justify-center rounded-lg border border-border-seam bg-surface-recessed text-xs text-muted-foreground">
-            加载图片中…
-          </div>
-        )}
-        <div className="flex items-center justify-between gap-2 text-[11px] opacity-75">
-          <span className="truncate">{att.fileName}</span>
-          <button
-            type="button"
-            onClick={() => void handleDownload()}
-            className="cursor-pointer underline hover:opacity-100"
-          >
-            下载
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <div className="mt-1.5 flex items-center justify-between gap-3 rounded-lg border border-border-seam bg-card/80 px-3 py-2 text-foreground">
-      <div className="flex min-w-0 items-center gap-2">
-        <Icon name="file" size={16} className="shrink-0 text-primary" />
-        <div className="min-w-0">
-          <div className="truncate text-xs font-medium">{att.fileName}</div>
-          <div className="text-[11px] text-muted-foreground">{formatBytes(att.sizeBytes)}</div>
-        </div>
-      </div>
-      <Button kind="quiet" disabled={downloading} onClick={() => void handleDownload()}>
-        <Icon name="download" size={13} />
-        下载
-      </Button>
-    </div>
-  );
 }
 
 function ConversationDetails({ conversation }: { conversation: ConversationSummary }) {
@@ -216,7 +98,9 @@ function ConversationDetails({ conversation }: { conversation: ConversationSumma
   return (
     <>
       <span className="flex min-w-0 items-center justify-between gap-1 text-[11px] font-normal text-muted-foreground">
-        <span className="truncate" title={preview}>{preview}</span>
+        <span className="truncate" title={preview}>
+          {preview}
+        </span>
         {lastMessage && (
           <time className="shrink-0 text-[10px]" dateTime={lastMessage.createdAt}>
             {formatClock(lastMessage.createdAt)}
@@ -225,9 +109,16 @@ function ConversationDetails({ conversation }: { conversation: ConversationSumma
       </span>
       {(pendingSupportCount > 0 || unreadCount > 0) && (
         <span className="mt-0.5 flex flex-wrap gap-1">
-          {pendingSupportCount > 0 && <Badge tone="destructive" className="px-1 py-0 text-[10px]">协助 {pendingSupportCount}</Badge>}
+          {pendingSupportCount > 0 && (
+            <Badge tone="destructive" className="px-1 py-0 text-[10px]">
+              协助 {pendingSupportCount}
+            </Badge>
+          )}
           {unreadCount > 0 && (
-            <span aria-label={`未读 ${unreadCount}`} className="inline-flex min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold text-primary-foreground">
+            <span
+              aria-label={`未读 ${unreadCount}`}
+              className="inline-flex min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold text-primary-foreground"
+            >
               {unreadCount}
             </span>
           )}
@@ -244,9 +135,10 @@ export function ChatWorkspacePage() {
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
   const deviceIdParam = searchParams.get('deviceId') ?? '';
-  const selectedDeviceId = /^[1-9][0-9]*$/.test(deviceIdParam) && Number.isSafeInteger(Number(deviceIdParam))
-    ? Number(deviceIdParam)
-    : 0;
+  const selectedDeviceId =
+    /^[1-9][0-9]*$/.test(deviceIdParam) && Number.isSafeInteger(Number(deviceIdParam))
+      ? Number(deviceIdParam)
+      : 0;
   const { refresh: refreshGroups, ...railGroups } = useDeviceRailGroups();
   const draftKey = selectedDeviceId > 0 ? `chat:${selectedDeviceId}` : 'chat:new';
   const [draft, setDraft] = useComposerTextDraft(draftKey);
@@ -261,24 +153,32 @@ export function ChatWorkspacePage() {
     typeof Notification !== 'undefined' ? Notification.permission : 'unsupported',
   );
   const [rightOpen, setRightOpen] = useState(false);
-  const [rightTab, setRightTab] = useState<AgentRightPanelTab>('desktop');
+  const [rightTab, setRightTab] = useState<DevicePanelTab>('desktop');
   const [rightFull, setRightFull] = useState(false);
-  const [rightWidthPct, setRightWidthPct] = useState(46);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const listBottomRef = useRef<HTMLDivElement>(null);
-  const msgsScrollRef = useRef<HTMLDivElement>(null);
   const chatStageRef = useRef<HTMLDivElement>(null);
-  const [atBottom, setAtBottom] = useState(true);
-  const updateAtBottom = useCallback(() => {
-    const el = msgsScrollRef.current;
-    if (!el) return;
-    setAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < 48);
-  }, []);
+
+  const {
+    containerRef: msgsScrollRef,
+    showScrollToBottom,
+    handleScroll: updateAtBottom,
+    scrollToBottom: stickBottom,
+  } = useAutoStickScroll({ thresholdPx: 48 });
+
+  const { sizePct: rightWidthPct, startResize: startResizeRightPanel } = useResizableSplit({
+    containerRef: chatStageRef,
+    initialPct: 46,
+    minPct: 28,
+    maxPct: 72,
+    dock: 'right',
+  });
+
   const scrollToBottom = useCallback(() => {
     listBottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-    setAtBottom(true);
-  }, []);
+    stickBottom('smooth');
+  }, [stickBottom]);
 
   const convsQuery = useQuery({
     queryKey: ['ops-chat-conversations'],
@@ -292,16 +192,20 @@ export function ChatWorkspacePage() {
     () => new Map(conversations.map((conversation) => [conversation.deviceId, conversation])),
     [conversations],
   );
-  const devices = useMemo(() => conversations.map((conversation) => ({
-    id: conversation.deviceId,
-    name: conversation.deviceName,
-    hostname: conversation.hostname,
-    ip: conversation.ip,
-    osName: conversation.osName,
-    locationId: conversation.locationId,
-    departmentId: conversation.departmentId,
-    online: conversation.online,
-  })), [conversations]);
+  const devices = useMemo(
+    () =>
+      conversations.map((conversation) => ({
+        id: conversation.deviceId,
+        name: conversation.deviceName,
+        hostname: conversation.hostname,
+        ip: conversation.ip,
+        osName: conversation.osName,
+        locationId: conversation.locationId,
+        departmentId: conversation.departmentId,
+        online: conversation.online,
+      })),
+    [conversations],
+  );
   const activeConv = conversationsById.get(selectedDeviceId);
 
   function selectDevice(deviceId: string) {
@@ -346,24 +250,7 @@ export function ChatWorkspacePage() {
     [rightPanelDevices, selectedDeviceId],
   );
 
-  const startResizeRightPanel = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    const startX = e.clientX;
-    const containerWidth = chatStageRef.current?.getBoundingClientRect().width || 1000;
-    const startPct = rightWidthPct;
-    const onMove = (ev: PointerEvent) => {
-      const deltaPct = ((startX - ev.clientX) / containerWidth) * 100;
-      setRightWidthPct(Math.min(72, Math.max(28, Math.round(startPct + deltaPct))));
-    };
-    const onUp = () => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-    };
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-  }, [rightWidthPct]);
-
-  const openRightTab = useCallback((tab: AgentRightPanelTab) => {
+  const openRightTab = useCallback((tab: DevicePanelTab) => {
     setRightTab(tab);
     setRightOpen(true);
   }, []);
@@ -380,8 +267,8 @@ export function ChatWorkspacePage() {
 
   useEffect(() => {
     listBottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-    setAtBottom(true);
-  }, [messages.length, selectedDeviceId]);
+    stickBottom('auto');
+  }, [messages.length, selectedDeviceId, stickBottom]);
 
   // Live WS subscription keeps active thread & conversation list synchronized instantly.
   useEffect(() => {
@@ -422,7 +309,9 @@ export function ChatWorkspacePage() {
         if (f) {
           e.preventDefault();
           stageFile(f);
-          appToast.message(`已粘贴剪贴板${f.type.startsWith('image/') ? '图片' : '文件'}: ${f.name || 'image.png'}`);
+          appToast.message(
+            `已粘贴剪贴板${f.type.startsWith('image/') ? '图片' : '文件'}: ${f.name || 'image.png'}`,
+          );
           return;
         }
       }
@@ -474,7 +363,7 @@ export function ChatWorkspacePage() {
       ]);
       if (action === 'accept') {
         appToast.success('已接受远程协助申请，正在接入…');
-        const tab: AgentRightPanelTab = msg.supportKind === 'terminal' ? 'terminal' : 'desktop';
+        const tab: DevicePanelTab = msg.supportKind === 'terminal' ? 'terminal' : 'desktop';
         if (msg.deviceId === selectedDeviceId) {
           openRightTab(tab);
         } else {
@@ -516,9 +405,15 @@ export function ChatWorkspacePage() {
   const canDesktop = canRoute('deviceDesktop');
   const canTerminal = canRoute('deviceTerminal');
 
-  const panelShortcuts: { tab: AgentRightPanelTab; icon: 'device' | 'terminal' | 'folder' | 'activity'; label: string }[] = [
+  const panelShortcuts: {
+    tab: DevicePanelTab;
+    icon: 'device' | 'terminal' | 'folder' | 'activity';
+    label: string;
+  }[] = [
     ...(canDesktop ? [{ tab: 'desktop' as const, icon: 'device' as const, label: '远程桌面' }] : []),
-    ...(canTerminal ? [{ tab: 'terminal' as const, icon: 'terminal' as const, label: '远程终端' }] : []),
+    ...(canTerminal
+      ? [{ tab: 'terminal' as const, icon: 'terminal' as const, label: '远程终端' }]
+      : []),
     { tab: 'files', icon: 'folder', label: '文件管理' },
     { tab: 'telemetry', icon: 'activity', label: '性能监控' },
   ];
@@ -544,7 +439,10 @@ export function ChatWorkspacePage() {
             void convsQuery.refetch();
             refreshGroups();
           }}
-          className={cn('h-full w-full md:w-[var(--ao-rail-width)] md:shrink-0', activeConv && 'hidden md:flex')}
+          className={cn(
+            'h-full w-full md:w-[var(--ao-rail-width)] md:shrink-0',
+            activeConv && 'hidden md:flex',
+          )}
           actions={
             <Button
               kind="quiet"
@@ -564,78 +462,62 @@ export function ChatWorkspacePage() {
         />
       }
     >
-      {/* Center + Agent-style Right Panel */}
+      {/* Center + Dockable Device Panel */}
       <div ref={chatStageRef} className="flex h-full min-h-0 min-w-0 flex-1 overflow-hidden">
-      <Card
-        className={cn(
-          'relative h-full min-w-0 flex-1 flex-col overflow-hidden rounded-[var(--ao-radius-pane)]',
-          rightOpen && rightFull ? 'hidden' : activeConv ? 'flex' : 'hidden md:flex',
-        )}
-        onDragOver={(e) => {
-          e.preventDefault();
-          setDragging(true);
-        }}
-        onDragLeave={(e) => {
-          if (!e.currentTarget.contains(e.relatedTarget as Node)) {
-            setDragging(false);
-          }
-        }}
-        onDrop={handleDrop}
-      >
-        {dragging && (
-          <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 border-2 border-dashed border-primary bg-background/85 backdrop-blur-xs">
-            <Icon name="plus" size={28} className="text-primary" />
-            <div className="text-sm font-medium text-foreground">松开即可添加图片或文件到发送区</div>
-          </div>
-        )}
+        <Card
+          className={cn(
+            'relative h-full min-w-0 flex-1 flex-col overflow-hidden rounded-[var(--ao-radius-pane)]',
+            rightOpen && rightFull ? 'hidden' : activeConv ? 'flex' : 'hidden md:flex',
+          )}
+          onDragOver={(e) => {
+            e.preventDefault();
+            setDragging(true);
+          }}
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+              setDragging(false);
+            }
+          }}
+          onDrop={handleDrop}
+        >
+          <DropZoneOverlay visible={dragging} label="松开即可添加图片或文件到发送区" />
 
-        {!activeConv ? (
-          <div className="flex flex-1 items-center justify-center p-8">
-            <Empty title="请选择一台设备" text="每台受管设备拥有独立的协助与消息会话，支持发送文字、图片、文件及处理远程协助申请。" />
-          </div>
-        ) : (
-          <>
-            {/* Header (token-driven PaneHeader) */}
-            <PaneHeader
-              left={
-                <>
-                  <Button
-                    kind="quiet"
-                    size="icon"
-                    className="md:hidden"
-                    aria-label="返回会话列表"
-                    onClick={() => selectDevice('')}
-                  >
-                    <Icon name="prev" size={14} />
-                  </Button>
-                  <OsIcon osName={activeConv.osName} className="size-4 shrink-0 text-muted-foreground" />
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="truncate text-sm font-semibold text-foreground">
-                        {activeConv.deviceName}
-                      </span>
-                      <Badge dot tone={activeConv.online ? 'positive' : 'neutral'}>
-                        {activeConv.online ? '在线' : '离线（排队补发）'}
-                      </Badge>
-                    </div>
-                    <div className="font-mono text-[11px] text-muted-foreground tabular-nums">
-                      {activeConv.ip || activeConv.hostname}
-                    </div>
-                  </div>
-                </>
-              }
-              right={
-                <>
-                  {notifPerm === 'default' && (
-                    <Button kind="quiet" className="h-7 px-2 text-xs" onClick={() => void requestBrowserNotify()}>
-                      <Icon name="bell" size={13} />
-                      开启系统通知
-                    </Button>
-                  )}
-                  {!rightOpen && (
-                    <div className="flex items-center gap-0.5 rounded-lg border border-border-seam bg-surface-recessed/60 p-0.5">
-                      {panelShortcuts
-                        .map((x) => (
+          {!activeConv ? (
+            <div className="flex flex-1 items-center justify-center p-8">
+              <Empty
+                title="请选择一台设备"
+                text="每台受管设备拥有独立的协助与消息会话，支持发送文字、图片、文件及处理远程协助申请。"
+              />
+            </div>
+          ) : (
+            <>
+              <PaneHeader
+                left={
+                  <DeviceIdentityHeader
+                    name={activeConv.deviceName}
+                    osName={activeConv.osName}
+                    online={activeConv.online}
+                    offlineLabel="离线（排队补发）"
+                    subtitle={activeConv.ip || activeConv.hostname}
+                    onBack={() => selectDevice('')}
+                    backLabel="返回会话列表"
+                  />
+                }
+                right={
+                  <>
+                    {notifPerm === 'default' && (
+                      <Button
+                        kind="quiet"
+                        className="h-7 px-2 text-xs"
+                        onClick={() => void requestBrowserNotify()}
+                      >
+                        <Icon name="bell" size={13} />
+                        开启系统通知
+                      </Button>
+                    )}
+                    {!rightOpen && (
+                      <div className="flex items-center gap-0.5 rounded-lg border border-border-seam bg-surface-recessed/60 p-0.5">
+                        {panelShortcuts.map((x) => (
                           <Tooltip key={x.tab} label={`在右侧打开${x.label}`}>
                             <Button
                               kind="quiet"
@@ -648,207 +530,166 @@ export function ChatWorkspacePage() {
                             </Button>
                           </Tooltip>
                         ))}
-                    </div>
-                  )}
-                  <Tooltip label={rightOpen ? '收起设备面板' : '展开设备面板'}>
-                    <Button
-                      kind={rightOpen ? 'secondary' : 'quiet'}
-                      size="icon"
-                      className="size-7"
-                      aria-label={rightOpen ? '收起设备面板' : '展开设备面板'}
-                      aria-pressed={rightOpen}
-                      onClick={() => setRightOpen((v) => !v)}
-                    >
-                      <Icon name="columns" size={14} />
-                    </Button>
-                  </Tooltip>
-                  <Tooltip label="清空会话记录">
-                    <Button
-                      kind="quiet"
-                      size="icon"
-                      className="size-7 text-muted-foreground hover:text-destructive"
-                      aria-label="清空会话"
-                      onClick={() => setClearOpen(true)}
-                    >
-                      <Icon name="delete" size={14} />
-                    </Button>
-                  </Tooltip>
-                </>
-              }
-            />
-
-            {/* Messages (token-driven stream inset) */}
-            <div
-              ref={msgsScrollRef}
-              onScroll={updateAtBottom}
-              className="ao-pane-stream min-h-0 flex-1 overflow-y-auto bg-surface-recessed/25"
-            >
-              {msgsQuery.isPending ? (
-                <PendingRows label="正在加载消息记录…" />
-              ) : msgsQuery.isError ? (
-                <Feedback title="无法加载消息记录" retry={() => void msgsQuery.refetch()}>
-                  {msgsQuery.error instanceof Error ? msgsQuery.error.message : '请求失败，请稍后重试。'}
-                </Feedback>
-              ) : messages.length === 0 ? (
-                <div className="py-16 text-center text-xs text-muted-foreground">
-                  会话记录为空。可在下方输入通知、拖拽文件或粘贴截图发送给该设备。
-                </div>
-              ) : (
-                messages.map((m, idx) => {
-                  const isAdmin = m.senderType === 'admin';
-                  const prev = messages[idx - 1];
-                  const newDay = dayKey(prev?.createdAt) !== dayKey(m.createdAt);
-                  const cont = !newDay && isContinuation(prev, m);
-                  return (
-                    <div key={m.id}>
-                      {newDay && (
-                        <div className="my-4 flex items-center gap-3 text-[11px] text-subtle-foreground first:mt-0">
-                          <span className="h-px flex-1 bg-border-seam" />
-                          <span>{formatDayLabel(m.createdAt)}</span>
-                          <span className="h-px flex-1 bg-border-seam" />
-                        </div>
-                      )}
-                    <div
-                      className={cn('flex flex-col', isAdmin ? 'items-end' : 'items-start', cont ? 'mt-1' : 'mt-3.5')}
-                    >
-                      {!cont && (
-                      <div className="mb-1 flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                        <span>{m.senderName || (isAdmin ? '管理员' : activeConv.deviceName)}</span>
-                        <span>·</span>
-                        <span>{formatClock(m.createdAt)}</span>
-                        {levelBadge(m.level)}
-                        {isAdmin && (
-                          <span>
-                            {m.deliveryState === 'acked'
-                              ? '· 已确认'
-                              : m.deliveryState === 'delivered'
-                                ? '· 已送达'
-                                : '· 排队中'}
-                          </span>
-                        )}
                       </div>
-                      )}
+                    )}
+                    <Tooltip label={rightOpen ? '收起设备面板' : '展开设备面板'}>
+                      <Button
+                        kind={rightOpen ? 'secondary' : 'quiet'}
+                        size="icon"
+                        className="size-7"
+                        aria-label={rightOpen ? '收起设备面板' : '展开设备面板'}
+                        aria-pressed={rightOpen}
+                        onClick={() => setRightOpen((v) => !v)}
+                      >
+                        <Icon name="columns" size={14} />
+                      </Button>
+                    </Tooltip>
+                    <Tooltip label="清空会话记录">
+                      <Button
+                        kind="quiet"
+                        size="icon"
+                        className="size-7 text-muted-foreground hover:text-destructive"
+                        aria-label="清空会话"
+                        onClick={() => setClearOpen(true)}
+                      >
+                        <Icon name="delete" size={14} />
+                      </Button>
+                    </Tooltip>
+                  </>
+                }
+              />
 
-                      {m.msgType === 'support_request' ? (
-                        <div className="w-full max-w-md rounded-xl border border-border-seam bg-card p-3.5 shadow-xs">
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
-                              <Icon name={m.supportKind === 'terminal' ? 'terminal' : 'device'} size={14} className="text-primary" />
-                              <span>
-                                申请{m.supportKind === 'terminal' ? '终端排查' : '远程桌面协助'}
-                              </span>
-                            </div>
-                            <Badge
-                              tone={
-                                m.supportStatus === 'pending'
-                                  ? 'warning'
-                                  : m.supportStatus === 'accepted' || m.supportStatus === 'completed'
-                                    ? 'positive'
-                                    : 'neutral'
-                              }
-                            >
-                              {m.supportStatus === 'pending'
-                                ? '待处理'
-                                : m.supportStatus === 'accepted'
-                                  ? `已接入 (${m.handlerName || '管理员'})`
-                                  : m.supportStatus === 'rejected'
-                                    ? '已婉拒'
-                                    : m.supportStatus === 'cancelled'
-                                      ? '终端已取消'
-                                      : '已完成'}
-                            </Badge>
-                          </div>
-                          {m.content && (
-                            <Markdown text={m.content} className="mt-2 text-xs" />
-                          )}
-                          {m.supportStatus === 'pending' && (
-                            <div className="mt-3 flex items-center gap-2">
-                              <Button kind="primary" onClick={() => void handleSupport(m, 'accept')}>
-                                立即接入
-                              </Button>
-                              <Button kind="quiet" onClick={() => void handleSupport(m, 'reject')}>
-                                婉拒
-                              </Button>
-                            </div>
-                          )}
-                          {m.supportStatus === 'accepted' && (
-                            <div className="mt-3 flex items-center gap-2">
-                              <Button kind="secondary" onClick={() => void handleSupport(m, 'complete')}>
-                                标记已完成
-                              </Button>
-                            </div>
-                          )}
-                        </div>
-                      ) : (
+              {/* Messages */}
+              <div
+                ref={msgsScrollRef}
+                onScroll={updateAtBottom}
+                className="ao-pane-stream min-h-0 flex-1 overflow-y-auto bg-surface-recessed/25"
+              >
+                {msgsQuery.isPending ? (
+                  <PendingRows label="正在加载消息记录…" />
+                ) : msgsQuery.isError ? (
+                  <Feedback title="无法加载消息记录" retry={() => void msgsQuery.refetch()}>
+                    {msgsQuery.error instanceof Error
+                      ? msgsQuery.error.message
+                      : '请求失败，请稍后重试。'}
+                  </Feedback>
+                ) : messages.length === 0 ? (
+                  <div className="py-16 text-center text-xs text-muted-foreground">
+                    会话记录为空。可在下方输入通知、拖拽文件或粘贴截图发送给该设备。
+                  </div>
+                ) : (
+                  messages.map((m, idx) => {
+                    const isAdmin = m.senderType === 'admin';
+                    const prev = messages[idx - 1];
+                    const newDay = dayKey(prev?.createdAt) !== dayKey(m.createdAt);
+                    const cont = !newDay && isContinuation(prev, m);
+                    return (
+                      <div key={m.id}>
+                        {newDay && (
+                          <DayDivider label={formatDayLabel(m.createdAt)} className="first:mt-0" />
+                        )}
                         <div
                           className={cn(
-                            'max-w-[75%] rounded-2xl px-3.5 py-2.5 text-xs shadow-xs',
-                            isAdmin
-                              ? 'bg-primary text-primary-foreground'
-                              : 'border border-border-seam bg-card text-foreground',
+                            'flex flex-col',
+                            isAdmin ? 'items-end' : 'items-start',
+                            cont ? 'mt-1' : 'mt-3.5',
                           )}
                         >
-                          {m.content && (
-                            <Markdown
-                              text={m.content}
-                              className={cn('text-xs leading-relaxed', isAdmin && 'text-primary-foreground')}
-                            />
+                          {!cont && (
+                            <div className="mb-1 flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                              <span>
+                                {m.senderName || (isAdmin ? '管理员' : activeConv.deviceName)}
+                              </span>
+                              <span>·</span>
+                              <span>{formatClock(m.createdAt)}</span>
+                              {levelBadge(m.level)}
+                              {isAdmin && (
+                                <span>
+                                  {m.deliveryState === 'acked'
+                                    ? '· 已确认'
+                                    : m.deliveryState === 'delivered'
+                                      ? '· 已送达'
+                                      : '· 排队中'}
+                                </span>
+                              )}
+                            </div>
                           )}
-                          {m.attachment && (
-                            <AttachmentBubble token={token} att={m.attachment} />
+
+                          {m.msgType === 'support_request' ? (
+                            <SupportRequestCard
+                              message={m}
+                              onAction={(msg, action) => void handleSupport(msg, action)}
+                            />
+                          ) : (
+                            <div
+                              className={cn(
+                                'max-w-[75%] rounded-2xl px-3.5 py-2.5 text-xs shadow-xs',
+                                isAdmin
+                                  ? 'bg-primary text-primary-foreground'
+                                  : 'border border-border-seam bg-card text-foreground',
+                              )}
+                            >
+                              {m.content && (
+                                <Markdown
+                                  text={m.content}
+                                  className={cn(
+                                    'text-xs leading-relaxed',
+                                    isAdmin && 'text-primary-foreground',
+                                  )}
+                                />
+                              )}
+                              {m.attachment && <AttachmentBubble token={token} att={m.attachment} />}
+                            </div>
                           )}
                         </div>
-                      )}
-                    </div>
-                    </div>
-                  );
-                })
-              )}
-              <div ref={listBottomRef} />
-            </div>
-            <ScrollToBottomButton
-              visible={!atBottom}
-              label="滚动到底部"
-              onClick={scrollToBottom}
-            />
-
-            {/* Composer (token-aligned inset) */}
-            <div className="shrink-0 bg-surface-recessed/25 px-[var(--ao-space-pane-pad-x)] pb-4 pt-2">
-              <div className="rounded-xl border border-border-seam bg-card p-3 shadow-xs">
-                {stagedFile && (
-                  <div className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-border-seam bg-surface-recessed px-3 py-1.5 text-xs">
-                    <div className="flex min-w-0 items-center gap-2">
-                      <Icon name={stagedFile.type.startsWith('image/') ? 'eye' : 'file'} size={14} className="text-primary" />
-                      <span className="truncate font-medium">{stagedFile.name || 'clipboard-image.png'}</span>
-                      <span className="text-muted-foreground">({formatBytes(stagedFile.size)})</span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setStagedFile(null)}
-                      className="cursor-pointer text-muted-foreground hover:text-foreground"
-                    >
-                      移除
-                    </button>
-                  </div>
+                      </div>
+                    );
+                  })
                 )}
+                <div ref={listBottomRef} />
+              </div>
 
-                <Textarea
-                  rows={2}
-                  value={draft}
-                  onChange={(e) => setDraft(e.target.value)}
-                  onPaste={handlePaste}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.shiftKey) {
-                      e.preventDefault();
-                      void handleSend();
-                    }
-                  }}
-                  placeholder={`输入消息，拖拽文件或 Ctrl+V 粘贴截图发送给 ${activeConv.deviceName}…`}
-                  className="min-h-[48px] w-full resize-none border-0 bg-transparent px-1 py-0.5 text-xs shadow-none focus-visible:ring-0"
-                />
+              <ScrollToBottomButton
+                visible={showScrollToBottom}
+                label="滚动到底部"
+                onClick={scrollToBottom}
+              />
 
-                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-border-seam/60 pt-2 text-xs">
-                  <div className="flex items-center gap-2">
+              <ComposerFrame
+                className="border-t-0 bg-surface-recessed/25 px-[var(--ao-space-pane-pad-x)] pb-4 pt-2"
+                value={draft}
+                onChange={setDraft}
+                onSubmit={() => void handleSend()}
+                onPaste={handlePaste}
+                placeholder={`输入消息，拖拽文件或 Ctrl+V 粘贴截图发送给 ${activeConv.deviceName}…`}
+                attachments={
+                  stagedFile ? (
+                    <div className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-border-seam bg-surface-recessed px-3 py-1.5 text-xs">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <Icon
+                          name={stagedFile.type.startsWith('image/') ? 'eye' : 'file'}
+                          size={14}
+                          className="text-primary"
+                        />
+                        <span className="truncate font-medium">
+                          {stagedFile.name || 'clipboard-image.png'}
+                        </span>
+                        <span className="text-muted-foreground">
+                          ({formatBytes(stagedFile.size)})
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setStagedFile(null)}
+                        className="cursor-pointer text-muted-foreground hover:text-foreground"
+                      >
+                        移除
+                      </button>
+                    </div>
+                  ) : undefined
+                }
+                leftControls={
+                  <>
                     <input
                       ref={fileInputRef}
                       type="file"
@@ -866,10 +707,7 @@ export function ChatWorkspacePage() {
                       value={level}
                       onValueChange={(v) => setLevel(v as 'info' | 'warning' | 'urgent')}
                     >
-                      <SelectTrigger
-                        aria-label="通知级别"
-                        className="h-8 w-28 text-xs"
-                      >
+                      <SelectTrigger aria-label="通知级别" className="h-8 w-28 text-xs">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -885,7 +723,9 @@ export function ChatWorkspacePage() {
                       />
                       <span>需确认已读</span>
                     </label>
-                  </div>
+                  </>
+                }
+                rightControls={
                   <Button
                     kind="primary"
                     disabled={sending || (!draft.trim() && !stagedFile)}
@@ -893,36 +733,35 @@ export function ChatWorkspacePage() {
                   >
                     {sending ? '发送中…' : '发送'}
                   </Button>
-                </div>
-              </div>
-            </div>
-          </>
-        )}
-      </Card>
+                }
+              />
+            </>
+          )}
+        </Card>
 
-      {rightOpen && activeConv && (
-        <AgentRightPanel
-          tab={rightTab}
-          onTabChange={setRightTab}
-          widthPct={rightWidthPct}
-          expanded={rightFull}
-          full={rightFull}
-          onToggleFull={() => setRightFull((v) => !v)}
-          onClose={() => {
-            setRightOpen(false);
-            setRightFull(false);
-          }}
-          onStartResize={startResizeRightPanel}
-          devices={rightPanelDevices}
-          effectiveDeviceId={selectedDeviceId}
-          deviceRow={activeDeviceRow}
-          deviceDetail={deviceDetailQuery.data}
-          deviceDetailLoading={deviceDetailQuery.isPending}
-          deviceDetailFetching={deviceDetailQuery.isFetching}
-          onRefreshDeviceDetail={() => void deviceDetailQuery.refetch()}
-          onOpenDevicePicker={() => navigate(`/devices/${selectedDeviceId}`)}
-        />
-      )}
+        {rightOpen && activeConv && (
+          <DockableDevicePanel
+            tab={rightTab}
+            onTabChange={setRightTab}
+            widthPct={rightWidthPct}
+            expanded={rightFull}
+            full={rightFull}
+            onToggleFull={() => setRightFull((v) => !v)}
+            onClose={() => {
+              setRightOpen(false);
+              setRightFull(false);
+            }}
+            onStartResize={startResizeRightPanel}
+            devices={rightPanelDevices}
+            effectiveDeviceId={selectedDeviceId}
+            deviceRow={activeDeviceRow}
+            deviceDetail={deviceDetailQuery.data}
+            deviceDetailLoading={deviceDetailQuery.isPending}
+            deviceDetailFetching={deviceDetailQuery.isFetching}
+            onRefreshDeviceDetail={() => void deviceDetailQuery.refetch()}
+            onOpenDevicePicker={() => navigate(`/devices/${selectedDeviceId}`)}
+          />
+        )}
       </div>
 
       <ConfirmDialog
@@ -947,7 +786,6 @@ export function ChatWorkspacePage() {
           }}
         />
       )}
-
     </SplitWorkspace>
   );
 }

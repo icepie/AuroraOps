@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Button, Checkbox, Icon, Input, SegmentedControl, appToast } from '../../components/ui';
-import { AdminDialog } from '../admin/AdminDialog';
+import { AdminDialog } from '../../components/patterns/FormDialog';
 
 export interface ExportColumnDef<T> {
   key: string;

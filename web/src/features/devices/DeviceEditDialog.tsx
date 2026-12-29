@@ -5,7 +5,7 @@ import { saveDevice } from '../../api/operations';
 import { AlertBanner, Icon, Input, appToast } from '../../components/ui';
 import { FormField, SingleSelect } from '../../components/patterns';
 import { flattenLocationChoices } from '../locations/data';
-import { AdminDialog, areDraftsDifferent, FormActions } from '../admin/AdminDialog';
+import { AdminDialog, areDraftsDifferent, FormActions } from '../../components/patterns/FormDialog';
 import { flatten, type Department } from '../admin/data';
 import { Failed } from '../admin';
 

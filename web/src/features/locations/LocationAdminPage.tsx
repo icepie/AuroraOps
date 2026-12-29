@@ -35,7 +35,7 @@ import { CatalogIcon, defaultLocationIcon } from '../../components/icon-library'
 import { StatusDot } from '../devices/monitor-primitives';
 import { useAccess } from '../../state/access';
 import { useSession } from '../../state/session';
-import { AdminDialog, areDraftsDifferent, FormActions } from '../admin/AdminDialog';
+import { AdminDialog, areDraftsDifferent, FormActions } from '../../components/patterns/FormDialog';
 import { Failed, Panel, StateField, Status, Unavailable, useExpired } from '../admin';
 import * as api from './data';
 

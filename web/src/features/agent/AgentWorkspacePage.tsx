@@ -54,6 +54,13 @@ import {
   appToast,
 } from '../../components/ui';
 import { TooltipProvider } from '../../components/bb/tooltip';
+import { useResizableSplit } from '../../components/patterns/workspace';
+import {
+  EMPTY_FILE_TABS,
+  readFileTabs,
+  writeFileTabs,
+  type FileTabState,
+} from './file-tabs-storage';
 import {
   AgentChatPane,
   AgentRightPanel,
@@ -101,43 +108,6 @@ import type { SubagentRun } from './rdev';
 
 const HISTORY_PAGE = 80;
 const EMPTY_IMAGES: AgentImageAttachment[] = [];
-
-/* Per-thread right-panel file tabs, persisted in localStorage so a refresh
- * restores the open preview set and the active file. */
-const FILE_TABS_KEY = 'auroraops.agent.file-tabs.v1';
-interface FileTabState {
-  threadId: number | null;
-  tabs: string[];
-  active: string | null;
-}
-const EMPTY_FILE_TABS: FileTabState = { threadId: null, tabs: [], active: null };
-
-function readFileTabs(threadId: number | null): { tabs: string[]; active: string | null } {
-  if (threadId === null) return { tabs: [], active: null };
-  try {
-    const all = JSON.parse(localStorage.getItem(FILE_TABS_KEY) || '{}') as Record<string, unknown>;
-    const entry = all[String(threadId)] as { tabs?: unknown; active?: unknown } | undefined;
-    const tabs = Array.isArray(entry?.tabs)
-      ? entry.tabs.filter((x): x is string => typeof x === 'string' && x.length > 0)
-      : [];
-    const active = typeof entry?.active === 'string' && tabs.includes(entry.active) ? entry.active : null;
-    return { tabs, active };
-  } catch {
-    return { tabs: [], active: null };
-  }
-}
-
-function writeFileTabs(threadId: number | null, state: { tabs: string[]; active: string | null }) {
-  if (threadId === null) return;
-  try {
-    const all = JSON.parse(localStorage.getItem(FILE_TABS_KEY) || '{}') as Record<string, unknown>;
-    if (state.tabs.length === 0) delete all[String(threadId)];
-    else all[String(threadId)] = { tabs: state.tabs, active: state.active };
-    localStorage.setItem(FILE_TABS_KEY, JSON.stringify(all));
-  } catch {
-    /* ignore quota errors */
-  }
-}
 
 type RightPanelTab = AgentRightPanelTab | null;
 type SlashCommand = AgentSlashCommand;
@@ -377,16 +347,15 @@ export function AgentWorkspacePage() {
   const verticalPanelDock = panelDock === 'top' || panelDock === 'bottom';
   const panelBeforeChat = panelDock === 'left' || panelDock === 'top';
   const panelExpanded = panelFull || (narrow && rightTab !== null);
-  const [panelWidthPct, setPanelWidthPct] = useState<number>(() => {
-    try {
-      const saved = Number(window.localStorage.getItem('auroraops.agent.panelWidthPct'));
-      if (saved >= 28 && saved <= 72) return saved;
-    } catch {
-      /* ignore */
-    }
-    return 46;
-  });
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const { sizePct: panelWidthPct, startResize: startPanelResize } = useResizableSplit({
+    containerRef,
+    initialPct: 46,
+    minPct: 28,
+    maxPct: 72,
+    dock: panelDock,
+    storageKey: 'auroraops.agent.panelWidthPct',
+  });
 
   const commitSidebarWidth = useCallback((nextWidth: number) => {
     setSidebarWidth(nextWidth);
@@ -396,38 +365,6 @@ export function AgentWorkspacePage() {
       /* ignore */
     }
   }, []);
-
-  const startPanelResize = (e: React.PointerEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    const container = containerRef.current;
-    if (!container) return;
-    const rect = container.getBoundingClientRect();
-    const vertical = panelDock === 'top' || panelDock === 'bottom';
-    let lastPct = panelWidthPct;
-    const onMove = (ev: PointerEvent) => {
-      let pct: number;
-      if (vertical) {
-        const px = panelDock === 'top' ? ev.clientY - rect.top : rect.bottom - ev.clientY;
-        pct = (px / rect.height) * 100;
-      } else {
-        const px = panelDock === 'left' ? ev.clientX - rect.left : rect.right - ev.clientX;
-        pct = (px / rect.width) * 100;
-      }
-      lastPct = Math.max(28, Math.min(72, pct));
-      setPanelWidthPct(lastPct);
-    };
-    const onUp = () => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-      try {
-        window.localStorage.setItem('auroraops.agent.panelWidthPct', String(Math.round(lastPct)));
-      } catch {
-        /* ignore */
-      }
-    };
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-  };
 
   /* Mod+J toggles the right panel (skipped while typing). */
   useEffect(() => {

@@ -14,7 +14,7 @@ import {
   Input,
   PendingRows,
 } from '../../components/ui';
-import { AdminDialog, FormActions } from '../admin/AdminDialog';
+import { AdminDialog, FormActions } from '../../components/patterns/FormDialog';
 import { useSession } from '../../state/session';
 
 export interface ServerStorageInfo {

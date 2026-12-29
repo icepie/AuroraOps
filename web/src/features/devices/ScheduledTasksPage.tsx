@@ -27,7 +27,7 @@ import {
   type IconName,
 } from '../../components/ui';
 import { useSession } from '../../state/session';
-import { AdminDialog, FormActions } from '../admin/AdminDialog';
+import { AdminDialog, FormActions } from '../../components/patterns/FormDialog';
 import { overlayDeviceStatuses } from './status-stream';
 import { useDeviceStatus } from './use-device-status';
 

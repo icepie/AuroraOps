@@ -33,7 +33,7 @@ import {
 import { PageContent, PageHeader, PageShell, SingleSelect } from '../../../components/patterns';
 import { useAccess } from '../../../state/access';
 import { useSession } from '../../../state/session';
-import { AdminDialog, areDraftsDifferent, FormActions } from '../../admin/AdminDialog';
+import { AdminDialog, areDraftsDifferent, FormActions } from '../../../components/patterns/FormDialog';
 import { Failed } from '../../admin';
 import { flattenLocationChoices } from '../../locations/data';
 import { DeviceObservedInventorySection } from '../../inventory/ObservedInventoryPanel';
