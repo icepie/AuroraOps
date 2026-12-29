@@ -1499,6 +1499,7 @@ mod tests {
                     allowed_read_uids: vec![],
                     allowed_write_uids: vec![999_999], // block write from current UID
                     require_same_uid: false,
+                    ..Default::default()
                 },
             })
             .unwrap(),

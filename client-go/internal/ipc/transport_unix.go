@@ -80,6 +80,9 @@ func inspectPeer(conn net.Conn, policy AccessPolicy) (CallerIdentity, error) {
 		return CallerIdentity{}, fmt.Errorf("peer uid %d denied IPC access", peerUID)
 	}
 	writeAllowed := peerUID == 0 || peerUID == selfUID || slices.Contains(policy.AllowedWriteUIDs, peerUID)
+	if !writeAllowed && policy.AllowLocalDesktopWriters && len(policy.AllowedWriteUIDs) == 0 && !policy.RequireSameUID && peerUID >= 1000 {
+		writeAllowed = true
+	}
 	if len(policy.AllowedWriteUIDs) > 0 && !slices.Contains(policy.AllowedWriteUIDs, peerUID) {
 		writeAllowed = false
 	}

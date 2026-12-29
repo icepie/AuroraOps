@@ -98,10 +98,11 @@ type Server struct {
 }
 
 type AccessPolicy struct {
-	AllowedReadUIDs    []int // empty => same UID as service or root
-	AllowedWriteUIDs   []int // empty => same UID as service or root
-	RequireSameUID     bool
-	WindowsOperatorSID string // scoped named user for the SCM pipe; ignored on Unix
+	AllowedReadUIDs          []int // empty => same UID as service or root
+	AllowedWriteUIDs         []int // empty => same UID as service or root
+	RequireSameUID           bool
+	AllowLocalDesktopWriters bool   // standard root service mode: permit local desktop UIDs (>=1000) to use GUI write IPC
+	WindowsOperatorSID       string // scoped named user for the SCM pipe; ignored on Unix
 }
 
 func NewServer(addr string, policy AccessPolicy, handler HandlerFunc) *Server {

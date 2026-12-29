@@ -125,6 +125,9 @@ func parseServiceFlags(args []string) (service.Config, error) {
 		Version:    version,
 		CoreName:   "go",
 		GUIName:    "mygo",
+		AccessPolicy: ipc.AccessPolicy{
+			AllowLocalDesktopWriters: os.Geteuid() == 0,
+		},
 	}, nil
 }
 

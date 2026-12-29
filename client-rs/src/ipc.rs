@@ -84,6 +84,7 @@ pub struct AccessPolicy {
     pub allowed_read_uids: Vec<u32>,
     pub allowed_write_uids: Vec<u32>,
     pub require_same_uid: bool,
+    pub allow_local_desktop_writers: bool,
 }
 
 pub fn is_write_method(method: &str) -> bool {
@@ -249,14 +250,7 @@ pub fn call_sync<P: Serialize, R: DeserializeOwned>(
 }
 
 #[cfg(unix)]
-pub fn inspect_unix_peer(
-    stream: &tokio::net::UnixStream,
-    policy: &AccessPolicy,
-) -> Result<CallerIdentity> {
-    let cred = stream.peer_cred().context("read SO_PEERCRED")?;
-    let peer_uid = cred.uid();
-    let self_uid = unsafe { libc::geteuid() };
-
+fn evaluate_unix_peer(peer_uid: u32, self_uid: u32, policy: &AccessPolicy) -> Result<bool> {
     let mut read_allowed =
         peer_uid == 0 || peer_uid == self_uid || policy.allowed_read_uids.contains(&peer_uid);
     if !read_allowed && policy.allowed_read_uids.is_empty() && !policy.require_same_uid {
@@ -268,9 +262,30 @@ pub fn inspect_unix_peer(
 
     let mut write_allowed =
         peer_uid == 0 || peer_uid == self_uid || policy.allowed_write_uids.contains(&peer_uid);
+    if !write_allowed
+        && policy.allow_local_desktop_writers
+        && policy.allowed_write_uids.is_empty()
+        && !policy.require_same_uid
+        && peer_uid >= 1000
+    {
+        write_allowed = true;
+    }
     if !policy.allowed_write_uids.is_empty() && !policy.allowed_write_uids.contains(&peer_uid) {
         write_allowed = false;
     }
+
+    Ok(write_allowed)
+}
+
+#[cfg(unix)]
+pub fn inspect_unix_peer(
+    stream: &tokio::net::UnixStream,
+    policy: &AccessPolicy,
+) -> Result<CallerIdentity> {
+    let cred = stream.peer_cred().context("read SO_PEERCRED")?;
+    let peer_uid = cred.uid();
+    let self_uid = unsafe { libc::geteuid() };
+    let write_allowed = evaluate_unix_peer(peer_uid, self_uid, policy)?;
 
     Ok(CallerIdentity {
         uid: peer_uid,
@@ -278,6 +293,41 @@ pub fn inspect_unix_peer(
         pid: cred.pid().unwrap_or(0),
         is_writer: write_allowed,
     })
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn root_service_allows_local_desktop_writer_when_enabled() {
+        let policy = AccessPolicy {
+            allow_local_desktop_writers: true,
+            ..Default::default()
+        };
+        assert!(evaluate_unix_peer(1000, 0, &policy).unwrap());
+        assert!(!evaluate_unix_peer(33, 0, &policy).unwrap());
+    }
+
+    #[test]
+    fn default_and_system_policies_reject_unlisted_desktop_writer() {
+        let default_policy = AccessPolicy::default();
+        assert!(!evaluate_unix_peer(1000, 0, &default_policy).unwrap());
+
+        let locked_policy = AccessPolicy {
+            require_same_uid: true,
+            allow_local_desktop_writers: true,
+            ..Default::default()
+        };
+        assert!(evaluate_unix_peer(1000, 0, &locked_policy).is_err());
+
+        let explicit_list = AccessPolicy {
+            allowed_write_uids: vec![999_999],
+            allow_local_desktop_writers: true,
+            ..Default::default()
+        };
+        assert!(!evaluate_unix_peer(1000, 0, &explicit_list).unwrap());
+    }
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize)]

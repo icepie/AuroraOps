@@ -265,7 +265,19 @@ fn run_service_daemon(
             version: VERSION.to_string(),
             core_name: "rust".to_string(),
             gui_name: gui_name.to_string(),
-            access_policy: ipc::AccessPolicy::default(),
+            access_policy: ipc::AccessPolicy {
+                allow_local_desktop_writers: {
+                    #[cfg(unix)]
+                    {
+                        unsafe { libc::geteuid() == 0 }
+                    }
+                    #[cfg(not(unix))]
+                    {
+                        false
+                    }
+                },
+                ..Default::default()
+            },
             machine_origin: None,
             disable_discovery: false,
             external_weylus_addr: None,
