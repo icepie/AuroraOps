@@ -1,10 +1,10 @@
 import {
+  useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
   type DragEvent,
-  type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, createApiClient } from '../../api/client';
@@ -153,7 +153,6 @@ export function WallpaperSettingsPage() {
   const [wm, setWm] = useState<WallpaperWatermarkConfig>(() => ({
     ...DEFAULT_WATERMARK_CONFIG,
   }));
-  const [wmDragging, setWmDragging] = useState(false);
   const [compositing, setCompositing] = useState(false);
 
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
@@ -484,41 +483,10 @@ export function WallpaperSettingsPage() {
     },
   });
 
-  // Pointer drag handler for single-mode watermark positioning on the 16:9 monitor
-  const updateWatermarkPosFromPointer = (clientX: number, clientY: number) => {
-    const el = monitorRef.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return;
-    const xPct = Math.round(Math.min(96, Math.max(4, ((clientX - rect.left) / rect.width) * 100)));
-    const yPct = Math.round(Math.min(92, Math.max(6, ((clientY - rect.top) / rect.height) * 100)));
-    setWm((prev) => ({ ...prev, xPct, yPct }));
-  };
-
-  const handleWatermarkPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (wm.layout !== 'single') return;
-    e.stopPropagation();
-    e.currentTarget.setPointerCapture(e.pointerId);
-    setWmDragging(true);
-    updateWatermarkPosFromPointer(e.clientX, e.clientY);
-  };
-
-  const handleWatermarkPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (!wmDragging) return;
-    e.stopPropagation();
-    updateWatermarkPosFromPointer(e.clientX, e.clientY);
-  };
-
-  const handleWatermarkPointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (!wmDragging) return;
-    e.stopPropagation();
-    try {
-      e.currentTarget.releasePointerCapture(e.pointerId);
-    } catch {
-      // ignore
-    }
-    setWmDragging(false);
-  };
+  const handleWatermarkChange = useCallback((patch: Partial<WallpaperWatermarkConfig>) => {
+    studioTouched.current = true;
+    setWm((prev) => ({ ...prev, ...patch }));
+  }, []);
 
   const filteredDevices = useMemo(() => {
     const q = deviceSearch.trim().toLowerCase();
@@ -709,14 +677,11 @@ export function WallpaperSettingsPage() {
                 onImageLoaded={setImageDims}
                 watermarkActive={watermarkActive}
                 wm={wm}
-                wmDragging={wmDragging}
                 showWmLogo={showWmLogo}
                 showWmText={showWmText}
                 logoPreview={logoPreview}
                 previewWatermarkText={previewWatermarkText}
-                onWatermarkPointerDown={handleWatermarkPointerDown}
-                onWatermarkPointerMove={handleWatermarkPointerMove}
-                onWatermarkPointerUp={handleWatermarkPointerUp}
+                onWatermarkChange={handleWatermarkChange}
               />
               <details className="rounded-xl border border-border-seam p-3">
                 <summary className="cursor-pointer text-sm font-medium">水印设置{wm.mode !== 'off' ? ' · 已配置' : ''}</summary>
@@ -727,7 +692,7 @@ export function WallpaperSettingsPage() {
                     <span className="text-xs font-semibold text-foreground">水印设置</span>
                     {watermarkActive && wm.layout === 'single' && (
                       <span className="text-[11px] text-muted-foreground">
-                        可在上方屏幕中直接拖拽水印调整位置
+                        画布支持自由拖拽定位、四角缩放、顶部旋转及方向键微调（自动居中吸附）
                       </span>
                     )}
                   </div>

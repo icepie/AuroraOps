@@ -4,11 +4,11 @@ import {
   useRef,
   useState,
   type DragEvent,
-  type PointerEvent,
   type RefObject,
 } from 'react';
 import { Badge, Button, Icon, Input, cn } from '../../../components/ui';
 import type { WallpaperWatermarkConfig } from '../wallpaper-watermark';
+import { WallpaperWatermarkEditor } from './WallpaperWatermarkEditor';
 import {
   FIT_MODES,
   MULTI_ASPECT_COMPARE_IDS,
@@ -32,16 +32,13 @@ export interface WallpaperPreviewSurfaceProps {
   fit: FitMode;
   watermarkActive: boolean;
   wm: WallpaperWatermarkConfig;
-  wmDragging?: boolean;
   showWmLogo: boolean;
   showWmText: boolean;
   logoPreview: string;
   previewWatermarkText: string;
   interactiveWatermark?: boolean;
   onImageLoaded?: (dims: { w: number; h: number }) => void;
-  onWatermarkPointerDown?: (e: PointerEvent<HTMLDivElement>) => void;
-  onWatermarkPointerMove?: (e: PointerEvent<HTMLDivElement>) => void;
-  onWatermarkPointerUp?: (e: PointerEvent<HTMLDivElement>) => void;
+  onWatermarkChange?: (patch: Partial<WallpaperWatermarkConfig>) => void;
   className?: string;
 }
 
@@ -59,20 +56,18 @@ export function WallpaperPreviewSurface({
   fit,
   watermarkActive,
   wm,
-  wmDragging = false,
   showWmLogo,
   showWmText,
   logoPreview,
   previewWatermarkText,
   interactiveWatermark = false,
   onImageLoaded,
-  onWatermarkPointerDown,
-  onWatermarkPointerMove,
-  onWatermarkPointerUp,
+  onWatermarkChange,
   className,
 }: WallpaperPreviewSurfaceProps) {
   const internalRef = useRef<HTMLDivElement | null>(null);
   const [boxSize, setBoxSize] = useState<{ w: number; h: number }>({ w: 640, h: 360 });
+  const [wmSelected, setWmSelected] = useState(true);
 
   useEffect(() => {
     const el = surfaceRef?.current ?? internalRef.current;
@@ -134,7 +129,16 @@ export function WallpaperPreviewSurface({
     <div
       ref={setRefs}
       style={{ aspectRatio: `${targetResolution.width} / ${targetResolution.height}` }}
-      className={cn('relative w-full overflow-hidden bg-zinc-950 select-none', className)}
+      onClick={() => {
+        if (interactiveWatermark && watermarkActive && wm.layout === 'single') {
+          setWmSelected(false);
+        }
+      }}
+      className={cn(
+        'ao-wp-surface relative w-full overflow-hidden bg-zinc-950 select-none',
+        interactiveWatermark && !wmSelected && 'ao-wp-wm-unselected',
+        className,
+      )}
     >
       {previewReady && (
         <>
@@ -199,50 +203,54 @@ export function WallpaperPreviewSurface({
 
           {/* Live Watermark Overlay */}
           {watermarkActive && wm.layout === 'single' && (
-            <div
-              onPointerDown={interactiveWatermark ? onWatermarkPointerDown : undefined}
-              onPointerMove={interactiveWatermark ? onWatermarkPointerMove : undefined}
-              onPointerUp={interactiveWatermark ? onWatermarkPointerUp : undefined}
-              onPointerCancel={interactiveWatermark ? onWatermarkPointerUp : undefined}
-              style={{
-                left: `${wm.xPct}%`,
-                top: `${wm.yPct}%`,
-                opacity: wm.opacity,
-                transform: `translate(-50%, -50%) rotate(${wm.angle}deg)`,
-              }}
-              title={interactiveWatermark ? '按住鼠标可直接拖拽调整水印位置' : undefined}
-              className={cn(
-                'absolute z-10 flex flex-col items-center gap-1 rounded-md px-2 py-1 transition-shadow',
-                interactiveWatermark && 'cursor-grab border border-dashed active:cursor-grabbing',
-                interactiveWatermark &&
-                  (wmDragging
-                    ? 'border-sky-400 bg-black/25 shadow-lg'
-                    : 'border-white/30 hover:border-sky-400/80 hover:bg-black/15'),
-                !interactiveWatermark && 'pointer-events-none',
-              )}
-            >
-              {showWmLogo && (
-                <img
-                  src={logoPreview}
-                  alt="水印 Logo"
-                  draggable={false}
-                  style={{ width: `${singleLogoPx}px` }}
-                  className="h-auto object-contain"
-                />
-              )}
-              {showWmText && (
-                <div
-                  style={{
-                    color: wm.color,
-                    fontSize: `${singleFontPx}px`,
-                    textShadow: '0 1px 4px rgba(0,0,0,0.55)',
-                  }}
-                  className="whitespace-pre-wrap text-center font-semibold leading-tight"
-                >
-                  {previewWatermarkText}
-                </div>
-              )}
-            </div>
+            interactiveWatermark && onWatermarkChange ? (
+              <WallpaperWatermarkEditor
+                containerRef={internalRef}
+                boxSize={boxSize}
+                wm={wm}
+                showWmLogo={showWmLogo}
+                showWmText={showWmText}
+                logoPreview={logoPreview}
+                previewWatermarkText={previewWatermarkText}
+                singleFontPx={singleFontPx}
+                singleLogoPx={singleLogoPx}
+                selected={wmSelected}
+                onSelect={setWmSelected}
+                onChangeWatermark={onWatermarkChange}
+              />
+            ) : (
+              <div
+                style={{
+                  left: `${wm.xPct}%`,
+                  top: `${wm.yPct}%`,
+                  opacity: wm.opacity,
+                  transform: `translate(-50%, -50%) rotate(${wm.angle}deg)`,
+                }}
+                className="pointer-events-none absolute z-10 flex w-max max-w-[88%] flex-col items-center gap-1 rounded-md px-2 py-1"
+              >
+                {showWmLogo && (
+                  <img
+                    src={logoPreview}
+                    alt="水印 Logo"
+                    draggable={false}
+                    style={{ width: `${singleLogoPx}px` }}
+                    className="h-auto object-contain"
+                  />
+                )}
+                {showWmText && (
+                  <div
+                    style={{
+                      color: wm.color,
+                      fontSize: `${singleFontPx}px`,
+                      textShadow: '0 1px 4px rgba(0,0,0,0.55)',
+                    }}
+                    className="whitespace-pre-wrap text-center font-semibold leading-tight"
+                  >
+                    {previewWatermarkText}
+                  </div>
+                )}
+              </div>
+            )
           )}
 
           {watermarkActive && wm.layout === 'tile' && (
@@ -323,14 +331,11 @@ export interface WallpaperMonitorPreviewProps {
   onImageLoaded: (dims: { w: number; h: number }) => void;
   watermarkActive: boolean;
   wm: WallpaperWatermarkConfig;
-  wmDragging: boolean;
   showWmLogo: boolean;
   showWmText: boolean;
   logoPreview: string;
   previewWatermarkText: string;
-  onWatermarkPointerDown: (e: PointerEvent<HTMLDivElement>) => void;
-  onWatermarkPointerMove: (e: PointerEvent<HTMLDivElement>) => void;
-  onWatermarkPointerUp: (e: PointerEvent<HTMLDivElement>) => void;
+  onWatermarkChange: (patch: Partial<WallpaperWatermarkConfig>) => void;
 }
 
 export function WallpaperMonitorPreview({
@@ -351,14 +356,11 @@ export function WallpaperMonitorPreview({
   onImageLoaded,
   watermarkActive,
   wm,
-  wmDragging,
   showWmLogo,
   showWmText,
   logoPreview,
   previewWatermarkText,
-  onWatermarkPointerDown,
-  onWatermarkPointerMove,
-  onWatermarkPointerUp,
+  onWatermarkChange,
 }: WallpaperMonitorPreviewProps) {
   const [customOpen, setCustomOpen] = useState(false);
   const [customWidth, setCustomWidth] = useState(String(targetResolution.width));
@@ -610,16 +612,13 @@ export function WallpaperMonitorPreview({
               fit={fit}
               watermarkActive={watermarkActive}
               wm={wm}
-              wmDragging={wmDragging}
               showWmLogo={showWmLogo}
               showWmText={showWmText}
               logoPreview={logoPreview}
               previewWatermarkText={previewWatermarkText}
               interactiveWatermark
               onImageLoaded={onImageLoaded}
-              onWatermarkPointerDown={onWatermarkPointerDown}
-              onWatermarkPointerMove={onWatermarkPointerMove}
-              onWatermarkPointerUp={onWatermarkPointerUp}
+              onWatermarkChange={onWatermarkChange}
             />
           ) : (
             <div

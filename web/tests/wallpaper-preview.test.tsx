@@ -79,6 +79,7 @@ describe('WallpaperMonitorPreview resolution switching', () => {
     const monitorRef = useRef<HTMLDivElement>(null);
     const [res, setRes] = useState<PreviewResolution>(DEFAULT_PREVIEW_RESOLUTION);
     const [fit, setFit] = useState<FitMode>('fill');
+    const [wm, setWm] = useState({ ...DEFAULT_WATERMARK_CONFIG, mode: 'text' as const, xPct: 50, yPct: 50 });
     return (
       <WallpaperMonitorPreview
         monitorRef={monitorRef}
@@ -95,16 +96,13 @@ describe('WallpaperMonitorPreview resolution switching', () => {
         onDrop={() => {}}
         onPickLocalFile={() => {}}
         onImageLoaded={() => {}}
-        watermarkActive={false}
-        wm={DEFAULT_WATERMARK_CONFIG}
-        wmDragging={false}
+        watermarkActive
+        wm={wm}
         showWmLogo={false}
-        showWmText={false}
+        showWmText
         logoPreview=""
-        previewWatermarkText=""
-        onWatermarkPointerDown={() => {}}
-        onWatermarkPointerMove={() => {}}
-        onWatermarkPointerUp={() => {}}
+        previewWatermarkText="脉点终端 · 内部专用"
+        onWatermarkChange={(patch) => setWm((prev) => ({ ...prev, ...patch }))}
       />
     );
   }
@@ -144,5 +142,14 @@ describe('WallpaperMonitorPreview resolution switching', () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
     });
     expect(container.querySelector('[role="dialog"][aria-label="壁纸全屏预览"]')).toBeNull();
+
+    // Watermark editor supports keyboard arrow nudging and clean w-max sizing
+    const wmEl = container.querySelector<HTMLDivElement>('[role="button"][aria-label*="可拖拽水印"]');
+    expect(wmEl).not.toBeNull();
+    expect(wmEl!.className).toContain('w-max');
+    act(() => {
+      wmEl!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', shiftKey: true, bubbles: true }));
+    });
+    expect(wmEl!.style.left).toBe('48%');
   });
 });

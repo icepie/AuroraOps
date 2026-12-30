@@ -1,0 +1,61 @@
+/* Clean Figma-style theme overrides for Moveable inside wallpaper preview canvas. */
+.ao-wp-surface .moveable-control-box {
+  --moveable-color: #38bdf8;
+  z-index: 20 !important;
+}
+
+.ao-wp-surface .moveable-line {
+  background: rgba(56, 189, 248, 0.92) !important;
+  height: 1.5px !important;
+}
+
+.ao-wp-surface .moveable-line.moveable-rotation-line {
+  width: 1.5px !important;
+  height: 24px !important;
+  top: -24px !important;
+  background: rgba(56, 189, 248, 0.9) !important;
+}
+
+.ao-wp-surface .moveable-control {
+  width: 10px !important;
+  height: 10px !important;
+  margin-top: -5px !important;
+  margin-left: -5px !important;
+  border-radius: 9999px !important;
+  border: 2px solid #0284c7 !important;
+  background: #ffffff !important;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45) !important;
+}
+
+.ao-wp-surface .moveable-rotation .moveable-rotation-control {
+  width: 14px !important;
+  height: 14px !important;
+  margin-left: -7px !important;
+  margin-top: -7px !important;
+  border: 2px solid #0284c7 !important;
+  background: #ffffff !important;
+  box-shadow: 0 1px 5px rgba(0, 0, 0, 0.45) !important;
+  cursor: grab !important;
+}
+
+.ao-wp-surface .moveable-rotation .moveable-rotation-control:active {
+  cursor: grabbing !important;
+}
+
+.ao-wp-surface .moveable-guideline.moveable-bold {
+  background: #facc15 !important;
+}
+
+.ao-wp-surface .moveable-guideline {
+  background: rgba(250, 204, 21, 0.85) !important;
+}
+
+.ao-wp-surface .moveable-guideline-group {
+  pointer-events: none !important;
+}
+
+/* Hide handles cleanly when watermark is unselected, while keeping Moveable ready for instant drag. */
+.ao-wp-surface.ao-wp-wm-unselected .moveable-control-box {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
