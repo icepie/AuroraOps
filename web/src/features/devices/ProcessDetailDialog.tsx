@@ -436,15 +436,15 @@ export function ProcessDetailDialog({
                 {loading && !detail ? '正在加载…' : '暂无直接子进程'}
               </p>
             ) : (
-              <div className="max-h-52 overflow-y-auto rounded-md border border-border-seam">
-                <table className="w-full text-left text-xs">
-                  <thead className="sticky top-0 border-b border-border-seam bg-surface-recessed text-2xs text-muted-foreground">
+              <div className="max-h-52 overflow-y-auto rounded-md border border-border-seam bg-card">
+                <table className="w-full border-separate border-spacing-0 text-left text-xs">
+                  <thead className="text-2xs text-muted-foreground">
                     <tr>
-                      <th className="px-2.5 py-1.5 font-medium">PID</th>
-                      <th className="px-2.5 py-1.5 font-medium">进程</th>
-                      <th className="hidden px-2.5 py-1.5 text-right font-medium sm:table-cell">线程</th>
-                      <th className="px-2.5 py-1.5 text-right font-medium">CPU</th>
-                      <th className="px-2.5 py-1.5 text-right font-medium">内存</th>
+                      <th className="sticky top-0 z-10 border-b border-border-seam bg-surface-recessed-solid px-2.5 py-1.5 font-medium">PID</th>
+                      <th className="sticky top-0 z-10 border-b border-border-seam bg-surface-recessed-solid px-2.5 py-1.5 font-medium">进程</th>
+                      <th className="sticky top-0 z-10 hidden border-b border-border-seam bg-surface-recessed-solid px-2.5 py-1.5 text-right font-medium sm:table-cell">线程</th>
+                      <th className="sticky top-0 z-10 border-b border-border-seam bg-surface-recessed-solid px-2.5 py-1.5 text-right font-medium">CPU</th>
+                      <th className="sticky top-0 z-10 border-b border-border-seam bg-surface-recessed-solid px-2.5 py-1.5 text-right font-medium">内存</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border-seam/60">
@@ -497,14 +497,14 @@ export function ProcessDetailDialog({
                 {loading && !detail ? '正在加载…' : '暂无活跃网络连接或监听套接字'}
               </p>
             ) : (
-              <div className="max-h-52 overflow-y-auto rounded-md border border-border-seam">
-                <table className="w-full text-left text-xs">
-                  <thead className="sticky top-0 border-b border-border-seam bg-surface-recessed text-2xs text-muted-foreground">
+              <div className="max-h-52 overflow-y-auto rounded-md border border-border-seam bg-card">
+                <table className="w-full border-separate border-spacing-0 text-left text-xs">
+                  <thead className="text-2xs text-muted-foreground">
                     <tr>
-                      <th className="px-2.5 py-1.5 font-medium">协议</th>
-                      <th className="px-2.5 py-1.5 font-medium">本地地址</th>
-                      <th className="px-2.5 py-1.5 font-medium">远端地址</th>
-                      <th className="px-2.5 py-1.5 text-right font-medium">状态</th>
+                      <th className="sticky top-0 z-10 border-b border-border-seam bg-surface-recessed-solid px-2.5 py-1.5 font-medium">协议</th>
+                      <th className="sticky top-0 z-10 border-b border-border-seam bg-surface-recessed-solid px-2.5 py-1.5 font-medium">本地地址</th>
+                      <th className="sticky top-0 z-10 border-b border-border-seam bg-surface-recessed-solid px-2.5 py-1.5 font-medium">远端地址</th>
+                      <th className="sticky top-0 z-10 border-b border-border-seam bg-surface-recessed-solid px-2.5 py-1.5 text-right font-medium">状态</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border-seam/60 font-mono text-2xs">

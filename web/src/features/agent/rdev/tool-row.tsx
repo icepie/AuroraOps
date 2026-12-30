@@ -80,8 +80,8 @@ function ResultCard({ tool, embedded = false }: { tool: ToolItem; embedded?: boo
   return (
     <div
       className={cn(
-        !embedded && 'overflow-hidden rounded-lg border bg-card',
-        !embedded && (tool.isError ? 'border-surface-destructive-border' : 'border-border'),
+        !embedded && 'overflow-hidden rounded-xl border bg-card shadow-2xs',
+        !embedded && (tool.isError ? 'border-surface-destructive-border bg-destructive/[0.025]' : 'border-border-seam'),
       )}
     >
       <div

@@ -165,7 +165,6 @@ export function WorkspaceShell() {
   const setTheme = useWorkspace((state) => state.setTheme);
   const layout = useWorkspace((state) => state.layout);
   const showTabs = useWorkspace((state) => state.showTabs);
-  const showAppTabs = showTabs && !isAgentWorkspace;
   const showBreadcrumbs = useWorkspace((state) => state.showBreadcrumbs);
   const locked = useWorkspace((state) => state.locked);
   const lockScreen = useWorkspace((state) => state.lockScreen);
@@ -937,12 +936,6 @@ export function WorkspaceShell() {
     </nav>
   );
 
-  const isDeviceWorkspace =
-    location.pathname === '/ops/desktop' ||
-    location.pathname === '/ops/terminal' ||
-    location.pathname === '/ops/files' ||
-    location.pathname === '/ops/telemetry' ||
-    location.pathname === '/ops/chat';
   const isViewportLocked = isAgentWorkspace || location.pathname === '/ops/chat';
 
   return (
@@ -994,7 +987,7 @@ export function WorkspaceShell() {
               {sidebarNode}
               <div className="workspace-body">
                 {showBreadcrumbs && <div className="admin-sub-bar">{breadcrumbsNode}</div>}
-                {access && showAppTabs && !isDeviceWorkspace && <AppTabs />}
+                {access && showTabs && <AppTabs />}
                 {mainContentNode}
               </div>
             </div>
@@ -1063,7 +1056,7 @@ export function WorkspaceShell() {
               {effectiveLayout === 'top' && showBreadcrumbs && (
                 <div className="admin-sub-bar">{breadcrumbsNode}</div>
               )}
-              {access && showAppTabs && !isDeviceWorkspace && <AppTabs />}
+              {access && showTabs && <AppTabs />}
               {mainContentNode}
             </div>
           </>

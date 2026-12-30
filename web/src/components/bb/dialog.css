@@ -125,9 +125,66 @@
   overscroll-behavior: contain;
 }
 .ao-bb-admin-body .admin-editor {
+  display: grid;
+  gap: 14px;
+  padding: 16px 18px 0;
   border: 0;
   border-radius: 0;
   background: transparent;
+}
+.ao-dialog-textfield {
+  display: grid;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--foreground);
+}
+.ao-dialog-discard {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 10px 18px;
+  background: var(--surface-warning);
+  border-bottom: 1px solid var(--surface-warning-border);
+  color: var(--warning-text);
+  font-size: 12px;
+}
+.ao-dialog-discard-copy {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+.ao-dialog-discard p {
+  margin: 0;
+  font-weight: 500;
+  line-height: 1.45;
+}
+.ao-dialog-discard-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.ao-dialog-footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 12px;
+  background: var(--card);
+  border-top: 1px solid var(--border-seam);
+}
+.ao-bb-admin-body .admin-editor .ao-dialog-footer {
+  margin-inline: -18px;
+  margin-top: 2px;
+  padding: 12px 18px;
 }
 .ao-bb-admin-body[inert] {
   pointer-events: none;
@@ -229,6 +286,16 @@
   }
   .ao-bb-admin-header {
     padding: 10px 16px 12px;
+  }
+  .ao-bb-admin-body .admin-editor {
+    padding: 14px 16px 0;
+  }
+  .ao-bb-admin-body .admin-editor .ao-dialog-footer {
+    margin-inline: -16px;
+    padding: 12px 16px max(12px, env(safe-area-inset-bottom));
+  }
+  .ao-dialog-discard {
+    padding: 10px 16px;
   }
 }
 

@@ -6,6 +6,12 @@ export {
   type DeliveryTargetsProps,
 } from './DeliveryTargets';
 export {
+  DeliverySplitWorkspace,
+  DeliveryStickyPane,
+  type DeliverySplitWorkspaceProps,
+  type DeliveryStickyPaneProps,
+} from './DeliverySplitWorkspace';
+export {
   ServerFilePickerDialog,
   type ServerFileEntry,
   type ServerFilePickerDialogProps,

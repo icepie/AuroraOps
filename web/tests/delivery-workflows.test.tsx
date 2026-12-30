@@ -174,7 +174,7 @@ it('submits a wallpaper draft to the receipt workflow without saving global poli
   const input = container.querySelector<HTMLInputElement>('input[type=file]')!;
   Object.defineProperty(input, 'files', { configurable: true, value: [new File(['image'], 'draft.png', { type: 'image/png' })] });
   await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })); });
-  click('选择终端', 1);
+  click('选择终端');
   click('选择筛选结果');
   click('确认下发（1 台）');
   await act(async () => {
@@ -182,6 +182,7 @@ it('submits a wallpaper draft to the receipt workflow without saving global poli
     await new Promise((resolve) => setTimeout(resolve, 10));
   });
   expect(container.textContent).toContain('成功 1');
+  expect(container.textContent).toContain('返回选终端');
   expect(requests.filter((path) => path === '/admin/opsDevice/batchWallpaper')).toHaveLength(1);
   expect(requests).not.toContain('/admin/opsDevice/wallpaperPolicy');
 });

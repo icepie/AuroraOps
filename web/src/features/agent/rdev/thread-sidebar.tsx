@@ -378,7 +378,7 @@ export function AgentThreadSidebar({
         className={cn(
           'group/thread relative',
           SIDEBAR_ROW_CLASS,
-          active && 'bg-state-active font-medium text-sidebar-accent-foreground',
+          active && 'bg-card font-medium text-foreground shadow-2xs ring-1 ring-inset ring-border-seam',
         )}
         onClick={() => {
           onSelectThread(thread.id);
@@ -493,9 +493,9 @@ export function AgentThreadSidebar({
             type="button"
             disabled={creating}
             onClick={onNewThread}
-            className="flex h-7 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md pr-1 pl-2 text-sm transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring disabled:cursor-default disabled:opacity-70"
+            className="flex h-7 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-lg pr-1 pl-2 text-sm font-medium text-foreground transition-colors hover:bg-card hover:shadow-2xs focus-visible:ring-2 focus-visible:ring-sidebar-ring disabled:cursor-default disabled:opacity-70"
           >
-            <Icon name="messagePlus" className="size-3.5 shrink-0 text-muted-foreground" />
+            <Icon name="messagePlus" className="size-3.5 shrink-0 text-primary" />
             <span className="min-w-0 flex-1 truncate text-left">新对话</span>
           </button>
           <Tooltip>

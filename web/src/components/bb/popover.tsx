@@ -151,22 +151,36 @@ export const PopoverContent = React.forwardRef<HTMLDivElement, PopoverContentPro
       let left = align === 'end' ? rect.right - contentWidth : rect.left;
       left = Math.max(collisionPadding, Math.min(left, vw - contentWidth - collisionPadding));
 
-      if (side === 'top') {
-        const bottom = Math.max(collisionPadding, vh - rect.top + sideOffset);
-        setCoords({ left, bottom });
+      const spaceAbove = rect.top - sideOffset - collisionPadding;
+      const spaceBelow = vh - rect.bottom - sideOffset - collisionPadding;
+
+      let resolvedSide: 'top' | 'bottom' = side === 'bottom' ? 'bottom' : 'top';
+      if (resolvedSide === 'top' && spaceAbove < contentHeight && spaceBelow > spaceAbove) {
+        resolvedSide = 'bottom';
+      } else if (resolvedSide === 'bottom' && spaceBelow < contentHeight && spaceAbove > spaceBelow) {
+        resolvedSide = 'top';
+      }
+
+      if (resolvedSide === 'top') {
+        const rawTop = rect.top - sideOffset - contentHeight;
+        const clampedTop = Math.max(collisionPadding, Math.min(rawTop, vh - contentHeight - collisionPadding));
+        setCoords({ left, top: clampedTop });
       } else {
-        const top = Math.max(collisionPadding, rect.bottom + sideOffset);
-        setCoords({ left, top });
+        const rawTop = rect.bottom + sideOffset;
+        const clampedTop = Math.max(collisionPadding, Math.min(rawTop, vh - contentHeight - collisionPadding));
+        setCoords({ left, top: clampedTop });
       }
     }, [align, collisionPadding, side, sideOffset, triggerRef]);
 
     React.useLayoutEffect(() => {
       if (!open) return;
       updatePosition();
+      const raf = window.requestAnimationFrame(() => updatePosition());
       const onResize = () => updatePosition();
       window.addEventListener('resize', onResize);
       window.addEventListener('scroll', onResize, true);
       return () => {
+        window.cancelAnimationFrame(raf);
         window.removeEventListener('resize', onResize);
         window.removeEventListener('scroll', onResize, true);
       };

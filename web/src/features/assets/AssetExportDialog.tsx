@@ -322,7 +322,7 @@ export function AssetExportDialog<T>({
             ) : (
               <div className="h-64 min-w-0 overflow-auto">
                 <table className="w-max min-w-full border-collapse text-left text-[11px]">
-                  <thead className="sticky top-0 z-10 bg-surface-recessed text-foreground">
+                  <thead className="sticky top-0 z-10 bg-surface-recessed-solid text-foreground">
                     <tr>
                       {activeCols.map((c) => (
                         <th

@@ -75,11 +75,11 @@ const REASONING_OPTIONS: Array<{ value: string; label: string }> = [
   { value: 'high', label: '高' },
 ];
 
-const PROMPT_STARTERS: ReadonlyArray<string> = [
-  '检查设备运行状态',
-  '分析近期异常日志',
-  '查看硬件与系统信息',
-  '检查磁盘空间使用情况',
+const PROMPT_STARTERS: ReadonlyArray<{ label: string; desc: string; icon: IconName }> = [
+  { label: '检查设备运行状态', desc: '排查 CPU、内存、磁盘与核心服务健康度', icon: 'activity' },
+  { label: '分析近期异常日志', desc: '定位系统报错、崩溃记录或权限异常', icon: 'alert' },
+  { label: '查看硬件与系统信息', desc: '核对系统版本、架构、内核与外设清单', icon: 'cpu' },
+  { label: '检查磁盘空间使用情况', desc: '找出占用过高的目录与可清理大文件', icon: 'disk' },
 ];
 
 export interface AgentChatPaneProps {
@@ -358,12 +358,12 @@ export function AgentChatPane({
             t={agentT}
             triggerVariant="icon"
           />
-          {/* rdev header device scope pill */}
+          {/* rdev header device scope pill (Veynode crisp chip) */}
           <button
             type="button"
             onClick={onOpenDevicePicker}
             title={selectedDeviceLabel}
-            className="hidden h-7 max-w-[200px] cursor-pointer items-center gap-1.5 rounded-full border border-border-seam bg-surface-recessed px-2.5 text-xs text-foreground transition-colors hover:bg-state-hover sm:inline-flex"
+            className="hidden h-7 max-w-[210px] cursor-pointer items-center gap-1.5 rounded-full border border-border-seam bg-card px-2.5 text-xs font-medium text-foreground shadow-2xs transition-colors hover:border-primary/40 hover:bg-primary/[0.04] sm:inline-flex"
           >
             {effectivePanelDevice ? (
               <OsIcon osName={effectivePanelDevice.osName} className="size-3.5 shrink-0" />
@@ -466,21 +466,39 @@ export function AgentChatPane({
             </div>
           )}
           {transcript.length === 0 && !liveUserMsg && !liveTurn && (
-            <div className="px-4 py-12 text-center text-sm text-muted-foreground">
-              <p>选择目标设备后，输入任务开始对话，或输入 / 查看快捷命令。</p>
-              <div className="mt-4 flex flex-wrap justify-center gap-2">
+            <div className="mx-auto flex max-w-[560px] flex-col items-center px-2 py-10 text-center">
+              <div className="flex size-11 items-center justify-center rounded-2xl border border-primary/20 bg-primary/10 text-primary shadow-2xs">
+                <Icon name="brain" size={22} />
+              </div>
+              <h3 className="mt-3 text-base font-semibold tracking-tight text-foreground">
+                AuroraOps 运维智能体
+              </h3>
+              <p className="mt-1 max-w-[400px] text-xs leading-relaxed text-muted-foreground">
+                选择目标受管终端后，输入排查或运维任务即可开始执行，也可以输入 / 调用快捷命令。
+              </p>
+              <div className="mt-5 grid w-full gap-2.5 sm:grid-cols-2">
                 {PROMPT_STARTERS.map((prompt) => (
-                  <Button
-                    key={prompt}
-                    kind="secondary"
-                    className="h-7 rounded-md px-2.5 text-xs font-normal text-muted-foreground hover:text-foreground"
+                  <button
+                    key={prompt.label}
+                    type="button"
                     onClick={() => {
-                      onInputChange(prompt);
+                      onInputChange(prompt.label);
                       composerRef.current?.focus();
                     }}
+                    className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-border-seam bg-surface-raised-solid p-3 text-left transition-colors hover:border-primary/35 hover:bg-primary/[0.04] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
                   >
-                    {prompt}
-                  </Button>
+                    <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                      <Icon name={prompt.icon} size={13} />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-xs font-medium text-foreground">
+                        {prompt.label}
+                      </span>
+                      <span className="mt-0.5 block text-[11px] leading-relaxed text-muted-foreground">
+                        {prompt.desc}
+                      </span>
+                    </span>
+                  </button>
                 ))}
               </div>
             </div>
@@ -492,9 +510,9 @@ export function AgentChatPane({
                 key={`u-${entry.id}`}
                 id={`agent-msg-${entry.id}`}
                 data-thread-message={`u-${entry.id}`}
-                className="group/message ml-auto flex w-fit max-w-[72%] flex-col items-end"
+                className="group/message ml-auto flex w-fit max-w-[75%] flex-col items-end"
               >
-                <div className="max-w-full rounded-xl border border-border-seam bg-surface-recessed px-4 py-2.5 text-sm leading-relaxed break-words whitespace-pre-wrap text-foreground">
+                <div className="max-w-full rounded-2xl rounded-tr-sm border border-primary/15 bg-primary/[0.07] px-4 py-2.5 text-sm leading-relaxed break-words whitespace-pre-wrap text-foreground">
                   {entry.text}
                 </div>
                 <MessageActionBar
@@ -545,8 +563,8 @@ export function AgentChatPane({
           )}
 
           {liveUserMsg && (
-            <div className="group/message ml-auto flex w-fit max-w-[72%] flex-col items-end">
-              <div className="max-w-full rounded-xl border border-border-seam bg-surface-recessed px-4 py-2.5 text-sm leading-relaxed break-words whitespace-pre-wrap text-foreground">
+            <div className="group/message ml-auto flex w-fit max-w-[75%] flex-col items-end">
+              <div className="max-w-full rounded-2xl rounded-tr-sm border border-primary/15 bg-primary/[0.07] px-4 py-2.5 text-sm leading-relaxed break-words whitespace-pre-wrap text-foreground">
                 {liveUserMsg}
               </div>
             </div>
@@ -577,8 +595,9 @@ export function AgentChatPane({
             approvals.length === 0 &&
             asks.length === 0 &&
             !liveTurn?.tools.some((tool) => !tool.done) && (
-              <div className="text-xs text-muted-foreground" role="status">
-                {workingLabel}
+              <div className="inline-flex items-center gap-2 rounded-full border border-border-seam bg-surface-raised-solid px-3 py-1 text-xs text-muted-foreground" role="status">
+                <span className="size-2 shrink-0 animate-pulse rounded-full bg-primary" />
+                <span>{workingLabel}</span>
               </div>
             )}
 
@@ -630,7 +649,7 @@ export function AgentChatPane({
             t={agentT}
           />
 
-          <div className="relative w-full rounded-xl border border-border bg-background shadow-[var(--shadow-lift)]">
+          <div className="relative w-full rounded-2xl border border-border bg-card shadow-[var(--shadow-lift)] transition-[border-color,box-shadow] focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-primary/12">
             {slashOpen && (
               <div
                 id="agent-slash-list"

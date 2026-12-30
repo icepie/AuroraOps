@@ -114,7 +114,7 @@ export function HistorySearch({
   return (
     <Popover open={open} onOpenChange={setOpen}>
       {trigger}
-      <PopoverContent className="w-80 p-3" align="end">
+      <PopoverContent side="bottom" align="end" sideOffset={8} className="w-80 p-3">
         <div className="flex w-full flex-col gap-2.5">
           <div className="relative">
             <Icon

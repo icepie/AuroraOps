@@ -63,6 +63,12 @@ export interface DeliveryTargetsProps {
   reload(): void;
   limit?: number;
   disabled?: boolean;
+  /** Compact high-density layout suited for docked split-pane sidebars. */
+  compact?: boolean;
+  /** Optional scroll container classes for the device list box. */
+  scrollClassName?: string;
+  /** Optional callback invoked when user inspects/previews a specific device row. */
+  onInspectDevice?(device: DeviceRow): void;
 }
 
 export function DeliveryTargets({
@@ -77,6 +83,9 @@ export function DeliveryTargets({
   reload,
   limit,
   disabled,
+  compact = false,
+  scrollClassName,
+  onInspectDevice,
 }: DeliveryTargetsProps) {
   const [showSelected, setShowSelected] = useState(false);
   const [page, setPage] = useState(1);
@@ -154,49 +163,54 @@ export function DeliveryTargets({
       )}
       {displayed.length > 0 && (
         <div className="overflow-hidden rounded-lg border border-border-seam">
-          {displayed.slice((currentPage - 1) * pageSize, currentPage * pageSize).map((device) => {
-            const checked = selectedSet.has(device.id);
-            const selectable = eligible(device);
-            return (
-              <label
-                key={device.id}
-                className={cn(
-                  'flex min-h-12 items-center gap-3 border-b border-border-seam px-3 py-2 last:border-b-0',
-                  checked && 'bg-primary/10',
-                )}
-              >
-                <input
-                  type="checkbox"
-                  className="size-4 shrink-0 accent-primary"
-                  checked={checked}
-                  disabled={disabled || (!checked && !selectable)}
-                  onChange={() => {
-                    if (checked) {
-                      onChange(selected.filter((id) => id !== device.id));
-                      setLimitError(false);
-                    } else {
-                      add([device.id]);
-                    }
-                  }}
-                />
-                <OsIcon osName={device.osName} className="size-4 shrink-0" />
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm">
-                    {device.name || device.hostname || `终端 #${device.id}`}
+          <div className={cn(scrollClassName)}>
+            {displayed.slice((currentPage - 1) * pageSize, currentPage * pageSize).map((device) => {
+              const checked = selectedSet.has(device.id);
+              const selectable = eligible(device);
+              return (
+                <label
+                  key={device.id}
+                  onMouseEnter={onInspectDevice ? () => onInspectDevice(device) : undefined}
+                  className={cn(
+                    'flex items-center border-b border-border-seam last:border-b-0 transition-colors',
+                    compact ? 'min-h-10 gap-2.5 px-2.5 py-1.5' : 'min-h-12 gap-3 px-3 py-2',
+                    selectable && !disabled ? 'cursor-pointer hover:bg-state-hover/60' : '',
+                    checked && 'bg-primary/10',
+                  )}
+                >
+                  <input
+                    type="checkbox"
+                    className="size-4 shrink-0 accent-primary"
+                    checked={checked}
+                    disabled={disabled || (!checked && !selectable)}
+                    onChange={() => {
+                      if (checked) {
+                        onChange(selected.filter((id) => id !== device.id));
+                        setLimitError(false);
+                      } else {
+                        add([device.id]);
+                      }
+                    }}
+                  />
+                  <OsIcon osName={device.osName} className="size-4 shrink-0" />
+                  <span className="min-w-0 flex-1">
+                    <span className={cn('block truncate', compact ? 'text-xs font-medium' : 'text-sm')}>
+                      {device.name || device.hostname || `终端 #${device.id}`}
+                    </span>
+                    <span className={cn('block truncate text-muted-foreground', compact ? 'text-[11px]' : 'text-xs')}>
+                      {[device.ip, device.osName, device.architecture].filter(Boolean).join(' · ')}
+                    </span>
                   </span>
-                  <span className="block truncate text-xs text-muted-foreground">
-                    {[device.ip, device.osName, device.architecture].filter(Boolean).join(' · ')}
+                  <span className="flex shrink-0 flex-wrap justify-end gap-1">
+                    {details?.(device)}
+                    <Badge pill tone={device.online ? 'positive' : 'neutral'}>
+                      {device.online ? '在线' : '离线'}
+                    </Badge>
                   </span>
-                </span>
-                <span className="flex shrink-0 flex-wrap justify-end gap-1">
-                  {details?.(device)}
-                  <Badge pill tone={device.online ? 'positive' : 'neutral'}>
-                    {device.online ? '在线' : '离线'}
-                  </Badge>
-                </span>
-              </label>
-            );
-          })}
+                </label>
+              );
+            })}
+          </div>
           {pageCount > 1 && (
             <PaginationBar
               page={currentPage}
