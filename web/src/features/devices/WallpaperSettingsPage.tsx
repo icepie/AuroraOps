@@ -39,13 +39,17 @@ import {
 import { AdminDialog, FormActions } from '../../components/patterns/FormDialog';
 import { formatBytes } from '../../lib/format';
 import {
+  DEFAULT_PREVIEW_RESOLUTION,
   FIT_MODES,
   WATERMARK_ANCHORS,
   WATERMARK_COLORS,
+  formatAspectRatio,
+  getOrientationLabel,
   imageFromURL,
   rasterLogo,
   readWatermark,
   type FitMode,
+  type PreviewResolution,
   type WallpaperCheck,
   type WallpaperDeviceStatus,
   type WallpaperPolicy,
@@ -54,7 +58,7 @@ import {
   type WallpaperReceipt,
 } from './wallpaper/wallpaper-helpers';
 import { WallpaperPresetsStrip } from './wallpaper/WallpaperPresetsStrip';
-import { WallpaperMonitorPreview } from './wallpaper/WallpaperMonitorPreview';
+import { WallpaperMonitorPreview, WallpaperPreviewSurface } from './wallpaper/WallpaperMonitorPreview';
 
 export function WallpaperSettingsPage() {
   const { session } = useSession();
@@ -67,6 +71,7 @@ export function WallpaperSettingsPage() {
   const [previewUrl, setPreviewUrl] = useState('');
   const [imageDims, setImageDims] = useState<{ w: number; h: number } | null>(null);
   const [fit, setFit] = useState<FitMode>('fill');
+  const [targetResolution, setTargetResolution] = useState<PreviewResolution>(DEFAULT_PREVIEW_RESOLUTION);
   const [dragging, setDragging] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [previewError, setPreviewError] = useState('');
@@ -616,7 +621,7 @@ export function WallpaperSettingsPage() {
                   <CardTitle className="text-sm">桌面效果预览</CardTitle>
                   {imageDims && (
                     <Badge pill tone="neutral">
-                      {imageDims.w} × {imageDims.h}
+                      {imageDims.w} × {imageDims.h} · {formatAspectRatio(imageDims.w, imageDims.h)} {getOrientationLabel(imageDims.w, imageDims.h)}
                     </Badge>
                   )}
                   {file && (
@@ -680,6 +685,10 @@ export function WallpaperSettingsPage() {
                 monitorRef={monitorRef}
                 previewUrl={previewUrl}
                 previewReady={previewReady}
+                imageDims={imageDims}
+                fileSizeBytes={file?.size}
+                targetResolution={targetResolution}
+                onSelectResolution={setTargetResolution}
                 fit={fit}
                 onSelectFit={(nextFit) => {
                   studioTouched.current = true;
@@ -1389,13 +1398,40 @@ export function WallpaperSettingsPage() {
         open={previewDrawerOpen}
         onOpenChange={setPreviewDrawerOpen}
         title="壁纸预览"
-        subtitle="查看当前图片和水印效果"
+        subtitle={`目标分辨率 ${targetResolution.width}×${targetResolution.height}（${targetResolution.ratioLabel}）· ${FIT_MODES.find((m) => m.value === fit)?.label ?? fit}`}
         mode="wallpaper"
         imageUrl={previewUrl}
         imageAlt="当前壁纸预览"
         deviceName={sampleDevice?.name || sampleDevice?.hostname}
-        status={imageDims ? <Badge pill tone="neutral">{imageDims.w} × {imageDims.h}</Badge> : undefined}
-      />
+        status={
+          <div className="flex flex-wrap items-center gap-1.5">
+            {imageDims && (
+              <Badge pill tone="neutral">
+                原图 {imageDims.w} × {imageDims.h}
+              </Badge>
+            )}
+            <Badge pill tone="info">
+              预览 {targetResolution.width} × {targetResolution.height}
+            </Badge>
+          </div>
+        }
+      >
+        {previewReady ? (
+          <WallpaperPreviewSurface
+            previewUrl={previewUrl}
+            previewReady={previewReady}
+            imageDims={imageDims}
+            targetResolution={targetResolution}
+            fit={fit}
+            watermarkActive={watermarkActive}
+            wm={wm}
+            showWmLogo={showWmLogo}
+            showWmText={showWmText}
+            logoPreview={logoPreview}
+            previewWatermarkText={previewWatermarkText}
+          />
+        ) : undefined}
+      </PreviewDrawer>
       <Drawer
         open={receiptDrawerOpen}
         onOpenChange={setReceiptDrawerOpen}
