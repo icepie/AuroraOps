@@ -408,6 +408,10 @@ async fn bridge_quic_session(
     Ok(())
 }
 
+const WS_PING_INTERVAL: Duration = Duration::from_secs(20);
+const WS_READ_TIMEOUT: Duration = Duration::from_secs(60);
+const WS_WRITE_TIMEOUT: Duration = Duration::from_secs(15);
+
 async fn connect_ws_fallback_once(
     server_url: &str,
     ca_cert_path: &str,
@@ -425,8 +429,10 @@ async fn connect_ws_fallback_once(
     );
     req.headers_mut()
         .insert("X-Airhand-Codecs", HeaderValue::from_static("h264"));
-    req.headers_mut()
-        .insert("X-Airhand-Audio", HeaderValue::from_static(if super::audio::supported() { "true" } else { "false" }));
+    req.headers_mut().insert(
+        "X-Airhand-Audio",
+        HeaderValue::from_static(if super::audio::supported() { "true" } else { "false" }),
+    );
 
     let connector = crate::channel::build_ws_connector(ca_cert_path)?;
     let (ws_stream, _) = tokio::time::timeout(
@@ -436,112 +442,183 @@ async fn connect_ws_fallback_once(
     .await
     .context("airhand WS fallback connect timeout")??;
 
+    serve_ws_fallback_stream(ws_stream, local_airhand_addr, WS_PING_INTERVAL, WS_READ_TIMEOUT).await
+}
+
+async fn serve_ws_fallback_stream<S>(
+    ws_stream: tokio_tungstenite::WebSocketStream<S>,
+    local_airhand_addr: SocketAddr,
+    ping_interval: Duration,
+    read_timeout: Duration,
+) -> Result<()>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
     let (mut ws_tx, mut ws_rx) = ws_stream.split();
     let (out_tx, mut out_rx) = mpsc::channel::<Message>(256);
 
-    let writer = tokio::spawn(async move {
+    let mut writer = tokio::spawn(async move {
         while let Some(msg) = out_rx.recv().await {
-            if ws_tx.send(msg).await.is_err() {
-                break;
+            match tokio::time::timeout(WS_WRITE_TIMEOUT, ws_tx.send(msg)).await {
+                Ok(Ok(())) => {}
+                Ok(Err(e)) => return Err(anyhow!("airhand WS write failed: {e}")),
+                Err(_) => return Err(anyhow!("airhand WS write timeout")),
             }
         }
+        Ok::<(), anyhow::Error>(())
     });
 
+    let mut ping_ticker = tokio::time::interval_at(
+        tokio::time::Instant::now() + ping_interval,
+        ping_interval,
+    );
+    ping_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+
+    let mut last_activity = tokio::time::Instant::now();
     let mut sessions: HashMap<u64, mpsc::Sender<Message>> = HashMap::new();
-    while let Some(Ok(msg)) = ws_rx.next().await {
-        match msg {
-            Message::Binary(bin) => {
-                let Some((ft, sid, payload)) = decode_ws_mux_frame(&bin) else {
-                    continue;
+    let mut exit_result: Result<()> = Ok(());
+
+    loop {
+        let deadline = last_activity + read_timeout;
+        tokio::select! {
+            _ = tokio::time::sleep_until(deadline) => {
+                exit_result = Err(anyhow!(
+                    "airhand WS fallback read timeout ({}s)",
+                    read_timeout.as_secs()
+                ));
+                break;
+            }
+            _ = ping_ticker.tick() => {
+                if out_tx.try_send(Message::Ping(Vec::new().into())).is_err() {
+                    exit_result = Err(anyhow!("airhand WS fallback ping queue stalled"));
+                    break;
+                }
+            }
+            writer_res = &mut writer => {
+                exit_result = match writer_res {
+                    Ok(Err(e)) => Err(e),
+                    Ok(Ok(())) => Err(anyhow!("airhand WS fallback writer exited unexpectedly")),
+                    Err(e) => Err(anyhow!("airhand WS fallback writer panicked: {e}")),
                 };
-                match ft {
-                    WS_FRAME_OPEN => {
-                        let (to_local_tx, mut to_local_rx) = mpsc::channel::<Message>(128);
-                        sessions.insert(sid, to_local_tx);
-                        let out_s = out_tx.clone();
-                        tokio::spawn(async move {
-                            let url = format!("ws://{local_airhand_addr}");
-                            let Ok((mut local_ws, _)) = tokio_tungstenite::connect_async(&url).await
-                            else {
-                                let _ = out_s
-                                    .send(Message::Binary(
-                                        encode_ws_mux_frame(WS_FRAME_CLOSE, sid, &[]).into(),
-                                    ))
-                                    .await;
-                                return;
-                            };
-                            while let Some(m) =
-                                next_local_message(&mut local_ws, &mut to_local_rx).await
-                            {
-                                match m {
-                                    Message::Text(t) => {
-                                        if out_s
+                break;
+            }
+            next_msg = ws_rx.next() => {
+                let Some(frame_res) = next_msg else {
+                    break;
+                };
+                let msg = match frame_res {
+                    Ok(m) => m,
+                    Err(e) => {
+                        exit_result = Err(anyhow!("airhand WS fallback read error: {e}"));
+                        break;
+                    }
+                };
+                last_activity = tokio::time::Instant::now();
+                match msg {
+                    Message::Binary(bin) => {
+                        let Some((ft, sid, payload)) = decode_ws_mux_frame(&bin) else {
+                            continue;
+                        };
+                        match ft {
+                            WS_FRAME_OPEN => {
+                                let (to_local_tx, mut to_local_rx) = mpsc::channel::<Message>(128);
+                                sessions.insert(sid, to_local_tx);
+                                let out_s = out_tx.clone();
+                                tokio::spawn(async move {
+                                    let url = format!("ws://{local_airhand_addr}");
+                                    let Ok((mut local_ws, _)) = tokio_tungstenite::connect_async(&url).await
+                                    else {
+                                        let _ = out_s
                                             .send(Message::Binary(
-                                                encode_ws_mux_frame(
-                                                    WS_FRAME_CONTROL_TEXT,
-                                                    sid,
-                                                    t.as_bytes(),
-                                                )
-                                                .into(),
+                                                encode_ws_mux_frame(WS_FRAME_CLOSE, sid, &[]).into(),
                                             ))
-                                            .await
-                                            .is_err()
-                                        {
-                                            break;
+                                            .await;
+                                        return;
+                                    };
+                                    while let Some(m) =
+                                        next_local_message(&mut local_ws, &mut to_local_rx).await
+                                    {
+                                        match m {
+                                            Message::Text(t) => {
+                                                if out_s
+                                                    .send(Message::Binary(
+                                                        encode_ws_mux_frame(
+                                                            WS_FRAME_CONTROL_TEXT,
+                                                            sid,
+                                                            t.as_bytes(),
+                                                        )
+                                                        .into(),
+                                                    ))
+                                                    .await
+                                                    .is_err()
+                                                {
+                                                    break;
+                                                }
+                                            }
+                                            Message::Binary(b) => {
+                                                if out_s
+                                                    .try_send(Message::Binary(
+                                                        encode_ws_mux_frame(
+                                                            if b.first() == Some(&MEDIA_KIND_AUDIO) {
+                                                                WS_FRAME_DATAGRAM_AUD
+                                                            } else {
+                                                                WS_FRAME_MEDIA_BINARY
+                                                            },
+                                                            sid,
+                                                            &b,
+                                                        )
+                                                        .into(),
+                                                    ))
+                                                    .is_err()
+                                                {
+                                                    // Drop frame under backpressure
+                                                }
+                                            }
+                                            Message::Close(_) => break,
+                                            _ => {}
                                         }
                                     }
-                                    Message::Binary(b) => {
-                                        if out_s
-                                            .try_send(Message::Binary(
-                                                encode_ws_mux_frame(if b.first() == Some(&MEDIA_KIND_AUDIO) { WS_FRAME_DATAGRAM_AUD } else { WS_FRAME_MEDIA_BINARY }, sid, &b)
-                                                    .into(),
-                                            ))
-                                            .is_err()
-                                        {
-                                            // Drop frame under backpressure
-                                        }
+                                    let _ = out_s
+                                        .send(Message::Binary(
+                                            encode_ws_mux_frame(WS_FRAME_CLOSE, sid, &[]).into(),
+                                        ))
+                                        .await;
+                                });
+                            }
+                            WS_FRAME_CONTROL_TEXT => {
+                                if let Some(tx) = sessions.get(&sid) {
+                                    if let Ok(text) = String::from_utf8(payload.to_vec()) {
+                                        let _ = tx.try_send(Message::Text(text.into()));
                                     }
-                                    Message::Close(_) => break,
-                                    _ => {}
                                 }
                             }
-                            let _ = out_s
-                                .send(Message::Binary(
-                                    encode_ws_mux_frame(WS_FRAME_CLOSE, sid, &[]).into(),
-                                ))
-                                .await;
-                        });
-                    }
-                    WS_FRAME_CONTROL_TEXT => {
-                        if let Some(tx) = sessions.get(&sid) {
-                            if let Ok(text) = String::from_utf8(payload.to_vec()) {
-                                let _ = tx.try_send(Message::Text(text.into()));
+                            WS_FRAME_DATAGRAM_CTRL => {
+                                if let Some(tx) = sessions.get(&sid) {
+                                    let _ = tx.try_send(Message::Binary(payload.to_vec().into()));
+                                }
                             }
+                            WS_FRAME_CLOSE => {
+                                sessions.remove(&sid);
+                            }
+                            _ => {}
                         }
                     }
-                    WS_FRAME_DATAGRAM_CTRL => {
-                        if let Some(tx) = sessions.get(&sid) {
-                            let _ = tx.try_send(Message::Binary(payload.to_vec().into()));
-                        }
+                    Message::Ping(p) => {
+                        let _ = out_tx.try_send(Message::Pong(p));
                     }
-                    WS_FRAME_CLOSE => {
-                        sessions.remove(&sid);
-                    }
+                    Message::Pong(_) => {}
+                    Message::Close(_) => break,
                     _ => {}
                 }
             }
-            Message::Ping(p) => {
-                let _ = out_tx.try_send(Message::Pong(p));
-            }
-            Message::Close(_) => break,
-            _ => {}
         }
     }
 
     sessions.clear();
     drop(out_tx);
+    writer.abort();
     let _ = writer.await;
-    Ok(())
+    exit_result
 }
 
 #[cfg(test)]
@@ -567,5 +644,69 @@ mod session_tests {
         })
         .await
         .expect("an idle local capture socket must not outlive the session");
+    }
+
+    #[tokio::test]
+    async fn ws_fallback_sends_keepalive_ping_and_times_out_silent_socket() {
+        let (a, b) = tokio::io::duplex(4096);
+        let client_ws = WebSocketStream::from_raw_socket(a, Role::Client, None).await;
+        let mut server_ws = WebSocketStream::from_raw_socket(b, Role::Server, None).await;
+        let dummy_addr: SocketAddr = "127.0.0.1:0".parse().unwrap();
+
+        let client_task = tokio::spawn(serve_ws_fallback_stream(
+            client_ws,
+            dummy_addr,
+            Duration::from_millis(40),
+            Duration::from_millis(140),
+        ));
+
+        // Peer receives client keepalive Ping but deliberately stays silent (half-open simulation)
+        let first = tokio::time::timeout(Duration::from_secs(1), server_ws.next())
+            .await
+            .expect("client must emit keepalive ping")
+            .expect("stream open")
+            .expect("valid ws frame");
+        assert!(matches!(first, Message::Ping(_)), "expected Ping frame, got {first:?}");
+
+        let res = tokio::time::timeout(Duration::from_secs(1), client_task)
+            .await
+            .expect("silent socket must time out promptly instead of hanging")
+            .expect("task join ok");
+        assert!(res.is_err(), "expected read timeout error on silent socket");
+    }
+
+    #[tokio::test]
+    async fn ws_fallback_stays_alive_when_peer_responds_with_pong() {
+        let (a, b) = tokio::io::duplex(4096);
+        let client_ws = WebSocketStream::from_raw_socket(a, Role::Client, None).await;
+        let mut server_ws = WebSocketStream::from_raw_socket(b, Role::Server, None).await;
+        let dummy_addr: SocketAddr = "127.0.0.1:0".parse().unwrap();
+
+        let client_task = tokio::spawn(serve_ws_fallback_stream(
+            client_ws,
+            dummy_addr,
+            Duration::from_millis(35),
+            Duration::from_millis(120),
+        ));
+
+        // Respond to 4 consecutive keepalive pings (> read_timeout total elapsed) then close cleanly
+        for _ in 0..4 {
+            let msg = tokio::time::timeout(Duration::from_secs(1), server_ws.next())
+                .await
+                .expect("expected ping")
+                .expect("stream open")
+                .expect("valid frame");
+            match msg {
+                Message::Ping(p) => server_ws.send(Message::Pong(p)).await.unwrap(),
+                other => panic!("unexpected frame: {other:?}"),
+            }
+        }
+        server_ws.send(Message::Close(None)).await.unwrap();
+
+        let res = tokio::time::timeout(Duration::from_secs(1), client_task)
+            .await
+            .expect("client should exit cleanly after Close")
+            .expect("task join ok");
+        assert!(res.is_ok(), "expected clean Ok(()) after Close, got {res:?}");
     }
 }

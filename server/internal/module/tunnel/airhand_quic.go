@@ -571,6 +571,10 @@ func (p *airhandWSPeer) readLoop() {
 	p.ws.SetPongHandler(func(string) error {
 		return p.ws.SetReadDeadline(time.Now().Add(60 * time.Second))
 	})
+	p.ws.SetPingHandler(func(appData string) error {
+		_ = p.ws.SetReadDeadline(time.Now().Add(60 * time.Second))
+		return p.ws.WriteControl(websocket.PongMessage, []byte(appData), time.Now().Add(10*time.Second))
+	})
 	for {
 		mt, data, err := p.ws.ReadMessage()
 		if err != nil {
