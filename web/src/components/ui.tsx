@@ -217,7 +217,7 @@ export function Icon({
       icon={icons[name]}
       size={size}
       strokeWidth={1.7}
-      className={className}
+      className={cn('shrink-0', className)}
       aria-hidden="true"
       focusable="false"
     />
@@ -244,7 +244,7 @@ export function BrandMark({
 }
 
 const buttonVariants = cva(
-  'button inline-flex items-center justify-center gap-1.5 whitespace-nowrap font-medium',
+  'button inline-flex items-center justify-center gap-1.5 whitespace-nowrap font-medium leading-none',
   {
     variants: {
       kind: {

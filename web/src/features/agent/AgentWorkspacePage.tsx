@@ -1214,7 +1214,7 @@ export function AgentWorkspacePage() {
           为保证生产环境安全可控，智能体功能默认处于关闭状态。请由超级管理员前往「系统设置 → 智能体配置」开启总开关并配置大模型接入参数。
         </p>
         {isSuper && (
-          <Link to="/settings/agent">
+          <Link to="/settings/agent" className="inline-flex no-underline">
             <Button kind="primary">前往智能体配置</Button>
           </Link>
         )}
@@ -1231,7 +1231,7 @@ export function AgentWorkspacePage() {
           智能体总开关已开启，但尚未填写 API Base URL 或模型名称。请先完成模型配置。
         </p>
         {isSuper && (
-          <Link to="/settings/agent">
+          <Link to="/settings/agent" className="inline-flex no-underline">
             <Button kind="primary">配置模型参数</Button>
           </Link>
         )}

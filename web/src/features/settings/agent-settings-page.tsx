@@ -179,7 +179,7 @@ export function AgentSettingsPage() {
         actions={
           <div className="flex flex-wrap items-center gap-2">
             {query.data.enabled && (
-              <Link to="/ops/agent">
+              <Link to="/ops/agent" className="inline-flex no-underline">
                 <Button kind="secondary">前往智能体工作台</Button>
               </Link>
             )}

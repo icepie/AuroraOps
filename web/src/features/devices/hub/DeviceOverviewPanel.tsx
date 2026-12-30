@@ -173,7 +173,7 @@ export function DeviceOverviewPanel({
           </CardTitle>
         </CardHeader>
         <CardContent className="flex flex-wrap items-center gap-2 p-3">
-          <Link to={`/ops/chat?deviceId=${device.id}`}>
+          <Link to={`/ops/chat?deviceId=${device.id}`} className="inline-flex no-underline">
             <Button kind="secondary">
               <Icon name="bell" size={14} />
               <span>消息协作</span>

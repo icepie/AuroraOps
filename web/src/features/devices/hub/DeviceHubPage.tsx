@@ -234,7 +234,7 @@ export function DeviceHubPage() {
                   </Select>
                 )}
                 {activeModuleMeta?.popoutPath && (
-                  <Link to={activeModuleMeta.popoutPath(data.id)}>
+                  <Link to={activeModuleMeta.popoutPath(data.id)} className="inline-flex no-underline">
                     <Button kind="secondary">
                       <Icon name="out" size={14} />
                       <span>独立打开</span>

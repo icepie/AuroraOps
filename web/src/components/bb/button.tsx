@@ -7,7 +7,7 @@ import { cn } from './utils';
 const CONTROL_HOVER_TRANSITION = 'transition-colors duration-150 hover:duration-0';
 
 const buttonVariants = cva(
-  `inline-flex cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-md text-xs font-medium ${CONTROL_HOVER_TRANSITION} focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-55 [&_[data-icon-root]]:pointer-events-none [&_[data-icon-root]]:size-3.5 [&_[data-icon-root]]:shrink-0`,
+  `inline-flex cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-md text-xs font-medium leading-none ${CONTROL_HOVER_TRANSITION} focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-55 [&_svg]:block [&_svg]:shrink-0 [&_[data-icon-root]]:pointer-events-none [&_[data-icon-root]]:size-3.5 [&_[data-icon-root]]:shrink-0`,
   {
     variants: {
       variant: {

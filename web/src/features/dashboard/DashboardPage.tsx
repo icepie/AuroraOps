@@ -455,7 +455,7 @@ export function DashboardPage() {
                   >
                     {t('dashboard:recent.onlyOnline')}
                   </Button>
-                  <Link to="/devices">
+                  <Link to="/devices" className="inline-flex no-underline">
                     <Button kind="primary" className="h-7 px-2.5 text-xs">
                       {t('dashboard:recent.allDevices')}
                       <Icon name="next" size={12} />

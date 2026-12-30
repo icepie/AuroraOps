@@ -66,46 +66,52 @@
   }
 }
 
-/* Preserved semantic hooks for AuroraOps facade & existing tests (calibrated to Veynode) */
-.button {
-  min-height: 32px;
-  border-radius: 8px;
-  border: 1px solid transparent;
-  font-size: 13px;
-  line-height: 1.25;
-}
-.button:disabled { opacity: .55; cursor: not-allowed; }
-.button--standard { padding: 0 11px; }
-.button--icon { width: 32px; height: 32px; flex: none; padding: 0; }
-.button--secondary {
-  border-color: var(--border);
-  background: var(--card);
-  color: var(--foreground);
-  box-shadow: var(--a-shadow-btn);
-}
-.button--secondary:hover:not(:disabled) {
-  border-color: var(--a-border-strong);
-  background: var(--state-hover);
-}
-.button--quiet { color: var(--muted-foreground); background: transparent; }
-.button--quiet:hover:not(:disabled) { background: var(--state-hover); color: var(--foreground); }
-.button--quiet[aria-pressed='true'], .button--quiet[data-state='open'], .button--secondary[data-state='open'] {
-  background: var(--state-active); color: var(--foreground);
-}
-.button--primary {
-  color: var(--primary-foreground);
-  background: var(--primary);
-  box-shadow: var(--a-shadow-btn-primary);
-}
-.button--primary:hover:not(:disabled) { background: var(--ao-primary-hover); }
-.button--destructive {
-  border-color: var(--surface-destructive-border);
-  background: var(--surface-destructive);
-  color: var(--destructive-text);
-}
-.button--destructive:hover:not(:disabled) {
-  background: var(--destructive);
-  color: var(--destructive-foreground);
+@layer components {
+  /* Preserved semantic hooks for AuroraOps facade & existing tests (calibrated to Veynode) */
+  .button {
+    height: 32px;
+    border-radius: 8px;
+    border: 1px solid transparent;
+    font-size: 13px;
+    line-height: 1;
+  }
+  .button > svg {
+    display: block;
+    flex-shrink: 0;
+  }
+  .button:disabled { opacity: .55; cursor: not-allowed; }
+  .button--standard { padding: 0 11px; }
+  .button--icon { width: 32px; height: 32px; flex: none; padding: 0; }
+  .button--secondary {
+    border-color: var(--border);
+    background: var(--card);
+    color: var(--foreground);
+    box-shadow: var(--a-shadow-btn);
+  }
+  .button--secondary:hover:not(:disabled) {
+    border-color: var(--a-border-strong);
+    background: var(--state-hover);
+  }
+  .button--quiet { color: var(--muted-foreground); background: transparent; }
+  .button--quiet:hover:not(:disabled) { background: var(--state-hover); color: var(--foreground); }
+  .button--quiet[aria-pressed='true'], .button--quiet[data-state='open'], .button--secondary[data-state='open'] {
+    background: var(--state-active); color: var(--foreground);
+  }
+  .button--primary {
+    color: var(--primary-foreground);
+    background: var(--primary);
+    box-shadow: var(--a-shadow-btn-primary);
+  }
+  .button--primary:hover:not(:disabled) { background: var(--ao-primary-hover); }
+  .button--destructive {
+    border-color: var(--surface-destructive-border);
+    background: var(--surface-destructive);
+    color: var(--destructive-text);
+  }
+  .button--destructive:hover:not(:disabled) {
+    background: var(--destructive);
+    color: var(--destructive-foreground);
+  }
 }
 
 .brand-mark { display: block; flex-shrink: 0; object-fit: contain; }
@@ -256,6 +262,7 @@
   border-radius: 10px;
   text-decoration: none;
   font-size: 14px;
+  line-height: 1;
   font-weight: 450;
   transition: background-color 140ms var(--bb-ease-out), color 140ms var(--bb-ease-out), box-shadow 140ms var(--bb-ease-out);
 }
@@ -278,7 +285,7 @@
   background: var(--a-sidebar-active-bg, var(--a-surface));
 }
 .admin-nav-link > svg, .admin-navigation-icon {
-  flex: none; vertical-align: middle; object-fit: contain;
+  display: block; flex: none; object-fit: contain;
   color: var(--a-fg-muted, var(--muted-foreground));
 }
 .admin-nav-link.admin-nav-active > svg {
@@ -571,10 +578,15 @@
   background: transparent;
   color: var(--muted-foreground);
   font-size: 12.5px;
+  line-height: 1;
   font-weight: 500;
   white-space: nowrap;
   text-decoration: none;
   transition: background-color 120ms ease, color 120ms ease;
+}
+.admin-top-nav-item > svg {
+  display: block;
+  flex-shrink: 0;
 }
 .admin-top-nav-item:hover {
   background: var(--state-hover);

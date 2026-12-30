@@ -164,7 +164,7 @@ export function AssetOverviewPage() {
                 />
                 <span>刷新</span>
               </Button>
-              <Link to="/assets/ledger">
+              <Link to="/assets/ledger" className="inline-flex no-underline">
                 <Button type="button" kind={unenrolledCount > 0 ? 'secondary' : 'primary'}>
                   <Icon name="server" size={14} />
                   <span>进入资产台账</span>
