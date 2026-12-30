@@ -5,12 +5,7 @@
  * (MIT, Michael Yong); see LICENSE.MIT. */
 import * as React from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
-import Alert02Icon from '@hugeicons/core-free-icons/Alert02Icon';
-import AlertCircleIcon from '@hugeicons/core-free-icons/AlertCircleIcon';
 import Cancel01Icon from '@hugeicons/core-free-icons/Cancel01Icon';
-import CheckmarkCircle02Icon from '@hugeicons/core-free-icons/CheckmarkCircle02Icon';
-import InformationCircleIcon from '@hugeicons/core-free-icons/InformationCircleIcon';
-import Loading03Icon from '@hugeicons/core-free-icons/Loading03Icon';
 import { BBButton } from './button';
 import { cn } from './utils';
 import './toast.css';
@@ -182,13 +177,60 @@ export const appToast = {
   warning: defaultToastStore.warning,
 };
 
-const toneIconMap = {
-  message: InformationCircleIcon,
-  success: CheckmarkCircle02Icon,
-  warning: Alert02Icon,
-  error: AlertCircleIcon,
-  loading: Loading03Icon,
-} as const;
+function ToastGlyph({ tone }: { tone: AppToastTone }) {
+  if (tone === 'loading') {
+    return (
+      <svg viewBox="0 0 16 16" className="size-3.5" fill="none" aria-hidden="true">
+        <circle cx="8" cy="8" r="6" stroke="currentColor" strokeWidth="2" opacity="0.24" />
+        <path
+          d="M14 8a6 6 0 0 0-6-6"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+        />
+      </svg>
+    );
+  }
+  if (tone === 'success') {
+    return (
+      <svg viewBox="0 0 12 12" className="size-3" fill="none" aria-hidden="true">
+        <path
+          d="M2.5 6.2 4.9 8.6 9.5 3.6"
+          stroke="currentColor"
+          strokeWidth="2.1"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    );
+  }
+  if (tone === 'error') {
+    return (
+      <svg viewBox="0 0 12 12" className="size-3" fill="none" aria-hidden="true">
+        <path
+          d="M3.2 3.2 8.8 8.8M8.8 3.2 3.2 8.8"
+          stroke="currentColor"
+          strokeWidth="2.1"
+          strokeLinecap="round"
+        />
+      </svg>
+    );
+  }
+  if (tone === 'warning') {
+    return (
+      <svg viewBox="0 0 12 12" className="size-3" fill="none" aria-hidden="true">
+        <path d="M6 2.4v4.1" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+        <circle cx="6" cy="9.2" r="1.05" fill="currentColor" />
+      </svg>
+    );
+  }
+  return (
+    <svg viewBox="0 0 12 12" className="size-3" fill="none" aria-hidden="true">
+      <circle cx="6" cy="3" r="1.05" fill="currentColor" />
+      <path d="M6 5.4v4.1" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+    </svg>
+  );
+}
 
 export interface AppToastContentProps {
   id?: string | number;
@@ -269,16 +311,11 @@ export function AppToastContent({
             data-icon-root=""
             data-motion={tone === 'loading' ? 'spin' : undefined}
             className={cn(
-              'inline-flex size-3.5 shrink-0 items-center justify-center',
-              tone === 'loading' && 'bb-toast-spin',
+              'inline-flex items-center justify-center',
+              tone === 'loading' ? 'size-3.5 bb-toast-spin' : 'size-3',
             )}
           >
-            <HugeiconsIcon
-              icon={toneIconMap[tone]}
-              className="size-full"
-              aria-hidden="true"
-              focusable="false"
-            />
+            <ToastGlyph tone={tone} />
           </span>
         </div>
 

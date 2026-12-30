@@ -41,28 +41,29 @@
 }
 
 .ao-toast-badge--success {
-  background: var(--a-success, #057c4f);
+  background: #10b981;
   box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.16);
 }
 
 .ao-toast-badge--error {
-  background: var(--a-danger-solid, #c0362b);
-  box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.16);
+  background: #ef4444;
+  box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.16);
 }
 
 .ao-toast-badge--warning {
-  background: #d97706;
+  background: #f59e0b;
   box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.18);
 }
 
 .ao-toast-badge--message {
   background: var(--a-primary, #1073e4);
-  box-shadow: 0 0 0 3px rgba(16, 115, 228, 0.16);
+  box-shadow: 0 0 0 3px var(--a-primary-ring, rgba(16, 115, 228, 0.16));
 }
 
 .ao-toast-badge--loading {
   color: var(--a-primary-text, #1073e4);
   background: var(--a-primary-soft, #e6f0ff);
+  box-shadow: 0 0 0 1px var(--a-primary-soft-border, rgba(16, 115, 228, 0.22));
 }
 
 [data-bb-toaster] {

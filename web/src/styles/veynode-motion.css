@@ -249,6 +249,7 @@ button:active [data-sticker],
 
 .ao-switch[data-state='checked'] .ao-switch-thumb,
 [data-slot='switch'][data-state='checked'] [data-slot='switch-thumb'] {
+  background: var(--primary-foreground);
   transform: translate3d(16px, 0, 0);
 }
 
