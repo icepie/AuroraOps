@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
 import { Link, NavLink, Navigate, Outlet, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { getDynamicRoutes, getMember } from '../api/operations';
@@ -36,6 +37,8 @@ import { buildAccess, type AccessRouteId, type CustomNavigation } from '../state
 import { DeviceRealtimeProvider } from '../state/device-realtime';
 import { useSession } from '../state/session';
 import { useWorkspace } from '../state/workspace';
+import { LocaleSwitch } from '../i18n/LocaleSwitch';
+import { SidebarRailFlyout } from './SidebarRailFlyout';
 import './sidebar-collapse.css';
 
 const desktopSidebar = '(min-width: 851px)';
@@ -142,8 +145,19 @@ function NavigationIcon({
 }
 
 export function WorkspaceShell() {
+  const { t, i18n } = useTranslation(['nav', 'common']);
   const location = useLocation();
   const navigate = useNavigate();
+
+  const localizeSection = useCallback(
+    (id: string, fallback: string) => t(`nav:sections.${id}`, { defaultValue: fallback }),
+    [t],
+  );
+  const localizeRoute = useCallback(
+    (path: string, fallback: string) =>
+      i18n.language === 'en-US' ? t(`nav:routes.${path}`, { defaultValue: fallback }) : fallback,
+    [i18n.language, t],
+  );
   const isAgentWorkspace = location.pathname === '/ops/agent';
   const brand = useBranding();
   const { session, logout, invalidate } = useSession();
@@ -377,18 +391,25 @@ export function WorkspaceShell() {
   const availableSections = sections
     .map((section) => ({
       ...section,
-      items: access?.navigation.filter((item) => item.section === section.id) ?? [],
+      title: localizeSection(section.id, section.title),
+      items: (access?.navigation.filter((item) => item.section === section.id) ?? []).map((item) => ({
+        ...item,
+        title: localizeRoute(item.path, item.title),
+      })),
     }))
     .filter((section) => section.items.length > 0);
+
+  const activeSectionTitle = activeSection ? localizeSection(activeSection.id, activeSection.title) : '';
+  const activeRouteTitle = activeRoute ? localizeRoute(activeRoute.path, activeRoute.title) : '';
 
   const mixActiveSectionId =
     activeSection?.id ?? availableSections[0]?.id ?? 'overview';
 
   const breadcrumbsNode = (
-    <nav className="breadcrumbs" aria-label="面包屑">
+    <nav className="breadcrumbs" aria-label={t('nav:breadcrumbs')}>
       {home ? (
         <Link className="crumb-brand" to={home}>
-          首页
+          {t('nav:home')}
         </Link>
       ) : (
         <span className="crumb-brand">{brand.name}</span>
@@ -396,13 +417,13 @@ export function WorkspaceShell() {
       {activeSection && (
         <>
           <Icon name="next" size={11} />
-          <span className="breadcrumb-section">{activeSection.title}</span>
+          <span className="breadcrumb-section">{activeSectionTitle}</span>
         </>
       )}
       {location.pathname === '/account/settings' && (
         <>
           <Icon name="next" size={11} />
-          <span aria-current="page">个人设置</span>
+          <span aria-current="page">{t('nav:personalSettings')}</span>
         </>
       )}
       {currentLink && (
@@ -416,12 +437,12 @@ export function WorkspaceShell() {
           <Icon name="next" size={11} />
           {onDetail ? (
             <>
-              <Link to={activeRoute.path}>{activeRoute.title}</Link>
+              <Link to={activeRoute.path}>{activeRouteTitle}</Link>
               <Icon name="next" size={11} />
-              <span aria-current="page">设备详情</span>
+              <span aria-current="page">{t('nav:deviceDetail')}</span>
             </>
           ) : (
-            <span aria-current="page">{activeRoute.title}</span>
+            <span aria-current="page">{activeRouteTitle}</span>
           )}
         </>
       )}
@@ -433,19 +454,20 @@ export function WorkspaceShell() {
       <button
         type="button"
         onClick={() => setCmdOpen(true)}
-        aria-label="全局检索 (⌘K)"
+        aria-label={t('nav:searchAria')}
         className="hidden h-8 cursor-pointer items-center gap-2 rounded-lg border border-border-seam/80 bg-surface-recessed/50 px-2.5 text-xs text-muted-foreground transition-colors hover:border-border hover:bg-state-hover hover:text-foreground sm:inline-flex"
       >
         <Icon name="search" size={13} />
-        <span>检索</span>
+        <span>{t('nav:searchButton')}</span>
         <kbd className="rounded bg-background/70 px-1.5 py-0.5 font-mono text-[10px] leading-none text-subtle-foreground">
           ⌘K
         </kbd>
       </button>
       {access?.canRoute('deviceChat') && <ChatNotificationBell />}
-      <Tooltip label="锁定屏幕 (Alt+L)">
+      <LocaleSwitch />
+      <Tooltip label={t('nav:lockScreenShortcut')}>
         <Button
-          aria-label="锁定屏幕"
+          aria-label={t('nav:lockScreen')}
           kind="quiet"
           size="icon"
           onClick={lockScreen}
@@ -455,35 +477,35 @@ export function WorkspaceShell() {
       </Tooltip>
       {/* Non-modal: the settings item opens a modal drawer. */}
       <MenuRoot modal={false}>
-        <Tooltip label="外观">
+        <Tooltip label={t('nav:appearance')}>
           <MenuTrigger asChild>
-            <Button aria-label="外观" kind="quiet" size="icon">
+            <Button aria-label={t('nav:appearance')} kind="quiet" size="icon">
               <Icon name={theme === 'dark' ? 'moon' : theme === 'light' ? 'sun' : 'settings'} size={16} />
             </Button>
           </MenuTrigger>
         </Tooltip>
         <MenuContent align="end">
-          <MenuLabel className="menu-label">外观主题</MenuLabel>
+          <MenuLabel className="menu-label">{t('nav:appearanceTheme')}</MenuLabel>
           <MenuGroup
             value={theme}
             onValueChange={(value) => {
               if (value === 'system' || value === 'light' || value === 'dark') setTheme(value);
             }}
           >
-            <MenuRadioItem value="system">跟随系统</MenuRadioItem>
-            <MenuRadioItem value="light">浅色</MenuRadioItem>
-            <MenuRadioItem value="dark">深色</MenuRadioItem>
+            <MenuRadioItem value="system">{t('nav:themeSystem')}</MenuRadioItem>
+            <MenuRadioItem value="light">{t('nav:themeLight')}</MenuRadioItem>
+            <MenuRadioItem value="dark">{t('nav:themeDark')}</MenuRadioItem>
           </MenuGroup>
           <MenuSeparator className="menu-seam" />
           <MenuItem onSelect={() => setSettingsOpen(true)}>
             <Icon name="columns" size={14} />
-            布局与主题设置…
+            {t('nav:layoutAndThemeEllipsis')}
           </MenuItem>
         </MenuContent>
       </MenuRoot>
       <MenuRoot modal={false}>
         <MenuTrigger asChild>
-          <Button kind="quiet" className="account-button" aria-label={`账户菜单：${name}`}>
+          <Button kind="quiet" className="account-button" aria-label={t('nav:accountMenu', { name })}>
             <AccountAvatar memberID={auth.data?.member.id ?? session.id} avatar={auth.data?.member.avatar} />
             <span className="user-name">{name}</span>
             <Icon name="down" size={12} />
@@ -492,25 +514,25 @@ export function WorkspaceShell() {
         <MenuContent align="end">
           <MenuLabel className="menu-label account-label">
             <strong>{name}</strong>
-            {access?.isSuper && <span>超级管理员</span>}
+            {access?.isSuper && <span>{t('nav:superAdmin')}</span>}
           </MenuLabel>
           <MenuSeparator className="menu-seam" />
           <MenuItem onSelect={() => navigate('/account/settings')}>
             <Icon name="settings" size={14} />
-            个人设置
+            {t('nav:personalSettings')}
           </MenuItem>
           <MenuItem onSelect={() => setSettingsOpen(true)}>
             <Icon name="columns" size={14} />
-            外观与布局
+            {t('nav:appearanceAndLayout')}
           </MenuItem>
           <MenuItem onSelect={lockScreen}>
             <Icon name="shield" size={14} />
-            锁定屏幕
+            {t('nav:lockScreen')}
           </MenuItem>
           <MenuSeparator className="menu-seam" />
           <MenuItem variant="destructive" onSelect={handleLogout}>
             <Icon name="logout" size={14} />
-            退出登录
+            {t('nav:logout')}
           </MenuItem>
         </MenuContent>
       </MenuRoot>
@@ -522,6 +544,34 @@ export function WorkspaceShell() {
       ? availableSections.filter((s) => s.id === mixActiveSectionId)
       : availableSections;
 
+  const isRailMode = desktop && compact;
+
+  const railSubTabsNode = activeSection ? (
+    <div className="flex min-w-0 items-center gap-3 overflow-hidden">
+      <span className="shrink-0 text-xs font-medium text-muted-foreground">{activeSection.title}</span>
+      <span className="h-3.5 w-px shrink-0 bg-border" aria-hidden="true" />
+      <nav aria-label="当前分组子导航" className="ao-rail-subtabs no-scrollbar">
+        {activeSection &&
+          (availableSections.find((s) => s.id === activeSection.id)?.items ?? []).map((route) => {
+            const isItemActive =
+              location.pathname === route.path ||
+              location.pathname === route.serverPath ||
+              (route.path === '/devices' && location.pathname.startsWith('/devices/'));
+            return (
+              <NavLink
+                key={route.path}
+                to={route.path}
+                aria-current={isItemActive ? 'page' : undefined}
+                className="ao-rail-subtab"
+              >
+                {route.title}
+              </NavLink>
+            );
+          })}
+      </nav>
+    </div>
+  ) : null;
+
   const sidebarNode = (
     <aside
       className={cn('admin-sidebar', drawerOpen && 'admin-sidebar--open')}
@@ -531,8 +581,8 @@ export function WorkspaceShell() {
       role={drawerOpen ? 'dialog' : undefined}
       aria-modal={drawerOpen || undefined}
       aria-label={drawerOpen ? '管理系统导航' : undefined}
-      aria-hidden={compact || (!desktop && !drawerOpen) ? true : undefined}
-      inert={compact || (!desktop && !drawerOpen) ? true : undefined}
+      aria-hidden={!desktop && !drawerOpen ? true : undefined}
+      inert={!desktop && !drawerOpen ? true : undefined}
     >
       {effectiveLayout !== 'mix' && (
         <div className="admin-brand">
@@ -544,12 +594,16 @@ export function WorkspaceShell() {
                 if (drawerOpen) closeDrawer('main');
               }}
             >
-              <BrandMark size={24} src={brand.logoUrl} />
+              <span data-sticker="">
+                <BrandMark size={isRailMode ? 28 : 24} src={brand.logoUrl} />
+              </span>
               <span>{brand.name}</span>
             </Link>
           ) : (
             <div>
-              <BrandMark size={24} src={brand.logoUrl} />
+              <span data-sticker="">
+                <BrandMark size={isRailMode ? 28 : 24} src={brand.logoUrl} />
+              </span>
               <span>{brand.name}</span>
             </div>
           )}
@@ -566,7 +620,52 @@ export function WorkspaceShell() {
         </div>
       )}
 
-      <nav aria-label="管理系统导航" className="admin-navigation">
+      {isRailMode ? (
+        <nav aria-label="管理系统导航" className="admin-navigation a-scrollbar-subtle items-center gap-1.5 px-1.5">
+          {sidebarSections.map((section) => (
+            <SidebarRailFlyout
+              key={section.id}
+              title={section.title}
+              icon={section.icon}
+              active={activeSection?.id === section.id}
+              items={section.items.map((route) => ({
+                key: route.path,
+                path: route.path,
+                title: route.title,
+                active:
+                  location.pathname === route.path ||
+                  location.pathname === route.serverPath ||
+                  (route.path === '/devices' && location.pathname.startsWith('/devices/')),
+                iconNode: (
+                  <NavigationIcon
+                    icon={route.icon}
+                    iconData={route.iconData}
+                    fallback={pageIcons[route.path]}
+                  />
+                ),
+              }))}
+              onNavigate={(path) => navigate(path)}
+            />
+          ))}
+          {access?.customNavigation.length ? (
+            <SidebarRailFlyout
+              title="自定义菜单"
+              icon="out"
+              active={Boolean(currentLink)}
+              items={access.customNavigation.map((item) => ({
+                key: String(item.id),
+                path: '/links/' + item.id,
+                title: item.title,
+                active: currentLink?.id === item.id,
+                externalUrl: item.embed ? undefined : item.url,
+                iconNode: <NavigationIcon icon={item.icon} iconData={item.iconData} fallback="out" />,
+              }))}
+              onNavigate={(path) => navigate(path)}
+            />
+          ) : null}
+        </nav>
+      ) : (
+      <nav aria-label="管理系统导航" className="admin-navigation a-scrollbar-subtle a-sidebar-nav-fade">
         {sidebarSections.map((section) => {
           const expanded = compact || effectiveLayout === 'mix' || !folded.has(section.id);
           return (
@@ -611,6 +710,7 @@ export function WorkspaceShell() {
                     <li key={route.path}>
                       <NavLink
                         to={route.path}
+                        data-slot="sidebar-menu-button"
                         title={compact ? route.title : undefined}
                         aria-label={compact ? route.title : undefined}
                         onClick={() => {
@@ -644,6 +744,7 @@ export function WorkspaceShell() {
                   {item.embed ? (
                     <NavLink
                       to={'/links/' + item.id}
+                      data-slot="sidebar-menu-button"
                       title={compact ? item.title : undefined}
                       aria-label={compact ? item.title : undefined}
                       onClick={() => {
@@ -659,6 +760,7 @@ export function WorkspaceShell() {
                   ) : (
                     <a
                       className="admin-nav-link"
+                      data-slot="sidebar-menu-button"
                       href={item.url}
                       title={compact ? item.title : undefined}
                       aria-label={compact ? item.title : undefined}
@@ -681,6 +783,7 @@ export function WorkspaceShell() {
           </div>
         ) : null}
       </nav>
+      )}
 
       <div className="admin-sidebar-foot">
         <span
@@ -688,14 +791,14 @@ export function WorkspaceShell() {
           aria-hidden={compact || undefined}
         >
           <span aria-hidden="true" className="size-1.5 rounded-full bg-success" />
-          <span>控制面正常</span>
+          <span>{t('common:status.healthy')}</span>
         </span>
-        <Tooltip label={compact ? '展开侧栏' : '折叠侧栏'}>
+        <Tooltip label={compact ? t('nav:expandSidebar') : t('nav:collapseSidebar')}>
           <Button
             className="admin-collapse-toggle"
             kind="quiet"
             size="icon"
-            aria-label={compact ? '展开侧栏' : '折叠侧栏'}
+            aria-label={compact ? t('nav:expandSidebar') : t('nav:collapseSidebar')}
             aria-expanded={!compact}
             aria-controls="admin-sidebar"
             onClick={toggleSidebar}
@@ -846,7 +949,7 @@ export function WorkspaceShell() {
     <>
       <div
         className={cn(
-          'workspace',
+          'workspace a-paper-shell',
           compact && 'workspace--compact-nav',
           effectiveLayout === 'top' && 'workspace--top-nav',
           effectiveLayout === 'mix' && 'workspace--mix-nav',
@@ -948,6 +1051,8 @@ export function WorkspaceShell() {
                       {topBrandNode}
                       {horizontalNavNode}
                     </>
+                  ) : isRailMode && railSubTabsNode ? (
+                    railSubTabsNode
                   ) : (
                     showBreadcrumbs && breadcrumbsNode
                   )}

@@ -8,7 +8,7 @@ export const Card = React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDi
     <div
       ref={ref}
       className={cn(
-        'console-card min-w-0 rounded-lg border border-border bg-card text-card-foreground',
+        'console-card min-w-0 rounded-xl border border-border bg-card text-card-foreground shadow-[var(--a-shadow-card)]',
         className,
       )}
       {...props}

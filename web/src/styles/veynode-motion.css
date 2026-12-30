@@ -1,0 +1,298 @@
+/* ============================================================================
+ * AuroraOps — Veynode Motion Language (Chrome 87+ / Kylin / UOS compatible)
+ * Interaction verbs:
+ *   tint   — controls answer in 140ms ease-out; buttons press 1px + 0.98 in 70ms
+ *   lift   — stickers/icons spring up -1px + 1.06 on hover, squash 0.94 on press
+ *   glide  — collapsibles, chevrons, and sheets move smoothly in 260ms
+ *   pop    — overlays scale 0.95 -> 1 in 220ms ease-out, exit faster in 140ms ease-in
+ *   switch — thumb springs with overshoot & stretches horizontally while pressed
+ * Uses standard transform keyframes (not individual scale/translate CSS properties)
+ * so Chrome 87+ / legacy Kylin & UOS browsers render every animation cleanly.
+ * ============================================================================ */
+
+:root {
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in: cubic-bezier(0.55, 0, 0.8, 0.4);
+  --ease-spring: cubic-bezier(0.34, 1.45, 0.64, 1);
+  --ease-morph: cubic-bezier(0.32, 0.72, 0, 1);
+  --dur-press: 70ms;
+  --dur-tint: 140ms;
+  --dur-glide: 260ms;
+  --dur-travel: 380ms;
+  --dur-pop: 220ms;
+  --dur-pop-out: 140ms;
+  --dur-detail: 480ms;
+}
+
+@keyframes veynode-pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes veynode-pop-out {
+  from {
+    opacity: 1;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}
+
+@keyframes veynode-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes veynode-fade-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes veynode-sheet-in-right {
+  from {
+    transform: translate3d(100%, 0, 0);
+  }
+  to {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes veynode-sheet-out-right {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(100%, 0, 0);
+  }
+}
+
+@keyframes veynode-sheet-in-left {
+  from {
+    transform: translate3d(-100%, 0, 0);
+  }
+  to {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes veynode-sheet-out-left {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(-100%, 0, 0);
+  }
+}
+
+@keyframes veynode-check-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.55);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes veynode-tab-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 3px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+/* ---- 1. tint + tactile press (70ms / 140ms) ---- */
+[data-slot='button'],
+[data-slot='badge'],
+[data-slot='select-trigger'],
+[data-slot='tabs-trigger'],
+[data-slot='sidebar-menu-button'],
+[data-slot='checkbox'] {
+  transition-timing-function: var(--ease-out);
+  transition-duration: var(--dur-tint);
+  transition-property: color, background-color, border-color, box-shadow, opacity, transform;
+}
+
+[data-slot='button']:active:not(:disabled) {
+  transform: translate3d(0, 1px, 0) scale(0.98);
+  transition-duration: var(--dur-press);
+}
+
+[data-slot='button'][data-wide]:active:not(:disabled),
+[data-slot='sidebar-menu-button']:active:not(:disabled) {
+  transform: none;
+}
+
+/* ---- 2. lift: stickers & icons inside interactive rows ---- */
+[data-sticker],
+[data-slot='sidebar-menu-button'] svg {
+  transition:
+    transform var(--dur-glide) var(--ease-spring),
+    color var(--dur-tint) var(--ease-out);
+}
+
+@media (hover: hover) {
+  a:hover [data-sticker],
+  button:hover [data-sticker],
+  [data-slot='sidebar-menu-button']:hover svg {
+    transform: translate3d(0, -1px, 0) scale(1.06);
+  }
+
+  a:hover [data-sticker='face'],
+  button:hover [data-sticker='face'] {
+    transform: translate3d(0, -1px, 0) scale(1.06) rotate(3deg);
+  }
+}
+
+a:active [data-sticker],
+button:active [data-sticker],
+[data-slot='sidebar-menu-button']:active svg {
+  transform: scale(0.94);
+  transition-duration: var(--dur-press);
+}
+
+/* ---- 3. glide: chevrons & collapsible sections ---- */
+[data-chevron] {
+  transition: transform var(--dur-glide) var(--ease-out);
+}
+
+/* ---- 4. pop: overlays ---- */
+[data-slot='popover-content'][data-state='open'],
+[data-slot='dropdown-menu-content'][data-state='open'],
+[data-slot='select-content'][data-state='open'],
+[data-slot='tooltip-content'][data-state='open'],
+[data-slot='tooltip-content'][data-state='delayed-open'],
+[data-slot='tooltip-content'][data-state='instant-open'] {
+  animation: veynode-pop-in var(--dur-pop) var(--ease-out);
+}
+
+[data-slot='popover-content'][data-state='closed'],
+[data-slot='dropdown-menu-content'][data-state='closed'],
+[data-slot='select-content'][data-state='closed'],
+[data-slot='tooltip-content'][data-state='closed'] {
+  animation: veynode-pop-out var(--dur-pop-out) var(--ease-in) forwards;
+}
+
+/* ---- 5. sheets / drawers ---- */
+[data-slot='sheet-content'][data-side='right'][data-state='open'] {
+  animation: veynode-sheet-in-right var(--dur-glide) var(--ease-morph);
+}
+
+[data-slot='sheet-content'][data-side='right'][data-state='closed'] {
+  animation: veynode-sheet-out-right 180ms var(--ease-in) forwards;
+}
+
+[data-slot='sheet-content'][data-side='left'][data-state='open'] {
+  animation: veynode-sheet-in-left var(--dur-glide) var(--ease-morph);
+}
+
+[data-slot='sheet-content'][data-side='left'][data-state='closed'] {
+  animation: veynode-sheet-out-left 180ms var(--ease-in) forwards;
+}
+
+/* ---- 6. switch ---- */
+.ao-switch,
+[data-slot='switch'] {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 36px;
+  height: 20px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 9999px;
+  background: var(--surface-recessed-solid);
+  cursor: pointer;
+  transition:
+    background-color var(--dur-tint) var(--ease-out),
+    border-color var(--dur-tint) var(--ease-out);
+}
+
+.ao-switch[data-state='checked'],
+[data-slot='switch'][data-state='checked'] {
+  background: var(--primary);
+  border-color: var(--primary);
+}
+
+.ao-switch-thumb,
+[data-slot='switch-thumb'] {
+  display: block;
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.22);
+  transform: translate3d(0, 0, 0);
+  transition: transform var(--dur-glide) var(--ease-spring);
+}
+
+.ao-switch[data-state='checked'] .ao-switch-thumb,
+[data-slot='switch'][data-state='checked'] [data-slot='switch-thumb'] {
+  transform: translate3d(16px, 0, 0);
+}
+
+.ao-switch:active:not(:disabled) .ao-switch-thumb,
+[data-slot='switch']:active:not(:disabled) [data-slot='switch-thumb'] {
+  transform: scaleX(1.15);
+  transition-duration: var(--dur-press);
+}
+
+.ao-switch[data-state='checked']:active:not(:disabled) .ao-switch-thumb,
+[data-slot='switch'][data-state='checked']:active:not(:disabled) [data-slot='switch-thumb'] {
+  transform: translate3d(14px, 0, 0) scaleX(1.15);
+  transition-duration: var(--dur-press);
+}
+
+/* ---- 7. checkbox & tabs ---- */
+[data-slot='checkbox']:active:not(:disabled) {
+  transform: scale(0.92);
+  transition-duration: var(--dur-press);
+}
+
+[data-slot='tabs-content'][data-state='active'] {
+  animation: veynode-tab-enter 180ms var(--ease-out);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-slot='popover-content'],
+  [data-slot='dropdown-menu-content'],
+  [data-slot='select-content'],
+  [data-slot='tooltip-content'],
+  [data-slot='sheet-content'],
+  [data-slot='tabs-content'] {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
+  }
+
+  [data-slot='button'],
+  [data-slot='sidebar-menu-button'] svg,
+  [data-sticker],
+  [data-chevron],
+  .ao-switch,
+  .ao-switch-thumb,
+  [data-slot='switch'],
+  [data-slot='switch-thumb'] {
+    transition-duration: 0.01ms !important;
+  }
+}

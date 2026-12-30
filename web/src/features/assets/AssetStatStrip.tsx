@@ -1,4 +1,4 @@
-import { Badge, Icon, cn, type IconName } from '../../components/ui';
+import { Badge, Icon, RollingNumber, cn, type IconName } from '../../components/ui';
 
 export interface AssetStatItem {
   key: string;
@@ -54,7 +54,7 @@ export function AssetStatStrip({ items, className }: { items: AssetStatItem[]; c
   return (
     <div
       className={cn(
-        'grid grid-cols-2 divide-y divide-border-seam overflow-hidden rounded-lg border border-border bg-card sm:grid-cols-3 lg:flex lg:divide-x lg:divide-y-0',
+        'grid grid-cols-2 divide-y divide-border-seam overflow-hidden rounded-xl border border-border bg-card shadow-[var(--a-shadow-card)] sm:grid-cols-3 lg:flex lg:divide-x lg:divide-y-0',
         className,
       )}
     >
@@ -85,7 +85,7 @@ export function AssetStatStrip({ items, className }: { items: AssetStatItem[]; c
                     TONE_VALUE[item.tone ?? 'default'],
                   )}
                 >
-                  {item.value}
+                  <RollingNumber value={item.value} syncKey={`asset-stat:${item.key}`} />
                 </span>
                 {item.hint && (
                   <span className="truncate text-[11px] text-subtle-foreground">{item.hint}</span>

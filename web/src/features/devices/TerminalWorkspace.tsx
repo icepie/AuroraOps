@@ -621,7 +621,9 @@ export function TerminalWorkspace({
                 <div
                   className={cn(
                     'flex h-11 shrink-0 items-center gap-1 border-b bg-background px-2 text-xs select-none',
-                    paneId === focusedPane ? 'border-b-timeline-accent' : 'border-b-border-seam',
+                    paneCount > 1 && paneId === focusedPane
+                      ? 'border-b-primary'
+                      : 'border-b-border-seam',
                   )}
                 >
                   <div className="scrollbar-none flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">

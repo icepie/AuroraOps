@@ -1,4 +1,4 @@
-/* Desktop collapsible navigation: fully hides the sidebar (0px, no icon-only rail) with a topbar toggle button. */
+/* Veynode desktop collapsible navigation: collapses to a 56px interactive icon rail with domain flyouts. */
 .admin-sidebar-foot .admin-collapse-toggle,
 .admin-desktop-sidebar-toggle {
   display: none;
@@ -29,20 +29,34 @@
     display: inline-flex;
   }
   .workspace.workspace--compact-nav {
-    grid-template-columns: 0px minmax(0, 1fr);
+    grid-template-columns: var(--bb-sidebar-collapsed-width) minmax(0, 1fr);
   }
   .workspace.workspace--mix-nav.workspace--compact-nav .workspace-mix-body {
-    grid-template-columns: 0px minmax(0, 1fr);
+    grid-template-columns: var(--bb-sidebar-collapsed-width) minmax(0, 1fr);
   }
   .workspace--compact-nav .admin-sidebar {
-    width: 0;
-    min-width: 0;
-    max-width: 0;
-    overflow: hidden;
-    border-inline-end: 0;
-    opacity: 0;
-    visibility: hidden;
-    pointer-events: none;
+    width: var(--bb-sidebar-collapsed-width);
+    min-width: var(--bb-sidebar-collapsed-width);
+    max-width: var(--bb-sidebar-collapsed-width);
+    overflow: visible;
+    align-items: center;
+  }
+  .workspace--compact-nav .admin-brand {
+    padding: 0;
+    justify-content: center;
+    width: 100%;
+  }
+  .workspace--compact-nav .admin-brand > :is(div, a) span {
+    display: none;
+  }
+  .workspace--compact-nav .admin-sidebar-foot {
+    margin: 0 8px 10px;
+    padding: 4px;
+    justify-content: center;
+    width: calc(var(--bb-sidebar-collapsed-width) - 16px);
+  }
+  .workspace--compact-nav .admin-sidebar-foot > span {
+    display: none;
   }
   .workspace--compact-nav .admin-collapse-chevron { transform: rotate(180deg); }
 }
@@ -51,9 +65,6 @@
   .workspace,
   .workspace-mix-body {
     transition: grid-template-columns var(--bb-motion-normal) var(--bb-ease-out);
-  }
-  .admin-sidebar {
-    transition: opacity var(--bb-motion-fast) var(--bb-ease-out);
   }
   .admin-collapse-chevron { transition: transform var(--bb-motion-normal) var(--bb-ease-out); }
 }

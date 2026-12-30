@@ -24,11 +24,12 @@ export const Checkbox = React.forwardRef<HTMLInputElement, CheckboxProps>(
         <input
           ref={innerRef}
           type="checkbox"
+          data-slot="checkbox"
           checked={Boolean(checked)}
           aria-checked={indeterminate ? 'mixed' : undefined}
           disabled={disabled}
           onChange={(event) => onCheckedChange?.(event.target.checked)}
-          className="peer size-4 cursor-pointer appearance-none rounded-[4px] border border-border bg-card transition-colors duration-100 checked:border-primary checked:bg-primary indeterminate:border-primary indeterminate:bg-primary hover:border-ring focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50"
+          className="peer size-4 cursor-pointer appearance-none rounded-[5px] border border-border bg-card transition-colors duration-100 checked:border-primary checked:bg-primary indeterminate:border-primary indeterminate:bg-primary hover:border-ring focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50"
           {...props}
         />
         <svg

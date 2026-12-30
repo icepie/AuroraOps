@@ -79,16 +79,20 @@ const DeviceCard = memo(function DeviceCard({
           />
           <Link
             to={id ? `/ops/telemetry?deviceId=${id}` : '/devices'}
-            className="flex min-w-0 items-center gap-2 font-semibold text-foreground no-underline hover:underline"
+            className="group/title flex min-w-0 items-center gap-2.5 font-semibold text-foreground no-underline"
           >
-            <StatusDot
-              online={Boolean(device.online)}
-              pulse={Boolean(device.online)}
-              className="size-2.5"
-            />
-            <OsIcon osName={device.osName} className="size-4 shrink-0" />
+            <span className="relative flex size-8 shrink-0 items-center justify-center rounded-lg border border-border-seam bg-surface-recessed/80">
+              <OsIcon osName={device.osName} className="size-4 shrink-0" />
+              <StatusDot
+                online={Boolean(device.online)}
+                pulse={false}
+                className="absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full ring-2 ring-card"
+              />
+            </span>
             <span className="min-w-0">
-              <span className="block truncate text-sm text-foreground">{displayName}</span>
+              <span className="block truncate text-sm text-foreground group-hover/title:underline">
+                {displayName}
+              </span>
               <span className="block truncate text-2xs font-normal text-muted-foreground">
                 {subParts.join(' · ') || `#${device.id}`}
               </span>

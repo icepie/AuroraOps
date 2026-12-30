@@ -37,6 +37,7 @@ export const BBButton = React.forwardRef<HTMLButtonElement, BBButtonProps>(
   ({ className, variant, size, type = 'button', ...props }, ref) => (
     <button
       type={type}
+      data-slot="button"
       className={cn(buttonVariants({ variant, size, className }))}
       ref={ref}
       {...props}

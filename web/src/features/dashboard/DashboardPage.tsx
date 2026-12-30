@@ -1,4 +1,6 @@
 import { useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import '../../i18n';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import type { DeviceRow } from '../../api/contracts';
@@ -89,6 +91,7 @@ const routeDescriptions: Record<string, string> = {
 };
 
 export function DashboardPage() {
+  const { t, i18n } = useTranslation(['dashboard', 'common', 'nav']);
   const { navigation, can, canRoute, canDeviceDetail } = useAccess();
   const { session } = useSession();
   const token = session?.token;
@@ -165,11 +168,11 @@ export function DashboardPage() {
     const total = deviceList.length || 1;
     const pct = (n: number) => Math.round((n / total) * 100);
     return [
-      { key: 'win', label: 'Windows', count: win, pct: pct(win), subtext: `占比 ${pct(win)}% · 在线 ${winOnline}`, colorClass: 'bg-timeline-accent' },
-      { key: 'kylin', label: '银河麒麟', count: kylin, pct: pct(kylin), subtext: `占比 ${pct(kylin)}% · 在线 ${kylinOnline}`, colorClass: 'bg-success' },
-      { key: 'linux', label: 'Linux / 其他', count: linux, pct: pct(linux), subtext: `占比 ${pct(linux)}% · 在线 ${linuxOnline}`, colorClass: 'bg-muted-foreground/50' },
+      { key: 'win', label: 'Windows', count: win, pct: pct(win), subtext: t('dashboard:distribution.segmentSubtext', { pct: pct(win), online: winOnline }), colorClass: 'bg-timeline-accent' },
+      { key: 'kylin', label: t('dashboard:distribution.kylin'), count: kylin, pct: pct(kylin), subtext: t('dashboard:distribution.segmentSubtext', { pct: pct(kylin), online: kylinOnline }), colorClass: 'bg-success' },
+      { key: 'linux', label: t('dashboard:distribution.linuxOther'), count: linux, pct: pct(linux), subtext: t('dashboard:distribution.segmentSubtext', { pct: pct(linux), online: linuxOnline }), colorClass: 'bg-muted-foreground/50' },
     ];
-  }, [deviceList]);
+  }, [deviceList, t]);
 
   const totalDevices = devices.data?.totalCount;
   const sampleOnlineCount = deviceList.filter((d) => d.online).length;
@@ -186,8 +189,8 @@ export function DashboardPage() {
       {
         id: 'name',
         accessorFn: (row) => row.name || row.hostname || '',
-        header: '设备名称 & 系统',
-        meta: { label: '设备名称 & 系统', cellClassName: 'text-foreground' },
+        header: t('dashboard:recent.colDevice'),
+        meta: { label: t('dashboard:recent.colDevice'), mobilePrimary: true, cellClassName: 'text-foreground' },
         cell: ({ row }) => {
           const device = row.original;
           const id = deviceId(String(device.id));
@@ -200,10 +203,10 @@ export function DashboardPage() {
                 <div className="truncate font-medium">
                   {id && canDetail ? (
                     <Link to={`/devices/${id}`} className="hover:underline">
-                      {device.name || '未命名设备'}
+                      {device.name || t('dashboard:recent.unnamedDevice')}
                     </Link>
                   ) : (
-                    device.name || '未命名设备'
+                    device.name || t('dashboard:recent.unnamedDevice')
                   )}
                 </div>
                 {device.osName && (
@@ -217,12 +220,12 @@ export function DashboardPage() {
       {
         id: 'online',
         accessorFn: (row) => (row.online ? 1 : 0),
-        header: '状态',
-        meta: { label: '状态' },
+        header: t('dashboard:recent.colStatus'),
+        meta: { label: t('dashboard:recent.colStatus'), mobileBadge: true },
         cell: ({ row }) => (
           <div className="flex items-center gap-1.5 whitespace-nowrap">
             <Badge dot tone={row.original.online ? 'positive' : 'neutral'}>
-              {row.original.online ? '在线' : '离线'}
+              {row.original.online ? t('common:status.online') : t('common:status.offline')}
             </Badge>
             {row.original.online && (
               <span className="rounded bg-timeline-accent/10 px-1.5 py-0.5 font-mono text-[10px] text-timeline-accent">
@@ -235,28 +238,28 @@ export function DashboardPage() {
       {
         id: 'ip',
         accessorFn: (row) => row.ip || '',
-        header: 'IP 地址',
-        meta: { label: 'IP 地址', cellClassName: 'font-mono text-xs text-muted-foreground tabular-nums' },
+        header: t('dashboard:recent.colIp'),
+        meta: { label: t('dashboard:recent.colIp'), cellClassName: 'font-mono text-xs text-muted-foreground tabular-nums' },
         cell: ({ row }) => row.original.ip || '—',
       },
       {
         id: 'seen',
         accessorFn: (row) => row.updatedAt || '',
-        header: '最近心跳',
-        meta: { label: '最近心跳', cellClassName: 'text-muted-foreground text-xs tabular-nums whitespace-nowrap' },
+        header: t('dashboard:recent.colSeen'),
+        meta: { label: t('dashboard:recent.colSeen'), cellClassName: 'text-muted-foreground text-xs tabular-nums whitespace-nowrap' },
         cell: ({ row }) => timeLabel(row.original.updatedAt),
       },
       {
         id: 'actions',
-        header: '快捷操作',
-        meta: { label: '快捷操作', align: 'right' },
+        header: t('dashboard:recent.colActions'),
+        meta: { label: t('dashboard:recent.colActions'), align: 'right', mobileActions: true },
         cell: ({ row }) => {
           const id = deviceId(String(row.original.id));
           return id ? <DeviceQuickActions deviceId={id} /> : null;
         },
       },
     ],
-    [canDetail],
+    [canDetail, t],
   );
 
   return (
@@ -266,17 +269,18 @@ export function DashboardPage() {
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
           {canSeeDevices && (
             <CompactKpiCard
-              title="受管终端"
+              title={t('dashboard:kpi.managedDevices')}
               to="/devices"
               loading={devices.isPending}
+              rollingSyncKey="dashboard:total-devices"
               value={
                 devices.isError
                   ? '—'
                   : typeof totalDevices === 'number'
-                    ? totalDevices.toLocaleString('zh-CN')
+                    ? totalDevices.toLocaleString(i18n.language || 'zh-CN')
                     : deviceList.length
               }
-              meta={`在线 ${sampleOnlineCount} · ${sampleOnlineRate ?? 0}%`}
+              meta={t('dashboard:kpi.onlineMeta', { online: sampleOnlineCount, rate: sampleOnlineRate ?? 0 })}
               topRight={<Icon name="device" size={14} className="text-subtle-foreground group-hover:text-foreground" />}
               visual={<SparklineVisual />}
             />
@@ -284,12 +288,13 @@ export function DashboardPage() {
 
           {canSeeOnline && (
             <CompactKpiCard
-              title="活跃会话"
+              title={t('dashboard:kpi.activeSessions')}
               to="/monitor/online"
               loading={online.isPending}
               delayMs={70}
+              rollingSyncKey="dashboard:online-sessions"
               value={online.isError ? '—' : String(online.data?.totalCount ?? 0)}
-              meta="15 分钟内活跃"
+              meta={t('dashboard:kpi.activeWindow')}
               topRight={
                 <span className="rounded bg-timeline-accent/12 px-1.5 py-0.5 font-mono text-[10px] font-medium text-timeline-accent">
                   QUIC
@@ -301,7 +306,7 @@ export function DashboardPage() {
 
           {canSeeService && (
             <CompactKpiCard
-              title="服务端负载"
+              title={t('dashboard:kpi.serverLoad')}
               to="/monitor/service"
               loading={service.isPending}
               delayMs={140}
@@ -320,7 +325,7 @@ export function DashboardPage() {
                     barClassName: 'bg-success',
                   },
                   {
-                    label: '内存',
+                    label: t('dashboard:kpi.memory'),
                     valueText:
                       svcMem !== null
                         ? `${monitor.formatNumber(svcMem)}%`
@@ -335,18 +340,19 @@ export function DashboardPage() {
 
           {canSeeService && (
             <CompactKpiCard
-              title="应用磁盘空间"
+              title={t('dashboard:kpi.diskUsage')}
               loading={service.isPending}
               delayMs={210}
+              rollingSyncKey="dashboard:disk-used"
               value={svc?.disk.usedPercent != null ? `${monitor.formatNumber(svc.disk.usedPercent)}%` : '—'}
-              meta={`可用 ${svc ? monitor.formatBytes(svc.disk.freeBytes) : '—'}`}
+              meta={t('dashboard:kpi.diskFree', { free: svc ? monitor.formatBytes(svc.disk.freeBytes) : '—' })}
               topRight={<span className="block size-2 rounded-full bg-warning" aria-hidden="true" />}
               visual={
                 <Link
                   to="/monitor/service"
                   className="shrink-0 rounded-md border border-border-seam bg-surface-recessed/70 px-2 py-1 text-2xs text-foreground transition-colors hover:bg-state-hover"
                 >
-                  服务监控
+                  {t('dashboard:kpi.serviceMonitor')}
                 </Link>
               }
             />
@@ -358,18 +364,18 @@ export function DashboardPage() {
           {canSeeDevices && (
             <DistributionBarCard
               className="lg:col-span-7"
-              title="终端系统与在线分布"
-              description={`全网 ${deviceList.length} 台受管终端操作系统分布与实时在线率`}
+              title={t('dashboard:distribution.title')}
+              description={t('dashboard:distribution.description', { total: deviceList.length })}
               rightMeta={
                 <span className="font-mono text-2xs text-success-foreground tabular-nums">
-                  在线率 {sampleOnlineRate ?? 0}%
+                  {t('dashboard:distribution.onlineRate', { rate: sampleOnlineRate ?? 0 })}
                 </span>
               }
               segments={osSegments}
-              footerLeft="远程协议：Airhand QUIC (UDP 4433) · Weylus · MJPEG"
+              footerLeft={t('dashboard:distribution.footerProtocol')}
               footerRight={
                 <Link to="/ops/desktop" className="text-foreground hover:underline">
-                  进入远程桌面 →
+                  {t('dashboard:distribution.enterDesktop')}
                 </Link>
               }
             />
@@ -378,38 +384,50 @@ export function DashboardPage() {
           <Card className={canSeeDevices ? 'flex h-full flex-col lg:col-span-5' : 'flex h-full flex-col lg:col-span-12'}>
             <CardHeader className="pb-2">
               <div>
-                <CardTitle>高频运维入口</CardTitle>
-                <CardDescription>直达核心远程运维与资产治理模块</CardDescription>
+                <CardTitle>{t('dashboard:shortcuts.title')}</CardTitle>
+                <CardDescription>{t('dashboard:shortcuts.description')}</CardDescription>
               </div>
               <CardAction>
-                <span className="font-mono text-2xs text-subtle-foreground">⌘K 检索</span>
+                <span className="font-mono text-2xs text-subtle-foreground">{t('dashboard:shortcuts.searchHint')}</span>
               </CardAction>
             </CardHeader>
             <CardContent className="flex-1 pt-1">
               {links.length === 0 ? (
-                <p className="py-4 text-xs text-muted-foreground">当前账号没有其他可访问的管理模块。</p>
+                <p className="py-4 text-xs text-muted-foreground">{t('dashboard:shortcuts.empty')}</p>
               ) : (
                 <ul className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-                  {links.slice(0, 6).map((item) => (
+                  {links.slice(0, 6).map((item) => {
+                    const itemTitle =
+                      i18n.language === 'en-US'
+                        ? t(`nav:routes.${item.path}`, { defaultValue: item.title })
+                        : item.title;
+                    const itemDesc = t(`dashboard:routeDesc.${item.path}`, {
+                      defaultValue: routeDescriptions[item.path] ?? '',
+                    });
+                    return (
                     <li key={item.path}>
                       <Link
                         to={item.path}
                         className="group flex items-center gap-2.5 rounded-lg px-2 py-2 transition-colors hover:bg-state-hover"
                       >
-                        <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-surface-recessed text-muted-foreground group-hover:text-foreground">
+                        <span
+                          data-sticker=""
+                          className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-surface-recessed text-muted-foreground group-hover:bg-[var(--a-primary-soft)] group-hover:text-[var(--a-primary-text)]"
+                        >
                           <Icon name={routeIcons[item.path] ?? 'overview'} size={14} />
                         </span>
                         <div className="min-w-0 flex-1">
-                          <div className="truncate text-xs font-medium text-foreground">{item.title}</div>
-                          {routeDescriptions[item.path] && (
+                          <div className="truncate text-xs font-medium text-foreground">{itemTitle}</div>
+                          {itemDesc && (
                             <div className="truncate text-[11px] text-subtle-foreground">
-                              {routeDescriptions[item.path]}
+                              {itemDesc}
                             </div>
                           )}
                         </div>
                       </Link>
                     </li>
-                  ))}
+                    );
+                  })}
                 </ul>
               )}
             </CardContent>
@@ -422,7 +440,7 @@ export function DashboardPage() {
             <CardHeader className="border-b border-border-seam py-3">
               <div>
                 <CardTitle className="flex items-center gap-2">
-                  <span>最近活跃受管终端</span>
+                  <span>{t('dashboard:recent.title')}</span>
                   <span className="rounded bg-surface-recessed px-1.5 py-0.5 font-mono text-2xs font-normal text-muted-foreground tabular-nums">
                     {recentDevices.length} / {deviceList.length}
                   </span>
@@ -435,11 +453,11 @@ export function DashboardPage() {
                     onClick={() => setOnlyOnline((v) => !v)}
                     className="h-7 px-2.5 text-xs"
                   >
-                    仅看在线
+                    {t('dashboard:recent.onlyOnline')}
                   </Button>
                   <Link to="/devices">
                     <Button kind="primary" className="h-7 px-2.5 text-xs">
-                      全部设备
+                      {t('dashboard:recent.allDevices')}
                       <Icon name="next" size={12} />
                     </Button>
                   </Link>
@@ -450,21 +468,21 @@ export function DashboardPage() {
               data={recentDevices}
               columns={recentColumns}
               getRowId={(row) => String(row.id)}
-              ariaLabel="近期设备状态表"
+              ariaLabel={t('dashboard:recent.tableAria')}
               bordered={false}
               hideToolbar
               defaultDensity="compact"
               minWidthClassName="min-w-[600px]"
               loading={devices.isPending}
-              loadingLabel="正在加载设备列表"
+              loadingLabel={t('dashboard:recent.loading')}
               error={
                 devices.isError ? (
-                  <p className="text-xs text-muted-foreground">暂时无法加载设备列表，请稍后重试。</p>
+                  <p className="text-xs text-muted-foreground">{t('dashboard:recent.loadError')}</p>
                 ) : undefined
               }
               empty={{
-                title: onlyOnline ? '当前无在线设备' : '暂无登记设备',
-                description: onlyOnline ? '取消「仅看在线」可查看全部已登记终端。' : '客户端接入并注册后将在此展示。',
+                title: onlyOnline ? t('dashboard:recent.emptyOnlineTitle') : t('dashboard:recent.emptyAllTitle'),
+                description: onlyOnline ? t('dashboard:recent.emptyOnlineDesc') : t('dashboard:recent.emptyAllDesc'),
               }}
             />
           </Card>

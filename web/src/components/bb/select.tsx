@@ -69,8 +69,9 @@ export const SelectTrigger = React.forwardRef<
   return (
     <SelectPrimitive.Trigger
       ref={anchorRef}
+      data-slot="select-trigger"
       className={cn(
-        'group flex h-8 w-full min-w-0 cursor-pointer items-center justify-between gap-2 whitespace-nowrap rounded-md border border-border bg-card px-2.5 py-1.5 text-left text-sm font-normal text-foreground transition-colors duration-150 hover:border-input hover:bg-state-hover hover:duration-0 data-[state=open]:border-ring data-[state=open]:bg-state-hover data-[placeholder]:text-subtle-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring aria-invalid:border-destructive disabled:cursor-not-allowed disabled:bg-surface-recessed disabled:opacity-60 disabled:hover:border-border disabled:hover:bg-surface-recessed data-[disabled]:cursor-not-allowed data-[disabled]:bg-surface-recessed data-[disabled]:opacity-60 [&>span]:truncate max-md:pointer-coarse:h-10 max-md:pointer-coarse:text-base motion-reduce:transition-none',
+        'group flex h-8 w-full min-w-0 cursor-pointer items-center justify-between gap-2 whitespace-nowrap rounded-lg border border-border bg-card px-2.5 py-1.5 text-left text-sm font-normal text-foreground transition-colors duration-150 hover:border-input hover:bg-state-hover hover:duration-0 data-[state=open]:border-ring data-[state=open]:bg-state-hover data-[placeholder]:text-subtle-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring aria-invalid:border-destructive disabled:cursor-not-allowed disabled:bg-surface-recessed disabled:opacity-60 disabled:hover:border-border disabled:hover:bg-surface-recessed data-[disabled]:cursor-not-allowed data-[disabled]:bg-surface-recessed data-[disabled]:opacity-60 [&>span]:truncate max-md:pointer-coarse:h-10 max-md:pointer-coarse:text-base motion-reduce:transition-none',
         className,
       )}
       {...props}
@@ -125,8 +126,9 @@ export const SelectContent = React.forwardRef<
   <SelectPrimitive.Portal>
     <SelectPrimitive.Content
       ref={ref}
+      data-slot="select-content"
       className={cn(
-        'relative z-[70] max-h-[min(22rem,var(--radix-select-content-available-height,22rem))] min-w-32 max-w-[calc(100vw-1rem)] overflow-hidden rounded-lg border border-border bg-popover text-popover-foreground shadow-[var(--bb-shadow-overlay)] outline-none motion-reduce:transition-none motion-reduce:animate-none',
+        'relative z-[70] max-h-[min(22rem,var(--radix-select-content-available-height,22rem))] min-w-32 max-w-[calc(100vw-1rem)] overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-[var(--bb-shadow-overlay)] outline-none motion-reduce:transition-none motion-reduce:animate-none',
         className,
       )}
       position={position}

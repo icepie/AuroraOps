@@ -27,7 +27,7 @@ export function TabPill({
       className={cn(
         'group/tab-pill relative inline-flex h-7 shrink-0 items-center rounded-md text-xs transition-colors max-md:pointer-coarse:h-9',
         isActive
-          ? 'bg-state-active text-foreground'
+          ? 'bg-card font-medium text-foreground shadow-[var(--a-shadow-btn)] ring-1 ring-inset ring-border'
           : 'text-muted-foreground hover:bg-state-hover hover:text-foreground',
         className,
       )}
@@ -38,7 +38,7 @@ export function TabPill({
         title={title ?? label}
         aria-label={ariaLabel ?? label}
         aria-pressed={isActive}
-        className="flex h-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-2 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+        className="flex h-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
         {leadingVisual && (
           <span className="inline-flex size-3.5 shrink-0 items-center justify-center">

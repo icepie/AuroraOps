@@ -12,8 +12,8 @@ export const ACCENT_PRESETS: readonly {
   label: string;
   swatch: string;
 }[] = [
+  { id: 'aurora', label: '极光蓝', swatch: '#1073e4' },
   { id: 'graphite', label: '石墨黑', swatch: '#18181b' },
-  { id: 'aurora', label: '极光蓝', swatch: '#2563eb' },
   { id: 'emerald', label: '翡翠绿', swatch: '#059669' },
   { id: 'indigo', label: '靛青紫', swatch: '#4f46e5' },
   { id: 'amber', label: '琥珀橙', swatch: '#d97706' },
@@ -35,6 +35,7 @@ const lockKey = 'auroraops.lockscreen.v1';
 
 interface StoredPrefs {
   accent?: AccentPreset;
+  accentV2?: boolean;
   layout?: NavLayout;
   sidebarTone?: SidebarTone;
   sidebarWidth?: SidebarWidth;
@@ -57,7 +58,7 @@ const VALID_LOCK_MINS = new Set<LockAutoMinutes>([0, 5, 15, 30, 60]);
 
 export const DEFAULT_PREFS = {
   theme: 'system' as Theme,
-  accent: 'graphite' as AccentPreset,
+  accent: 'aurora' as AccentPreset,
   layout: 'side' as NavLayout,
   sidebarTone: 'auto' as SidebarTone,
   sidebarWidth: 'standard' as SidebarWidth,
@@ -106,8 +107,12 @@ function initialTheme(): Theme {
 
 function initialPrefs() {
   const stored = readJSON<StoredPrefs>(prefsKey);
+  // Migrate pre-Veynode auto-persisted 'graphite' default once to Veynode Cobalt Blue ('aurora');
+  // explicit user selection sets accentV2=true so choosing 'graphite' later is always respected.
+  const migratedAccent =
+    stored.accent === 'graphite' && !stored.accentV2 ? DEFAULT_PREFS.accent : stored.accent;
   return {
-    accent: stored.accent && VALID_ACCENTS.has(stored.accent) ? stored.accent : DEFAULT_PREFS.accent,
+    accent: migratedAccent && VALID_ACCENTS.has(migratedAccent) ? migratedAccent : DEFAULT_PREFS.accent,
     layout: stored.layout && VALID_LAYOUTS.has(stored.layout) ? stored.layout : DEFAULT_PREFS.layout,
     sidebarTone:
       stored.sidebarTone && VALID_TONES.has(stored.sidebarTone)
@@ -139,9 +144,11 @@ function initialLock() {
   };
 }
 
-function persistPrefs(state: Pick<Workspace, keyof StoredPrefs>) {
+function persistPrefs(state: Pick<Workspace, keyof Omit<StoredPrefs, 'accentV2'>>, markAccentExplicit = false) {
+  const prev = readJSON<StoredPrefs>(prefsKey);
   writeJSON(prefsKey, {
     accent: state.accent,
+    accentV2: markAccentExplicit || prev.accentV2 || state.accent !== 'graphite',
     layout: state.layout,
     sidebarTone: state.sidebarTone,
     sidebarWidth: state.sidebarWidth,
@@ -200,7 +207,7 @@ export const useWorkspace = create<Workspace>((set) => ({
   setAccent: (accent) =>
     set((state) => {
       const next = { ...state, accent };
-      persistPrefs(next);
+      persistPrefs(next, true);
       return { accent };
     }),
   setLayout: (layout) =>

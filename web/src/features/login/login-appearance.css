@@ -3,43 +3,36 @@
  * Strictly scoped to .ao-login-root; never modifies global tokens or styles. */
 
 .ao-login-root {
-  --ao-login-heading: #1c1c1c;
-  --ao-login-panel: var(--sidebar);
-  --ao-login-card-bg: var(--card);
-  --ao-login-card-border: var(--border);
-  --ao-login-card-shadow:
-    0 1px 2px rgba(0, 0, 0, 0.04),
-    0 14px 36px -20px rgba(0, 0, 0, 0.12);
-  --ao-login-vignette-shadow:
-    0 1px 2px rgba(0, 0, 0, 0.03),
-    0 12px 30px -20px rgba(0, 0, 0, 0.1);
-  --ao-login-dot-color: rgba(43, 43, 43, 0.16);
-  --ao-login-logo-bg: var(--card);
-  --ao-login-logo-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+  --ao-login-heading: var(--a-fg, #111113);
+  --ao-login-panel: var(--a-paper-color, #f2f2f3);
+  --ao-login-card-bg: var(--a-surface, #ffffff);
+  --ao-login-card-border: var(--a-border, #e6e6e9);
+  --ao-login-card-shadow: var(--a-sheet-shadow);
+  --ao-login-vignette-shadow: var(--a-shadow-card);
+  --ao-login-dot-color: var(--a-paper-dots, #d8d8dd);
+  --ao-login-logo-bg: var(--a-surface, #ffffff);
+  --ao-login-logo-shadow: var(--a-shadow-btn);
 
   position: relative;
   display: flex;
   flex-direction: column;
   min-height: 100vh;
   min-height: 100dvh;
-  background: var(--background);
+  background: var(--a-paper, var(--background));
   color: var(--foreground);
 }
 
 :root[data-theme='dark'] .ao-login-root,
 .dark .ao-login-root {
-  --ao-login-heading: #ededed;
-  --ao-login-card-bg: #1b1b1b;
-  --ao-login-card-border: #333333;
-  --ao-login-card-shadow:
-    0 1px 2px rgba(0, 0, 0, 0.45),
-    0 22px 48px -24px rgba(0, 0, 0, 0.72);
-  --ao-login-vignette-shadow:
-    0 1px 2px rgba(0, 0, 0, 0.4),
-    0 18px 40px -22px rgba(0, 0, 0, 0.65);
-  --ao-login-dot-color: rgba(224, 224, 224, 0.16);
-  --ao-login-logo-bg: #202020;
-  --ao-login-logo-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --ao-login-heading: var(--a-fg, #f5f5f7);
+  --ao-login-panel: var(--a-paper-color, #0c0c0e);
+  --ao-login-card-bg: var(--a-surface, #18181b);
+  --ao-login-card-border: var(--a-border, rgba(255, 255, 255, 0.1));
+  --ao-login-card-shadow: var(--a-sheet-shadow);
+  --ao-login-vignette-shadow: var(--a-shadow-card);
+  --ao-login-dot-color: var(--a-paper-dots, #26262a);
+  --ao-login-logo-bg: var(--a-surface-subtle, #1f1f23);
+  --ao-login-logo-shadow: var(--a-shadow-btn);
 }
 
 @supports (color: oklch(0.5 0 0)) and (color: color-mix(in oklab, black 10%, white)) {
@@ -194,6 +187,7 @@
 /* Auth surface card (getbb connect-ui WebCard rhythm) */
 .ao-login-card {
   border: 1px solid var(--ao-login-card-border);
+  border-radius: 18px;
   background: var(--ao-login-card-bg);
   box-shadow: var(--ao-login-card-shadow);
 }

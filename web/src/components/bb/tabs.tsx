@@ -52,7 +52,7 @@ export function TabsList({ className, ...props }: React.HTMLAttributes<HTMLDivEl
       role="tablist"
       className={cn(
         variant === 'segmented'
-          ? 'inline-flex items-center gap-0.5 rounded-md border border-border-seam bg-surface-recessed p-0.5'
+          ? 'inline-flex items-center gap-0.5 rounded-lg border border-border-seam bg-surface-recessed p-0.5'
           : 'flex items-center gap-4 border-b border-border-seam',
         className,
       )}
@@ -73,6 +73,7 @@ export function TabsTrigger({ value, className, onClick, ...props }: TabsTrigger
     <button
       type="button"
       role="tab"
+      data-slot="tabs-trigger"
       aria-selected={active}
       data-state={active ? 'active' : 'inactive'}
       onClick={(event) => {
@@ -83,15 +84,15 @@ export function TabsTrigger({ value, className, onClick, ...props }: TabsTrigger
         'inline-flex cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap text-xs font-medium transition-colors duration-150 hover:duration-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50',
         variant === 'segmented'
           ? cn(
-              'h-7 rounded px-2.5',
+              'h-7 rounded-md px-2.5',
               active
-                ? 'bg-card text-foreground shadow-[0_1px_2px_rgba(0,0,0,0.06)]'
+                ? 'bg-card text-foreground shadow-[var(--a-shadow-btn)]'
                 : 'text-muted-foreground hover:text-foreground',
             )
           : cn(
               '-mb-px border-b-2 px-1 py-2',
               active
-                ? 'border-foreground text-foreground'
+                ? 'border-primary text-[var(--a-primary-text,var(--foreground))]'
                 : 'border-transparent text-muted-foreground hover:text-foreground',
             ),
         className,
@@ -108,5 +109,5 @@ export interface TabsContentProps extends React.HTMLAttributes<HTMLDivElement> {
 export function TabsContent({ value, className, ...props }: TabsContentProps) {
   const ctx = React.useContext(TabsContext);
   if (ctx?.value !== value) return null;
-  return <div role="tabpanel" className={cn('min-w-0', className)} {...props} />;
+  return <div role="tabpanel" data-slot="tabs-content" data-state="active" className={cn('min-w-0', className)} {...props} />;
 }

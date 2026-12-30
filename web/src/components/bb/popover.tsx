@@ -97,7 +97,7 @@ export const PopoverTrigger = React.forwardRef<HTMLButtonElement, PopoverTrigger
 );
 
 export interface PopoverContentProps extends React.HTMLAttributes<HTMLDivElement> {
-  side?: 'top' | 'bottom';
+  side?: 'top' | 'bottom' | 'right' | 'left';
   align?: 'start' | 'end';
   sideOffset?: number;
   collisionPadding?: number;
@@ -134,9 +134,19 @@ export const PopoverContent = React.forwardRef<HTMLDivElement, PopoverContentPro
       const trigger = triggerRef.current;
       if (!trigger) return;
       const rect = trigger.getBoundingClientRect();
-      const contentWidth = contentRef.current?.offsetWidth ?? 320;
+      const contentWidth = contentRef.current?.offsetWidth ?? 240;
+      const contentHeight = contentRef.current?.offsetHeight ?? 200;
       const vw = window.innerWidth || 1280;
       const vh = window.innerHeight || 800;
+
+      if (side === 'right' || side === 'left') {
+        let left = side === 'right' ? rect.right + sideOffset : rect.left - contentWidth - sideOffset;
+        left = Math.max(collisionPadding, Math.min(left, vw - contentWidth - collisionPadding));
+        let top = align === 'end' ? rect.bottom - contentHeight : rect.top;
+        top = Math.max(collisionPadding, Math.min(top, vh - contentHeight - collisionPadding));
+        setCoords({ left, top });
+        return;
+      }
 
       let left = align === 'end' ? rect.right - contentWidth : rect.left;
       left = Math.max(collisionPadding, Math.min(left, vw - contentWidth - collisionPadding));
@@ -191,6 +201,7 @@ export const PopoverContent = React.forwardRef<HTMLDivElement, PopoverContentPro
       <div
         ref={setMergedRef}
         role="dialog"
+        data-slot="popover-content"
         data-state="open"
         style={{
           position: 'fixed',

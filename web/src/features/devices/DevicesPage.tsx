@@ -24,6 +24,7 @@ import {
   CardContent,
   Empty,
   Feedback,
+  HighlightText,
   Icon,
   PendingRows,
   SegmentedControl,
@@ -500,6 +501,7 @@ export function DevicesPage() {
         enableHiding: false,
         meta: {
           label: '设备',
+          mobilePrimary: true,
           cellClassName: 'text-foreground',
           exportValue: (row) => [row.name || '未命名设备', row.ip].filter(Boolean).join(' '),
         },
@@ -515,7 +517,7 @@ export function DevicesPage() {
             <div className="flex min-w-[160px] max-w-[280px] items-center gap-2.5 py-0.5 sm:min-w-[180px]">
               <span
                 aria-hidden="true"
-                className="hidden size-8 shrink-0 items-center justify-center rounded-md border border-border-seam bg-surface-raised-solid text-muted-foreground sm:flex"
+                className="hidden size-8 shrink-0 items-center justify-center rounded-lg border border-border-seam bg-surface-raised-solid text-muted-foreground sm:flex"
               >
                 <OsIcon osName={device.osName} className="size-4" />
               </span>
@@ -527,17 +529,19 @@ export function DevicesPage() {
                       state={{ returnTo: '/devices' + location.search }}
                       className="block truncate rounded-sm underline-offset-2 hover:underline focus-visible:underline"
                     >
-                      {displayName}
+                      <HighlightText text={displayName} query={filters.name} />
                     </Link>
                   ) : (
-                    <span className="block truncate">{displayName}</span>
+                    <span className="block truncate">
+                      <HighlightText text={displayName} query={filters.name} />
+                    </span>
                   )}
                 </div>
                 {(ip || hostname) && (
                   <div className="flex min-w-0 items-center gap-1.5 font-mono text-xs leading-4">
                     {ip && (
                       <span className="min-w-0 shrink-0 max-w-full truncate tabular-nums text-muted-foreground">
-                        {ip}
+                        <HighlightText text={ip} query={filters.name} />
                       </span>
                     )}
                     {ip && hostname && (
@@ -546,7 +550,9 @@ export function DevicesPage() {
                       </span>
                     )}
                     {hostname && (
-                      <span className="min-w-0 truncate text-subtle-foreground">{hostname}</span>
+                      <span className="min-w-0 truncate text-subtle-foreground">
+                        <HighlightText text={hostname} query={filters.name} />
+                      </span>
                     )}
                   </div>
                 )}
@@ -562,6 +568,7 @@ export function DevicesPage() {
         size: 82,
         meta: {
           label: '连接状态',
+          mobileBadge: true,
           exportValue: (row) => (row.online ? '在线' : '离线'),
         },
         cell: ({ row }) => (

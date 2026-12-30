@@ -26,10 +26,15 @@ export function Drawer({
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
       <DialogPrimitive.Portal>
-        <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/45 backdrop-blur-[1px] transition-opacity" />
+        <DialogPrimitive.Overlay
+          data-slot="sheet-overlay"
+          className="fixed inset-0 z-50 bg-[var(--a-backdrop)] backdrop-blur-[1px] transition-opacity"
+        />
         <DialogPrimitive.Content
+          data-slot="sheet-content"
+          data-side="right"
           className={cn(
-            'fixed inset-y-0 right-0 z-50 flex w-full flex-col border-l border-border bg-card text-card-foreground shadow-2xl outline-none',
+            'fixed inset-y-0 right-0 z-50 flex w-full flex-col border-l border-border bg-card text-card-foreground shadow-[var(--a-shadow-float)] outline-none',
             widthClassName,
           )}
         >

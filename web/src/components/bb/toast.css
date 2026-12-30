@@ -1,48 +1,79 @@
-/* GetBB-aligned Toast presentation layer.
- * Adapted from get-bb/bb@feac1ee3f2bd688486932c96b30e91faefe5bd5f:
- * - apps/app/src/components/ui/app-toast.tsx
- * - apps/app/src/components/AppToasterView.tsx
- * - apps/app/src/components/ui/app-overlay-layers.ts
- * - apps/app/src/components/ui/theme.css
- * - apps/app/src/app.css
- * - packages/shared-ui/src/styles/activity-motion.css
- */
+/* ============================================================================
+ * AuroraOps — Veynode Floating Pill Toast System
+ * Top-center default, compact auto-width card, semantic icon badges, swipe dismiss.
+ * ============================================================================ */
 
 .bb-app-toast {
-  --bb-toast-shadow:
-    0px 2px 0px 0px hsl(0 0% 20% / 0.15),
-    0px 1px 2px -1px hsl(0 0% 20% / 0.15);
-  box-shadow: var(--bb-toast-shadow);
+  --vt-bg: var(--a-surface, #ffffff);
+  --vt-fg: var(--a-fg, #111113);
+  --vt-fg-muted: var(--a-fg-muted, #52525b);
+  --vt-shadow:
+    0 0 0 1px rgba(15, 23, 42, 0.08),
+    0 8px 22px -6px rgba(15, 23, 42, 0.14),
+    0 2px 6px -2px rgba(15, 23, 42, 0.06);
+  background: var(--vt-bg);
+  color: var(--vt-fg);
+  border: 0;
+  border-radius: 12px;
+  box-shadow: var(--vt-shadow);
 }
 
 :root[data-theme="dark"] .bb-app-toast,
 .dark .bb-app-toast {
-  --popover: var(--canvas);
-  --bb-toast-shadow:
-    0px 2px 0px 0px hsl(0 0% 0% / 0.3),
-    0px 1px 2px -1px hsl(0 0% 0% / 0.4);
+  --vt-bg: #222227;
+  --vt-fg: #f5f5f7;
+  --vt-fg-muted: #b4b4be;
+  --vt-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.12),
+    0 14px 32px -6px rgba(0, 0, 0, 0.62),
+    0 3px 10px rgba(0, 0, 0, 0.36);
 }
 
-@media (max-width: 767px) and (pointer: coarse) {
-  .bb-app-toast {
-    --text-xs: 0.875rem;
-    --text-xs--line-height: 1.25rem;
-    --text-sm: 0.9375rem;
-    --text-sm--line-height: 1.375rem;
-  }
+.ao-toast-badge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 9999px;
+  color: #ffffff;
+}
+
+.ao-toast-badge--success {
+  background: var(--a-success, #057c4f);
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.16);
+}
+
+.ao-toast-badge--error {
+  background: var(--a-danger-solid, #c0362b);
+  box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.16);
+}
+
+.ao-toast-badge--warning {
+  background: #d97706;
+  box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.18);
+}
+
+.ao-toast-badge--message {
+  background: var(--a-primary, #1073e4);
+  box-shadow: 0 0 0 3px rgba(16, 115, 228, 0.16);
+}
+
+.ao-toast-badge--loading {
+  color: var(--a-primary-text, #1073e4);
+  background: var(--a-primary-soft, #e6f0ff);
 }
 
 [data-bb-toaster] {
-  --width: 356px;
-  --gap: 14px;
-  --offset-desktop: 32px;
-  --offset-compact-top: calc(
-    env(safe-area-inset-top, 0px) + var(--bb-app-chrome-row-height, 3rem) + 16px
-  );
+  --width: max-content;
+  --gap: 10px;
+  --offset-desktop: 20px;
+  --offset-compact-top: max(18px, env(safe-area-inset-top, 0px));
   position: fixed;
-  z-index: 120;
-  width: var(--width);
-  max-width: calc(100vw - 32px);
+  z-index: 1300;
+  width: min(440px, calc(100vw - 24px));
+  max-width: calc(100vw - 24px);
   height: var(--toaster-height, auto);
   margin: 0;
   padding: 0;
@@ -68,35 +99,41 @@
 
 @media (max-width: 600px) {
   [data-bb-toaster] {
-    --width: calc(100vw - 32px);
-    width: var(--width);
+    width: calc(100vw - 24px);
   }
 
   [data-bb-toaster][data-toaster-position="bottom-right"],
   [data-bb-toaster][data-toaster-position="top-right"] {
-    right: 16px;
-    left: 16px;
+    right: 12px;
+    left: 12px;
   }
 }
 
 [data-bb-toast-item] {
-  --lift: -1;
-  --lift-amount: calc(var(--lift) * var(--gap, 14px));
+  --lift: 1;
+  --lift-amount: calc(var(--lift) * var(--gap, 10px));
   --y: translateY(calc(var(--lift) * -100%));
   position: absolute;
   left: 0;
   right: 0;
   width: 100%;
+  display: flex;
+  justify-content: center;
   box-sizing: border-box;
   opacity: 0;
   transform: var(--y);
   z-index: var(--z-index, 1);
-  pointer-events: auto;
+  pointer-events: none;
   touch-action: none;
   transition:
-    transform 400ms cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 400ms cubic-bezier(0.22, 1, 0.36, 1),
-    height 400ms cubic-bezier(0.22, 1, 0.36, 1);
+    transform 320ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    height 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+[data-bb-toaster][data-toaster-position="bottom-right"] [data-bb-toast-item],
+[data-bb-toaster][data-toaster-position="top-right"] [data-bb-toast-item] {
+  justify-content: flex-end;
 }
 
 [data-bb-toast-item][data-y-position="bottom"] {
@@ -111,13 +148,12 @@
   transform-origin: bottom center;
 }
 
-/* Bridge hover gap between expanded toasts so pointer traversal never collapses the stack. */
 [data-bb-toast-item]::after {
   content: "";
   position: absolute;
   left: 0;
   width: 100%;
-  height: calc(var(--gap, 14px) + 1px);
+  height: calc(var(--gap, 10px) + 1px);
   bottom: 100%;
 }
 
@@ -146,11 +182,11 @@
 [data-bb-toast-item][data-expanded="false"][data-front="false"] > .bb-app-toast {
   height: 100%;
   overflow: hidden;
-  border-radius: var(--radius-md);
+  border-radius: 12px;
 }
 
 [data-bb-toast-item] .bb-app-toast-body {
-  transition: opacity 250ms ease;
+  transition: opacity 200ms ease;
 }
 
 [data-bb-toast-item][data-expanded="false"][data-front="false"] .bb-app-toast-body {
@@ -182,8 +218,8 @@
   pointer-events: none;
   opacity: 0;
   transition:
-    transform 200ms ease,
-    opacity 200ms ease;
+    transform 180ms cubic-bezier(0.55, 0, 0.8, 0.4),
+    opacity 160ms ease;
 }
 
 [data-bb-toast-item][data-removed="true"][data-front="true"]:not([data-swipe-out="true"]) {
@@ -228,7 +264,6 @@
   );
 }
 
-/* Loading spinner matches GetBB ActivityMotion (.bb-motion-spin: 1s linear infinite). */
 .bb-toast-spin {
   animation: bb-toast-spin 1s linear infinite;
 }

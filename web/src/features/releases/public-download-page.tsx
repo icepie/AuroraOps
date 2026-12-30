@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
 import { OsIcon } from '../../components/bb/os-icon';
 import {
@@ -9,6 +10,12 @@ import {
   Empty,
   Feedback,
   Icon,
+  MenuContent,
+  MenuGroup,
+  MenuLabel,
+  MenuRadioItem,
+  MenuRoot,
+  MenuTrigger,
   SegmentedControl,
   Select,
   SelectContent,
@@ -16,8 +23,11 @@ import {
   SelectTrigger,
   SelectValue,
   Tooltip,
+  VeynodeLoadingLine,
   cn,
 } from '../../components/ui';
+import { LocaleSwitch } from '../../i18n/LocaleSwitch';
+import { useWorkspace } from '../../state/workspace';
 import { useBranding } from '../settings/branding';
 import {
   architectures,
@@ -110,6 +120,9 @@ function packageFormatMeta(filename: string): {
 }
 
 export function PublicDownloadPage({ adminPath = '/admin' }: { adminPath?: string }) {
+  const { t } = useTranslation(['auth', 'common', 'nav']);
+  const theme = useWorkspace((s) => s.theme);
+  const setTheme = useWorkspace((s) => s.setTheme);
   const consoleHref = /^\/[a-z][a-z0-9-]{1,47}$/.test(adminPath) ? adminPath : '/admin';
   const brand = useBranding();
   const detected = useMemo(() => detectClientEnvironment(), []);
@@ -169,7 +182,7 @@ export function PublicDownloadPage({ adminPath = '/admin' }: { adminPath?: strin
     try {
       await navigator.clipboard?.writeText(item.sha256);
       setCopiedId(item.id);
-      appToast.success('已复制 SHA-256 校验值');
+      appToast.success(t('common:toast.shaCopied'));
       window.setTimeout(() => setCopiedId((cur) => (cur === item.id ? '' : cur)), 2000);
     } catch {
       appToast.message(`SHA-256: ${item.sha256}`);
@@ -177,47 +190,79 @@ export function PublicDownloadPage({ adminPath = '/admin' }: { adminPath?: strin
   };
 
   return (
-    <div className="min-h-screen bg-background text-foreground">
+    <div className="a-paper-shell min-h-screen text-foreground">
       <a className="skip-link" href="#client-downloads">
-        跳到下载列表
+        {t('auth:download.skipLink')}
       </a>
 
-      {/* Minimalist Sticky Header */}
-      <header className="sticky top-0 z-20 border-b border-border-seam bg-background/85 backdrop-blur-md">
+      {/* Veynode Sticky Glass Header */}
+      <header className="sticky top-0 z-20 border-b border-border bg-[var(--a-topbar-bg)] backdrop-blur-md">
         <div className="mx-auto flex h-14 max-w-5xl items-center justify-between gap-4 px-4 sm:px-6">
           <div className="flex min-w-0 items-center gap-2.5">
-            <BrandMark size={26} src={brand.logoUrl} />
+            <span data-sticker="">
+              <BrandMark size={26} src={brand.logoUrl} />
+            </span>
             <span className="truncate text-sm font-semibold tracking-tight">{brand.name}</span>
-            <span className="hidden text-border-emphasis sm:inline">/</span>
-            <span className="hidden text-xs text-muted-foreground sm:inline">客户端下载</span>
+            <span className="hidden text-border sm:inline">/</span>
+            <span className="hidden text-xs text-muted-foreground sm:inline">
+              {t('auth:download.headerSubtitle')}
+            </span>
           </div>
-          <a
-            href={consoleHref}
-            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-border-seam bg-card px-3 text-xs font-medium text-foreground transition-colors hover:bg-state-hover"
-          >
-            <Icon name="shield" size={13} />
-            <span>管理后台</span>
-          </a>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <LocaleSwitch />
+            <MenuRoot modal={false}>
+              <Tooltip label={t('auth:login.switchTheme')}>
+                <MenuTrigger asChild>
+                  <Button aria-label={t('auth:login.switchTheme')} kind="quiet" size="icon">
+                    <Icon
+                      name={theme === 'dark' ? 'moon' : theme === 'light' ? 'sun' : 'settings'}
+                      size={15}
+                    />
+                  </Button>
+                </MenuTrigger>
+              </Tooltip>
+              <MenuContent align="end">
+                <MenuLabel className="menu-label">{t('nav:appearanceTheme')}</MenuLabel>
+                <MenuGroup
+                  value={theme}
+                  onValueChange={(value) => {
+                    if (value === 'system' || value === 'light' || value === 'dark') setTheme(value);
+                  }}
+                >
+                  <MenuRadioItem value="system">{t('nav:themeSystem')}</MenuRadioItem>
+                  <MenuRadioItem value="light">{t('nav:themeLight')}</MenuRadioItem>
+                  <MenuRadioItem value="dark">{t('nav:themeDark')}</MenuRadioItem>
+                </MenuGroup>
+              </MenuContent>
+            </MenuRoot>
+            <a
+              href={consoleHref}
+              className="button button--secondary button--standard inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs font-medium no-underline"
+            >
+              <Icon name="shield" size={13} />
+              <span>{t('auth:download.adminConsole')}</span>
+            </a>
+          </div>
         </div>
       </header>
 
       <main id="client-downloads" tabIndex={-1} className="mx-auto max-w-5xl px-4 pb-20 pt-10 sm:px-6 sm:pt-14">
-        {/* Centered Elegant Hero */}
-        <section className="mx-auto max-w-2xl text-center" aria-label="系统推荐下载">
-          <div className="inline-flex items-center gap-2 rounded-full border border-border-seam bg-card px-3 py-1 text-xs text-muted-foreground">
+        {/* Centered Veynode Hero */}
+        <section className="mx-auto max-w-2xl text-center" aria-label={t('auth:download.heroAria')}>
+          <div className="inline-flex items-center gap-2 rounded-full border border-border bg-card px-3 py-1 text-xs text-muted-foreground shadow-[var(--a-shadow-btn)]">
             <OsIcon osName={osIconHint(detected.platform)} className="size-3.5" />
-            <span>当前环境：{detected.label}</span>
+            <span>{t('auth:download.currentEnv', { env: detected.label })}</span>
           </div>
-          <h1 className="mt-4 text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">
-            下载 {brand.name} 客户端
+          <h1 className="mt-4 text-3xl font-bold tracking-tight text-foreground sm:text-4xl">
+            {t('auth:download.heroTitle', { brand: brand.name })}
           </h1>
           <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
-            适配 Windows、银河麒麟、统信 UOS 与 macOS，安装后输入登记码或通过局域网自动发现接入统一运维平台。
+            {t('auth:download.heroSubtitle')}
           </p>
 
-          {/* Primary Spotlight Download Card */}
+          {/* Primary Floating Spotlight Download Card */}
           {recommended.primary && (
-            <div className="mt-7 rounded-2xl border border-border-seam bg-card p-5 text-left shadow-sm">
+            <div className="mt-7 rounded-[18px] border border-border bg-card p-5 text-left shadow-[var(--a-sheet-shadow)]">
               <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                 <div className="flex min-w-0 items-center gap-3.5">
                   <div className="flex size-12 shrink-0 items-center justify-center rounded-xl border border-border-seam bg-surface-recessed">
@@ -229,7 +274,7 @@ export function PublicDownloadPage({ adminPath = '/admin' }: { adminPath?: strin
                         {platforms[recommended.primary.platform]} · {architectures[recommended.primary.arch]}
                       </span>
                       <Badge dot pill tone="positive">
-                        推荐版本
+                        {t('auth:download.recommendedBadge')}
                       </Badge>
                     </div>
                     <p className="mt-1 truncate font-mono text-xs text-muted-foreground">
@@ -249,7 +294,7 @@ export function PublicDownloadPage({ adminPath = '/admin' }: { adminPath?: strin
                     className="button button--primary button--standard inline-flex h-10 items-center gap-2 rounded-lg px-4 text-sm font-medium no-underline"
                   >
                     <Icon name="download" size={15} />
-                    <span>立即下载</span>
+                    <span>{t('auth:download.downloadNow')}</span>
                   </a>
                   {recommended.alternative && (
                     <a
@@ -267,54 +312,54 @@ export function PublicDownloadPage({ adminPath = '/admin' }: { adminPath?: strin
         </section>
 
         {/* All Releases Table-Like Clean List */}
-        <section className="mt-12 space-y-4" aria-label="全部平台安装包">
+        <section className="mt-12 space-y-4" aria-label={t('auth:download.allPackagesAria')}>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <SegmentedControl<CategoryTab>
-              ariaLabel="按操作系统筛选"
+              ariaLabel={t('auth:download.filterOsAria')}
               value={tab}
               onChange={setTab}
               options={[
-                { value: 'all', label: `全部 (${counts.all})` },
-                { value: 'windows', label: `Windows (${counts.windows})` },
-                { value: 'linux', label: `信创 / Linux (${counts.linux})` },
-                { value: 'macos', label: `macOS (${counts.macos})` },
+                { value: 'all', label: t('auth:download.tabAll', { count: counts.all }) },
+                { value: 'windows', label: t('auth:download.tabWindows', { count: counts.windows }) },
+                { value: 'linux', label: t('auth:download.tabLinux', { count: counts.linux }) },
+                { value: 'macos', label: t('auth:download.tabMacos', { count: counts.macos }) },
               ]}
             />
 
             <div className="flex items-center gap-2">
-              <span className="text-xs text-muted-foreground">格式</span>
+              <span className="text-xs text-muted-foreground">{t('auth:download.formatLabel')}</span>
               <Select value={formatFilter} onValueChange={(v) => setFormatFilter(v as FormatFilter)}>
-                <SelectTrigger aria-label="按安装包格式筛选" className="h-8 w-44 text-xs">
+                <SelectTrigger aria-label={t('auth:download.filterFormatAria')} className="h-8 w-44 text-xs">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent align="end">
-                  <SelectItem value="all">全部格式</SelectItem>
-                  <SelectItem value="deb">DEB（统信 / Debian / Ubuntu）</SelectItem>
-                  <SelectItem value="rpm">RPM（银河麒麟 / 欧拉）</SelectItem>
-                  <SelectItem value="targz">TAR.GZ（免安装归档）</SelectItem>
-                  <SelectItem value="exe">EXE（Windows）</SelectItem>
+                  <SelectItem value="all">{t('auth:download.formatAll')}</SelectItem>
+                  <SelectItem value="deb">{t('auth:download.formatDeb')}</SelectItem>
+                  <SelectItem value="rpm">{t('auth:download.formatRpm')}</SelectItem>
+                  <SelectItem value="targz">{t('auth:download.formatTargz')}</SelectItem>
+                  <SelectItem value="exe">{t('auth:download.formatExe')}</SelectItem>
                 </SelectContent>
               </Select>
             </div>
           </div>
 
           {versions.isPending ? (
-            <div className="rounded-2xl border border-border-seam bg-card py-14 text-center text-xs text-muted-foreground">
-              正在加载安装包列表…
+            <div className="flex items-center justify-center rounded-2xl border border-border bg-card py-14 shadow-[var(--a-shadow-card)]">
+              <VeynodeLoadingLine label={t('auth:download.loadingList')} />
             </div>
           ) : versions.isError ? (
-            <Feedback title="无法加载安装包" retry={() => void versions.refetch()}>
-              请检查网络连接后点击重试。
+            <Feedback title={t('auth:download.loadErrorTitle')} retry={() => void versions.refetch()}>
+              {t('auth:download.loadErrorDesc')}
             </Feedback>
           ) : !visibleList.length ? (
-            <div className="rounded-2xl border border-border-seam bg-card p-10">
+            <div className="rounded-2xl border border-border bg-card p-10 shadow-[var(--a-shadow-card)]">
               <Empty
-                title="该分类暂无安装包"
-                text="可切换「全部」查看其他系统包，或联系管理员在后台发布对应架构安装包。"
+                title={t('auth:download.emptyTitle')}
+                text={t('auth:download.emptyDesc')}
               />
             </div>
           ) : (
-            <div className="overflow-hidden rounded-2xl border border-border-seam bg-card divide-y divide-border-seam">
+            <div className="divide-y divide-border-seam overflow-hidden rounded-2xl border border-border bg-card shadow-[var(--a-shadow-card)]">
               {visibleList.map((item) => {
                 const fmt = packageFormatMeta(item.filename);
                 const isRec = recommended.primary?.id === item.id;
@@ -324,7 +369,7 @@ export function PublicDownloadPage({ adminPath = '/admin' }: { adminPath?: strin
                     key={item.id}
                     className={cn(
                       'px-4 py-3.5 transition-colors hover:bg-state-hover/40 sm:px-5',
-                      isRec && 'bg-primary/[0.03]',
+                      isRec && 'bg-[var(--a-primary-soft)]/45',
                     )}
                   >
                     <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -340,7 +385,7 @@ export function PublicDownloadPage({ adminPath = '/admin' }: { adminPath?: strin
                             </span>
                             {isRec && (
                               <Badge pill tone="positive">
-                                推荐
+                                {t('auth:download.recommendedShort')}
                               </Badge>
                             )}
                             <Badge pill tone={fmt.tone}>
@@ -367,11 +412,11 @@ export function PublicDownloadPage({ adminPath = '/admin' }: { adminPath?: strin
 
                         <div className="flex items-center gap-1.5">
                           {item.notes && (
-                            <Tooltip label={notesOpen ? '收起发布说明' : '查看发布说明'}>
+                            <Tooltip label={notesOpen ? t('auth:download.hideNotes') : t('auth:download.showNotes')}>
                               <Button
                                 kind="quiet"
                                 size="icon"
-                                aria-label="查看发布说明"
+                                aria-label={t('auth:download.showNotes')}
                                 onClick={() => setExpandedNotesId(notesOpen ? '' : item.id)}
                                 className="size-8"
                               >
@@ -379,11 +424,11 @@ export function PublicDownloadPage({ adminPath = '/admin' }: { adminPath?: strin
                               </Button>
                             </Tooltip>
                           )}
-                          <Tooltip label={`复制 SHA-256 (${item.sha256.slice(0, 12)}…)`}>
+                          <Tooltip label={t('auth:download.copySha', { short: item.sha256.slice(0, 12) })}>
                             <Button
                               kind="quiet"
                               size="icon"
-                              aria-label="复制 SHA-256 校验值"
+                              aria-label={t('auth:download.copyShaAria')}
                               onClick={() => void copySha(item)}
                               className="size-8"
                             >
@@ -393,14 +438,14 @@ export function PublicDownloadPage({ adminPath = '/admin' }: { adminPath?: strin
                           <a
                             href={item.downloadUrl}
                             download
-                            aria-label={`下载 ${item.filename}`}
+                            aria-label={t('auth:download.downloadFileAria', { filename: item.filename })}
                             className={cn(
                               'button button--standard inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium no-underline',
                               isRec ? 'button--primary' : 'button--secondary',
                             )}
                           >
                             <Icon name="download" size={13} />
-                            <span>下载</span>
+                            <span>{t('common:actions.download')}</span>
                           </a>
                         </div>
                       </div>
@@ -419,17 +464,17 @@ export function PublicDownloadPage({ adminPath = '/admin' }: { adminPath?: strin
         </section>
 
         {/* Calm 3-Step Onboarding Footer */}
-        <section className="mt-12 grid grid-cols-1 gap-3 sm:grid-cols-3" aria-label="快速接入步骤">
+        <section className="mt-12 grid grid-cols-1 gap-3 sm:grid-cols-3" aria-label={t('auth:download.stepsAria')}>
           {[
-            { step: '01', title: '下载对应安装包', desc: '优先选择顶部自动识别的推荐版本，支持 SHA-256 完整性校验。' },
-            { step: '02', title: '安装并启动服务', desc: 'Windows 双击运行，信创 Linux 使用 dpkg / rpm 或解压安装即可。' },
-            { step: '03', title: '快速登记接入', desc: '输入管理员提供的登记码，或通过同局域网自动发现一键纳管。' },
+            { step: '01', title: t('auth:download.step1Title'), desc: t('auth:download.step1Desc') },
+            { step: '02', title: t('auth:download.step2Title'), desc: t('auth:download.step2Desc') },
+            { step: '03', title: t('auth:download.step3Title'), desc: t('auth:download.step3Desc') },
           ].map((s) => (
             <div
               key={s.step}
-              className="rounded-xl border border-border-seam bg-card/60 px-4 py-3.5"
+              className="rounded-xl border border-border bg-card px-4 py-3.5 shadow-[var(--a-shadow-card)]"
             >
-              <span className="font-mono text-2xs font-semibold text-primary">{s.step}</span>
+              <span className="font-mono text-2xs font-semibold text-[var(--a-primary-text)]">{s.step}</span>
               <h3 className="mt-1 text-xs font-semibold text-foreground">{s.title}</h3>
               <p className="mt-1 text-2xs leading-relaxed text-muted-foreground">{s.desc}</p>
             </div>

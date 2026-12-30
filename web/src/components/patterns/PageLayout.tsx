@@ -45,7 +45,7 @@ export function PageHeader({
             </h1>
             {count !== undefined && (
               <span
-                className="rounded-md bg-surface-recessed px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground tabular-nums"
+                className="rounded-md bg-[var(--a-surface-subtle,var(--surface-recessed))] px-1.5 py-0.5 font-mono text-[11.5px] font-medium text-muted-foreground tabular-nums"
                 aria-live="polite"
               >
                 {count}

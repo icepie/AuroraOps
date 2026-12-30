@@ -24,6 +24,7 @@ function resolveColor(value: string, fallback: string): string {
     colorContext.fillStyle = computed;
     colorContext.fillRect(0, 0, 1, 1);
     const [red, green, blue, alpha] = colorContext.getImageData(0, 0, 1, 1).data;
+    if (alpha === 0) return fallback;
     return `rgba(${red}, ${green}, ${blue}, ${alpha / 255})`;
   } catch {
     return computed || fallback;

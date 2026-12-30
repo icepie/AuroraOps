@@ -1,4 +1,5 @@
 export { DataTable } from './DataTable';
+export { DataTableMobileCards, type DataTableMobileCardsProps } from './DataTableMobileCards';
 export { buildCsvContent, downloadCsvFile, type CsvExportColumn } from './csv';
 export {
   describeExportScope,

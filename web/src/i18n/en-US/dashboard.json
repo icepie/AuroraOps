@@ -1,0 +1,63 @@
+{
+  "kpi": {
+    "managedDevices": "Managed Devices",
+    "onlineMeta": "{{online}} online · {{rate}}%",
+    "activeSessions": "Active Sessions",
+    "activeWindow": "Active in 15m",
+    "serverLoad": "Server Load",
+    "memory": "Memory",
+    "diskUsage": "App Disk Usage",
+    "diskFree": "Free {{free}}",
+    "serviceMonitor": "Service Monitor"
+  },
+  "distribution": {
+    "title": "OS & Online Distribution",
+    "description": "OS breakdown and real-time online rate across {{total}} managed devices",
+    "onlineRate": "Online {{rate}}%",
+    "segmentSubtext": "{{pct}}% share · {{online}} online",
+    "kylin": "Kylin / UOS",
+    "linuxOther": "Linux / Other",
+    "footerProtocol": "Remote Protocols: Airhand QUIC (UDP 4433) · Weylus · MJPEG",
+    "enterDesktop": "Open Remote Desktop →"
+  },
+  "shortcuts": {
+    "title": "Quick Operations",
+    "description": "Direct shortcuts to remote operations and asset modules",
+    "searchHint": "⌘K Search",
+    "empty": "No additional management modules are available for this account."
+  },
+  "recent": {
+    "title": "Recently Active Devices",
+    "onlyOnline": "Online only",
+    "allDevices": "All Devices",
+    "tableAria": "Recent devices table",
+    "loading": "Loading devices",
+    "loadError": "Unable to load devices. Please try again later.",
+    "emptyOnlineTitle": "No online devices",
+    "emptyOnlineDesc": "Turn off \"Online only\" to view all enrolled devices.",
+    "emptyAllTitle": "No enrolled devices yet",
+    "emptyAllDesc": "Devices will appear here once clients register.",
+    "colDevice": "Device & OS",
+    "colStatus": "Status",
+    "colIp": "IP Address",
+    "colSeen": "Last Heartbeat",
+    "colActions": "Quick Actions",
+    "unnamedDevice": "Unnamed Device"
+  },
+  "routeDesc": {
+    "/devices": "Browse and manage enrolled endpoints",
+    "/ops/desktop": "Airhand QUIC / Weylus live remote desktop",
+    "/ops/terminal": "Multi-tab split PTY remote terminal",
+    "/ops/files": "Browse, upload, and download remote files",
+    "/ops/telemetry": "Live CPU, memory, and network telemetry",
+    "/ops/agent": "AI Ops Agent and CUA automation",
+    "/ops/schedule": "Scheduled power and batch command jobs",
+    "/ops/wallpaper": "Live preview, watermarks, and wallpaper rollout",
+    "/ops/software": "Software catalog and silent batch deployment",
+    "/ops/chat": "Support requests and live file messaging",
+    "/assets/overview": "Inventory coverage, architectures, and warranty alerts",
+    "/assets/ledger": "Unified per-device asset ledger and exports",
+    "/monitor/service": "Real-time server CPU, memory, and disk",
+    "/monitor/logs": "Device, user, and system audit log search"
+  }
+}

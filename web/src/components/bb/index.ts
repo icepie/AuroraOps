@@ -78,8 +78,22 @@ export {
   type FilePickerHandle,
   type FilePickerProps,
 } from './file-picker';
+export { HighlightText, type HighlightTextProps } from './highlight-text';
 export { Input } from './input';
 export { MetricCard, type MetricCardProps } from './metric-card';
+export {
+  RollingNumber,
+  clearRollingNumberHistory,
+  type RollingNumberProps,
+} from './rolling-number';
+export {
+  VeynodeLoadingLine,
+  VeynodeSpark,
+  VeynodeSpinner,
+  type VeynodeLoadingLineProps,
+  type VeynodeSparkProps,
+  type VeynodeSpinnerProps,
+} from './trace-spinner';
 export {
   OptionPicker,
   type OptionPickerProps,

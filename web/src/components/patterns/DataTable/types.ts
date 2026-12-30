@@ -59,6 +59,11 @@ export interface DataTableColumnMeta<TData = unknown> {
   /** Custom value serializer used when exporting CSV / Excel (.xlsx). */
   exportValue?: (row: TData) => string | number | boolean | Date | null | undefined;
   excludeFromExport?: boolean;
+  /** Mobile card layout hints (<768px). */
+  mobilePrimary?: boolean;
+  mobileBadge?: boolean;
+  mobileActions?: boolean;
+  mobileHidden?: boolean;
 }
 
 export type DataTableColumn<TData extends RowData> = ColumnDef<DataTableFeatures, TData, unknown> & {
@@ -152,5 +157,9 @@ export interface DataTableProps<TData extends RowData> {
   pagination?: DataTablePaginationConfig;
   /** Minimum table width class (default 'min-w-[600px]'). */
   minWidthClassName?: string;
+  /** Narrow-screen presentation: 'auto' (cards on <768px, table on >=768px), 'cards', or 'table'. */
+  mobileView?: 'auto' | 'cards' | 'table';
+  /** Optional external search query for cell highlighting context. */
+  highlightQuery?: string;
   className?: string;
 }

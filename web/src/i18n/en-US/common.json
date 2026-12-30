@@ -1,0 +1,72 @@
+{
+  "actions": {
+    "save": "Save",
+    "cancel": "Cancel",
+    "confirm": "Confirm",
+    "done": "Done",
+    "close": "Close",
+    "delete": "Delete",
+    "edit": "Edit",
+    "create": "Create",
+    "refresh": "Refresh",
+    "retry": "Retry",
+    "search": "Search",
+    "reset": "Reset",
+    "clear": "Clear",
+    "clearSearch": "Clear search",
+    "export": "Export",
+    "exporting": "Exporting…",
+    "copy": "Copy",
+    "copied": "Copied",
+    "download": "Download",
+    "openInNewWindow": "Open in new window",
+    "restoreDefault": "Restore defaults"
+  },
+  "status": {
+    "loading": "Loading…",
+    "loadingData": "Loading data",
+    "loadingPage": "Loading page…",
+    "online": "Online",
+    "offline": "Offline",
+    "enabled": "Enabled",
+    "disabled": "Disabled",
+    "normal": "Normal",
+    "healthy": "Control plane healthy"
+  },
+  "empty": {
+    "noData": "No data",
+    "noMatches": "No matching records"
+  },
+  "table": {
+    "ariaLabel": "Data table",
+    "scrollableSuffix": " (horizontally scrollable)",
+    "quickSearch": "Filter current table…",
+    "density": {
+      "compact": "Compact",
+      "comfortable": "Standard",
+      "spacious": "Spacious"
+    },
+    "selectRow": "Select row",
+    "exportCurrentPage": "Export current page",
+    "exportExcel": "Export Excel (.xlsx)",
+    "exportCsv": "Export CSV (.csv)",
+    "refreshData": "Refresh data"
+  },
+  "toast": {
+    "regionLabel": "Notifications",
+    "closeLabel": "Dismiss notification",
+    "preferencesRestored": "Restored default appearance and layout",
+    "shaCopied": "SHA-256 checksum copied"
+  },
+  "errorBoundary": {
+    "title": "Page error or new version available",
+    "fallback": "Please reload the page to fetch the latest frontend assets.",
+    "reload": "Reload page"
+  },
+  "locale": {
+    "label": "Language",
+    "switchTo": "Switch language",
+    "zhCN": "简体中文",
+    "enUS": "English"
+  }
+}

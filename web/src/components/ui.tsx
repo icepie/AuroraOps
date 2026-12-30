@@ -316,6 +316,7 @@ export function Tooltip({
       <Tip.Trigger asChild>{children}</Tip.Trigger>
       <Tip.Portal>
         <Tip.Content
+          data-slot="tooltip-content"
           className="tooltip"
           side={side}
           sideOffset={6}

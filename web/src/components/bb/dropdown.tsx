@@ -42,10 +42,11 @@ export const DropdownMenuContent = React.forwardRef<HTMLDivElement, DropdownCont
     <DropdownMenuPrimitive.Portal>
       <DropdownMenuPrimitive.Content
         ref={ref}
+        data-slot="dropdown-menu-content"
         sideOffset={sideOffset}
         collisionPadding={collisionPadding}
         className={cn(
-          'menu-popup z-50 min-w-36 rounded-lg border border-border bg-popover p-1 text-xs text-popover-foreground shadow-[var(--bb-shadow-overlay)] outline-none',
+          'menu-popup z-50 min-w-36 rounded-xl border border-border bg-popover p-1 text-xs text-popover-foreground shadow-[var(--bb-shadow-overlay)] outline-none',
           className,
         )}
         {...props}
@@ -158,10 +159,11 @@ export const DropdownMenuSubContent = React.forwardRef<
   <DropdownMenuPrimitive.Portal>
     <DropdownMenuPrimitive.SubContent
       ref={ref}
+      data-slot="dropdown-menu-content"
       sideOffset={sideOffset}
       collisionPadding={collisionPadding}
       className={cn(
-        'menu-popup z-50 min-w-36 rounded-lg border border-border bg-popover p-1 text-xs text-popover-foreground shadow-[var(--bb-shadow-overlay)] outline-none',
+        'menu-popup z-50 min-w-36 rounded-xl border border-border bg-popover p-1 text-xs text-popover-foreground shadow-[var(--bb-shadow-overlay)] outline-none',
         className,
       )}
       {...props}

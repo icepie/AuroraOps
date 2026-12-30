@@ -255,21 +255,21 @@ export function AppToastContent({
       aria-atomic="true"
       data-toast-tone={tone}
       className={cn(
-        'bb-app-toast pointer-events-auto w-[var(--width,356px)] max-w-[calc(100vw-32px)] shrink-0 rounded-md border border-border bg-popover px-4 py-3 text-popover-foreground max-[600px]:w-[calc(100vw-32px)]',
+        'bb-app-toast pointer-events-auto w-fit min-w-0 max-w-[min(440px,calc(100vw-24px))] shrink-0 rounded-xl px-3.5 py-2.5 text-[var(--vt-fg)]',
         className,
       )}
     >
-      <div className="bb-app-toast-body flex min-w-0 items-start gap-3">
+      <div className="bb-app-toast-body flex min-w-0 items-center gap-2.5">
         <div
           data-toast-icon=""
-          className="mt-0.5 flex size-4 shrink-0 items-center justify-center text-foreground"
+          className={cn('ao-toast-badge', `ao-toast-badge--${tone}`)}
           aria-hidden="true"
         >
           <span
             data-icon-root=""
             data-motion={tone === 'loading' ? 'spin' : undefined}
             className={cn(
-              'inline-flex size-4 shrink-0 items-center justify-center',
+              'inline-flex size-3.5 shrink-0 items-center justify-center',
               tone === 'loading' && 'bb-toast-spin',
             )}
           >
@@ -286,13 +286,13 @@ export function AppToastContent({
           <div className="flex min-w-0 items-center gap-2">
             <div
               data-testid="app-toast-title"
-              className="min-w-0 w-full line-clamp-4 whitespace-pre-wrap break-words text-sm font-medium leading-5 [overflow-wrap:anywhere]"
+              className="min-w-0 line-clamp-4 whitespace-pre-wrap break-words text-[13.5px] font-medium leading-5 [overflow-wrap:anywhere]"
             >
               {title}
             </div>
           </div>
           {(description || hasActions) && (
-            <div className="mt-0.5 flex min-w-0 flex-col items-start gap-2 text-xs leading-5 text-muted-foreground">
+            <div className="mt-0.5 flex min-w-0 flex-col items-start gap-1.5 text-xs leading-[18px] text-[var(--vt-fg-muted)]">
               {description && (
                 <div
                   data-testid="app-toast-description"
@@ -320,7 +320,7 @@ export function AppToastContent({
             type="button"
             variant="ghost"
             size="icon"
-            className="-mr-1 -mt-1 size-6 shrink-0 text-muted-foreground"
+            className="-mr-1 size-6 shrink-0 rounded-md text-muted-foreground opacity-70 hover:opacity-100"
             aria-label="关闭通知"
             onClick={dismissSelf}
           >
@@ -718,13 +718,14 @@ export function Toaster({
 
   heightsRef.current = heights;
 
-  const effectivePosition: ToasterPosition = position ?? (compact ? 'top-center' : 'bottom-right');
+  const effectivePosition: ToasterPosition = position ?? 'top-center';
   const yPosition: 'top' | 'bottom' = effectivePosition === 'bottom-right' ? 'bottom' : 'top';
-  const swipeDirections = compact
-    ? COMPACT_SWIPE_DIRECTIONS
-    : yPosition === 'bottom'
-      ? DESKTOP_BOTTOM_SWIPE_DIRECTIONS
-      : DESKTOP_TOP_SWIPE_DIRECTIONS;
+  const swipeDirections =
+    effectivePosition === 'top-center' || compact
+      ? COMPACT_SWIPE_DIRECTIONS
+      : yPosition === 'bottom'
+        ? DESKTOP_BOTTOM_SWIPE_DIRECTIONS
+        : DESKTOP_TOP_SWIPE_DIRECTIONS;
 
   // Visual stack order matches Sonner / GetBB: newest toast at index 0 (front).
   const orderedToasts = React.useMemo(() => [...toasts].reverse(), [toasts]);

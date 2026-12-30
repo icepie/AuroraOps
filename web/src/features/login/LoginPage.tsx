@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Navigate, useLocation } from 'react-router-dom';
 import { allowsCredentials } from '../../api/client';
-import { AlertBanner, Button, Checkbox, Icon, Input, Tooltip } from '../../components/ui';
+import { AlertBanner, Button, Checkbox, Icon, Input, Tooltip, VeynodeSpinner } from '../../components/ui';
 import { FormField } from '../../components/patterns';
 import { LoginFrame } from './LoginFrame';
 import { defaultLoginAppearance, useLoginAppearanceQuery } from '../settings/login-appearance';
@@ -32,6 +33,7 @@ function readSavedUsername(): string {
 }
 
 export function LoginPage() {
+  const { t } = useTranslation('auth');
   const { session, login } = useSession();
   const brand = useBranding();
   const appearance = useLoginAppearanceQuery().data ?? defaultLoginAppearance;
@@ -69,7 +71,7 @@ export function LoginPage() {
     if (!secure || busy) return;
     const trimmed = username.trim();
     if (!trimmed) {
-      setSubmitError('请输入用户名。');
+      setSubmitError(t('login.usernameRequired'));
       return;
     }
     setSubmitError('');
@@ -85,7 +87,7 @@ export function LoginPage() {
       }
       setPassword('');
     } catch (error) {
-      setSubmitError(error instanceof Error ? error.message : '登录未完成，请重试。');
+      setSubmitError(error instanceof Error ? error.message : t('login.submitFailed'));
     } finally {
       setBusy(false);
     }
@@ -95,28 +97,28 @@ export function LoginPage() {
     <LoginFrame appearance={appearance} brand={brand}>
       <div className="mb-6 space-y-1.5">
         <h1 id="login-heading" className="ao-login-form-title">
-          登录控制台
+          {t('login.heading')}
         </h1>
         <p className="text-[13px] leading-relaxed text-muted-foreground">
-          使用管理员或运维账号验证身份并进入当前环境。
+          {t('login.subtitle')}
         </p>
       </div>
 
       <div className="space-y-4">
         {(passwordChanged || state?.reason === 'password-changed') && (
           <AlertBanner tone="success" icon={<Icon name="check" size={14} />}>
-            密码已修改，请使用新密码重新登录。
+            {t('login.passwordChanged')}
           </AlertBanner>
         )}
 
         {!secure && (
           <AlertBanner tone="destructive" icon={<Icon name="alert" size={14} />}>
-            请使用 HTTPS 或本机地址登录。
+            {t('login.httpsRequired')}
           </AlertBanner>
         )}
 
         <form className="space-y-4" onSubmit={submit}>
-          <FormField label="用户名" htmlFor="username" required>
+          <FormField label={t('login.username')} htmlFor="username" required>
             <Input
               id="username"
               name="username"
@@ -125,7 +127,7 @@ export function LoginPage() {
               autoFocus={!username}
               required
               maxLength={64}
-              placeholder="请输入用户名"
+              placeholder={t('login.usernamePlaceholder')}
               disabled={!secure || busy}
               value={username}
               className="ao-login-input"
@@ -137,7 +139,7 @@ export function LoginPage() {
             />
           </FormField>
 
-          <FormField label="密码" htmlFor="password" required>
+          <FormField label={t('login.password')} htmlFor="password" required>
             <div className="relative flex items-center">
               <Input
                 id="password"
@@ -146,7 +148,7 @@ export function LoginPage() {
                 autoComplete="current-password"
                 autoFocus={Boolean(username)}
                 required
-                placeholder="请输入密码"
+                placeholder={t('login.passwordPlaceholder')}
                 disabled={!secure || busy}
                 value={password}
                 className="ao-login-input pr-10"
@@ -156,11 +158,11 @@ export function LoginPage() {
                   setSubmitError('');
                 }}
               />
-              <Tooltip label={showPassword ? '隐藏密码' : '显示密码'}>
+              <Tooltip label={showPassword ? t('login.hidePassword') : t('login.showPassword')}>
                 <button
                   type="button"
                   disabled={!secure || busy}
-                  aria-label={showPassword ? '隐藏密码' : '显示密码'}
+                  aria-label={showPassword ? t('login.hidePassword') : t('login.showPassword')}
                   aria-pressed={showPassword}
                   onClick={() => setShowPassword((v) => !v)}
                   className="absolute right-1.5 inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50"
@@ -182,7 +184,7 @@ export function LoginPage() {
                 disabled={!secure || busy}
                 onCheckedChange={handleRememberChange}
               />
-              <span>记住登录状态（刷新免重新登录）</span>
+              <span>{t('login.rememberMe')}</span>
             </label>
           </div>
 
@@ -199,18 +201,21 @@ export function LoginPage() {
               disabled={!secure || busy}
               className="ao-login-submit w-full"
             >
-              {busy ? '正在验证凭据…' : '登录控制台'}
+              {busy ? (
+                <>
+                  <VeynodeSpinner label={t('login.submitting')} className="size-3.5" />
+                  <span>{t('login.submitting')}</span>
+                </>
+              ) : (
+                t('login.submit')
+              )}
             </Button>
           </div>
         </form>
 
         <p className="flex items-start gap-1.5 border-t border-border-seam pt-4 text-[11.5px] leading-relaxed text-subtle-foreground">
           <Icon name="shield" size={13} className="mt-0.5 shrink-0" />
-          <span>
-            {remember
-              ? '已开启记住登录状态，刷新或重新打开控制台将自动保持登录，退出登录即可清除。'
-              : '仅在当前标签页内保持会话，刷新页面无需重登，关闭浏览器后自动清除。'}
-          </span>
+          <span>{remember ? t('login.rememberHintOn') : t('login.rememberHintOff')}</span>
         </p>
       </div>
     </LoginFrame>

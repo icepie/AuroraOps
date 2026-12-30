@@ -23,16 +23,19 @@ export function StatusDot({
           ? 'bg-destructive'
           : 'bg-muted-foreground/45';
   return (
-    <span className={cn('relative inline-flex size-2 shrink-0', className)} aria-hidden="true">
+    <span
+      className={cn('relative inline-flex size-2 shrink-0 items-center justify-center', className)}
+      aria-hidden="true"
+    >
       {pulse && resolved === 'success' && (
         <span
           className={cn(
-            'absolute inline-flex size-full animate-ping rounded-full opacity-55 motion-reduce:animate-none',
+            'absolute inset-0 inline-flex animate-ping rounded-full opacity-45 motion-reduce:hidden',
             color,
           )}
         />
       )}
-      <span className={cn('relative inline-flex size-2 rounded-full', color)} />
+      <span className={cn('relative inline-flex size-full rounded-full', color)} />
     </span>
   );
 }

@@ -1,4 +1,5 @@
 import { Component, Suspense, lazy, useLayoutEffect, type ComponentType, type ErrorInfo, type ReactNode } from 'react';
+import '../i18n';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { HashRouter, Navigate, Route, Routes, useSearchParams } from 'react-router-dom';
 import { LoginPage } from '../features/login/LoginPage';
@@ -257,7 +258,7 @@ export function App() {
 
   useLayoutEffect(() => {
     const root = document.documentElement;
-    if (accent === 'graphite') delete root.dataset.accent;
+    if (accent === 'aurora') delete root.dataset.accent;
     else root.dataset.accent = accent;
 
     if (sidebarTone === 'auto') delete root.dataset.sidebarTone;

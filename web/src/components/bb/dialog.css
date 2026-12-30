@@ -18,7 +18,7 @@
   padding: 20px;
   gap: 14px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: 14px;
   background: var(--card);
   color: var(--foreground);
   box-shadow: var(--bb-shadow-overlay);

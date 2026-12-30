@@ -287,7 +287,7 @@ export function DesktopProtocolBar({
   return (
     <div role="group" aria-label="桌面协议" className="inline-flex items-center gap-2">
       {canSwitch ? (
-        <div className="inline-flex items-center gap-0.5 rounded-lg bg-surface-recessed p-0.5">
+        <div className="inline-flex items-center gap-0.5 rounded-lg border border-border-seam bg-surface-recessed p-0.5">
           {supportedProtocols.map((p) => (
             <button
               key={p}
@@ -295,9 +295,9 @@ export function DesktopProtocolBar({
               aria-pressed={p === protocol}
               onClick={() => { if (p !== protocol) onSelectProtocol(p); }}
               className={cn(
-                'rounded-md px-2 py-1 text-xs font-medium transition-colors',
+                'rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
                 p === protocol
-                  ? 'bg-primary text-primary-foreground'
+                  ? 'bg-card text-[var(--a-primary-text,var(--foreground))] shadow-[var(--a-shadow-btn)]'
                   : 'text-muted-foreground hover:text-foreground',
               )}
             >

@@ -1,10 +1,12 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { Skeleton, cn } from '../../ui';
+import { RollingNumber, Skeleton, cn } from '../../ui';
 
 export interface CompactKpiCardProps {
   title: string;
   value?: ReactNode;
+  /** Optional session syncKey to render numeric values with Veynode RollingNumber. */
+  rollingSyncKey?: string;
   meta?: ReactNode;
   topRight?: ReactNode;
   visual?: ReactNode;
@@ -15,13 +17,10 @@ export interface CompactKpiCardProps {
   className?: string;
 }
 
-/**
- * Stitch v2 compact (~92px) KPI card with optional inline micro-visual
- * (sparkline, equalizer, or dual micro progress bars) and zero bulky footer chrome.
- */
 export function CompactKpiCard({
   title,
   value,
+  rollingSyncKey,
   meta,
   topRight,
   visual,
@@ -32,15 +31,22 @@ export function CompactKpiCard({
   className,
 }: CompactKpiCardProps) {
   const baseClass = cn(
-    'group flex flex-col justify-between rounded-xl border border-border-seam bg-card px-4 py-3.5 transition-colors',
-    to && 'hover:border-border',
+    'group flex flex-col justify-between rounded-xl border border-border bg-card px-4 py-3.5 shadow-[var(--a-shadow-card)] transition-colors',
+    to && 'hover:border-[var(--a-border-strong)]',
     className,
   );
+
+  const renderedValue =
+    value == null
+      ? '—'
+      : rollingSyncKey && (typeof value === 'string' || typeof value === 'number')
+        ? <RollingNumber value={value} syncKey={rollingSyncKey} />
+        : value;
 
   const inner = (
     <>
       <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-        <span className="truncate">{title}</span>
+        <span className="truncate font-medium">{title}</span>
         {topRight && <div className="shrink-0">{topRight}</div>}
       </div>
       {children ? (
@@ -52,7 +58,7 @@ export function CompactKpiCard({
               <Skeleton delayMs={delayMs} className="h-7 w-16 rounded" />
             ) : (
               <span className="font-mono text-2xl font-semibold tracking-tight text-foreground tabular-nums">
-                {value ?? '—'}
+                {renderedValue}
               </span>
             )}
             {meta && <span className="truncate text-2xs text-muted-foreground tabular-nums">{meta}</span>}

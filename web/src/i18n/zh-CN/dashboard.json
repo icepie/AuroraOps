@@ -1,0 +1,63 @@
+{
+  "kpi": {
+    "managedDevices": "受管终端",
+    "onlineMeta": "在线 {{online}} · {{rate}}%",
+    "activeSessions": "活跃会话",
+    "activeWindow": "15 分钟内活跃",
+    "serverLoad": "服务端负载",
+    "memory": "内存",
+    "diskUsage": "应用磁盘空间",
+    "diskFree": "可用 {{free}}",
+    "serviceMonitor": "服务监控"
+  },
+  "distribution": {
+    "title": "终端系统与在线分布",
+    "description": "全网 {{total}} 台受管终端操作系统分布与实时在线率",
+    "onlineRate": "在线率 {{rate}}%",
+    "segmentSubtext": "占比 {{pct}}% · 在线 {{online}}",
+    "kylin": "银河麒麟",
+    "linuxOther": "Linux / 其他",
+    "footerProtocol": "远程协议：Airhand QUIC (UDP 4433) · Weylus · MJPEG",
+    "enterDesktop": "进入远程桌面 →"
+  },
+  "shortcuts": {
+    "title": "高频运维入口",
+    "description": "直达核心远程运维与资产治理模块",
+    "searchHint": "⌘K 检索",
+    "empty": "当前账号没有其他可访问的管理模块。"
+  },
+  "recent": {
+    "title": "最近活跃受管终端",
+    "onlyOnline": "仅看在线",
+    "allDevices": "全部设备",
+    "tableAria": "近期设备状态表",
+    "loading": "正在加载设备列表",
+    "loadError": "暂时无法加载设备列表，请稍后重试。",
+    "emptyOnlineTitle": "当前无在线设备",
+    "emptyOnlineDesc": "取消「仅看在线」可查看全部已登记终端。",
+    "emptyAllTitle": "暂无登记设备",
+    "emptyAllDesc": "客户端接入并注册后将在此展示。",
+    "colDevice": "设备名称 & 系统",
+    "colStatus": "状态",
+    "colIp": "IP 地址",
+    "colSeen": "最近心跳",
+    "colActions": "快捷操作",
+    "unnamedDevice": "未命名设备"
+  },
+  "routeDesc": {
+    "/devices": "查看与管理已登记运维终端",
+    "/ops/desktop": "Airhand QUIC / Weylus 实时远程桌面",
+    "/ops/terminal": "多标签分屏 PTY 远程终端会话",
+    "/ops/files": "远程浏览、上传、下载终端文件",
+    "/ops/telemetry": "实时观测终端 CPU、内存与网络",
+    "/ops/agent": "AI 运维智能体与 CUA 自动化控制",
+    "/ops/schedule": "定时开关机、重启与批量命令调度",
+    "/ops/wallpaper": "实时预览、动态水印与统一下发壁纸",
+    "/ops/software": "软件商店分类管理与批量静默下发",
+    "/ops/chat": "远程协助申请与实时消息文件传输",
+    "/assets/overview": "盘点建档率、架构分布与维保预警",
+    "/assets/ledger": "一机一档统一资产台账与模板导出",
+    "/monitor/service": "实时观测服务端 CPU、内存与磁盘",
+    "/monitor/logs": "设备日志、用户日志与系统日志检索"
+  }
+}

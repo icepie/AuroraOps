@@ -1,3 +1,5 @@
+import { useTranslation } from 'react-i18next';
+import { getCurrentLocale, setLocale, type Locale } from '../i18n';
 import {
   ACCENT_PRESETS,
   LOCK_AUTO_OPTIONS,
@@ -104,6 +106,8 @@ export function ThemeSettingsDrawer({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
+  const { t, i18n } = useTranslation(['nav', 'common']);
+  const currentLocale: Locale = i18n.language === 'en-US' ? 'en-US' : getCurrentLocale();
   const theme = useWorkspace((s) => s.theme);
   const accent = useWorkspace((s) => s.accent);
   const layout = useWorkspace((s) => s.layout);
@@ -127,44 +131,60 @@ export function ThemeSettingsDrawer({
   const resetPreferences = useWorkspace((s) => s.resetPreferences);
 
   const themeOptions: { value: Theme; label: string; icon: 'sun' | 'moon' | 'settings' }[] = [
-    { value: 'light', label: '浅色', icon: 'sun' },
-    { value: 'dark', label: '深色', icon: 'moon' },
-    { value: 'system', label: '跟随系统', icon: 'settings' },
+    { value: 'light', label: t('nav:themeLight'), icon: 'sun' },
+    { value: 'dark', label: t('nav:themeDark'), icon: 'moon' },
+    { value: 'system', label: t('nav:themeSystem'), icon: 'settings' },
   ];
 
   const layoutOptions: { value: NavLayout; label: string }[] = [
-    { value: 'side', label: '左侧菜单' },
-    { value: 'top', label: '顶部菜单' },
-    { value: 'mix', label: '混合菜单' },
+    { value: 'side', label: t('nav:themeDrawer.layoutSide') },
+    { value: 'top', label: t('nav:themeDrawer.layoutTop') },
+    { value: 'mix', label: t('nav:themeDrawer.layoutMix') },
   ];
 
   return (
     <Drawer
       open={open}
       onOpenChange={onOpenChange}
-      title="外观与布局设置"
-      subtitle="个性化配置主题色、导航布局与安全锁屏策略，自动保存在本地浏览器。"
+      title={t('nav:themeDrawer.title')}
+      subtitle={t('nav:themeDrawer.subtitle')}
       widthClassName="max-w-[390px]"
       footer={
         <>
           <Button
             onClick={() => {
               resetPreferences();
-              appToast.success('已恢复默认外观与布局');
+              appToast.success(t('common:toast.preferencesRestored'));
             }}
           >
-            恢复默认
+            {t('common:actions.restoreDefault')}
           </Button>
           <Button kind="primary" onClick={() => onOpenChange(false)}>
-            完成
+            {t('common:actions.done')}
           </Button>
         </>
       }
     >
       <div className="space-y-6" data-theme-settings-drawer="">
+        {/* 0. Language */}
+        <section className="flex items-center justify-between gap-3">
+          <h3 className="text-xs font-semibold text-foreground">{t('common:locale.label')}</h3>
+          <SegmentedControl<Locale>
+            ariaLabel={t('common:locale.label')}
+            value={currentLocale}
+            onChange={(next) => {
+              void setLocale(next);
+            }}
+            options={[
+              { value: 'zh-CN', label: '简体中文' },
+              { value: 'en-US', label: 'English' },
+            ]}
+          />
+        </section>
+
         {/* 1. Theme mode */}
         <section className="space-y-2.5">
-          <h3 className="text-xs font-semibold text-foreground">主题模式</h3>
+          <h3 className="text-xs font-semibold text-foreground">{t('nav:themeDrawer.themeMode')}</h3>
           <div className="grid grid-cols-3 gap-2">
             {themeOptions.map((opt) => {
               const active = theme === opt.value;
@@ -191,7 +211,7 @@ export function ThemeSettingsDrawer({
 
         {/* 2. Accent preset */}
         <section className="space-y-2.5">
-          <h3 className="text-xs font-semibold text-foreground">主题强调色</h3>
+          <h3 className="text-xs font-semibold text-foreground">{t('nav:themeDrawer.accentColor')}</h3>
           <div className="grid grid-cols-3 gap-2">
             {ACCENT_PRESETS.map((preset) => {
               const active = accent === preset.id;
@@ -215,7 +235,9 @@ export function ThemeSettingsDrawer({
                   >
                     {active && <Icon name="check" size={10} />}
                   </span>
-                  <span className="truncate">{preset.label}</span>
+                  <span className="truncate">
+                    {t(`nav:themeDrawer.accents.${preset.id}`, { defaultValue: preset.label })}
+                  </span>
                 </button>
               );
             })}
@@ -224,7 +246,7 @@ export function ThemeSettingsDrawer({
 
         {/* 3. Navigation layout */}
         <section className="space-y-2.5">
-          <h3 className="text-xs font-semibold text-foreground">导航布局</h3>
+          <h3 className="text-xs font-semibold text-foreground">{t('nav:themeDrawer.navLayout')}</h3>
           <div className="grid grid-cols-3 gap-2">
             {layoutOptions.map((opt) => {
               const active = layout === opt.value;
@@ -252,11 +274,11 @@ export function ThemeSettingsDrawer({
         {/* 4. Sidebar tone & width (when sidebar is visible) */}
         {layout !== 'top' && (
           <section className="space-y-3">
-            <h3 className="text-xs font-semibold text-foreground">侧栏风格与尺寸</h3>
+            <h3 className="text-xs font-semibold text-foreground">{t('nav:themeDrawer.sidebarStyle')}</h3>
             <div className="grid grid-cols-2 gap-2">
               {([
-                { value: 'auto', label: '跟随主题' },
-                { value: 'dark', label: '深色侧栏' },
+                { value: 'auto', label: t('nav:themeDrawer.sidebarAuto') },
+                { value: 'dark', label: t('nav:themeDrawer.sidebarDark') },
               ] as const).map((opt) => {
                 const active = sidebarTone === opt.value;
                 return (
@@ -279,15 +301,15 @@ export function ThemeSettingsDrawer({
               })}
             </div>
             <div className="flex items-center justify-between gap-3">
-              <span className="text-xs font-medium text-foreground">侧栏宽度</span>
+              <span className="text-xs font-medium text-foreground">{t('nav:themeDrawer.sidebarWidth')}</span>
               <SegmentedControl<SidebarWidth>
-                ariaLabel="侧栏宽度"
+                ariaLabel={t('nav:themeDrawer.sidebarWidth')}
                 value={sidebarWidth}
                 onChange={setSidebarWidth}
                 options={[
-                  { value: 'compact', label: '紧凑' },
-                  { value: 'standard', label: '标准' },
-                  { value: 'wide', label: '宽敞' },
+                  { value: 'compact', label: t('nav:themeDrawer.widthCompact') },
+                  { value: 'standard', label: t('nav:themeDrawer.widthStandard') },
+                  { value: 'wide', label: t('nav:themeDrawer.widthWide') },
                 ]}
               />
             </div>
@@ -296,28 +318,28 @@ export function ThemeSettingsDrawer({
 
         {/* 5. Interface display switches */}
         <section className="space-y-2 border-t border-border-seam pt-4">
-          <h3 className="text-xs font-semibold text-foreground">界面显示</h3>
+          <h3 className="text-xs font-semibold text-foreground">{t('nav:themeDrawer.interfaceDisplay')}</h3>
           <div className="flex items-center justify-between gap-3 py-1">
-            <span className="text-xs font-medium text-foreground">表格与行密度</span>
+            <span className="text-xs font-medium text-foreground">{t('nav:themeDrawer.tableDensity')}</span>
             <SegmentedControl<'standard' | 'compact'>
-              ariaLabel="列表密度"
+              ariaLabel={t('nav:toggleDensity')}
               value={compactRows ? 'compact' : 'standard'}
               onChange={(next) => setCompactRows(next === 'compact')}
               options={[
-                { value: 'standard', label: '标准' },
-                { value: 'compact', label: '紧凑' },
+                { value: 'standard', label: t('nav:themeDrawer.densityStandard') },
+                { value: 'compact', label: t('nav:themeDrawer.densityCompact') },
               ]}
             />
           </div>
           <SwitchRow
-            label="显示多页签栏"
-            hint="在顶部保留已打开页面的快捷切换标签"
+            label={t('nav:themeDrawer.showTabs')}
+            hint={t('nav:themeDrawer.showTabsHint')}
             checked={showTabs}
             onChange={setShowTabs}
           />
           <SwitchRow
-            label="显示面包屑导航"
-            hint="在顶栏展示当前页面的层级路径"
+            label={t('nav:themeDrawer.showBreadcrumbs')}
+            hint={t('nav:themeDrawer.showBreadcrumbsHint')}
             checked={showBreadcrumbs}
             onChange={setShowBreadcrumbs}
           />
@@ -326,16 +348,19 @@ export function ThemeSettingsDrawer({
         {/* 6. HotGo Lock Screen Settings */}
         <section className="space-y-3 border-t border-border-seam pt-4">
           <div className="flex items-center justify-between gap-2">
-            <h3 className="text-xs font-semibold text-foreground">安全锁屏</h3>
+            <h3 className="text-xs font-semibold text-foreground">{t('nav:themeDrawer.securityLock')}</h3>
             <span className="rounded bg-surface-recessed px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
               Alt + L
             </span>
           </div>
           <SingleSelect<LockAutoMinutes>
-            label="无操作自动锁屏"
+            label={t('nav:themeDrawer.autoLockLabel')}
             value={lockAutoMinutes}
-            options={LOCK_AUTO_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
-            hint="超时未操作时自动锁定当前会话，需输入当前账号登录密码解锁。"
+            options={LOCK_AUTO_OPTIONS.map((o) => ({
+              value: o.value,
+              label: t(`nav:themeDrawer.lockOptions.${o.value}`, { defaultValue: o.label }),
+            }))}
+            hint={t('nav:themeDrawer.autoLockHint')}
             onValueChange={setLockAutoMinutes}
           />
           <Button
@@ -346,7 +371,7 @@ export function ThemeSettingsDrawer({
             }}
           >
             <Icon name="shield" size={14} />
-            立即锁定屏幕
+            {t('nav:themeDrawer.lockNow')}
           </Button>
         </section>
       </div>

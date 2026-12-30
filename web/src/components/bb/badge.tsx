@@ -59,6 +59,7 @@ export function BBBadge({
 }: BBBadgeProps) {
   return (
     <span
+      data-slot="badge"
       className={cn(
         'badge',
         tone && `badge--${tone}`,

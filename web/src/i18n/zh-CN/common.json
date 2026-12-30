@@ -1,0 +1,72 @@
+{
+  "actions": {
+    "save": "保存",
+    "cancel": "取消",
+    "confirm": "确认",
+    "done": "完成",
+    "close": "关闭",
+    "delete": "删除",
+    "edit": "编辑",
+    "create": "新建",
+    "refresh": "刷新",
+    "retry": "重试",
+    "search": "搜索",
+    "reset": "重置",
+    "clear": "清空",
+    "clearSearch": "清空搜索",
+    "export": "导出",
+    "exporting": "导出中…",
+    "copy": "复制",
+    "copied": "已复制",
+    "download": "下载",
+    "openInNewWindow": "在新窗口打开",
+    "restoreDefault": "恢复默认"
+  },
+  "status": {
+    "loading": "正在加载…",
+    "loadingData": "正在加载数据",
+    "loadingPage": "正在加载页面…",
+    "online": "在线",
+    "offline": "离线",
+    "enabled": "启用",
+    "disabled": "停用",
+    "normal": "正常",
+    "healthy": "控制面正常"
+  },
+  "empty": {
+    "noData": "暂无数据",
+    "noMatches": "没有匹配的记录"
+  },
+  "table": {
+    "ariaLabel": "数据表格",
+    "scrollableSuffix": "（可横向滚动）",
+    "quickSearch": "快速筛选当前表格…",
+    "density": {
+      "compact": "紧凑",
+      "comfortable": "标准",
+      "spacious": "宽松"
+    },
+    "selectRow": "选择当前行",
+    "exportCurrentPage": "导出当前页数据",
+    "exportExcel": "导出 Excel (.xlsx)",
+    "exportCsv": "导出 CSV (.csv)",
+    "refreshData": "刷新数据"
+  },
+  "toast": {
+    "regionLabel": "操作通知",
+    "closeLabel": "关闭通知",
+    "preferencesRestored": "已恢复默认外观与布局",
+    "shaCopied": "已复制 SHA-256 校验值"
+  },
+  "errorBoundary": {
+    "title": "页面加载异常或版本已更新",
+    "fallback": "请刷新页面以获取最新前端资源。",
+    "reload": "刷新页面"
+  },
+  "locale": {
+    "label": "界面语言",
+    "switchTo": "切换语言",
+    "zhCN": "简体中文",
+    "enUS": "English"
+  }
+}

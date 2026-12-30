@@ -2,7 +2,7 @@
  * Features: sorting (client/server), column visibility (persisted), density switcher,
  * sticky header & pinned columns, drag column resizing, row selection + bulk bar,
  * native tree/expandable rows, Excel (.xlsx) & UTF-8 CSV export, and unified loading/error/empty/pagination states. */
-import { Fragment, useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
 import {
   useTable,
   type ColumnPinningPosition,
@@ -35,6 +35,8 @@ import {
 } from '../../ui';
 import { PaginationBar } from '../PaginationBar';
 import { SearchField } from '../FilterBar';
+import { useWorkspace } from '../../../state/workspace';
+import { DataTableMobileCards } from './DataTableMobileCards';
 import { buildCsvContent, downloadCsvFile } from './csv';
 import {
   describeExportScope,
@@ -75,6 +77,21 @@ function writeStoredPrefs(storageKey: string | undefined, prefs: StoredPrefs) {
   } catch {
     // Ignore storage quota or private-mode errors
   }
+}
+
+const MOBILE_CARDS_QUERY = '(max-width: 767px)';
+function subscribeMobileCards(onChange: () => void) {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return () => {};
+  const media = window.matchMedia(MOBILE_CARDS_QUERY);
+  media.addEventListener('change', onChange);
+  return () => media.removeEventListener('change', onChange);
+}
+function isMobileCardsViewport() {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+  return window.matchMedia(MOBILE_CARDS_QUERY).matches;
+}
+function isServerMobileCards() {
+  return false;
 }
 
 const densityPadding: Record<DataTableDensity, string> = {
@@ -136,14 +153,44 @@ export function DataTable<TData extends RowData>({
   empty,
   pagination,
   minWidthClassName = 'min-w-[600px]',
+  mobileView = 'auto',
   className,
 }: DataTableProps<TData>) {
   const stored = useMemo(() => readStoredPrefs(storageKey), [storageKey]);
+  const globalCompact = useWorkspace((s) => s.compactRows);
+  const isNarrowViewport = useSyncExternalStore(
+    subscribeMobileCards,
+    isMobileCardsViewport,
+    isServerMobileCards,
+  );
 
   const [internalDensity, setInternalDensity] = useState<DataTableDensity>(
     stored.density ?? defaultDensity,
   );
-  const density = controlledDensity ?? internalDensity;
+  const density = controlledDensity ?? (globalCompact ? 'compact' : internalDensity);
+
+  const scrollWrapRef = useRef<HTMLDivElement | null>(null);
+  const [scrollEdge, setScrollEdge] = useState({ left: false, right: false, top: false });
+
+  const updateScrollEdge = useCallback(() => {
+    const el = scrollWrapRef.current;
+    if (!el) return;
+    const left = el.scrollLeft > 2;
+    const right = el.scrollWidth - el.clientWidth - el.scrollLeft > 2;
+    const top = el.scrollTop > 2;
+    setScrollEdge((prev) =>
+      prev.left === left && prev.right === right && prev.top === top ? prev : { left, right, top },
+    );
+  }, []);
+
+  useEffect(() => {
+    updateScrollEdge();
+    const el = scrollWrapRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(updateScrollEdge);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [updateScrollEdge, data.length]);
 
   const [internalSorting, setInternalSorting] = useState<SortingState>([]);
   const sorting = controlledSorting ?? internalSorting;
@@ -589,8 +636,19 @@ export function DataTable<TData extends RowData>({
         <PendingRows label={loadingLabel} />
       ) : error ? (
         <div className="p-4">{error}</div>
+      ) : !isTreeMode && (mobileView === 'cards' || (mobileView === 'auto' && isNarrowViewport)) ? (
+        <DataTableMobileCards
+          rows={rows}
+          renderCell={(cell) => <table.FlexRender cell={cell} />}
+          selectable={selectable}
+          empty={empty}
+          hasFilter={Boolean(globalFilter.trim())}
+          onClearFilter={() => setGlobalFilter('')}
+        />
       ) : (
         <div
+          ref={scrollWrapRef}
+          onScroll={updateScrollEdge}
           tabIndex={0}
           role="region"
           aria-label={`${ariaLabel}（可横向滚动）`}
@@ -610,8 +668,9 @@ export function DataTable<TData extends RowData>({
             <caption className="sr-only">{ariaLabel}</caption>
             <thead
               className={cn(
-                'bg-surface-raised-solid text-muted-foreground',
+                'bg-[var(--a-surface-subtle,var(--surface-raised-solid))] text-muted-foreground',
                 stickyHeader && 'sticky top-0 z-10',
+                stickyHeader && scrollEdge.top && 'shadow-[var(--a-shadow-sticky-top)]',
               )}
             >
               {table.getHeaderGroups().map((headerGroup) => (
@@ -651,10 +710,18 @@ export function DataTable<TData extends RowData>({
                                 : undefined
                         }
                         className={cn(
-                          'relative h-9 select-none whitespace-nowrap border-b border-border-seam bg-surface-raised-solid px-3 text-[11px] font-medium text-subtle-foreground first:pl-4 last:pr-4',
+                          'relative h-10 select-none whitespace-nowrap border-b border-border-seam bg-[var(--a-surface-subtle,var(--surface-raised-solid))] px-3 text-xs font-semibold text-muted-foreground first:pl-4 last:pr-4',
                           alignClass(meta?.align),
-                          pin === 'end' && 'border-l border-border-seam shadow-[-6px_0_10px_-6px_rgba(0,0,0,0.08)]',
-                          pin === 'start' && 'border-r border-border-seam',
+                          pin === 'end' &&
+                            cn(
+                              'border-l border-border-seam',
+                              scrollEdge.right && 'shadow-[var(--a-shadow-sticky)]',
+                            ),
+                          pin === 'start' &&
+                            cn(
+                              'border-r border-border-seam',
+                              scrollEdge.left && 'shadow-[var(--a-shadow-sticky-left)]',
+                            ),
                           meta?.headerClassName,
                         )}
                       >
@@ -663,7 +730,7 @@ export function DataTable<TData extends RowData>({
                             type="button"
                             onClick={header.column.getToggleSortingHandler()}
                             className={cn(
-                              'inline-flex cursor-pointer items-center gap-1 rounded px-1 -mx-1 py-0.5 text-[11px] font-medium transition-colors hover:bg-state-hover hover:text-foreground',
+                              'inline-flex cursor-pointer items-center gap-1 rounded px-1 -mx-1 py-0.5 text-xs font-semibold transition-colors hover:bg-state-hover hover:text-foreground',
                               sortDir && 'text-foreground',
                             )}
                           >
@@ -762,11 +829,19 @@ export function DataTable<TData extends RowData>({
                                 'border-b border-border-seam px-3 align-middle text-muted-foreground first:pl-4 last:pr-4',
                                 densityPadding[density],
                                 alignClass(meta?.align),
-                                meta?.mono && 'font-mono text-[11px]',
+                                meta?.mono && 'font-mono text-xs',
                                 meta?.tabular && 'whitespace-nowrap tabular-nums',
                                 pinBg,
-                                pin === 'end' && 'border-l border-border-seam shadow-[-6px_0_10px_-6px_rgba(0,0,0,0.08)]',
-                                pin === 'start' && 'border-r border-border-seam',
+                                pin === 'end' &&
+                                  cn(
+                                    'border-l border-border-seam',
+                                    scrollEdge.right && 'shadow-[var(--a-shadow-sticky)]',
+                                  ),
+                                pin === 'start' &&
+                                  cn(
+                                    'border-r border-border-seam',
+                                    scrollEdge.left && 'shadow-[var(--a-shadow-sticky-left)]',
+                                  ),
                                 meta?.cellClassName,
                               )}
                             >

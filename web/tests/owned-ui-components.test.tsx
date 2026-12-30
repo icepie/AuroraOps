@@ -112,20 +112,14 @@ describe('App-owned Toast runtime and accessible markup', () => {
     expect(html).toContain('忽略');
     expect(html).toContain('aria-label="关闭通知"');
 
-    // GetBB neutral card geometry: 356px desktop / full-width <=600px, rounded-md, neutral border-border, px-4 py-3
+    // Veynode floating pill card geometry: auto-width compact card, rounded-xl, semantic icon badges
     expect(html).toContain('bb-app-toast');
-    expect(html).toContain('bg-popover');
-    expect(html).toContain('border-border');
-    expect(html).toContain('rounded-md');
-    expect(html).toContain('px-4 py-3');
-    expect(html).toContain('w-[var(--width,356px)]');
-    expect(html).toContain('max-[600px]:w-[calc(100vw-32px)]');
-    expect(html).not.toContain('border-surface-success-border');
-    expect(html).not.toContain('border-surface-warning-border');
-    expect(html).not.toContain('border-surface-destructive-border');
-    expect(html).not.toContain('text-success-foreground');
-    expect(html).not.toContain('text-warning-text');
-    expect(html).not.toContain('text-destructive-text');
+    expect(html).toContain('rounded-xl');
+    expect(html).toContain('w-fit');
+    expect(html).toContain('ao-toast-badge--success');
+    expect(html).toContain('ao-toast-badge--warning');
+    expect(html).toContain('ao-toast-badge--error');
+    expect(html).toContain('ao-toast-badge--message');
 
     // Newest toast ('error') renders at front (index 0); 4th toast is collapsed-hidden until expanded
     const frontIdx = html.indexOf('网络请求失败');
@@ -144,17 +138,14 @@ describe('App-owned Toast runtime and accessible markup', () => {
     expect(nonDismissibleHtml).not.toContain('aria-label="关闭通知"');
     expect(nonDismissibleHtml).toContain('bb-toast-spin');
     expect(nonDismissibleHtml).toContain('data-motion="spin"');
-    expect(nonDismissibleHtml).toContain('text-foreground');
+    expect(nonDismissibleHtml).toContain('ao-toast-badge--loading');
 
-    // Scoped toast.css aligns shadow, dark canvas surface, offsets, stacking, narrow width, and reduced motion
+    // Scoped toast.css aligns Veynode floating pill shadow, top-center geometry, z-index, and reduced motion
     const toastCss = fs.readFileSync(path.join(webRoot, 'src/components/bb/toast.css'), 'utf8');
-    expect(toastCss).toContain('0px 2px 0px 0px hsl(0 0% 20% / 0.15)');
-    expect(toastCss).toContain('0px 2px 0px 0px hsl(0 0% 0% / 0.3)');
-    expect(toastCss).toContain('--popover: var(--canvas)');
-    expect(toastCss).toContain('--offset-desktop: 32px');
-    expect(toastCss).toContain('var(--bb-app-chrome-row-height, 3rem) + 16px');
-    expect(toastCss).toContain('--gap: 14px');
-    expect(toastCss).toContain('z-index: 120');
+    expect(toastCss).toContain('--vt-shadow:');
+    expect(toastCss).toContain('.ao-toast-badge--success');
+    expect(toastCss).toContain('data-toaster-position="top-center"');
+    expect(toastCss).toContain('z-index: 1300');
     expect(toastCss).toContain('@media (max-width: 600px)');
     expect(toastCss).toContain('@media (prefers-reduced-motion: reduce)');
   });
