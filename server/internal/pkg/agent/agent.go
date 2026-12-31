@@ -151,6 +151,12 @@ type Config struct {
 	// OnHistory durably captures conversation records before context reduction.
 	// A failure stops the run rather than silently losing the transcript.
 	OnHistory func([]Message) error
+	// AutoCompactTokens, when > 0, proactively triggers Compact before a model
+	// round once estimated or reported input tokens reach this threshold.
+	AutoCompactTokens int
+	// WaitIfPaused, when non-nil, is called before each model round and tool
+	// batch; it blocks while the run is paused and returns ctx.Err() if canceled.
+	WaitIfPaused func(ctx context.Context) error
 	// HTTPClient is optional; nil uses a default client with no total timeout
 	// (streaming relies on ctx for cancellation).
 	HTTPClient *http.Client

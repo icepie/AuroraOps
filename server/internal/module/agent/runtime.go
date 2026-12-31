@@ -45,6 +45,8 @@ type activeRun struct {
 	subagentSteer map[string][]string
 	events        []runEvent
 	notify        chan struct{}
+	paused        bool
+	pauseCh       chan struct{}
 	done          bool
 	startedAt     time.Time
 	endedAt       time.Time
@@ -95,11 +97,70 @@ func (r *activeRun) finish(errText string, usage agent.Usage) {
 	r.endedAt = time.Now()
 	r.errText = errText
 	r.usage = usage
+	if r.paused && r.pauseCh != nil {
+		close(r.pauseCh)
+		r.pauseCh = nil
+		r.paused = false
+	}
 	if r.notify != nil {
 		close(r.notify)
 		r.notify = make(chan struct{})
 	}
 	r.mu.Unlock()
+}
+
+// Pause suspends the run at its next model or tool boundary until Resume or
+// cancellation. Returns true when the run transitioned into the paused state.
+func (r *activeRun) Pause() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.done || r.paused {
+		return false
+	}
+	r.paused = true
+	r.pauseCh = make(chan struct{})
+	r.publishLocked("run_paused", map[string]any{"paused": true})
+	return true
+}
+
+// Resume wakes a paused run. Returns true when the run was paused.
+func (r *activeRun) Resume() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.paused {
+		return false
+	}
+	r.paused = false
+	if r.pauseCh != nil {
+		close(r.pauseCh)
+		r.pauseCh = nil
+	}
+	r.publishLocked("run_resumed", map[string]any{"paused": false})
+	return true
+}
+
+func (r *activeRun) IsPaused() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.paused
+}
+
+// waitIfPaused blocks while the run is paused, unblocking on Resume, finish, or ctx.Done.
+func (r *activeRun) waitIfPaused(ctx context.Context) error {
+	for {
+		r.mu.Lock()
+		if !r.paused || r.done || r.pauseCh == nil {
+			r.mu.Unlock()
+			return ctx.Err()
+		}
+		ch := r.pauseCh
+		r.mu.Unlock()
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 }
 
 func (r *activeRun) isDone() bool {

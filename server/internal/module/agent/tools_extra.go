@@ -113,10 +113,10 @@ type editFileTool struct {
 
 func (t *editFileTool) Name() string { return "edit_file" }
 func (t *editFileTool) Description() string {
-	return "对目标设备上的文本文件执行精确字符串替换（old_text -> new_text），并返回变更摘要与 unified diff。"
+	return "对目标设备上的文本文件执行修改：支持精确字符串替换（old_text -> new_text）或 Hashline 行锚点替换（line_edits，需先用 read_file(with_line_hashes=true) 获取行号与短哈希），返回变更摘要与 unified diff。"
 }
 func (t *editFileTool) Schema() json.RawMessage {
-	return json.RawMessage(`{"type":"object","required":["path","old_text","new_text"],"properties":{"device_id":{"type":"integer","description":"设备 ID（留空则使用当前会话默认设备）"},"path":{"type":"string","description":"目标文件完整路径"},"old_text":{"type":"string","description":"待替换的精确原文本"},"new_text":{"type":"string","description":"替换后的新文本"},"replace_all":{"type":"boolean","description":"是否替换全部匹配项（默认 false）"}},"additionalProperties":false}`)
+	return json.RawMessage(`{"type":"object","required":["path"],"properties":{"device_id":{"type":"integer","description":"设备 ID（留空则使用当前会话默认设备）"},"path":{"type":"string","description":"目标文件完整路径"},"old_text":{"type":"string","description":"待替换的精确原文本（与 line_edits 二选一）"},"new_text":{"type":"string","description":"替换后的新文本"},"replace_all":{"type":"boolean","description":"是否替换全部匹配项（默认 false）"},"line_edits":{"type":"array","description":"Hashline 锚点替换列表（与 old_text 二选一）","items":{"type":"object","required":["start_line","start_hash","replacement"],"properties":{"start_line":{"type":"integer"},"start_hash":{"type":"string"},"end_line":{"type":"integer"},"end_hash":{"type":"string"},"replacement":{"type":"string"}},"additionalProperties":false}}},"additionalProperties":false}`)
 }
 func (t *editFileTool) Dangerous() bool { return true }
 func (t *editFileTool) LastDiff() string {
@@ -133,17 +133,18 @@ func (t *editFileTool) Summary(raw json.RawMessage) string {
 }
 func (t *editFileTool) Execute(ctx context.Context, raw json.RawMessage) (string, error) {
 	var in struct {
-		DeviceID   uint64 `json:"device_id"`
-		Path       string `json:"path"`
-		OldText    string `json:"old_text"`
-		NewText    string `json:"new_text"`
-		ReplaceAll bool   `json:"replace_all"`
+		DeviceID   uint64     `json:"device_id"`
+		Path       string     `json:"path"`
+		OldText    string     `json:"old_text"`
+		NewText    string     `json:"new_text"`
+		ReplaceAll bool       `json:"replace_all"`
+		LineEdits  []lineEdit `json:"line_edits"`
 	}
 	if err := json.Unmarshal(raw, &in); err != nil {
 		return "", err
 	}
-	if strings.TrimSpace(in.Path) == "" || in.OldText == "" {
-		return "", fmt.Errorf("path 与 old_text 均不能为空")
+	if strings.TrimSpace(in.Path) == "" || (in.OldText == "" && len(in.LineEdits) == 0) {
+		return "", fmt.Errorf("path 不能为空，且需提供 old_text 或 line_edits")
 	}
 	devID, err := t.deps.resolveDeviceID(in.DeviceID)
 	if err != nil {
@@ -172,18 +173,32 @@ func (t *editFileTool) Execute(ctx context.Context, raw json.RawMessage) (string
 		return "", fmt.Errorf("解码原文件失败: %w", err)
 	}
 	orig := string(origBytes)
-	count := strings.Count(orig, in.OldText)
-	if count == 0 {
-		return "", fmt.Errorf("未在 %s 中找到匹配的 old_text", in.Path)
-	}
-	if count > 1 && !in.ReplaceAll {
-		return "", fmt.Errorf("old_text 在 %s 中出现 %d 次，请提供更多上下文或设置 replace_all=true", in.Path, count)
-	}
-	var updated string
-	if in.ReplaceAll {
-		updated = strings.ReplaceAll(orig, in.OldText, in.NewText)
+	var updated, diff, summary string
+	if len(in.LineEdits) > 0 {
+		updated, diff, err = applyLineEdits(in.Path, orig, in.LineEdits)
+		if err != nil {
+			return "", err
+		}
+		summary = fmt.Sprintf("已按 Hashline 更新 %s（应用 %d 处行段编辑）", in.Path, len(in.LineEdits))
 	} else {
-		updated = strings.Replace(orig, in.OldText, in.NewText, 1)
+		count := strings.Count(orig, in.OldText)
+		if count == 0 {
+			return "", fmt.Errorf("未在 %s 中找到匹配的 old_text", in.Path)
+		}
+		if count > 1 && !in.ReplaceAll {
+			return "", fmt.Errorf("old_text 在 %s 中出现 %d 次，请提供更多上下文或设置 replace_all=true", in.Path, count)
+		}
+		if in.ReplaceAll {
+			updated = strings.ReplaceAll(orig, in.OldText, in.NewText)
+		} else {
+			updated = strings.Replace(orig, in.OldText, in.NewText, 1)
+		}
+		diff = buildSimpleUnifiedDiff(in.Path, in.OldText, in.NewText)
+		replaced := 1
+		if in.ReplaceAll {
+			replaced = count
+		}
+		summary = fmt.Sprintf("已更新 %s（替换 %d 处）", in.Path, replaced)
 	}
 	// 2. Write updated file
 	wCtx, wCancel := context.WithTimeout(ctx, 20*time.Second)
@@ -200,16 +215,10 @@ func (t *editFileTool) Execute(ctx context.Context, raw json.RawMessage) (string
 	if writeResp.Error != "" {
 		return "", fmt.Errorf("%s", writeResp.Error)
 	}
-	diff := buildSimpleUnifiedDiff(in.Path, in.OldText, in.NewText)
 	t.mu.Lock()
 	t.lastDiff = diff
 	t.mu.Unlock()
-	return fmt.Sprintf("已更新 %s（替换 %d 处）", in.Path, func() int {
-		if in.ReplaceAll {
-			return count
-		}
-		return 1
-	}()), nil
+	return summary, nil
 }
 
 func buildSimpleUnifiedDiff(path, oldText, newText string) string {

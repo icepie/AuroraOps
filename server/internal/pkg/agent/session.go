@@ -86,17 +86,40 @@ func (s *Session) RunTurnWithSteering(ctx context.Context, userText string, imag
 	}
 	var total Usage
 	recoveries := 0
+	lastInputTokens := 0
+	autoCompactedRound := -1
 	for round := 0; cfg.MaxTurns == 0 || round < cfg.MaxTurns; round++ {
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}
+		if cfg.WaitIfPaused != nil {
+			if err := cfg.WaitIfPaused(ctx); err != nil {
+				return "", err
+			}
+		}
 		if err := s.captureHistory(); err != nil {
 			return "", err
+		}
+		if cfg.AutoCompactTokens > 0 && autoCompactedRound != round {
+			est := EstimateMessagesTokens(s.History())
+			if lastInputTokens > est {
+				est = lastInputTokens
+			}
+			if est >= cfg.AutoCompactTokens {
+				autoCompactedRound = round
+				if compactUsage, compactErr := s.compact(ctx, "", false); compactErr == nil {
+					total.InputTokens += compactUsage.InputTokens
+					total.OutputTokens += compactUsage.OutputTokens
+					total.CacheReadTokens += compactUsage.CacheReadTokens
+					lastInputTokens = EstimateMessagesTokens(s.History())
+				}
+			}
 		}
 		// Semantic recovery below preserves history until a complete summary is ready.
 		assistantID := NewMessageID()
 		emit(Event{Type: EventAssistantStart, MessageID: assistantID})
-		assistant, usage, err := streamChat(ctx, cfg, s.History(),
+		replayHistory := sanitizeReplayHistory(cfg, s.History())
+		assistant, usage, err := streamChat(ctx, cfg, replayHistory,
 			func(delta string) {
 				emit(Event{Type: EventTextDelta, Text: delta})
 			},
@@ -104,6 +127,9 @@ func (s *Session) RunTurnWithSteering(ctx context.Context, userText string, imag
 				emit(Event{Type: EventReasoning, Text: delta})
 			})
 		assistant.MessageID = assistantID
+		if usage.InputTokens > 0 {
+			lastInputTokens = usage.InputTokens
+		}
 		if cfg.OnUsage != nil {
 			cfg.OnUsage(usage)
 		}
@@ -269,6 +295,18 @@ func (s *Session) canRunConcurrently(tool Tool, rawArgs string) bool {
 func (s *Session) executeToolCalls(ctx context.Context, calls []ToolCall, emit func(Event)) []Message {
 	toolMsgs := make([]Message, 0, len(calls))
 	for i := 0; i < len(calls); {
+		if s.cfg.WaitIfPaused != nil {
+			if err := s.cfg.WaitIfPaused(ctx); err != nil {
+				for ; i < len(calls); i++ {
+					tc := &calls[i]
+					args := toolArgs(tc.Arguments)
+					tool := s.findTool(tc.Name)
+					emit(Event{Type: EventToolStart, ToolID: tc.ID, ToolName: tc.Name, ToolArgs: args})
+					toolMsgs = append(toolMsgs, s.finalizeToolCall(tc, tool, args, "error: "+err.Error(), true, emit))
+				}
+				return toolMsgs
+			}
+		}
 		firstTool := s.findTool(calls[i].Name)
 		if !s.canRunConcurrently(firstTool, calls[i].Arguments) {
 			toolMsgs = append(toolMsgs, s.runSingleToolCall(ctx, &calls[i], firstTool, emit))

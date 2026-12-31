@@ -356,8 +356,9 @@ func (t *listFilesTool) Summary(args json.RawMessage) string {
 }
 func (t *listFilesTool) Execute(ctx context.Context, args json.RawMessage) (string, error) {
 	var in struct {
-		DeviceID uint64 `json:"device_id"`
-		Path     string `json:"path"`
+		DeviceID       uint64 `json:"device_id"`
+		Path           string `json:"path"`
+		WithLineHashes bool   `json:"with_line_hashes"`
 	}
 	_ = json.Unmarshal(args, &in)
 	devID, err := t.deps.resolveDeviceID(in.DeviceID)
@@ -396,9 +397,11 @@ type readFileTool struct{ deps *toolDeps }
 
 func (t *readFileTool) Name() string        { return "read_file" }
 func (t *readFileTool) ReadOnly() bool      { return true }
-func (t *readFileTool) Description() string { return "读取目标设备上的文本文件内容。" }
+func (t *readFileTool) Description() string {
+	return "读取目标设备上的文本文件内容。设置 with_line_hashes=true 时按 `行号:短哈希 | 内容` 返回，便于配合 edit_file 的 line_edits 做精准锚点编辑。"
+}
 func (t *readFileTool) Schema() json.RawMessage {
-	return json.RawMessage(`{"type":"object","required":["path"],"properties":{"device_id":{"type":"integer","description":"设备 ID（留空则使用当前会话默认设备）"},"path":{"type":"string","description":"文件完整路径"}},"additionalProperties":false}`)
+	return json.RawMessage(`{"type":"object","required":["path"],"properties":{"device_id":{"type":"integer","description":"设备 ID（留空则使用当前会话默认设备）"},"path":{"type":"string","description":"文件完整路径"},"with_line_hashes":{"type":"boolean","description":"是否附加行号与 4 位短哈希前缀（默认 false）"}},"additionalProperties":false}`)
 }
 func (t *readFileTool) Summary(args json.RawMessage) string {
 	var in struct {
@@ -409,8 +412,9 @@ func (t *readFileTool) Summary(args json.RawMessage) string {
 }
 func (t *readFileTool) Execute(ctx context.Context, args json.RawMessage) (string, error) {
 	var in struct {
-		DeviceID uint64 `json:"device_id"`
-		Path     string `json:"path"`
+		DeviceID       uint64 `json:"device_id"`
+		Path           string `json:"path"`
+		WithLineHashes bool   `json:"with_line_hashes"`
 	}
 	if err := json.Unmarshal(args, &in); err != nil {
 		return "", err
@@ -443,7 +447,11 @@ func (t *readFileTool) Execute(ctx context.Context, args json.RawMessage) (strin
 	if err != nil {
 		return "", fmt.Errorf("解码文件内容失败: %w", err)
 	}
-	return t.deps.budgetOutput("read_file "+in.Path, string(raw), 16000), nil
+	text := string(raw)
+	if in.WithLineHashes {
+		text = formatWithLineHashes(text)
+	}
+	return t.deps.budgetOutput("read_file "+in.Path, text, 16000), nil
 }
 
 // --- 6. write_file ---

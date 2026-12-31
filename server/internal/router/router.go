@@ -541,6 +541,8 @@ func New(deps Dependencies) *gin.Engine {
 				protected.POST("/opsAgent/threads/:id/queue/promote", deps.AgentH.QueuePromote)
 				protected.POST("/opsAgent/threads/:id/queue/reorder", deps.AgentH.QueueReorder)
 				protected.POST("/opsAgent/threads/:id/stop", deps.AgentH.Stop)
+				protected.POST("/opsAgent/threads/:id/pause", deps.AgentH.Pause)
+				protected.POST("/opsAgent/threads/:id/resume", deps.AgentH.Resume)
 				protected.POST("/opsAgent/threads/:id/compact", deps.AgentH.Compact)
 				protected.POST("/opsAgent/threads/:id/subagent/cancel", deps.AgentH.CancelSubagent)
 				protected.POST("/opsAgent/threads/:id/subagent/steer", deps.AgentH.SteerSubagent)

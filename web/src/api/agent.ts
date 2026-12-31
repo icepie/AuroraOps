@@ -144,6 +144,8 @@ export type AgentStreamEvent =
       result?: string;
     }
   | { type: 'subagent_end'; id: string; ok: boolean; result?: string; error?: string }
+  | { type: 'run_paused'; paused: boolean }
+  | { type: 'run_resumed'; paused: boolean }
   | { type: 'done'; thread?: AgentThread; usage?: { inputTokens: number; outputTokens: number } }
   | { type: 'error'; message: string };
 
@@ -388,6 +390,20 @@ export function reorderAgentQueue(token: string, threadId: number, ids: string[]
 
 export function stopAgentThread(token: string, threadId: number) {
   return request<{ stopped: boolean }>(`/opsAgent/threads/${threadId}/stop`, {
+    method: 'POST',
+    token,
+  });
+}
+
+export function pauseAgentThread(token: string, threadId: number) {
+  return request<{ paused: boolean; changed?: boolean }>(`/opsAgent/threads/${threadId}/pause`, {
+    method: 'POST',
+    token,
+  });
+}
+
+export function resumeAgentThread(token: string, threadId: number) {
+  return request<{ resumed: boolean; paused: boolean }>(`/opsAgent/threads/${threadId}/resume`, {
     method: 'POST',
     token,
   });

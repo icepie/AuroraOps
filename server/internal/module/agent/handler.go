@@ -826,16 +826,18 @@ func (h *Handler) Chat(c *gin.Context) {
 
 	model := effectiveModel(cfg, thread)
 	sess := agent.New(agent.Config{
-		API:             cfg.API,
-		BaseURL:         cfg.BaseURL,
-		APIKey:          cfg.APIKey,
-		Model:           model,
-		MaxOutputTokens: cfg.MaxOutputTokens,
-		MaxTurns:        cfg.MaxTurns,
-		ReasoningEffort: effort,
-		SystemPrompt:    sysPrompt,
-		Tools:           tools,
-		Approve:         approveFn,
+		API:               cfg.API,
+		BaseURL:           cfg.BaseURL,
+		APIKey:            cfg.APIKey,
+		Model:             model,
+		MaxOutputTokens:   cfg.MaxOutputTokens,
+		MaxTurns:          cfg.MaxTurns,
+		ReasoningEffort:   effort,
+		SystemPrompt:      sysPrompt,
+		Tools:             tools,
+		Approve:           approveFn,
+		AutoCompactTokens: 96000,
+		WaitIfPaused:      run.waitIfPaused,
 		ApproveAll: func() bool {
 			return run.getPermMode() == "ask_all"
 		},
@@ -1126,6 +1128,42 @@ func (h *Handler) Stop(c *gin.Context) {
 		run.cancel()
 	}
 	response.OK(c, gin.H{"stopped": true})
+}
+
+// Pause suspends an active running turn at the next model or tool boundary.
+// POST /admin/opsAgent/threads/:id/pause
+func (h *Handler) Pause(c *gin.Context) {
+	thread, ok := h.loadOwnedThread(c)
+	if !ok {
+		return
+	}
+	h.runMu.Lock()
+	run := h.runs[thread.ID]
+	h.runMu.Unlock()
+	if run == nil || run.isDone() {
+		response.OK(c, gin.H{"paused": false})
+		return
+	}
+	changed := run.Pause()
+	response.OK(c, gin.H{"paused": run.IsPaused(), "changed": changed})
+}
+
+// Resume wakes a paused turn so it continues executing.
+// POST /admin/opsAgent/threads/:id/resume
+func (h *Handler) Resume(c *gin.Context) {
+	thread, ok := h.loadOwnedThread(c)
+	if !ok {
+		return
+	}
+	h.runMu.Lock()
+	run := h.runs[thread.ID]
+	h.runMu.Unlock()
+	if run == nil || run.isDone() {
+		response.OK(c, gin.H{"resumed": false})
+		return
+	}
+	resumed := run.Resume()
+	response.OK(c, gin.H{"resumed": resumed, "paused": run.IsPaused()})
 }
 
 // Compact summarizes older conversation turns via rdev's pkg/agent Compact engine.
