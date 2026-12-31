@@ -48,6 +48,7 @@ docker run --rm --pull never --platform linux/amd64 --network none --read-only \
     test "$(getconf GNU_LIBC_VERSION)" = "glibc 2.31"
     cargo build --offline --locked --release --jobs "$QA_JOBS"
     /build/target/release/auroraops-client-rs version | grep "gui_built=true"
+    /build/target/release/auroraops-client-rs version | grep "cua_built=true"
     cargo test --offline --locked --release --jobs "$QA_JOBS"
   ' 2>&1 | tee "$out/build.log"
 

@@ -309,9 +309,11 @@ pub fn run_unified_cli() -> Result<()> {
     match cli.command {
         Commands::Version => {
             println!(
-                "auroraops-client-rs version={} core=rust gui=cpui gui_built={} ipc={}",
+                "auroraops-client-rs version={} core=rust gui=cpui gui_built={} cua_built={} desktop_built={} ipc={}",
                 VERSION,
                 gui::supported(),
+                cfg!(feature = "cua-driver"),
+                cfg!(feature = "embedded-rdev-desktop"),
                 ipc::TRANSPORT_NAME
             );
             Ok(())
@@ -391,8 +393,10 @@ pub fn run_service_cli() -> Result<()> {
     match cli.command {
         ServiceCommands::Version => {
             println!(
-                "auroraops-service-rs version={} core=rust gui=none gui_built=false ipc={}",
+                "auroraops-service-rs version={} core=rust gui=none gui_built=false cua_built={} desktop_built={} ipc={}",
                 VERSION,
+                cfg!(feature = "cua-driver"),
+                cfg!(feature = "embedded-rdev-desktop"),
                 ipc::TRANSPORT_NAME
             );
             Ok(())
@@ -465,9 +469,11 @@ pub fn run_gui_cli() -> Result<()> {
     let cli = GuiCli::parse();
     if cli.version {
         println!(
-            "auroraops-gui-rs version={} core=rust gui=cpui gui_built={} ipc={}",
+            "auroraops-gui-rs version={} core=rust gui=cpui gui_built={} cua_built={} desktop_built={} ipc={}",
             VERSION,
             gui::supported(),
+            cfg!(feature = "cua-driver"),
+            cfg!(feature = "embedded-rdev-desktop"),
             ipc::TRANSPORT_NAME
         );
         return Ok(());

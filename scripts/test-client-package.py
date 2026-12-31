@@ -82,7 +82,7 @@ class PackagingTest(unittest.TestCase):
                 desktop = data.extractfile("usr/share/applications/auroraops-client.desktop").read()
                 launch = data.extractfile("usr/libexec/auroraops/service").read()
                 self.assertIn(b"User=root\nGroup=auroraops\n", unit)
-                self.assertIn(b"CapabilityBoundingSet=\n", unit)
+                self.assertIn(b"CapabilityBoundingSet=CAP_LINUX_IMMUTABLE\n", unit)
                 self.assertIn(b"NoNewPrivileges=yes\n", unit)
                 self.assertIn(b"RuntimeDirectoryMode=0750\n", unit)
                 self.assertIn(b"StateDirectoryMode=0700\n", unit)

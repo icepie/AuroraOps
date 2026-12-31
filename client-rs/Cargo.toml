@@ -20,7 +20,7 @@ path = "src/bin/auroraops-gui-rs.rs"
 required-features = ["gui"]
 
 [features]
-default = ["gui"]
+default = ["gui", "cua-driver"]
 gui = ["dep:cpui", "dep:cpui-desktop", "dep:cpui-notify"]
 embedded-rdev-desktop = ["dep:rdev-desktop"]
 embedded-rdev-desktop-system-ffmpeg = ["embedded-rdev-desktop", "rdev-desktop/ffmpeg-system"]

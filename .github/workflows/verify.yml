@@ -41,22 +41,6 @@ jobs:
           cache-dependency-path: server/go.sum
       - run: SERVER_STATIC_ADMIN_DIR="$PWD/dist" ../scripts/smoke-local-server.sh
 
-  client-go:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: client-go/go.mod
-          cache-dependency-path: client-go/go.sum
-      - run: go vet ./... && go test -race -count=1 ./...
-        working-directory: client-go
-      - run: |
-          GOOS=linux GOARCH=arm64 go build ./...
-          GOOS=windows GOARCH=amd64 go build ./...
-          GOOS=darwin GOARCH=arm64 go build ./...
-        working-directory: client-go
-
   client-rust:
     runs-on: ubuntu-latest
     steps:

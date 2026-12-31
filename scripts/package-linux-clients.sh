@@ -176,32 +176,25 @@ EOF
   "$NFPM_BIN" pkg -f "$nfpm_yaml" -p rpm -t "$OUT_DIR/${pkg_name}-${ver}-1.${arch}.rpm"
 }
 
-echo "=== Building client-go (linux/amd64, CGO_ENABLED=1 with go.264) ==="
-(
-  cd "$ROOT/client-go"
-  CGO_ENABLED=1 GOOS=linux GOARCH=amd64 go build -o "$WORK_DIR/auroraops-client-amd64" ./cmd/auroraops-client
-)
-package_binary "auroraops-client-go" "$WORK_DIR/auroraops-client-amd64" "auroraops-client" "amd64" "$VERSION" "AuroraOps Go lightweight operations client with go.264"
-
-echo "=== Building client-go (linux/arm64) ==="
-(
-  cd "$ROOT/client-go"
-  if command -v aarch64-linux-gnu-gcc >/dev/null 2>&1; then
-    CGO_ENABLED=1 CC=aarch64-linux-gnu-gcc GOOS=linux GOARCH=arm64 go build -o "$WORK_DIR/auroraops-client-arm64" ./cmd/auroraops-client || \
-      CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o "$WORK_DIR/auroraops-client-arm64" ./cmd/auroraops-client
-  else
-    CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o "$WORK_DIR/auroraops-client-arm64" ./cmd/auroraops-client
-  fi
-)
-package_binary "auroraops-client-go" "$WORK_DIR/auroraops-client-arm64" "auroraops-client" "arm64" "$VERSION" "AuroraOps Go lightweight operations client"
-
 if [[ -x "$ROOT/client-rs/target/release/auroraops-client-rs" ]]; then
   echo "=== Packaging client-rs (linux/amd64) ==="
+  if [[ "$(uname -m)" == "x86_64" ]]; then
+    "$ROOT/client-rs/target/release/auroraops-client-rs" version | grep -q "cua_built=true" || {
+      echo "ERROR: client-rs (amd64) was built without CUA support (expected cua_built=true)" >&2
+      exit 1
+    }
+  fi
   package_binary "auroraops-client-rs" "$ROOT/client-rs/target/release/auroraops-client-rs" "auroraops-client-rs" "amd64" "$VERSION" "AuroraOps Rust high-performance operations client"
 fi
 
 if [[ -x "$ROOT/client-rs/target/aarch64-unknown-linux-gnu/release/auroraops-client-rs" ]]; then
   echo "=== Packaging client-rs (linux/arm64) ==="
+  if [[ "$(uname -m)" == "aarch64" ]]; then
+    "$ROOT/client-rs/target/aarch64-unknown-linux-gnu/release/auroraops-client-rs" version | grep -q "cua_built=true" || {
+      echo "ERROR: client-rs (arm64) was built without CUA support (expected cua_built=true)" >&2
+      exit 1
+    }
+  fi
   package_binary "auroraops-client-rs" "$ROOT/client-rs/target/aarch64-unknown-linux-gnu/release/auroraops-client-rs" "auroraops-client-rs" "arm64" "$VERSION" "AuroraOps Rust high-performance operations client"
 fi
 

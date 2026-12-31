@@ -68,70 +68,6 @@ jobs:
           path: dist-artifacts/auroraops-server-${{ matrix.goos }}-${{ matrix.goarch }}.tar.gz
           if-no-files-found: error
 
-  build-client-go:
-    name: Client Go (${{ matrix.goos }}/${{ matrix.goarch }})
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: ubuntu-24.04
-            goos: linux
-            goarch: amd64
-            ext: ''
-            ldflags: '-s -w'
-          - runner: ubuntu-24.04
-            goos: linux
-            goarch: arm64
-            ext: ''
-            ldflags: '-s -w'
-          - runner: ubuntu-24.04
-            goos: windows
-            goarch: amd64
-            ext: '.exe'
-            ldflags: '-s -w -H=windowsgui'
-          - runner: macos-15
-            goos: darwin
-            goarch: arm64
-            ext: ''
-            ldflags: '-s -w'
-          - runner: macos-15
-            goos: darwin
-            goarch: amd64
-            ext: ''
-            ldflags: '-s -w'
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: client-go/go.mod
-          cache-dependency-path: client-go/go.sum
-
-      - name: Build auroraops-client (${{ matrix.goos }}/${{ matrix.goarch }})
-        working-directory: client-go
-        env:
-          GOOS: ${{ matrix.goos }}
-          GOARCH: ${{ matrix.goarch }}
-        run: |
-          mkdir -p ../dist-artifacts
-          VER="${GITHUB_REF_NAME#v}"
-          if [[ "$VER" == "main" || -z "$VER" ]]; then
-            VER="${{ github.event.inputs.tag }}"
-            VER="${VER#v}"
-          fi
-          if [[ "$VER" == "manual" || -z "$VER" ]]; then
-            VER="0.2.5"
-          fi
-          OUT="../dist-artifacts/auroraops-client-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }}"
-          go build -trimpath -ldflags="${{ matrix.ldflags }} -X main.version=${VER}" -o "$OUT" ./cmd/auroraops-client
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: auroraops-client-go-${{ matrix.goos }}-${{ matrix.goarch }}
-          path: dist-artifacts/auroraops-client-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }}
-          if-no-files-found: error
-
   build-client-rs:
     name: Client Rust (${{ matrix.os }}/${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
@@ -143,32 +79,32 @@ jobs:
             os: linux
             arch: amd64
             target: x86_64-unknown-linux-gnu
-            features: embedded-rdev-desktop-hw,cua-driver
+            features: embedded-rdev-desktop-hw,cua-native
             ext: ''
           - runner: ubuntu-24.04-arm
             os: linux
             arch: arm64
             target: aarch64-unknown-linux-gnu
-            features: embedded-rdev-desktop-hw,cua-driver
+            features: embedded-rdev-desktop-hw,cua-native
             ext: ''
           - runner: windows-latest
             os: windows
             arch: amd64
             target: x86_64-pc-windows-msvc
-            features: embedded-rdev-desktop-nvenc,cua-driver
+            features: embedded-rdev-desktop-nvenc,cua-native
             ext: '.exe'
           - runner: macos-15
             os: darwin
             arch: arm64
             target: aarch64-apple-darwin
-            features: embedded-rdev-desktop,cua-driver
+            features: embedded-rdev-desktop,cua-native
             deployment_target: '13.0'
             ext: ''
           - runner: macos-15
             os: darwin
             arch: amd64
             target: x86_64-apple-darwin
-            features: embedded-rdev-desktop,cua-driver
+            features: embedded-rdev-desktop,cua-native
             deployment_target: '13.0'
             ext: ''
     steps:
@@ -266,7 +202,7 @@ jobs:
 
   publish-release:
     name: Assemble Checksums & Publish Release
-    needs: [build-server, build-client-go, build-client-rs]
+    needs: [build-server, build-client-rs]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@v4
