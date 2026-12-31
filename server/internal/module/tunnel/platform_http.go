@@ -46,7 +46,8 @@ func (m *Manager) sendPlatformRPC(c *gin.Context, deviceID uint64, payload inter
 	return resp, true
 }
 
-// PlatformInfoHandler queries Kylin or UOS exclusive status (activation, kysec / developer mode, APT sources).
+// PlatformInfoHandler queries OS-exclusive status (Kylin / UOS / Windows / Linux),
+// including each OS's native peripheral interception state.
 func (m *Manager) PlatformInfoHandler(c *gin.Context) {
 	id, err := strconv.ParseUint(strings.TrimSpace(c.Query("id")), 10, 64)
 	if err != nil || id == 0 {
@@ -60,8 +61,12 @@ func (m *Manager) PlatformInfoHandler(c *gin.Context) {
 		action = "kylin.info"
 	case "uos":
 		action = "uos.info"
+	case "windows":
+		action = "windows.info"
+	case "linux":
+		action = "linux.info"
 	default:
-		response.Fail(c, response.CodeBadRequest, "不支持的平台类型，仅支持 kylin 或 uos")
+		response.Fail(c, response.CodeBadRequest, "不支持的平台类型，仅支持 kylin / uos / windows / linux")
 		return
 	}
 	resp, ok := m.sendPlatformRPC(c, id, map[string]string{"action": action}, 25*time.Second)
@@ -76,12 +81,14 @@ func (m *Manager) PlatformInfoHandler(c *gin.Context) {
 type platformActionHTTPRequest struct {
 	DeviceID  uint64 `json:"deviceId" binding:"required"`
 	Action    string `json:"action" binding:"required"`
+	Target    string `json:"target"`
+	Enabled   *bool  `json:"enabled"`
 	Mode      string `json:"mode"`
 	Content   string `json:"content"`
 	RunUpdate bool   `json:"runUpdate"`
 }
 
-// PlatformActionHandler executes allowlisted Kylin/UOS management actions (kysec mode, apt update, apt sources).
+// PlatformActionHandler executes allowlisted OS-exclusive management & peripheral control actions.
 func (m *Manager) PlatformActionHandler(c *gin.Context) {
 	var req platformActionHTTPRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -90,20 +97,29 @@ func (m *Manager) PlatformActionHandler(c *gin.Context) {
 	}
 	action := strings.TrimSpace(req.Action)
 	timeout := 30 * time.Second
+	body := map[string]interface{}{
+		"action": action,
+	}
 	switch action {
 	case "kylin.kysec_set":
+		body["mode"] = strings.TrimSpace(req.Mode)
+	case "kylin.devicesec_set":
+		body["target"] = strings.TrimSpace(req.Target)
+		if req.Enabled != nil {
+			body["enabled"] = *req.Enabled
+		}
+	case "windows.peripheral_set":
+		body["target"] = strings.TrimSpace(req.Target)
+		body["mode"] = strings.TrimSpace(req.Mode)
 	case "apt.update", "apt.set_sources":
 		timeout = 120 * time.Second
+		body["content"] = req.Content
+		body["runUpdate"] = req.RunUpdate
 	default:
 		response.Fail(c, response.CodeBadRequest, "不支持的平台操作: "+action)
 		return
 	}
-	resp, ok := m.sendPlatformRPC(c, req.DeviceID, map[string]interface{}{
-		"action":    action,
-		"mode":      strings.TrimSpace(req.Mode),
-		"content":   req.Content,
-		"runUpdate": req.RunUpdate,
-	}, timeout)
+	resp, ok := m.sendPlatformRPC(c, req.DeviceID, body, timeout)
 	if !ok {
 		return
 	}

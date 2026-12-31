@@ -14,7 +14,9 @@ export type DeviceModuleId =
   | 'inventory'
   | 'tamper'
   | 'kylin'
-  | 'uos';
+  | 'uos'
+  | 'windows'
+  | 'linux';
 
 export type DeviceModuleGroup = 'overview' | 'remote' | 'system' | 'platform';
 
@@ -114,7 +116,7 @@ export const DEVICE_MODULES: ReadonlyArray<DeviceModuleDef> = [
     id: 'kylin',
     group: 'platform',
     label: '银河麒麟专属',
-    description: '激活授权状态、kysec 安全中心与 APT 软件源',
+    description: '激活授权、麒麟原生外设拦截（kysdk-devicesec）、kysec 安全中心与 APT 源',
     icon: 'shield',
     osFamilies: ['kylin'],
     allowOffline: true,
@@ -123,9 +125,27 @@ export const DEVICE_MODULES: ReadonlyArray<DeviceModuleDef> = [
     id: 'uos',
     group: 'platform',
     label: '统信 UOS 专属',
-    description: '系统激活状态、开发者模式与 APT 软件源',
+    description: '系统激活、开发者模式、UOS 外设拦截适配与 APT 软件源',
     icon: 'shield',
     osFamilies: ['uos'],
+    allowOffline: true,
+  },
+  {
+    id: 'windows',
+    group: 'platform',
+    label: 'Windows 专属',
+    description: 'Windows 原生外设拦截（USBSTOR / 只读）与系统专属策略',
+    icon: 'shield',
+    osFamilies: ['windows'],
+    allowOffline: true,
+  },
+  {
+    id: 'linux',
+    group: 'platform',
+    label: 'Linux 专属',
+    description: '通用 Linux udev/sysfs 外设拦截与软件源配置',
+    icon: 'shield',
+    osFamilies: ['linux'],
     allowOffline: true,
   },
 ];

@@ -2,14 +2,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::sync::{mpsc, Notify};
-use tokio_tungstenite::tungstenite::client::IntoClientRequest;
-use tokio_tungstenite::tungstenite::http::HeaderValue;
-use tokio_tungstenite::tungstenite::Message;
 
+use crate::channel_transport::connect_channel_with_fallback;
 use crate::desktop::DesktopManager;
 use crate::enroll_client::EnrollClient;
 use crate::files;
@@ -218,24 +215,6 @@ pub(crate) fn build_ws_connector(ca_cert_path: &str) -> anyhow::Result<Option<to
 }
 
 impl AgentChannel {
-    fn build_ws_url(server_url: &str) -> anyhow::Result<String> {
-        let mut u = url::Url::parse(server_url.trim().trim_end_matches('/'))?;
-        match u.scheme() {
-            "https" => {
-                let _ = u.set_scheme("wss");
-            }
-            "http" => {
-                let _ = u.set_scheme("ws");
-            }
-            "ws" | "wss" => {}
-            other => anyhow::bail!("unsupported scheme {other}"),
-        }
-        let base_path = u.path().trim_end_matches('/');
-        u.set_path(&format!("{base_path}/api/v1/client/channel/ws"));
-        u.set_query(None);
-        Ok(u.to_string())
-    }
-
     async fn connect_and_serve(
         &self,
         server_url: &str,
@@ -243,28 +222,19 @@ impl AgentChannel {
         device_uuid: &str,
         device_credential: &str,
     ) -> anyhow::Result<()> {
-        let ws_url = Self::build_ws_url(server_url)?;
-        let mut req = ws_url.into_client_request()?;
-        req.headers_mut()
-            .insert("X-Device-UUID", HeaderValue::from_str(device_uuid)?);
-        req.headers_mut().insert(
-            "Authorization",
-            HeaderValue::from_str(&format!("Bearer {device_credential}"))?,
-        );
-
-        let connector = build_ws_connector(ca_cert_path)?;
-        let (ws_stream, _) = tokio::time::timeout(
-            Duration::from_secs(12),
-            tokio_tungstenite::connect_async_tls_with_config(req, None, false, connector),
+        let mut conn = connect_channel_with_fallback(
+            server_url,
+            ca_cert_path,
+            device_uuid,
+            device_credential,
         )
-        .await
-        .map_err(|_| anyhow::anyhow!("websocket connect timed out"))??;
+        .await?;
 
         self.connected.store(true, Ordering::Relaxed);
         self.store.notify_state_changed();
         eprintln!(
-            "auroraops-client-rs channel connected url={} uuid={}",
-            server_url, device_uuid
+            "auroraops-client-rs channel connected transport={} endpoint={} uuid={}",
+            conn.transport_kind, conn.endpoint, device_uuid
         );
 
         // Background hardware & peripheral inventory upload on connect.
@@ -301,19 +271,8 @@ impl AgentChannel {
             });
         }
 
-        let (mut write, mut read) = ws_stream.split();
-        let (tx, mut rx) = mpsc::channel::<AgentFrame>(128);
+        let tx = conn.out_tx.clone();
         *self.out_tx.lock().unwrap() = Some(tx.clone());
-
-        let writer = tokio::spawn(async move {
-            while let Some(frame) = rx.recv().await {
-                if let Ok(text) = serde_json::to_string(&frame) {
-                    if write.send(Message::Text(text.into())).await.is_err() {
-                        break;
-                    }
-                }
-            }
-        });
 
         let telemetry = TelemetryRunner::new();
         telemetry.start(tx.clone());
@@ -429,14 +388,9 @@ impl AgentChannel {
                         }
                     });
                 }
-                msg_res = tokio::time::timeout(Duration::from_secs(90), read.next()) => {
-                    let msg = match msg_res {
-                        Ok(m) => m,
-                        Err(_) => break Err(anyhow::anyhow!("websocket read timed out (90s)")),
-                    };
-                    match msg {
-                        Some(Ok(Message::Text(text))) => {
-                            if let Ok(frame) = serde_json::from_str::<AgentFrame>(&text) {
+                frame_opt = conn.in_rx.recv() => {
+                    match frame_opt {
+                        Some(Ok(frame)) => {
                                 match frame.frame_type.as_str() {
                                     "ping" => {
                                         let _ = tx.send(AgentFrame { frame_type: "pong".into(), ..Default::default() }).await;
@@ -937,14 +891,9 @@ impl AgentChannel {
                                     }
                                     _ => {}
                                 }
-                            }
                         }
-                        Some(Ok(Message::Ping(_))) => {
-                            let _ = tx.send(AgentFrame { frame_type: "pong".into(), ..Default::default() }).await;
-                        }
-                        Some(Ok(Message::Close(_))) | None => break Ok(()),
-                        Some(Err(e)) => break Err(e.into()),
-                        _ => {}
+                        None => break Ok(()),
+                        Some(Err(e)) => break Err(e),
                     }
                 }
             }
@@ -954,7 +903,7 @@ impl AgentChannel {
         desktop_mgr.close_all();
         term_mgr.close_all();
         ssh_mgr.close_all();
-        writer.abort();
+        conn.abort_tasks();
         result
     }
 }

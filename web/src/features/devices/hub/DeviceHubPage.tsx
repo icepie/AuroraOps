@@ -466,12 +466,16 @@ export function DeviceHubPage() {
                     online={effectiveOnline}
                     token={session?.token ?? ''}
                   />
-                ) : activeModule === 'kylin' || activeModule === 'uos' ? (
+                ) : activeModule === 'kylin' ||
+                  activeModule === 'uos' ||
+                  activeModule === 'windows' ||
+                  activeModule === 'linux' ? (
                   <PlatformExclusivePanel
                     device={data}
                     platform={activeModule}
                     online={effectiveOnline}
                     token={session?.token ?? ''}
+                    canManagePeripheral={can('/opsInventory/peripheralPolicy', 'POST')}
                   />
                 ) : activeModule === 'inventory' ? (
                   <DeviceObservedInventorySection deviceId={id} />

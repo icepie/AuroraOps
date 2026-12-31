@@ -2,6 +2,7 @@ pub mod airhand;
 pub mod audio;
 pub mod capture_policy;
 mod channel;
+mod channel_transport;
 pub mod clipboard_sync;
 pub mod cursor_state;
 mod desktop;

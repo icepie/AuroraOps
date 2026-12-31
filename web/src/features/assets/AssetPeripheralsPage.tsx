@@ -11,7 +11,9 @@ import {
   type PeripheralAuditEvent,
   type UnifiedAssetRow,
 } from '../../api/inventory';
+import { Link } from 'react-router-dom';
 import {
+  AlertBanner,
   Badge,
   Button,
   Checkbox,
@@ -543,7 +545,7 @@ export function AssetPeripheralsPage() {
     <PageShell>
       <PageHeader
         title="外设与部件"
-        subtitle="统一管理终端外设实时盘点、跨机流转核对、接入管控策略（含银河麒麟安全中心联动）、硬件白名单与插拔审计。"
+        subtitle="集中查看终端外设实时盘点、跨机流转核对、白名单库与插拔审计；各操作系统的外设拦截已收口至终端「平台专属」页逐系统适配。"
         actions={
           allowed && (
             <SegmentedControl<SectionMode>
@@ -552,9 +554,9 @@ export function AssetPeripheralsPage() {
               onChange={switchSection}
               options={[
                 { value: 'peripherals', label: '外设清单' },
-                { value: 'policy', label: '管控策略' },
                 { value: 'whitelist', label: '白名单库' },
                 { value: 'audit', label: '插拔审计' },
+                { value: 'policy', label: '通用基线' },
                 { value: 'components', label: '核心部件' },
               ]}
             />
@@ -624,13 +626,24 @@ export function AssetPeripheralsPage() {
 
               <div className="min-w-0 flex-1 space-y-3">
                 {section === 'policy' && session && (
-                  <PeripheralPolicyPanel
-                    token={session.token}
-                    canManage={canControlPolicy}
-                    scopeType={activeScope.scopeType}
-                    scopeId={activeScope.scopeId}
-                    scopeLabel={activeScope.scopeLabel}
-                  />
+                  <div className="space-y-3">
+                    <AlertBanner tone="info" icon={<Icon name="shield" size={14} />}>
+                      外设拦截能力已按操作系统拆分为各终端的「平台专属」管控（银河麒麟原生{' '}
+                      <code className="font-mono">kysdk-devicesec</code>、Windows{' '}
+                      <code className="font-mono">USBSTOR</code>、统信 UOS、Linux）。请优先前往{' '}
+                      <Link to="/devices" className="font-medium text-primary underline">
+                        设备管理 → 目标终端 → 平台专属
+                      </Link>{' '}
+                      进行按系统精准拦截；此处保留全局/区域通用策略基线。
+                    </AlertBanner>
+                    <PeripheralPolicyPanel
+                      token={session.token}
+                      canManage={canControlPolicy}
+                      scopeType={activeScope.scopeType}
+                      scopeId={activeScope.scopeId}
+                      scopeLabel={activeScope.scopeLabel}
+                    />
+                  </div>
                 )}
 
                 {section === 'whitelist' && session && (
