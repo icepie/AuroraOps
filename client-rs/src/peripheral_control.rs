@@ -7,6 +7,10 @@ use serde::{Deserialize, Serialize};
 use crate::inventory::UsbDeviceInfo;
 
 pub const UDEV_RULE_PATH: &str = "/etc/udev/rules.d/90-auroraops-device-control.rules";
+pub const KSC_DEVCTL_XML_PATHS: &[&str] = &[
+    "/etc/kysec/devctl/ksc_devctl.xml",
+    "/etc/kysec/devctl/devctl.xml",
+];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -342,6 +346,103 @@ pub fn render_linux_udev_rules(policy: &EffectivePeripheralPolicy, now: DateTime
     (lines.join("\n") + "\n", rule_count)
 }
 
+/// Parses Kylin Security Center (`ksc-defender` / `kysec-daemon`) device control XML
+/// (`/etc/kysec/devctl/ksc_devctl.xml`) and extracts trusted (`perm == 1`) USB whitelist entries.
+/// Decimal `dev_vid` / `dev_pid` values (e.g. `1921` -> `0781`, `21905` -> `5591`) are normalized
+/// to 4-digit lowercase hex to match sysfs `idVendor` / `idProduct`.
+pub fn parse_ksc_devctl_whitelist_xml(xml: &str) -> Vec<WhitelistEntry> {
+    fn extract_tag<'a>(block: &'a str, tag: &str) -> &'a str {
+        let open = format!("<{tag}>");
+        let close = format!("</{tag}>");
+        let Some(start) = block.find(&open) else {
+            return "";
+        };
+        let rest = &block[start + open.len()..];
+        let Some(end) = rest.find(&close) else {
+            return "";
+        };
+        rest[..end].trim()
+    }
+
+    fn normalize_usb_id(raw: &str) -> String {
+        let s = raw.trim();
+        if s.is_empty() {
+            return String::new();
+        }
+        if let Some(hex) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
+            if let Ok(v) = u16::from_str_radix(hex, 16) {
+                return format!("{v:04x}");
+            }
+            return hex.to_ascii_lowercase();
+        }
+        if s.chars().all(|c| c.is_ascii_digit()) {
+            if let Ok(v) = s.parse::<u16>() {
+                return format!("{v:04x}");
+            }
+        }
+        s.to_ascii_lowercase()
+    }
+
+    let mut out = Vec::new();
+    let mut cursor = xml;
+    while let Some(node_start) = cursor.find("<devctl_node") {
+        let after_start = &cursor[node_start..];
+        let Some(node_end) = after_start.find("</devctl_node>") else {
+            break;
+        };
+        let block = &after_start[..node_end];
+        cursor = &after_start[node_end + "</devctl_node>".len()..];
+
+        // In Kylin kysec devctl XML, perm == "1" denotes explicitly allowed/trusted devices.
+        if extract_tag(block, "perm") != "1" {
+            continue;
+        }
+        let vid = normalize_usb_id(extract_tag(block, "dev_vid"));
+        let pid = normalize_usb_id(extract_tag(block, "dev_pid"));
+        let serial_no = extract_tag(block, "dev_serial").to_string();
+        if vid.is_empty() && pid.is_empty() && serial_no.is_empty() {
+            continue;
+        }
+        let label = extract_tag(block, "dev_display").trim().to_string();
+        out.push(WhitelistEntry {
+            id: 0,
+            category: "all".into(),
+            label: if label.is_empty() {
+                format!("ksc-defender {vid}:{pid}")
+            } else {
+                label
+            },
+            vid,
+            pid,
+            serial_no,
+        });
+    }
+    out
+}
+
+/// Merges `ksc-defender` trusted entries into the effective policy when `prefer_kylin_ksc` is enabled
+/// so AuroraOps never conflicts with USB devices already approved in Kylin Security Center.
+pub fn merge_ksc_whitelist(
+    policy: &EffectivePeripheralPolicy,
+    ksc_entries: &[WhitelistEntry],
+) -> EffectivePeripheralPolicy {
+    if !policy.prefer_kylin_ksc || ksc_entries.is_empty() {
+        return policy.clone();
+    }
+    let mut merged = policy.clone();
+    for entry in ksc_entries {
+        let dup = merged.whitelist.iter().any(|w| {
+            w.vid.eq_ignore_ascii_case(&entry.vid)
+                && w.pid.eq_ignore_ascii_case(&entry.pid)
+                && w.serial_no.eq_ignore_ascii_case(&entry.serial_no)
+        });
+        if !dup {
+            merged.whitelist.push(entry.clone());
+        }
+    }
+    merged
+}
+
 #[derive(Clone, Default)]
 pub struct PeripheralController {
     current: Arc<Mutex<Option<EffectivePeripheralPolicy>>>,
@@ -353,10 +454,20 @@ impl PeripheralController {
     }
 
     pub fn apply_policy(&self, policy: EffectivePeripheralPolicy) -> (PolicyApplyReceipt, Vec<PeripheralEventReport>) {
+        #[cfg(target_os = "linux")]
+        let ksc_wl = if policy.prefer_kylin_ksc {
+            load_local_ksc_devctl_whitelist()
+        } else {
+            Vec::new()
+        };
+        #[cfg(not(target_os = "linux"))]
+        let ksc_wl: Vec<WhitelistEntry> = Vec::new();
+
+        let effective = merge_ksc_whitelist(&policy, &ksc_wl);
         if let Ok(mut guard) = self.current.lock() {
-            *guard = Some(policy.clone());
+            *guard = Some(effective.clone());
         }
-        apply_policy_os(&policy)
+        apply_policy_os(&effective, ksc_wl.len())
     }
 
     pub fn enforce_on_hotplug(&self, action: &str, bus_path: &str) -> Vec<PeripheralEventReport> {
@@ -372,6 +483,16 @@ impl PeripheralController {
 }
 
 #[cfg(target_os = "linux")]
+fn load_local_ksc_devctl_whitelist() -> Vec<WhitelistEntry> {
+    for p in KSC_DEVCTL_XML_PATHS {
+        if let Ok(xml) = std::fs::read_to_string(p) {
+            return parse_ksc_devctl_whitelist_xml(&xml);
+        }
+    }
+    Vec::new()
+}
+
+#[cfg(target_os = "linux")]
 fn detect_kylin_ksc_status() -> String {
     let has_ksc = Path::new("/usr/bin/ksc-defender").exists()
         || Path::new("/usr/sbin/ksc-defender").exists()
@@ -381,27 +502,149 @@ fn detect_kylin_ksc_status() -> String {
     }
     if let Ok(out) = std::process::Command::new("getstatus").output() {
         let stdout = String::from_utf8_lossy(&out.stdout);
+        let mut kysec_line = String::new();
+        let mut devctl_line = String::new();
         for line in stdout.lines() {
-            if line.to_ascii_lowercase().contains("kysec") || line.contains("安全中心") || line.contains("status") {
-                return format!("kylin_ksc_detected: {}", line.trim());
+            let trimmed = line.trim();
+            let lower = trimmed.to_ascii_lowercase();
+            if lower.starts_with("kysec status") {
+                kysec_line = trimmed.to_string();
+            } else if lower.starts_with("device control") || lower.starts_with("devctl") {
+                devctl_line = trimmed.to_string();
             }
+        }
+        if !devctl_line.is_empty() || !kysec_line.is_empty() {
+            let parts: Vec<&str> = [kysec_line.as_str(), devctl_line.as_str()]
+                .into_iter()
+                .filter(|s| !s.is_empty())
+                .collect();
+            return parts.join(" | ");
         }
     }
     "kylin_ksc_detected".into()
 }
 
+/// Calls Galaxy Kylin's official root-authorized `com.kylin.kysdk.devicesec` D-Bus daemon
+/// (`kysdk-devicesec-daemon`, `/etc/kysdk/kysdk-security/device/accpolicy/libkysdk-devicesec.json`)
+/// for supported peripheral categories (`mtp_ptp`, `printer`, `optical_drive`, `bluetooth`).
+/// Returns the list of categories successfully applied via Kylin SDK (`ret == 0`).
 #[cfg(target_os = "linux")]
-fn apply_policy_os(policy: &EffectivePeripheralPolicy) -> (PolicyApplyReceipt, Vec<PeripheralEventReport>) {
+fn apply_kysdk_devicesec_dbus(
+    policy: &EffectivePeripheralPolicy,
+    now: DateTime<Utc>,
+) -> Vec<String> {
+    if !policy.prefer_kylin_ksc {
+        return Vec::new();
+    }
+    let Ok(conn) = zbus::blocking::Connection::system() else {
+        return Vec::new();
+    };
+    let mut applied = Vec::new();
+
+    for rule in &policy.rules {
+        let cat = rule.category.trim();
+        let mode = rule.mode.trim();
+        let effective_mode = if is_temp_allowed(policy, cat, now) {
+            "audit_only"
+        } else {
+            mode
+        };
+
+        // kysdk-devicesec supports whole-category allow (1) / block (0) toggles for these subsystems.
+        // Finer modes (`read_only`, `whitelist_only`) fall through to udev + sysfs so per-device serial rules still work.
+        let status_val: Option<i32> = match effective_mode {
+            "audit_only" => Some(1),
+            "block_all" => Some(0),
+            _ => None,
+        };
+        let Some(status) = status_val else {
+            continue;
+        };
+
+        let target: Option<(&str, &str, &str)> = match cat {
+            "mtp_ptp" => Some((
+                "/com/kylin/kysdk/devicesec/phone",
+                "com.kylin.kysdk.devicesec.phone",
+                "SetStatus",
+            )),
+            "printer" => Some((
+                "/com/kylin/kysdk/devicesec/printer",
+                "com.kylin.kysdk.devicesec.printer",
+                "SetUsbStatus",
+            )),
+            "optical_drive" => Some((
+                "/com/kylin/kysdk/devicesec/cdrom",
+                "com.kylin.kysdk.devicesec.cdrom",
+                "SetStatus",
+            )),
+            "bluetooth" => Some((
+                "/com/kylin/kysdk/devicesec/bluetooth",
+                "com.kylin.kysdk.devicesec.bluetooth",
+                "SetStatus",
+            )),
+            _ => None,
+        };
+        let Some((path, iface, method)) = target else {
+            continue;
+        };
+
+        if let Ok(reply) = conn.call_method(
+            Some("com.kylin.kysdk.devicesec"),
+            path,
+            Some(iface),
+            method,
+            &(status,),
+        ) {
+            if let Ok(ret) = reply.body().deserialize::<i32>() {
+                if ret == 0 {
+                    applied.push(cat.to_string());
+                }
+            }
+        }
+    }
+    applied
+}
+
+#[cfg(target_os = "linux")]
+fn apply_policy_os(
+    policy: &EffectivePeripheralPolicy,
+    ksc_whitelist_count: usize,
+) -> (PolicyApplyReceipt, Vec<PeripheralEventReport>) {
     let now = Utc::now();
-    let ksc_status = detect_kylin_ksc_status();
-    let (udev_content, rule_count) = render_linux_udev_rules(policy, now);
-    let engine = if policy.prefer_kylin_ksc && !ksc_status.is_empty() {
+    let base_ksc_status = detect_kylin_ksc_status();
+    let kysdk_applied = if !base_ksc_status.is_empty() && policy.prefer_kylin_ksc {
+        apply_kysdk_devicesec_dbus(policy, now)
+    } else {
+        Vec::new()
+    };
+
+    // Build udev rules for categories not already enforced solely by kysdk-devicesec
+    // (usb_storage, usb_network, camera_audio, whitelist_only, read_only, and any fallback categories).
+    let (udev_content, udev_rule_count) = render_linux_udev_rules(policy, now);
+    let total_rules = udev_rule_count.max(kysdk_applied.len());
+    let engine = if !kysdk_applied.is_empty() && udev_rule_count > 0 {
+        "kysdk-devicesec+udev"
+    } else if !kysdk_applied.is_empty() {
+        "kysdk-devicesec"
+    } else if policy.prefer_kylin_ksc && !base_ksc_status.is_empty() {
         "kylin_ksc+udev"
-    } else if rule_count > 0 {
+    } else if udev_rule_count > 0 {
         "udev"
     } else {
         "audit"
     };
+
+    let mut status_parts = Vec::new();
+    if !base_ksc_status.is_empty() {
+        status_parts.push(base_ksc_status);
+    }
+    if ksc_whitelist_count > 0 {
+        status_parts.push(format!("ksc_whitelist={ksc_whitelist_count}"));
+    }
+    if !kysdk_applied.is_empty() {
+        status_parts.push(format!("kysdk_applied=[{}]", kysdk_applied.join(",")));
+    }
+    let ksc_status = status_parts.join(" ; ");
 
     let mut err_msg = String::new();
     if udev_content.is_empty() {
@@ -432,7 +675,7 @@ fn apply_policy_os(policy: &EffectivePeripheralPolicy) -> (PolicyApplyReceipt, V
     let receipt = PolicyApplyReceipt {
         engine: engine.into(),
         kylin_ksc_status: ksc_status,
-        applied_rule_count: rule_count,
+        applied_rule_count: total_rules,
         error: err_msg,
     };
     (receipt, events)
@@ -564,7 +807,10 @@ fn enforce_attached_linux_usb(
 }
 
 #[cfg(target_os = "windows")]
-fn apply_policy_os(policy: &EffectivePeripheralPolicy) -> (PolicyApplyReceipt, Vec<PeripheralEventReport>) {
+fn apply_policy_os(
+    policy: &EffectivePeripheralPolicy,
+    _ksc_whitelist_count: usize,
+) -> (PolicyApplyReceipt, Vec<PeripheralEventReport>) {
     let now = Utc::now();
     let usb_mode = policy
         .rules
@@ -643,7 +889,10 @@ fn set_windows_reg_dword(key: &str, name: &str, val: u32) -> Result<(), String> 
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "windows")))]
-fn apply_policy_os(_policy: &EffectivePeripheralPolicy) -> (PolicyApplyReceipt, Vec<PeripheralEventReport>) {
+fn apply_policy_os(
+    _policy: &EffectivePeripheralPolicy,
+    _ksc_whitelist_count: usize,
+) -> (PolicyApplyReceipt, Vec<PeripheralEventReport>) {
     (
         PolicyApplyReceipt {
             engine: "audit".into(),
@@ -756,5 +1005,54 @@ mod tests {
             expires_at: (now + chrono::Duration::minutes(15)).to_rfc3339(),
         });
         assert_eq!(evaluate_device(&pol_ta, &rogue, now).0, EnforceDecision::TempAllowed);
+    }
+
+    #[test]
+    fn parses_real_kylin_ksc_devctl_xml_and_inherits_trusted_usb_whitelist() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<devctl_root>
+  <register><registerlist><usb_class>3</usb_class><register_type>1</register_type></registerlist></register>
+  <devctl_node dev_class="special">
+    <dev_pid>21905</dev_pid>
+    <dev_vid>1921</dev_vid>
+    <dev_serial>0101f6febeb22179</dev_serial>
+    <dev_display> USB_ SanDisk 3.2Gen1</dev_display>
+    <special_type>1</special_type>
+    <perm>1</perm>
+  </devctl_node>
+  <devctl_node dev_class="special">
+    <dev_pid>21905</dev_pid>
+    <dev_vid>1921</dev_vid>
+    <dev_serial>DENIED-SERIAL</dev_serial>
+    <dev_display>Blocked Drive</dev_display>
+    <special_type>1</special_type>
+    <perm>2</perm>
+  </devctl_node>
+</devctl_root>"#;
+
+        let parsed = parse_ksc_devctl_whitelist_xml(xml);
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].vid, "0781");
+        assert_eq!(parsed[0].pid, "5591");
+        assert_eq!(parsed[0].serial_no, "0101f6febeb22179");
+        assert_eq!(parsed[0].label, "USB_ SanDisk 3.2Gen1");
+
+        let pol = EffectivePeripheralPolicy {
+            device_id: 1,
+            prefer_kylin_ksc: true,
+            rules: vec![PeripheralRule {
+                category: "usb_storage".into(),
+                mode: "whitelist_only".into(),
+            }],
+            whitelist: vec![],
+            temp_allow: None,
+            updated_at: 0,
+        };
+        let merged = merge_ksc_whitelist(&pol, &parsed);
+        let now = Utc::now();
+        let sandisk = sample_usb("usb_storage", "08", "0781", "5591", "0101f6febeb22179");
+        let unknown = sample_usb("usb_storage", "08", "0781", "5591", "UNKNOWN-SN");
+        assert_eq!(evaluate_device(&merged, &sandisk, now).0, EnforceDecision::Allowed);
+        assert_eq!(evaluate_device(&merged, &unknown, now).0, EnforceDecision::Blocked);
     }
 }
