@@ -52,7 +52,8 @@ func formatSearchResult(res *shellResult) (string, error) {
 
 type grepTool struct{ deps *toolDeps }
 
-func (t *grepTool) Name() string { return "grep" }
+func (t *grepTool) Name() string   { return "grep" }
+func (t *grepTool) ReadOnly() bool { return true }
 func (t *grepTool) Description() string {
 	return "在目标设备上按扩展正则递归搜索文件内容，返回匹配行及文件路径、行号。"
 }
@@ -106,14 +107,19 @@ func (t *grepTool) Execute(ctx context.Context, raw json.RawMessage) (string, er
 	if err != nil {
 		return "", err
 	}
-	return formatSearchResult(res)
+	out, err := formatSearchResult(res)
+	if err != nil {
+		return "", err
+	}
+	return t.deps.budgetOutput("grep "+in.Pattern, out, 12000), nil
 }
 
 // --- glob ---
 
 type globTool struct{ deps *toolDeps }
 
-func (t *globTool) Name() string { return "glob" }
+func (t *globTool) Name() string   { return "glob" }
+func (t *globTool) ReadOnly() bool { return true }
 func (t *globTool) Description() string {
 	return "在目标设备上按文件名匹配模式递归查找文件。"
 }
@@ -157,7 +163,11 @@ func (t *globTool) Execute(ctx context.Context, raw json.RawMessage) (string, er
 	if err != nil {
 		return "", err
 	}
-	return formatSearchResult(res)
+	out, err := formatSearchResult(res)
+	if err != nil {
+		return "", err
+	}
+	return t.deps.budgetOutput("grep "+in.Pattern, out, 12000), nil
 }
 
 var (

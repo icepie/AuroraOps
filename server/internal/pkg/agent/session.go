@@ -13,6 +13,8 @@ import (
 	"unicode/utf8"
 )
 
+const defaultMaxParallelTools = 6
+
 // Session is one agent conversation (config + history). Callers must
 // serialize Run calls, but History, SetHistory and Reset are safe to call
 // while a Run is in progress (e.g. a browser reattaching mid-turn).
@@ -161,34 +163,7 @@ func (s *Session) RunTurnWithSteering(ctx context.Context, userText string, imag
 			return assistant.Content, nil
 		}
 
-		toolMsgs := make([]Message, 0, len(assistant.ToolCalls))
-		for i := range assistant.ToolCalls {
-			tc := &assistant.ToolCalls[i]
-			args := toolArgs(tc.Arguments)
-			tool := s.findTool(tc.Name)
-			if sm, ok := tool.(Summarizer); ok && json.Valid(args) {
-				tc.Summary = sm.Summary(args)
-			}
-			emit(Event{Type: EventToolStart, ToolID: tc.ID, ToolName: tc.Name, ToolArgs: args, Summary: tc.Summary})
-			result, isErr := s.executeTool(ctx, tool, *tc, args, emit)
-			tc.IsError = isErr
-			result, resultImages := sanitizeNativeToolResult(result)
-			archiveResult := result
-			nativeResult := isNativeComputerCall(tc.Name, args) || len(resultImages) > 0 || strings.Contains(result, nativeImagePlaceholder)
-			if !nativeResult {
-				result = truncateToolOutput(result)
-			}
-			if d, ok := tool.(Differ); ok && !isErr {
-				tc.Diff = d.LastDiff()
-			}
-			emit(Event{Type: EventToolEnd, ToolID: tc.ID, ToolName: tc.Name, ToolResult: result, IsError: isErr, Diff: tc.Diff})
-			if tc.Name == "todo_write" && !isErr {
-				if items := todoItemsArg(args); items != "" {
-					emit(Event{Type: EventTodo, ToolResult: items})
-				}
-			}
-			toolMsgs = append(toolMsgs, Message{Role: "tool", ToolCallID: tc.ID, Content: result, ArchiveContent: archiveResult, Images: resultImages})
-		}
+		toolMsgs := s.executeToolCalls(ctx, assistant.ToolCalls, emit)
 		// Append the assistant message together with all its tool results so
 		// an aborted round never leaves dangling tool_calls in the history.
 		s.appendHistory(append([]Message{assistant}, toolMsgs...)...)
@@ -257,6 +232,128 @@ func (s *Session) findTool(name string) Tool {
 		}
 	}
 	return nil
+}
+
+func (s *Session) canRunConcurrently(tool Tool) bool {
+	if tool == nil {
+		return false
+	}
+	if _, isExec := tool.(ToolCallExecutor); isExec {
+		return false
+	}
+	if d, ok := tool.(DangerousTool); ok && d.Dangerous() {
+		return false
+	}
+	if s.cfg.Approve != nil && s.cfg.ApproveAll != nil && s.cfg.ApproveAll() {
+		return false
+	}
+	cs, ok := tool.(ConcurrencySafeTool)
+	return ok && cs.ReadOnly()
+}
+
+// executeToolCalls runs a turn's requested tool calls. Consecutive read-only
+// concurrency-safe calls are executed in bounded parallel batches, while
+// mutating/dangerous calls run strictly serially. Events and returned tool
+// messages always preserve the model's original call order.
+func (s *Session) executeToolCalls(ctx context.Context, calls []ToolCall, emit func(Event)) []Message {
+	toolMsgs := make([]Message, 0, len(calls))
+	for i := 0; i < len(calls); {
+		firstTool := s.findTool(calls[i].Name)
+		if !s.canRunConcurrently(firstTool) {
+			toolMsgs = append(toolMsgs, s.runSingleToolCall(ctx, &calls[i], firstTool, emit))
+			i++
+			continue
+		}
+		end := i + 1
+		for end < len(calls) && s.canRunConcurrently(s.findTool(calls[end].Name)) {
+			end++
+		}
+		if end-i == 1 {
+			toolMsgs = append(toolMsgs, s.runSingleToolCall(ctx, &calls[i], firstTool, emit))
+			i = end
+			continue
+		}
+
+		// Emit tool_start in original order before launching the parallel batch.
+		batchLen := end - i
+		batchTools := make([]Tool, batchLen)
+		batchArgs := make([]json.RawMessage, batchLen)
+		for k := 0; k < batchLen; k++ {
+			tc := &calls[i+k]
+			args := toolArgs(tc.Arguments)
+			tool := s.findTool(tc.Name)
+			if sm, ok := tool.(Summarizer); ok && json.Valid(args) {
+				tc.Summary = sm.Summary(args)
+			}
+			batchTools[k] = tool
+			batchArgs[k] = args
+			emit(Event{Type: EventToolStart, ToolID: tc.ID, ToolName: tc.Name, ToolArgs: args, Summary: tc.Summary})
+		}
+
+		type batchOutcome struct {
+			result string
+			isErr  bool
+		}
+		outcomes := make([]batchOutcome, batchLen)
+		sem := make(chan struct{}, defaultMaxParallelTools)
+		var wg sync.WaitGroup
+		for k := 0; k < batchLen; k++ {
+			k := k
+			tcCopy := calls[i+k]
+			tool := batchTools[k]
+			args := batchArgs[k]
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				sem <- struct{}{}
+				defer func() { <-sem }()
+				res, isErr := s.executeTool(ctx, tool, tcCopy, args)
+				outcomes[k] = batchOutcome{result: res, isErr: isErr}
+			}()
+		}
+		wg.Wait()
+
+		// Finalize events and messages strictly in original call order.
+		for k := 0; k < batchLen; k++ {
+			tc := &calls[i+k]
+			args := batchArgs[k]
+			tool := batchTools[k]
+			out := outcomes[k]
+			toolMsgs = append(toolMsgs, s.finalizeToolCall(tc, tool, args, out.result, out.isErr, emit))
+		}
+		i = end
+	}
+	return toolMsgs
+}
+
+func (s *Session) runSingleToolCall(ctx context.Context, tc *ToolCall, tool Tool, emit func(Event)) Message {
+	args := toolArgs(tc.Arguments)
+	if sm, ok := tool.(Summarizer); ok && json.Valid(args) {
+		tc.Summary = sm.Summary(args)
+	}
+	emit(Event{Type: EventToolStart, ToolID: tc.ID, ToolName: tc.Name, ToolArgs: args, Summary: tc.Summary})
+	result, isErr := s.executeTool(ctx, tool, *tc, args, emit)
+	return s.finalizeToolCall(tc, tool, args, result, isErr, emit)
+}
+
+func (s *Session) finalizeToolCall(tc *ToolCall, tool Tool, args json.RawMessage, result string, isErr bool, emit func(Event)) Message {
+	tc.IsError = isErr
+	result, resultImages := sanitizeNativeToolResult(result)
+	archiveResult := result
+	nativeResult := isNativeComputerCall(tc.Name, args) || len(resultImages) > 0 || strings.Contains(result, nativeImagePlaceholder)
+	if !nativeResult {
+		result = truncateToolOutput(result)
+	}
+	if d, ok := tool.(Differ); ok && !isErr {
+		tc.Diff = d.LastDiff()
+	}
+	emit(Event{Type: EventToolEnd, ToolID: tc.ID, ToolName: tc.Name, ToolResult: result, IsError: isErr, Diff: tc.Diff})
+	if tc.Name == "todo_write" && !isErr {
+		if items := todoItemsArg(args); items != "" {
+			emit(Event{Type: EventTodo, ToolResult: items})
+		}
+	}
+	return Message{Role: "tool", ToolCallID: tc.ID, Content: result, ArchiveContent: archiveResult, Images: resultImages}
 }
 
 // executeTool runs one model-requested tool call, mapping every failure —

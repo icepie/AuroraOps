@@ -347,7 +347,7 @@ func (t *batchExecCommandTool) Execute(ctx context.Context, raw json.RawMessage)
 	}
 	wg.Wait()
 	b, _ := json.MarshalIndent(results, "", "  ")
-	return truncateToolText(string(b), 16000), nil
+	return t.deps.budgetOutput("batch_exec_command", string(b), 16000), nil
 }
 
 var (

@@ -88,6 +88,14 @@ type DangerousTool interface {
 	Dangerous() bool
 }
 
+// ConcurrencySafeTool is an optional Tool interface: when ReadOnly reports
+// true (and the tool is not dangerous and ApproveAll is not active), adjacent
+// read-only calls in the same model turn are executed concurrently while
+// preserving original tool_call ordering in history and events.
+type ConcurrencySafeTool interface {
+	ReadOnly() bool
+}
+
 // Summarizer is an optional Tool interface producing a one-line human
 // summary of a call (carried on EventToolStart.Summary).
 type Summarizer interface {

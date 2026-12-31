@@ -27,7 +27,7 @@ func sortedKeys(m map[string]agent.Tool) []string {
 }
 
 func TestBuildToolsRegistersByFeatureFlags(t *testing.T) {
-	core := []string{"ask", "list_devices", "subagent", "todo_write", "web_fetch", "web_search"}
+	core := []string{"ask", "list_devices", "read_artifact", "subagent", "todo_write", "web_fetch", "web_search"}
 	all := toolNameSet(OpsAgentConfig{AllowTelemetry: true, AllowExec: true, AllowFiles: true, AllowCua: true})
 	wantAll := append([]string{
 		"batch_exec_command", "cua_call", "cua_list_tools", "device_telemetry", "edit_file",
@@ -83,6 +83,18 @@ func TestToolMetadataAndDangerousFlags(t *testing.T) {
 	for name := range wantDangerous {
 		if !gotDangerous[name] {
 			t.Errorf("tool %s should be dangerous", name)
+		}
+	}
+
+	wantReadOnly := map[string]bool{
+		"list_devices": true, "device_telemetry": true, "list_files": true, "read_file": true,
+		"grep": true, "glob": true, "cua_list_tools": true, "web_fetch": true, "web_search": true, "read_artifact": true,
+	}
+	for _, tool := range tools {
+		cs, ok := tool.(agent.ConcurrencySafeTool)
+		isRO := ok && cs.ReadOnly()
+		if wantReadOnly[tool.Name()] != isRO {
+			t.Errorf("tool %s ReadOnly() = %v, want %v", tool.Name(), isRO, wantReadOnly[tool.Name()])
 		}
 	}
 }

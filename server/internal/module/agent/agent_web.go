@@ -32,7 +32,8 @@ var webHTTPClient = &http.Client{Timeout: webRequestTimeout}
 
 type webFetchTool struct{}
 
-func (t *webFetchTool) Name() string { return "web_fetch" }
+func (t *webFetchTool) Name() string   { return "web_fetch" }
+func (t *webFetchTool) ReadOnly() bool { return true }
 
 func (t *webFetchTool) Description() string {
 	return "Fetch a URL from the server (the device is not used). HTML pages are converted to readable text with links preserved as [text](href); other content types are returned raw (text) or described (binary). Capped at ~24KB of text."
@@ -361,7 +362,8 @@ func querySearchBackend(ctx context.Context, client *http.Client, backend webSea
 	return valid, nil
 }
 
-func (t *webSearchTool) Name() string { return "web_search" }
+func (t *webSearchTool) Name() string   { return "web_search" }
+func (t *webSearchTool) ReadOnly() bool { return true }
 
 func (t *webSearchTool) Description() string {
 	return "Search the web from the server using keyless Bing and DuckDuckGo backends. Returns ranked results with title, URL and snippet. Follow up with web_fetch on a result URL to read the page."

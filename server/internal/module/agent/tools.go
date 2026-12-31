@@ -39,6 +39,15 @@ type toolDeps struct {
 	subagentTakeSteering func(id string) *agent.Message
 	/* Persist a finished subagent run for later inspection. */
 	subagentPersist func(rec subagentPersistRecord)
+	/* Run-scoped store for oversized tool outputs (read via read_artifact). */
+	artifacts *RunArtifactStore
+}
+
+func (d *toolDeps) budgetOutput(label, s string, maxBytes int) string {
+	if d != nil && d.artifacts != nil {
+		return d.artifacts.BudgetText(label, s, maxBytes)
+	}
+	return truncateToolText(s, maxBytes)
 }
 
 type subagentPersistRecord struct {
@@ -93,6 +102,7 @@ func buildTools(cfg OpsAgentConfig, deps *toolDeps) []agent.Tool {
 		&askTool{ask: deps.ask},
 		&webFetchTool{},
 		&webSearchTool{},
+		&readArtifactTool{deps: deps},
 		&subagentTool{cfg: cfg, deps: deps},
 	}
 	if cfg.AllowTelemetry {
@@ -127,7 +137,8 @@ func buildTools(cfg OpsAgentConfig, deps *toolDeps) []agent.Tool {
 
 type listDevicesTool struct{ deps *toolDeps }
 
-func (t *listDevicesTool) Name() string { return "list_devices" }
+func (t *listDevicesTool) Name() string   { return "list_devices" }
+func (t *listDevicesTool) ReadOnly() bool { return true }
 func (t *listDevicesTool) Description() string {
 	return "列出当前管理员有权访问的纳管设备列表，包含设备 ID、名称、IP、操作系统、架构、客户端版本及在线状态。"
 }
@@ -190,7 +201,8 @@ func (t *listDevicesTool) Execute(ctx context.Context, args json.RawMessage) (st
 
 type deviceTelemetryTool struct{ deps *toolDeps }
 
-func (t *deviceTelemetryTool) Name() string { return "device_telemetry" }
+func (t *deviceTelemetryTool) Name() string   { return "device_telemetry" }
+func (t *deviceTelemetryTool) ReadOnly() bool { return true }
 func (t *deviceTelemetryTool) Description() string {
 	return "获取指定设备的实时性能监控快照（CPU、内存、磁盘、网络负载及系统概览）。"
 }
@@ -274,12 +286,12 @@ func (t *execCommandTool) Execute(ctx context.Context, args json.RawMessage) (st
 	}
 	if out.Stdout != "" {
 		sb.WriteString("stdout:\n")
-		sb.WriteString(truncateToolText(out.Stdout, 12000))
+		sb.WriteString(t.deps.budgetOutput("exec_command stdout", out.Stdout, 12000))
 		sb.WriteString("\n")
 	}
 	if out.Stderr != "" {
 		sb.WriteString("stderr:\n")
-		sb.WriteString(truncateToolText(out.Stderr, 6000))
+		sb.WriteString(t.deps.budgetOutput("exec_command stderr", out.Stderr, 6000))
 		sb.WriteString("\n")
 	}
 	return sb.String(), nil
@@ -324,7 +336,8 @@ func runDeviceShell(ctx context.Context, deps *toolDeps, devID uint64, command s
 
 type listFilesTool struct{ deps *toolDeps }
 
-func (t *listFilesTool) Name() string { return "list_files" }
+func (t *listFilesTool) Name() string   { return "list_files" }
+func (t *listFilesTool) ReadOnly() bool { return true }
 func (t *listFilesTool) Description() string {
 	return "列出目标设备指定目录中的文件和子目录。"
 }
@@ -374,7 +387,7 @@ func (t *listFilesTool) Execute(ctx context.Context, args json.RawMessage) (stri
 	if resp.Error != "" {
 		return "", fmt.Errorf("%s", resp.Error)
 	}
-	return truncateToolText(string(resp.Payload), 12000), nil
+	return t.deps.budgetOutput("list_files", string(resp.Payload), 12000), nil
 }
 
 // --- 5. read_file ---
@@ -382,6 +395,7 @@ func (t *listFilesTool) Execute(ctx context.Context, args json.RawMessage) (stri
 type readFileTool struct{ deps *toolDeps }
 
 func (t *readFileTool) Name() string        { return "read_file" }
+func (t *readFileTool) ReadOnly() bool      { return true }
 func (t *readFileTool) Description() string { return "读取目标设备上的文本文件内容。" }
 func (t *readFileTool) Schema() json.RawMessage {
 	return json.RawMessage(`{"type":"object","required":["path"],"properties":{"device_id":{"type":"integer","description":"设备 ID（留空则使用当前会话默认设备）"},"path":{"type":"string","description":"文件完整路径"}},"additionalProperties":false}`)
@@ -429,7 +443,7 @@ func (t *readFileTool) Execute(ctx context.Context, args json.RawMessage) (strin
 	if err != nil {
 		return "", fmt.Errorf("解码文件内容失败: %w", err)
 	}
-	return truncateToolText(string(raw), 16000), nil
+	return t.deps.budgetOutput("read_file "+in.Path, string(raw), 16000), nil
 }
 
 // --- 6. write_file ---
@@ -493,7 +507,8 @@ func (t *writeFileTool) Execute(ctx context.Context, args json.RawMessage) (stri
 
 type cuaListToolsTool struct{ deps *toolDeps }
 
-func (t *cuaListToolsTool) Name() string { return "cua_list_tools" }
+func (t *cuaListToolsTool) Name() string   { return "cua_list_tools" }
+func (t *cuaListToolsTool) ReadOnly() bool { return true }
 func (t *cuaListToolsTool) Description() string {
 	return "查询目标设备内嵌 CUA Driver 原生桌面自动化支持的工具目录与参数定义。"
 }
@@ -528,7 +543,7 @@ func (t *cuaListToolsTool) Execute(ctx context.Context, args json.RawMessage) (s
 	if resp.Error != "" {
 		return "", fmt.Errorf("%s", resp.Error)
 	}
-	return truncateToolText(string(resp.Payload), 16000), nil
+	return t.deps.budgetOutput("cua_list_tools", string(resp.Payload), 16000), nil
 }
 
 // --- 8. cua_call ---
@@ -599,7 +614,7 @@ func (t *cuaCallTool) Execute(ctx context.Context, args json.RawMessage) (string
 	if resp.Error != "" {
 		return "", fmt.Errorf("%s", resp.Error)
 	}
-	return truncateToolText(string(resp.Payload), 16000), nil
+	return t.deps.budgetOutput("cua_call "+toolName, string(resp.Payload), 16000), nil
 }
 
 func truncateToolText(s string, maxBytes int) string {
