@@ -171,6 +171,65 @@ pub async fn connect_channel_with_fallback(
         }
     }
 
+    // 4. Fallback 3: LAN UDP discovery (UDP 18097) -> same-LAN KCP/UDP (:8098), TCP (:8099), or WS.
+    // Enables same-LAN devices (e.g. when enrolled via public domain and internet/TCP drops)
+    // to seamlessly reconnect to the local AuroraOps server over LAN UDP/KCP.
+    let primary_host = url::Url::parse(trimmed)
+        .ok()
+        .and_then(|u| u.host_str().map(|h| h.to_ascii_lowercase()));
+    if let Ok(nearby) = crate::discovery::discover_servers(
+        crate::discovery::DEFAULT_SERVER_PORT,
+        crate::discovery::DEFAULT_PROBE_TIMEOUT,
+    )
+    .await
+    {
+        for srv in nearby {
+            let Ok(u) = url::Url::parse(&srv.server_url) else {
+                continue;
+            };
+            let Some(host) = u.host_str() else {
+                continue;
+            };
+            if primary_host
+                .as_deref()
+                .is_some_and(|ph| ph.eq_ignore_ascii_case(host))
+            {
+                continue;
+            }
+            let lan_kcp = format!("{host}:{DEFAULT_KCP_CHANNEL_PORT}");
+            match connect_kcp_channel(&lan_kcp, device_uuid, device_credential).await {
+                Ok(ch) => return Ok(ch),
+                Err(err) => {
+                    if is_auth_rejection_error(&err) {
+                        return Err(err);
+                    }
+                    errors.push(format!("lan-kcp({lan_kcp}): {err}"));
+                }
+            }
+            let lan_tcp = format!("{host}:{DEFAULT_TCP_CHANNEL_PORT}");
+            match connect_tcp_channel(&lan_tcp, device_uuid, device_credential).await {
+                Ok(ch) => return Ok(ch),
+                Err(err) => {
+                    if is_auth_rejection_error(&err) {
+                        return Err(err);
+                    }
+                    errors.push(format!("lan-tcp({lan_tcp}): {err}"));
+                }
+            }
+            match connect_ws_channel(&srv.server_url, ca_cert_path, device_uuid, device_credential)
+                .await
+            {
+                Ok(ch) => return Ok(ch),
+                Err(err) => {
+                    if is_auth_rejection_error(&err) {
+                        return Err(err);
+                    }
+                    errors.push(format!("lan-ws({}): {err}", srv.server_url));
+                }
+            }
+        }
+    }
+
     bail!("all channel transports failed ({})", errors.join("; "))
 }
 
