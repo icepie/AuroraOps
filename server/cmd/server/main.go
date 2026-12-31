@@ -467,6 +467,23 @@ func main() {
 			}
 		}()
 	}
+	if cfg.Server.SSHAddress != "" {
+		sshResolver := newDBSSHResolver(gdb, sysSvc, cfg.RBAC.SuperRoleKey)
+		sshSrv, err := tunnel.NewSSHServer(tunnelMgr, sshResolver, tunnel.SSHServerConfig{
+			Addr:               cfg.Server.SSHAddress,
+			HostKeyPath:        cfg.Server.SSHHostKeyPath,
+			AuthorizedKeysPath: cfg.Server.SSHAuthorizedKeys,
+		})
+		if err != nil {
+			slog.Error("SSH gateway init error", "error", err)
+		} else {
+			go func() {
+				if err := sshSrv.Serve(runCtx); err != nil {
+					slog.Error("SSH gateway server error", "error", err)
+				}
+			}()
+		}
+	}
 
 	srv := &http.Server{
 		Addr:         cfg.Server.Address,

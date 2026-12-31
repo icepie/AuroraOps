@@ -20,6 +20,7 @@ pub mod platform_ops;
 mod service;
 pub mod session_guard;
 pub mod single_instance;
+mod ssh_gateway;
 mod state;
 mod system_mode;
 pub mod tamper;

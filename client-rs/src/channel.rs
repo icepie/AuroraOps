@@ -15,6 +15,7 @@ use crate::enroll_client::EnrollClient;
 use crate::files;
 use crate::inventory;
 use crate::peripheral_control::{EffectivePeripheralPolicy, PeripheralController};
+use crate::ssh_gateway::SshGatewayManager;
 use crate::state::StateStore;
 use crate::telemetry::{TelemetryCleanup, TelemetryRunner};
 use crate::terminal::TerminalManager;
@@ -322,6 +323,7 @@ impl AgentChannel {
                 .map(crate::desktop::helper_capture_addr),
         );
         let term_mgr = TerminalManager::new();
+        let ssh_mgr = SshGatewayManager::new();
 
         let mut ping_tick = tokio::time::interval(Duration::from_secs(20));
         ping_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -809,6 +811,11 @@ impl AgentChannel {
                                     "term_open" | "term_input" | "term_resize" | "term_close" => {
                                         term_mgr.handle_frame(tx.clone(), frame);
                                     }
+                                    "ssh_open" | "ssh_data" | "ssh_resize" | "ssh_stdin_close"
+                                    | "ssh_close" | "tcp_connect" | "tcp_data" | "tcp_close"
+                                    | "tcp_listen" | "tcp_listen_close" => {
+                                        ssh_mgr.handle_frame(tx.clone(), frame);
+                                    }
                                     "desktop_open" | "desktop_config" | "desktop_input" | "desktop_clipboard" | "desktop_close" => {
                                         desktop_mgr.handle_frame(tx.clone(), frame);
                                     }
@@ -946,6 +953,7 @@ impl AgentChannel {
         *self.out_tx.lock().unwrap() = None;
         desktop_mgr.close_all();
         term_mgr.close_all();
+        ssh_mgr.close_all();
         writer.abort();
         result
     }
@@ -1454,6 +1462,25 @@ async fn handle_client_update(
         let _ = std::fs::rename(&backup_path, &cur_exe);
         send_status("failed", &format!("install rename failed: {e}")).await;
         return;
+    }
+
+    // On Galaxy Kylin with KySec exectl enabled, mark the replaced binary verified
+    // before exiting so systemd can relaunch it without Permission denied by kysec.
+    #[cfg(target_os = "linux")]
+    {
+        for bin in ["/usr/sbin/kysec_set", "/usr/bin/kysec_set", "kysec_set"] {
+            if std::path::Path::new(bin).exists() || bin == "kysec_set" {
+                if let Ok(status) = std::process::Command::new(bin)
+                    .args(["-n", "exectl", "-v", "verified"])
+                    .arg(&cur_exe)
+                    .status()
+                {
+                    if status.success() {
+                        break;
+                    }
+                }
+            }
+        }
     }
 
     send_status("applying", "更新包已校验并替换，正在重启客户端").await;

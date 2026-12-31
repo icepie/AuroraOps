@@ -30,6 +30,9 @@ type ServerConfig struct {
 	KCPAddress         string   `yaml:"kcpAddress"`
 	QUICAddress        string   `yaml:"quicAddress"`
 	QUICCertDir        string   `yaml:"quicCertDir"`
+	SSHAddress         string   `yaml:"sshAddress"`
+	SSHHostKeyPath     string   `yaml:"sshHostKeyPath"`
+	SSHAuthorizedKeys  string   `yaml:"sshAuthorizedKeys"`
 	ChannelEndpoints   []string `yaml:"channelEndpoints"`
 	Mode               string   `yaml:"mode"`
 	AdminPrefix        string   `yaml:"adminPrefix"`
@@ -84,6 +87,9 @@ func Default() *Config {
 			KCPAddress:         ":8098",
 			QUICAddress:        ":4433",
 			QUICCertDir:        "storage/quic",
+			SSHAddress:         ":2222",
+			SSHHostKeyPath:     "storage/ssh/host_key",
+			SSHAuthorizedKeys:  "",
 			Mode:               "release",
 			AdminPrefix:        "/admin",
 			ReleaseDir:         "storage/releases",
@@ -159,6 +165,15 @@ func applyEnvOverrides(cfg *Config) {
 	}
 	if v, ok := os.LookupEnv("AURORA_QUIC_ADDR"); ok {
 		cfg.Server.QUICAddress = v
+	}
+	if v, ok := os.LookupEnv("AURORA_SSH_ADDR"); ok {
+		cfg.Server.SSHAddress = v
+	}
+	if v := os.Getenv("AURORA_SSH_HOST_KEY"); v != "" {
+		cfg.Server.SSHHostKeyPath = v
+	}
+	if v := os.Getenv("AURORA_SSH_AUTHORIZED_KEYS"); v != "" {
+		cfg.Server.SSHAuthorizedKeys = v
 	}
 	if v := os.Getenv("AURORA_QUIC_CERT_DIR"); v != "" {
 		cfg.Server.QUICCertDir = v

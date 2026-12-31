@@ -260,7 +260,7 @@ fn compute_peripheral_fingerprint() -> String {
     }
     if let Some(printers) = snap.sections.printers.as_ref().and_then(|s| s.value.as_ref()) {
         for p in printers {
-            parts.push(format!("p:{}:{}", p.printer_key, p.status));
+            parts.push(format!("p:{}:{}", p.printer_key, p.state));
         }
     }
     if let Some(optical) = snap.sections.optical_drives.as_ref().and_then(|s| s.value.as_ref()) {

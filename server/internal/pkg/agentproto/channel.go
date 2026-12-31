@@ -89,4 +89,22 @@ const (
 	FramePeripheralPolicy    = "peripheral_policy"
 	FramePeripheralPolicyAck = "peripheral_policy_ack"
 	FramePeripheralEvent     = "peripheral_event"
+
+	// RDev-compatible SSH gateway frames (interactive PTY, exec, SFTP, -L/-R port forwarding).
+	FrameSSHOpen        = "ssh_open"
+	FrameSSHData        = "ssh_data"
+	FrameSSHStderr      = "ssh_stderr"
+	FrameSSHStdinClose  = "ssh_stdin_close"
+	FrameSSHResize      = "ssh_resize"
+	FrameSSHClose       = "ssh_close"
+	FrameSSHExit        = "ssh_exit"
+	FrameTCPConnect     = "tcp_connect"
+	FrameTCPOpen        = "tcp_open"
+	FrameTCPFail        = "tcp_fail"
+	FrameTCPData        = "tcp_data"
+	FrameTCPClose       = "tcp_close"
+	FrameTCPListen      = "tcp_listen"
+	FrameTCPListenOK    = "tcp_listen_ok"
+	FrameTCPAccept      = "tcp_accept"
+	FrameTCPListenClose = "tcp_listen_close"
 )

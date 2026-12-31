@@ -112,6 +112,7 @@ func (m *Manager) unregisterAgent(agent *AgentConn) {
 			m.telemetry.BroadcastOffline(agent.DeviceID)
 		}
 		m.notifyDeviceStreamsClosed(agent.DeviceID, "device disconnected")
+		m.closeDeviceSSH(agent.DeviceID)
 	}
 }
 
@@ -365,6 +366,10 @@ func (m *Manager) serveAgentConnectionWithBaseURL(
 			m.resolveRPC(frame)
 		case agentproto.FrameTermOutput, agentproto.FrameTermExit, agentproto.FrameDesktopFrame, agentproto.FrameDesktopClosed, agentproto.FrameDesktopClipboard:
 			m.routeStreamFrame(frame)
+		case agentproto.FrameSSHData, agentproto.FrameSSHStderr, agentproto.FrameSSHExit, agentproto.FrameSSHClose,
+			agentproto.FrameTCPOpen, agentproto.FrameTCPFail, agentproto.FrameTCPData, agentproto.FrameTCPClose,
+			agentproto.FrameTCPListenOK, agentproto.FrameTCPAccept:
+			m.handleSSHAgentFrame(deviceID, frame)
 		case agentproto.FrameChatSend, agentproto.FrameChatAck, agentproto.FrameSupportRequest, agentproto.FrameSupportCancel, agentproto.FrameTamperAlert, agentproto.FramePeripheralPolicyAck, agentproto.FramePeripheralEvent:
 			m.mu.RLock()
 			handler := m.onAgentMessage

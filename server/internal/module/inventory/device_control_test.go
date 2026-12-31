@@ -41,6 +41,9 @@ func setupTestInventoryDB(t *testing.T) *gorm.DB {
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
+	if sqlDB, err := db.DB(); err == nil {
+		sqlDB.SetMaxOpenConns(1)
+	}
 	if err := db.AutoMigrate(
 		&ops.OpsDevice{},
 		&ops.OpsLocation{},

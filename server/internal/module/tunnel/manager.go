@@ -59,6 +59,9 @@ type Manager struct {
 	sessions       map[string]*Session
 	pendingRPC     map[string]*pendingRPC
 	streams        map[string]*streamSink
+	sshSessions    map[string]*sshSession
+	sshForwards    map[string]*sshForward
+	sshReverse     map[string]*sshReverseForward
 	telemetry      *TelemetryStore
 	upgrader            websocket.Upgrader
 	deviceAccess        func(c *gin.Context, deviceID uint64) bool
@@ -78,6 +81,9 @@ func NewManager() *Manager {
 		sessions:       make(map[string]*Session),
 		pendingRPC:     make(map[string]*pendingRPC),
 		streams:        make(map[string]*streamSink),
+		sshSessions:    make(map[string]*sshSession),
+		sshForwards:    make(map[string]*sshForward),
+		sshReverse:     make(map[string]*sshReverseForward),
 		upgrader: websocket.Upgrader{
 			CheckOrigin: func(r *http.Request) bool {
 				origin := strings.TrimSpace(r.Header.Get("Origin"))
