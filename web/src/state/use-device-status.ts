@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useSharedDeviceRealtime } from './device-realtime';
+import {
+  useSharedDeviceRealtimeActions,
+  useSharedDeviceRealtimeSnapshot,
+} from './device-realtime';
 import {
   startDeviceStatusStream,
   visibleDeviceIDs,
@@ -11,14 +14,15 @@ export function useDeviceStatus(
   filterScope: string,
   ids: readonly number[],
 ) {
-  const shared = useSharedDeviceRealtime();
+  const actions = useSharedDeviceRealtimeActions();
+  const sharedSnapshot = useSharedDeviceRealtimeSnapshot();
   const idKey = visibleDeviceIDs(ids).join(',');
-  const useShared = Boolean(shared && token && shared.token === token);
+  const useShared = Boolean(actions && token && actions.token === token);
 
   useEffect(() => {
-    if (!useShared || !shared || !idKey) return;
-    return shared.registerIds(idKey.split(',').map(Number));
-  }, [useShared, shared, idKey]);
+    if (!useShared || !actions || !idKey) return;
+    return actions.registerIds(idKey.split(',').map(Number));
+  }, [useShared, actions, idKey]);
 
   // Standalone fallback for isolated views/unit tests rendered outside DeviceRealtimeProvider.
   const scope = useMemo(() => ({}), [token, filterScope, idKey]);
@@ -33,8 +37,8 @@ export function useDeviceStatus(
     });
   }, [useShared, scope, token, idKey]);
 
-  if (useShared && shared) {
-    return shared.snapshot;
+  if (useShared) {
+    return sharedSnapshot;
   }
   return live?.scope === scope ? live.snapshot : null;
 }

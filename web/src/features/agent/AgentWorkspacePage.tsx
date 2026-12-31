@@ -236,7 +236,8 @@ export function AgentWorkspacePage() {
     queryKey: ['ops-agent-threads'],
     enabled: Boolean(token && statusQuery.data?.enabled),
     queryFn: ({ signal }) => listAgentThreads(token, signal),
-    refetchInterval: 5000,
+    refetchInterval: 20_000,
+    refetchIntervalInBackground: false,
   });
 
   const modelsQuery = useQuery({
@@ -1581,7 +1582,7 @@ export function AgentWorkspacePage() {
               <DialogTitle>切换面板设备</DialogTitle>
               <DialogDescription>可选设备来自当前会话的设备范围。</DialogDescription>
             </DialogHeader>
-            <div className="h-[min(55dvh,26rem)]">
+            <div className="h-[min(55vh,26rem)]">
               <DeviceRail
                 devices={scopedDevices}
                 selectedId={effectivePanelDeviceId ? String(effectivePanelDeviceId) : ''}

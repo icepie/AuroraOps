@@ -307,6 +307,235 @@ func (h *Handler) AdminSnapshotDiff(c *gin.Context) {
 	response.OK(c, res)
 }
 
+// ---------- Peripheral Access Control HTTP Handlers ----------
+
+func (h *Handler) AdminPeripheralControlSummary(c *gin.Context) {
+	sum, err := h.svc.GetPeripheralControlSummary(c.Request.Context())
+	if err != nil {
+		response.Fail(c, response.CodeInternal, err.Error())
+		return
+	}
+	response.OK(c, sum)
+}
+
+func (h *Handler) AdminGetPeripheralPolicy(c *gin.Context) {
+	scopeType := strings.TrimSpace(c.DefaultQuery("scopeType", "global"))
+	scopeID, _ := strconv.ParseUint(strings.TrimSpace(c.DefaultQuery("scopeId", "0")), 10, 64)
+	if scopeType == "device" && scopeID > 0 && !h.ensureDeviceAccess(c, scopeID) {
+		return
+	}
+	pol, err := h.svc.GetScopedControlPolicy(c.Request.Context(), scopeType, scopeID)
+	if err != nil {
+		response.Fail(c, response.CodeInternal, err.Error())
+		return
+	}
+	response.OK(c, pol)
+}
+
+func (h *Handler) AdminSavePeripheralPolicy(c *gin.Context) {
+	var req SavePeripheralPolicyInput
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.Fail(c, response.CodeBadRequest, "外设管控策略参数无效")
+		return
+	}
+	if req.ScopeType == "device" && req.ScopeID > 0 && !h.ensureDeviceAccess(c, req.ScopeID) {
+		return
+	}
+	for _, devID := range req.TrialDeviceIDs {
+		if devID > 0 && !h.ensureDeviceAccess(c, devID) {
+			return
+		}
+	}
+	if claims, ok := middleware.CurrentClaims(c); ok && claims != nil {
+		req.Actor = claims.Username
+	}
+	res, err := h.svc.SaveControlPolicy(c.Request.Context(), req)
+	if err != nil {
+		response.Fail(c, response.CodeInternal, err.Error())
+		return
+	}
+	response.OK(c, res)
+}
+
+func (h *Handler) AdminEffectivePeripheralPolicy(c *gin.Context) {
+	deviceID, err := strconv.ParseUint(strings.TrimSpace(c.Query("deviceId")), 10, 64)
+	if err != nil || deviceID == 0 {
+		response.Fail(c, response.CodeBadRequest, "无效的设备ID")
+		return
+	}
+	if !h.ensureDeviceAccess(c, deviceID) {
+		return
+	}
+	eff, err := h.svc.ResolveEffectivePolicy(c.Request.Context(), deviceID)
+	if err != nil {
+		response.Fail(c, response.CodeInternal, err.Error())
+		return
+	}
+	response.OK(c, eff)
+}
+
+func (h *Handler) AdminListPeripheralWhitelist(c *gin.Context) {
+	rows, err := h.svc.ListWhitelist(c.Request.Context(), c.Query("category"), c.Query("keyword"))
+	if err != nil {
+		response.Fail(c, response.CodeInternal, err.Error())
+		return
+	}
+	response.OK(c, gin.H{"list": rows})
+}
+
+func (h *Handler) AdminSavePeripheralWhitelist(c *gin.Context) {
+	var req SaveWhitelistInput
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.Fail(c, response.CodeBadRequest, "白名单参数无效")
+		return
+	}
+	if claims, ok := middleware.CurrentClaims(c); ok && claims != nil {
+		req.Actor = claims.Username
+	}
+	row, err := h.svc.SaveWhitelistItem(c.Request.Context(), req)
+	if err != nil {
+		response.Fail(c, response.CodeBadRequest, err.Error())
+		return
+	}
+	response.OK(c, row)
+}
+
+func (h *Handler) AdminDeletePeripheralWhitelist(c *gin.Context) {
+	var req struct {
+		ID uint64 `json:"id"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil || req.ID == 0 {
+		response.Fail(c, response.CodeBadRequest, "缺少白名单记录 ID")
+		return
+	}
+	if err := h.svc.DeleteWhitelistItem(c.Request.Context(), req.ID); err != nil {
+		response.Fail(c, response.CodeInternal, err.Error())
+		return
+	}
+	response.OK(c, gin.H{"deleted": true})
+}
+
+func (h *Handler) AdminListTempAllows(c *gin.Context) {
+	rows, err := h.svc.ListActiveTempAllows(c.Request.Context())
+	if err != nil {
+		response.Fail(c, response.CodeInternal, err.Error())
+		return
+	}
+	response.OK(c, gin.H{"list": rows})
+}
+
+func (h *Handler) AdminGrantTempAllow(c *gin.Context) {
+	var req GrantTempAllowInput
+	if err := c.ShouldBindJSON(&req); err != nil || req.DeviceID == 0 {
+		response.Fail(c, response.CodeBadRequest, "临时放行参数无效")
+		return
+	}
+	if !h.ensureDeviceAccess(c, req.DeviceID) {
+		return
+	}
+	if claims, ok := middleware.CurrentClaims(c); ok && claims != nil {
+		req.Actor = claims.Username
+	}
+	res, err := h.svc.GrantTempAllow(c.Request.Context(), req)
+	if err != nil {
+		response.Fail(c, response.CodeInternal, err.Error())
+		return
+	}
+	response.OK(c, res)
+}
+
+func (h *Handler) AdminRevokeTempAllow(c *gin.Context) {
+	var req struct {
+		ID       uint64 `json:"id"`
+		DeviceID uint64 `json:"deviceId"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil || (req.ID == 0 && req.DeviceID == 0) {
+		response.Fail(c, response.CodeBadRequest, "缺少放行记录 ID 或设备 ID")
+		return
+	}
+	if req.DeviceID > 0 && !h.ensureDeviceAccess(c, req.DeviceID) {
+		return
+	}
+	if err := h.svc.RevokeTempAllow(c.Request.Context(), req.ID, req.DeviceID); err != nil {
+		response.Fail(c, response.CodeInternal, err.Error())
+		return
+	}
+	response.OK(c, gin.H{"revoked": true})
+}
+
+func (h *Handler) AdminListPeripheralEvents(c *gin.Context) {
+	allowed, scoped, ok := h.callerAllowedDepartments(c)
+	if !ok {
+		return
+	}
+	f := PeripheralEventFilter{
+		Action:   strings.TrimSpace(c.Query("action")),
+		Category: strings.TrimSpace(c.Query("category")),
+		Keyword:  strings.TrimSpace(c.Query("keyword")),
+	}
+	if scoped {
+		f.AllowedDepartments = allowed
+	}
+	if raw := strings.TrimSpace(c.Query("deviceId")); raw != "" {
+		if id, err := strconv.ParseUint(raw, 10, 64); err == nil {
+			f.DeviceID = id
+		}
+	}
+	if raw := strings.TrimSpace(c.Query("locationId")); raw != "" {
+		if id, err := strconv.ParseUint(raw, 10, 64); err == nil {
+			f.LocationID = id
+		}
+	}
+	if raw := strings.TrimSpace(c.Query("departmentId")); raw != "" {
+		if id, err := strconv.ParseInt(raw, 10, 64); err == nil && id >= 0 {
+			f.DepartmentID = id
+		}
+	}
+	f.Limit, _ = strconv.Atoi(c.DefaultQuery("limit", "80"))
+	rows, err := h.svc.ListPeripheralEvents(c.Request.Context(), f)
+	if err != nil {
+		response.Fail(c, response.CodeInternal, err.Error())
+		return
+	}
+	response.OK(c, gin.H{"list": rows})
+}
+
+func (h *Handler) ClientGetPeripheralPolicy(c *gin.Context) {
+	deviceUUID := strings.TrimSpace(c.GetHeader("X-Device-UUID"))
+	deviceCred := strings.TrimSpace(c.GetHeader("X-Device-Credential"))
+	binding, err := h.svc.auth.AuthenticateDevice(c.Request.Context(), deviceUUID, deviceCred)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	eff, err := h.svc.ResolveEffectivePolicy(c.Request.Context(), binding.DeviceID)
+	if err != nil {
+		response.Fail(c, response.CodeInternal, err.Error())
+		return
+	}
+	response.OK(c, eff)
+}
+
+func (h *Handler) ClientReportPeripheralEvent(c *gin.Context) {
+	deviceUUID := strings.TrimSpace(c.GetHeader("X-Device-UUID"))
+	deviceCred := strings.TrimSpace(c.GetHeader("X-Device-Credential"))
+	binding, err := h.svc.auth.AuthenticateDevice(c.Request.Context(), deviceUUID, deviceCred)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	raw, err := c.GetRawData()
+	if err != nil || len(raw) == 0 {
+		response.Fail(c, response.CodeBadRequest, "invalid peripheral event payload")
+		return
+	}
+	if err := h.svc.RecordPeripheralEvent(c.Request.Context(), binding.DeviceID, raw); err != nil {
+		response.Fail(c, response.CodeBadRequest, err.Error())
+		return
+	}
+	response.OK(c, gin.H{"accepted": true})
+}
+
 func (h *Handler) writeError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, enrollment.ErrDeviceAuthFailed):

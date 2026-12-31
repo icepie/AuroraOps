@@ -16,7 +16,7 @@ export function DropZoneOverlay({
   return (
     <div
       className={cn(
-        'absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 border-2 border-dashed border-primary bg-background/85 backdrop-blur-xs',
+        'pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 border-2 border-dashed border-primary bg-background/90',
         className,
       )}
     >

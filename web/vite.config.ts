@@ -17,9 +17,10 @@ export default defineConfig({
       modernPolyfills: true,
     }),
   ],
-  // Legacy JavaScript polyfills cannot lower Tailwind 4's CSS support baseline.
+  // Align CSS lowering target with legacy Chromium 87+ (Kylin / UOS) so `100vh`
+  // fallbacks and legacy-compatible syntax are preserved in the compiled bundle.
   build: {
-    cssTarget: ['chrome111', 'edge111', 'firefox128', 'safari16.4'],
+    cssTarget: ['chrome87', 'edge88', 'firefox115', 'safari15'],
     rolldownOptions: {
       output: {
         codeSplitting: {

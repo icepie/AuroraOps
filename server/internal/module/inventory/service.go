@@ -26,8 +26,9 @@ type DeviceAuthenticator interface {
 }
 
 type Service struct {
-	db   *gorm.DB
-	auth DeviceAuthenticator
+	db     *gorm.DB
+	auth   DeviceAuthenticator
+	pusher PolicyPusher
 }
 
 func NewService(db *gorm.DB, auth DeviceAuthenticator) *Service {
@@ -135,6 +136,19 @@ func (s *Service) IngestSnapshot(
 				binding.DeviceID, snapID, prevSnap.SnapshotID, collectedAt,
 				completeness, existingByKey, incomingByKey, observedCategories,
 			)
+		}
+
+		// Cross-device peripheral movement / enrolled-asset mismatch detection:
+		// Whenever an active peripheral with a stable serial/key appears on this device
+		// while already enrolled on ANOTHER device, annotate or emit an audit event immediately.
+		crossEvents, crossSummary := detectCrossDevicePeripheralMoves(
+			tx, binding.DeviceID, snapID, prevSnap.SnapshotID, collectedAt, existingByKey, incomingByKey, events,
+		)
+		if len(crossEvents) > 0 {
+			events = append(events, crossEvents...)
+		}
+		if len(crossSummary) > 0 {
+			summaryParts = append(summaryParts, crossSummary...)
 		}
 
 		// 4. Upsert observed items ONLY for sections that actually reported observations;
@@ -591,11 +605,15 @@ func (s *Service) ListObservedItems(ctx context.Context, f ItemFilter) ([]Observ
 	// Load linked OpsAsset records for peripheral/component reconciliation badges.
 	type assetLink struct {
 		ID              uint64
+		DeviceID        uint64
+		DeviceName      string
 		AssetCode       string
 		LifecycleStatus string
 	}
+	allDevNames := s.loadDeviceNameMap(ctx)
 	linkByDeviceItem := map[string]assetLink{}
 	linkBySerial := map[string]assetLink{}
+	linkByStableKey := map[string]assetLink{}
 	var linkedAssets []ops.OpsAsset
 	if err := s.db.WithContext(ctx).
 		Model(&ops.OpsAsset{}).
@@ -603,12 +621,22 @@ func (s *Service) ListObservedItems(ctx context.Context, f ItemFilter) ([]Observ
 		Where("status = ? AND (observed_item_key <> '' OR serial_no <> '')", ops.StatusEnabled).
 		Find(&linkedAssets).Error; err == nil {
 		for _, a := range linkedAssets {
-			al := assetLink{ID: a.ID, AssetCode: a.AssetCode, LifecycleStatus: ops.NormalizeLifecycleStatus(a.LifecycleStatus)}
-			if a.DeviceID > 0 && strings.TrimSpace(a.ObservedItemKey) != "" {
-				linkByDeviceItem[fmt.Sprintf("%d:%s", a.DeviceID, strings.TrimSpace(a.ObservedItemKey))] = al
+			al := assetLink{
+				ID:              a.ID,
+				DeviceID:        a.DeviceID,
+				DeviceName:      allDevNames[a.DeviceID],
+				AssetCode:       a.AssetCode,
+				LifecycleStatus: ops.NormalizeLifecycleStatus(a.LifecycleStatus),
+			}
+			itemKey := strings.TrimSpace(a.ObservedItemKey)
+			if a.DeviceID > 0 && itemKey != "" {
+				linkByDeviceItem[fmt.Sprintf("%d:%s", a.DeviceID, itemKey)] = al
 			}
 			if sn := strings.ToLower(strings.TrimSpace(a.SerialNo)); sn != "" {
 				linkBySerial[sn] = al
+			}
+			if isStableHardwareItemKey(itemKey, a.SerialNo) {
+				linkByStableKey[strings.ToLower(itemKey)] = al
 			}
 		}
 	}
@@ -653,11 +681,26 @@ func (s *Service) ListObservedItems(ctx context.Context, f ItemFilter) ([]Observ
 			row.LinkedAssetID = al.ID
 			row.LinkedAssetCode = al.AssetCode
 			row.LinkedLifecycleStatus = al.LifecycleStatus
+			row.LinkedDeviceID = al.DeviceID
+			row.LinkedDeviceName = al.DeviceName
+			row.OwnershipMismatch = false
 		} else if sn := strings.ToLower(strings.TrimSpace(serialNo)); sn != "" {
 			if al, ok := linkBySerial[sn]; ok {
 				row.LinkedAssetID = al.ID
 				row.LinkedAssetCode = al.AssetCode
 				row.LinkedLifecycleStatus = al.LifecycleStatus
+				row.LinkedDeviceID = al.DeviceID
+				row.LinkedDeviceName = al.DeviceName
+				row.OwnershipMismatch = al.DeviceID > 0 && al.DeviceID != it.DeviceID
+			}
+		} else if isStableHardwareItemKey(it.ItemKey, serialNo) {
+			if al, ok := linkByStableKey[strings.ToLower(strings.TrimSpace(it.ItemKey))]; ok {
+				row.LinkedAssetID = al.ID
+				row.LinkedAssetCode = al.AssetCode
+				row.LinkedLifecycleStatus = al.LifecycleStatus
+				row.LinkedDeviceID = al.DeviceID
+				row.LinkedDeviceName = al.DeviceName
+				row.OwnershipMismatch = al.DeviceID > 0 && al.DeviceID != it.DeviceID
 			}
 		}
 		filtered = append(filtered, row)
@@ -1622,4 +1665,158 @@ func fallbackString(s, def string) string {
 		return strings.TrimSpace(s)
 	}
 	return def
+}
+
+var peripheralMoveCategories = map[string]bool{
+	"usb_storage":   true,
+	"printer":       true,
+	"optical_drive": true,
+	"usb_device":    true,
+	"monitor":       true,
+}
+
+func isStableHardwareItemKey(itemKey, serialNo string) bool {
+	if strings.TrimSpace(serialNo) != "" {
+		return true
+	}
+	lk := strings.ToLower(strings.TrimSpace(itemKey))
+	return strings.HasPrefix(lk, "edid:") ||
+		strings.HasPrefix(lk, "sr:serial:") ||
+		strings.HasPrefix(lk, "wwn:") ||
+		strings.HasPrefix(lk, "serial:") ||
+		strings.HasPrefix(lk, "usbdisk:")
+}
+
+// detectCrossDevicePeripheralMoves checks newly appeared peripheral items against
+// OpsAsset records owned by OTHER devices, enriching or emitting unacked audit events
+// so admins immediately see when an enrolled peripheral is unplugged from Host A and plugged into Host B.
+func detectCrossDevicePeripheralMoves(
+	tx *gorm.DB,
+	deviceID uint64,
+	snapshotID, prevSnapshotID string,
+	collectedAt time.Time,
+	existingByKey map[string]InventoryObservedItem,
+	incomingByKey map[string]InventoryObservedItem,
+	existingEvents []InventoryChangeEvent,
+) ([]InventoryChangeEvent, []string) {
+	// Collect newly active peripherals (not previously active on this device).
+	type candidate struct {
+		item     InventoryObservedItem
+		serialNo string
+	}
+	var candidates []candidate
+	for k, item := range incomingByKey {
+		if !peripheralMoveCategories[item.Category] || item.State != ItemStateActive {
+			continue
+		}
+		if prev, ok := existingByKey[k]; ok && prev.State == ItemStateActive {
+			continue
+		}
+		_, sn, _ := extractItemMetadata(item.AttributesJSON)
+		if !isStableHardwareItemKey(item.ItemKey, sn) {
+			continue
+		}
+		candidates = append(candidates, candidate{item: item, serialNo: sn})
+	}
+	if len(candidates) == 0 {
+		return nil, nil
+	}
+
+	var otherAssets []ops.OpsAsset
+	if err := tx.Model(&ops.OpsAsset{}).
+		Select("id, device_id, asset_code, asset_name, observed_item_key, serial_no").
+		Where("status = ? AND device_id <> ? AND (serial_no <> '' OR observed_item_key <> '')", ops.StatusEnabled, deviceID).
+		Find(&otherAssets).Error; err != nil || len(otherAssets) == 0 {
+		return nil, nil
+	}
+
+	bySerial := make(map[string]ops.OpsAsset, len(otherAssets))
+	byStableKey := make(map[string]ops.OpsAsset, len(otherAssets))
+	otherDevIDs := make([]uint64, 0, len(otherAssets))
+	seenDev := map[uint64]bool{}
+	for _, a := range otherAssets {
+		if sn := strings.ToLower(strings.TrimSpace(a.SerialNo)); sn != "" {
+			bySerial[sn] = a
+		}
+		if ik := strings.ToLower(strings.TrimSpace(a.ObservedItemKey)); ik != "" && isStableHardwareItemKey(ik, a.SerialNo) {
+			byStableKey[ik] = a
+		}
+		if a.DeviceID > 0 && !seenDev[a.DeviceID] {
+			seenDev[a.DeviceID] = true
+			otherDevIDs = append(otherDevIDs, a.DeviceID)
+		}
+	}
+
+	devNames := map[uint64]string{}
+	if len(otherDevIDs) > 0 {
+		var devs []ops.OpsDevice
+		if err := tx.Select("id, name, hostname").Where("id IN ?", otherDevIDs).Find(&devs).Error; err == nil {
+			for _, d := range devs {
+				devNames[d.ID] = fallbackString(d.Name, d.Hostname)
+			}
+		}
+	}
+
+	// Track which (category, itemKey) already have an added event in existingEvents so we enrich in place.
+	existingEventIdx := make(map[string]int, len(existingEvents))
+	for idx, ev := range existingEvents {
+		if ev.ChangeType == ChangeAdded {
+			existingEventIdx[ev.Category+"::"+ev.ItemKey] = idx
+		}
+	}
+
+	var extraEvents []InventoryChangeEvent
+	var summaries []string
+
+	for _, c := range candidates {
+		var matched ops.OpsAsset
+		ok := false
+		if sn := strings.ToLower(strings.TrimSpace(c.serialNo)); sn != "" {
+			matched, ok = bySerial[sn]
+		}
+		if !ok {
+			matched, ok = byStableKey[strings.ToLower(strings.TrimSpace(c.item.ItemKey))]
+		}
+		if !ok {
+			continue
+		}
+		origDevName := devNames[matched.DeviceID]
+		if origDevName == "" {
+			origDevName = fmt.Sprintf("设备 #%d", matched.DeviceID)
+		}
+		beforeNote := fmt.Sprintf("原归属终端：%s（已入账 %s）", origDevName, matched.AssetCode)
+		afterNote := c.item.SpecSummary
+		if afterNote != "" {
+			afterNote = fmt.Sprintf("跨机接入本机 · %s", afterNote)
+		} else {
+			afterNote = "跨机接入本机（归属不一致，请核查或过户）"
+		}
+		label := fmt.Sprintf("[跨机接入] %s", c.item.DisplayName)
+		summaries = append(summaries, fmt.Sprintf("跨机接入已入账外设「%s」（原属 %s）", c.item.DisplayName, origDevName))
+
+		evKey := c.item.Category + "::" + c.item.ItemKey
+		if idx, exists := existingEventIdx[evKey]; exists {
+			existingEvents[idx].FieldLabel = label
+			existingEvents[idx].BeforeValue = beforeNote
+			existingEvents[idx].AfterValue = afterNote
+			continue
+		}
+		extraEvents = append(extraEvents, InventoryChangeEvent{
+			DeviceID:       deviceID,
+			SnapshotID:     snapshotID,
+			PrevSnapshotID: prevSnapshotID,
+			Category:       c.item.Category,
+			ItemKey:        c.item.ItemKey,
+			ChangeType:     ChangeAdded,
+			FieldLabel:     label,
+			BeforeValue:    beforeNote,
+			AfterValue:     afterNote,
+			BeforeState:    "enrolled_elsewhere",
+			AfterState:     ItemStateActive,
+			Source:         c.item.Source,
+			OccurredAt:     collectedAt,
+			AckStatus:      AckStatusUnacked,
+		})
+	}
+	return extraEvents, summaries
 }

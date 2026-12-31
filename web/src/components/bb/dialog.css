@@ -13,6 +13,7 @@
   flex-direction: column;
   width: min(520px, calc(100vw - 32px));
   height: max-content;
+  max-height: min(86vh, 760px);
   max-height: min(86dvh, 760px);
   margin: auto;
   padding: 20px;
@@ -243,6 +244,7 @@
 @media (max-width: 640px) {
   .ao-bb-dialog-content {
     width: min(520px, calc(100vw - 24px));
+    max-height: calc(100vh - 28px);
     max-height: calc(100dvh - 28px);
   }
   .ao-bb-dialog-wide {
@@ -258,6 +260,7 @@
     width: 100vw;
     max-width: none;
     height: max-content;
+    max-height: 92vh;
     max-height: 92dvh;
     margin: 0;
     border-inline: 0;

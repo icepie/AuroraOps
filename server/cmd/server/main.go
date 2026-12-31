@@ -275,7 +275,7 @@ func main() {
 		cfg.Server.KCPAddress,
 		cfg.Server.ChannelEndpoints,
 	)
-	invSvc := inventory.NewService(gdb, enrollSvc)
+	invSvc := inventory.NewService(gdb, enrollSvc).WithPolicyPusher(tunnelMgr)
 	invHandler := inventory.NewHandler(invSvc)
 	if (cfg.OfflineUpdate.Enabled || strings.EqualFold(cfg.Server.Mode, "release")) &&
 		(len(cfg.JWT.Secret) < 32 || cfg.JWT.Secret == config.Default().JWT.Secret) {
@@ -368,8 +368,17 @@ func main() {
 			go softwareHandler.OnDeviceOnline(runCtx, deviceID)
 			go opsHandler.OnDeviceOnline(runCtx, deviceID)
 			go opsHandler.OnDeviceOnlineTamper(runCtx, deviceID)
+			go invSvc.OnDeviceOnlinePeripheralPolicy(runCtx, deviceID)
 		},
 		func(ctx context.Context, deviceID uint64, frame agentproto.Frame) {
+			if frame.Type == agentproto.FramePeripheralPolicyAck {
+				invSvc.RecordPolicyAck(ctx, deviceID, frame.Payload)
+				return
+			}
+			if frame.Type == agentproto.FramePeripheralEvent {
+				_ = invSvc.RecordPeripheralEvent(ctx, deviceID, frame.Payload)
+				return
+			}
 			if frame.Type == agentproto.FrameTamperAlert {
 				var alert map[string]any
 				_ = json.Unmarshal(frame.Payload, &alert)

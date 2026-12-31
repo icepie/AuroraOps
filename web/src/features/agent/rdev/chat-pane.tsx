@@ -178,6 +178,41 @@ export interface AgentChatPaneProps {
   onSteerSubagent?: (id: string, message: string) => void;
 }
 
+function WorkingStatusLabel({
+  streaming,
+  compacting,
+  reconnecting,
+  currentTool,
+  startedAt,
+}: {
+  streaming: boolean;
+  compacting: boolean;
+  reconnecting: boolean;
+  currentTool: string | null;
+  startedAt?: number;
+}) {
+  const [nowTick, setNowTick] = useState(0);
+  useEffect(() => {
+    if (!streaming) return;
+    setNowTick(Date.now());
+    const iv = window.setInterval(() => setNowTick(Date.now()), 1000);
+    return () => window.clearInterval(iv);
+  }, [streaming]);
+
+  const elapsedSeconds =
+    streaming && startedAt !== undefined
+      ? Math.max(0, Math.floor(((nowTick || Date.now()) - startedAt) / 1000))
+      : 0;
+  const label = compacting
+    ? '正在压缩上下文…'
+    : reconnecting
+      ? '正在恢复执行连接'
+      : currentTool
+        ? `正在使用 ${currentTool} 执行 · ${elapsedSeconds}s`
+        : `正在执行 · ${elapsedSeconds}s`;
+  return <>{label}</>;
+}
+
 export function AgentChatPane({
   sidebarOpen,
   onToggleSidebar,
@@ -270,17 +305,6 @@ export function AgentChatPane({
     return observeTranscriptResize(viewport, content, onScrollAtBottomChange);
   }, [transcriptRef, onScrollAtBottomChange]);
 
-  /* Elapsed-seconds ticker for the working indicator. Tick immediately on
-   * (re)start: nowTick freezes while idle, so the first render after
-   * switching into a running thread would otherwise subtract a stale tick. */
-  const [nowTick, setNowTick] = useState(0);
-  useEffect(() => {
-    if (!streaming) return;
-    setNowTick(Date.now());
-    const iv = window.setInterval(() => setNowTick(Date.now()), 1000);
-    return () => window.clearInterval(iv);
-  }, [streaming]);
-
   const copyMessageLink = (messageId: string | number) => {
     if (!activeThread) return;
     void copyText(agentMessageUrl(activeThread.id, messageId))
@@ -302,17 +326,6 @@ export function AgentChatPane({
       }
     }
   }
-  const elapsedSeconds =
-    streaming && liveTurn?.time !== undefined
-      ? Math.max(0, Math.floor(((nowTick || Date.now()) - liveTurn.time) / 1000))
-      : 0;
-  const workingLabel = compacting
-    ? '正在压缩上下文…'
-    : reconnecting
-      ? '正在恢复执行连接'
-      : currentTool
-        ? `正在使用 ${currentTool} 执行 · ${elapsedSeconds}s`
-        : `正在执行 · ${elapsedSeconds}s`;
 
   return (
     <section className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-background">
@@ -342,7 +355,15 @@ export function AgentChatPane({
           )}
         />
         {streaming && (
-          <span className="shrink-0 truncate text-xs text-muted-foreground">{workingLabel}</span>
+          <span className="shrink-0 truncate text-xs text-muted-foreground">
+            <WorkingStatusLabel
+              streaming={streaming}
+              compacting={compacting}
+              reconnecting={reconnecting}
+              currentTool={currentTool}
+              startedAt={liveTurn?.time}
+            />
+          </span>
         )}
         <span
           title={activeThread?.title || '新对话'}
@@ -597,7 +618,15 @@ export function AgentChatPane({
             !liveTurn?.tools.some((tool) => !tool.done) && (
               <div className="inline-flex items-center gap-2 rounded-full border border-border-seam bg-surface-raised-solid px-3 py-1 text-xs text-muted-foreground" role="status">
                 <span className="size-2 shrink-0 animate-pulse rounded-full bg-primary" />
-                <span>{workingLabel}</span>
+                <span>
+                  <WorkingStatusLabel
+                    streaming={streaming}
+                    compacting={compacting}
+                    reconnecting={reconnecting}
+                    currentTool={currentTool}
+                    startedAt={liveTurn?.time}
+                  />
+                </span>
               </div>
             )}
 
@@ -655,7 +684,7 @@ export function AgentChatPane({
                 id="agent-slash-list"
                 role="listbox"
                 aria-label="斜杠命令"
-                className="absolute inset-x-2 bottom-full z-20 mb-1 max-h-[min(20rem,45dvh)] overflow-y-auto rounded-lg border border-border bg-surface-raised-solid shadow-[var(--shadow-lift)]"
+                className="absolute inset-x-2 bottom-full z-20 mb-1 max-h-[min(20rem,45vh)] overflow-y-auto rounded-lg border border-border bg-surface-raised-solid shadow-[var(--shadow-lift)]"
               >
                 <div className="px-2.5 pt-1.5 pb-1 text-2xs tracking-wide text-muted-foreground uppercase">
                   斜杠命令
@@ -753,7 +782,7 @@ export function AgentChatPane({
                   ? '输入引导内容，或输入 /stop 停止...'
                   : '给 Agent 发消息...（Enter 发送，Shift+Enter 换行）'
               }
-              className="max-h-[max(68px,calc(50dvh-3rem))] min-h-[68px] w-full resize-none border-0 bg-transparent px-4 pt-3 pb-1 pr-14 text-sm leading-relaxed shadow-none placeholder:font-light placeholder:text-subtle-foreground/70 focus-visible:outline-none focus-visible:ring-0"
+              className="max-h-[max(68px,calc(50vh-3rem))] min-h-[68px] w-full resize-none border-0 bg-transparent px-4 pt-3 pb-1 pr-14 text-sm leading-relaxed shadow-none placeholder:font-light placeholder:text-subtle-foreground/70 focus-visible:outline-none focus-visible:ring-0"
               onChange={(e) => onInputChange(e.target.value)}
               onPaste={(e) => {
                 if (e.clipboardData?.files?.length) {

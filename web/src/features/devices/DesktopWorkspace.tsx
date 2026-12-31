@@ -1924,7 +1924,7 @@ export function DesktopWorkspace({
     <Card
       className={cn(
         'flex min-h-[520px] flex-col overflow-hidden',
-        immersive ? 'h-[calc(100dvh-5rem)]' : 'h-[calc(100dvh-8.25rem)]',
+        immersive ? 'h-[calc(100vh-5rem)]' : 'h-[calc(100vh-8.25rem)]',
       )}
       data-desktop-workspace=""
       data-desktop-protocol={protocol}

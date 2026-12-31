@@ -20,7 +20,7 @@ const OPTION_BASE_CLASS_NAME =
 const OPTION_INTERACTIVE_CLASS_NAME = 'border-none bg-transparent shadow-none';
 const OPTION_TRIGGER_CONTENT_CLASS_NAME = 'flex min-w-0 items-center gap-1.5';
 const OPTION_MENU_CONTENT_CLASS_NAME =
-  'max-h-[min(var(--radix-dropdown-menu-content-available-height,24rem),calc(100dvh-0.5rem))] w-max min-w-44 max-w-96 overflow-auto overflow-x-hidden overscroll-contain';
+  'max-h-[min(var(--radix-dropdown-menu-content-available-height,24rem),calc(100vh-0.5rem))] w-max min-w-44 max-w-96 overflow-auto overflow-x-hidden overscroll-contain';
 const OPTION_MUTED_CLASS_NAME = 'text-muted-foreground hover:text-muted-foreground';
 const OPTION_WARNING_TEXT_CLASS_NAME = 'text-warning-text';
 const OPTION_WARNING_INTERACTIVE_CLASS_NAME =

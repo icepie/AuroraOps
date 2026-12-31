@@ -498,7 +498,7 @@
     visibility: visible;
     pointer-events: auto;
   }
-  .topbar { z-index: 20; padding-inline: 12px; background: var(--a-topbar-bg); backdrop-filter: blur(8px); }
+  .topbar { z-index: 20; padding-inline: 12px; background: var(--a-surface); }
 }
 @media (max-width: 850px) and (prefers-reduced-motion: no-preference) {
   .admin-sidebar[data-animated='true'] { will-change: transform; }
@@ -557,6 +557,7 @@
   }
   .workspace.workspace--mix-nav .admin-sidebar {
     top: var(--bb-app-chrome-row-height);
+    height: calc(100vh - var(--bb-app-chrome-row-height));
     height: calc(100dvh - var(--bb-app-chrome-row-height));
   }
 }

@@ -4,7 +4,12 @@ import * as React from 'react';
 import * as DropdownMenuPrimitive from '@radix-ui/react-dropdown-menu';
 import { cn } from './utils';
 
-export const DropdownMenu = DropdownMenuPrimitive.Root;
+export function DropdownMenu({
+  modal = false,
+  ...props
+}: React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.Root>) {
+  return <DropdownMenuPrimitive.Root modal={modal} {...props} />;
+}
 export const DropdownMenuTrigger = DropdownMenuPrimitive.Trigger;
 export const DropdownMenuRadioGroup = DropdownMenuPrimitive.RadioGroup;
 export const DropdownMenuLabel = React.forwardRef<
@@ -38,13 +43,19 @@ export const DropdownMenuSub = DropdownMenuPrimitive.Sub;
 
 type DropdownContentProps = React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.Content>;
 export const DropdownMenuContent = React.forwardRef<HTMLDivElement, DropdownContentProps>(
-  ({ className, sideOffset = 5, collisionPadding = 8, ...props }, ref) => (
+  ({ className, sideOffset = 5, collisionPadding = 8, onCloseAutoFocus, ...props }, ref) => (
     <DropdownMenuPrimitive.Portal>
       <DropdownMenuPrimitive.Content
         ref={ref}
         data-slot="dropdown-menu-content"
         sideOffset={sideOffset}
         collisionPadding={collisionPadding}
+        onCloseAutoFocus={(event) => {
+          onCloseAutoFocus?.(event);
+          if (!event.defaultPrevented && document.activeElement && document.activeElement !== document.body) {
+            event.preventDefault();
+          }
+        }}
         className={cn(
           'menu-popup z-50 min-w-36 rounded-xl border border-border bg-popover p-1 text-xs text-popover-foreground shadow-[var(--bb-shadow-overlay)] outline-none',
           className,

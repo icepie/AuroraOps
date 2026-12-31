@@ -14,19 +14,33 @@ import {
   type DeviceStatuses,
 } from '../lib/device-status/status-stream';
 
-interface DeviceRealtimeContextValue {
+interface DeviceRealtimeActionsValue {
   token: string | undefined;
-  snapshot: DeviceStatuses | null;
   registerIds: (ids: readonly number[]) => () => void;
 }
 
-const DeviceRealtimeContext = createContext<DeviceRealtimeContextValue | null>(null);
+const DeviceRealtimeActionsContext = createContext<DeviceRealtimeActionsValue | null>(null);
+const DeviceRealtimeSnapshotContext = createContext<DeviceStatuses | null>(null);
+
+function snapshotsEqual(a: DeviceStatuses | null, b: DeviceStatuses | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (a.size !== b.size) return false;
+  for (const [id, rowA] of a) {
+    const rowB = b.get(id);
+    if (!rowB || rowA.online !== rowB.online || rowA.lastSeen !== rowB.lastSeen) {
+      return false;
+    }
+  }
+  return true;
+}
 
 /**
  * Shared console-wide device status hub.
  * Maintains a single WebSocket status stream for the union of all visible device IDs
- * across Dashboard, Devices, Desktop/Terminal/Files/Telemetry, Chat, and Agent pages,
- * eliminating duplicate connections and cross-page stale online states.
+ * across Dashboard, Devices, Desktop/Terminal/Files/Telemetry, Chat, and Agent pages.
+ * Actions (registerIds) are kept in a separate stable context so heartbeat snapshots
+ * never tear down subscriptions or trigger redundant re-renders in consumers.
  */
 export function DeviceRealtimeProvider({
   token,
@@ -77,19 +91,37 @@ export function DeviceRealtimeProvider({
       token,
       ids,
       update: (next) => {
-        if (next) setSnapshot(next);
+        if (!next) return;
+        setSnapshot((prev) => (snapshotsEqual(prev, next) ? prev : next));
       },
     });
   }, [token, idKey]);
 
-  const value = useMemo<DeviceRealtimeContextValue>(
-    () => ({ token, snapshot, registerIds }),
-    [token, snapshot, registerIds],
+  const actions = useMemo<DeviceRealtimeActionsValue>(
+    () => ({ token, registerIds }),
+    [token, registerIds],
   );
 
-  return <DeviceRealtimeContext.Provider value={value}>{children}</DeviceRealtimeContext.Provider>;
+  return (
+    <DeviceRealtimeActionsContext.Provider value={actions}>
+      <DeviceRealtimeSnapshotContext.Provider value={snapshot}>
+        {children}
+      </DeviceRealtimeSnapshotContext.Provider>
+    </DeviceRealtimeActionsContext.Provider>
+  );
+}
+
+export function useSharedDeviceRealtimeActions() {
+  return useContext(DeviceRealtimeActionsContext);
+}
+
+export function useSharedDeviceRealtimeSnapshot() {
+  return useContext(DeviceRealtimeSnapshotContext);
 }
 
 export function useSharedDeviceRealtime() {
-  return useContext(DeviceRealtimeContext);
+  const actions = useContext(DeviceRealtimeActionsContext);
+  const snapshot = useContext(DeviceRealtimeSnapshotContext);
+  if (!actions) return null;
+  return { ...actions, snapshot };
 }

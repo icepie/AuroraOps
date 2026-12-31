@@ -28,7 +28,7 @@ export function Drawer({
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay
           data-slot="sheet-overlay"
-          className="fixed inset-0 z-50 bg-[var(--a-backdrop)] backdrop-blur-[1px] transition-opacity"
+          className="fixed inset-0 z-50 bg-[var(--a-backdrop)] transition-opacity"
         />
         <DialogPrimitive.Content
           data-slot="sheet-content"

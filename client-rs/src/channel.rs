@@ -14,6 +14,7 @@ use crate::desktop::DesktopManager;
 use crate::enroll_client::EnrollClient;
 use crate::files;
 use crate::inventory;
+use crate::peripheral_control::{EffectivePeripheralPolicy, PeripheralController};
 use crate::state::StateStore;
 use crate::telemetry::{TelemetryCleanup, TelemetryRunner};
 use crate::terminal::TerminalManager;
@@ -324,9 +325,13 @@ impl AgentChannel {
 
         let mut ping_tick = tokio::time::interval(Duration::from_secs(20));
         ping_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        let mut inventory_tick = tokio::time::interval(Duration::from_secs(6 * 3600));
+        let mut inventory_tick = tokio::time::interval(Duration::from_secs(30 * 60));
         inventory_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         inventory_tick.tick().await; // skip immediate first tick (connect already uploaded)
+
+        let mut hotplug_rx = inventory::hotplug::spawn_hotplug_watcher();
+        let mut hotplug_deadline: Option<tokio::time::Instant> = None;
+        let peripheral_ctrl = PeripheralController::new();
 
         let result: anyhow::Result<()> = loop {
             tokio::select! {
@@ -334,6 +339,67 @@ impl AgentChannel {
                     if tx.send(AgentFrame { frame_type: "ping".into(), ..Default::default() }).await.is_err() {
                         break Ok(());
                     }
+                }
+                maybe_sig = hotplug_rx.recv() => {
+                    if let Some(sig) = maybe_sig {
+                        // Debounce 2.5s so USB + SCSI + block uevents settle before collecting.
+                        hotplug_deadline = Some(tokio::time::Instant::now() + Duration::from_millis(2500));
+                        // Immediately evaluate & enforce peripheral access policy on USB add events.
+                        if sig.subsystem == "usb" && (sig.action == "add" || sig.action == "bind") {
+                            let ctrl_clone = peripheral_ctrl.clone();
+                            let tx_clone = tx.clone();
+                            let action = sig.action.clone();
+                            let bus_path = sig.bus_path.clone();
+                            tokio::spawn(async move {
+                                if let Ok(reports) = tokio::task::spawn_blocking(move || {
+                                    ctrl_clone.enforce_on_hotplug(&action, &bus_path)
+                                }).await {
+                                    for ev in reports {
+                                        if let Ok(val) = serde_json::to_value(&ev) {
+                                            let _ = tx_clone.send(AgentFrame {
+                                                frame_type: "peripheral_event".into(),
+                                                payload: Some(val),
+                                                ..Default::default()
+                                            }).await;
+                                        }
+                                    }
+                                }
+                            });
+                        }
+                    }
+                }
+                _ = async {
+                    if let Some(dl) = hotplug_deadline {
+                        tokio::time::sleep_until(dl).await;
+                    } else {
+                        std::future::pending::<()>().await;
+                    }
+                } => {
+                    hotplug_deadline = None;
+                    let srv = server_url.to_string();
+                    let ca = ca_cert_path.to_string();
+                    let du = device_uuid.to_string();
+                    let dc = device_credential.to_string();
+                    let core_name = self.core_name.clone();
+                    let gui_name = self.gui_name.clone();
+                    let version = self.version.clone();
+                    tokio::spawn(async move {
+                        let ca_opt = if ca.trim().is_empty() { None } else { Some(ca.as_str()) };
+                        if let Ok(cli) = EnrollClient::new(&srv, ca_opt) {
+                            if let Ok(snap) = tokio::task::spawn_blocking(move || {
+                                inventory::collect(inventory::CollectOptions {
+                                    snapshot_id: String::new(),
+                                    trigger: "hotplug".into(),
+                                    client_core: core_name,
+                                    client_gui: gui_name,
+                                    client_version: version,
+                                    include_serials: true,
+                                })
+                            }).await {
+                                let _ = cli.upload_inventory(&du, &dc, &snap).await;
+                            }
+                        }
+                    });
                 }
                 _ = inventory_tick.tick() => {
                     let srv = server_url.to_string();
@@ -445,6 +511,35 @@ impl AgentChannel {
                                         tokio::spawn(async move {
                                             let res = handle_power_command(frame);
                                             let _ = tx_clone.send(res).await;
+                                        });
+                                    }
+                                    "peripheral_policy" => {
+                                        let tx_clone = tx.clone();
+                                        let ctrl_clone = peripheral_ctrl.clone();
+                                        let payload = frame.payload.clone();
+                                        tokio::spawn(async move {
+                                            let Some(raw) = payload else { return; };
+                                            let Ok(pol) = serde_json::from_value::<EffectivePeripheralPolicy>(raw) else { return; };
+                                            if let Ok((receipt, events)) = tokio::task::spawn_blocking(move || {
+                                                ctrl_clone.apply_policy(pol)
+                                            }).await {
+                                                if let Ok(val) = serde_json::to_value(&receipt) {
+                                                    let _ = tx_clone.send(AgentFrame {
+                                                        frame_type: "peripheral_policy_ack".into(),
+                                                        payload: Some(val),
+                                                        ..Default::default()
+                                                    }).await;
+                                                }
+                                                for ev in events {
+                                                    if let Ok(val) = serde_json::to_value(&ev) {
+                                                        let _ = tx_clone.send(AgentFrame {
+                                                            frame_type: "peripheral_event".into(),
+                                                            payload: Some(val),
+                                                            ..Default::default()
+                                                        }).await;
+                                                    }
+                                                }
+                                            }
                                         });
                                     }
                                     "collect_inventory" => {

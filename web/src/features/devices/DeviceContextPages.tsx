@@ -131,9 +131,9 @@ export function DeviceContextWorkspacePage({ kind }: { kind: DeviceContextKind }
         <div className="flex flex-col gap-3 lg:flex-row lg:items-start">
           {!effectiveImmersive && (!railCollapsed || !validId) && (
             <div className={cn(
-              validId ? 'hidden' : 'h-[min(60dvh,30rem)]',
+              validId ? 'hidden' : 'h-[min(60vh,30rem)]',
               railCollapsed ? 'lg:hidden' : 'lg:block',
-              desktopSession ? 'lg:h-[calc(100dvh-5.25rem)]' : 'lg:sticky lg:top-4 lg:h-[calc(100vh-11rem)]',
+              desktopSession ? 'lg:h-[calc(100vh-5.25rem)]' : 'lg:sticky lg:top-4 lg:h-[calc(100vh-11rem)]',
             )}>
               <DeviceRail
                 devices={deviceList}

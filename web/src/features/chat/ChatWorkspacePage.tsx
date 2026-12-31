@@ -269,17 +269,33 @@ export function ChatWorkspacePage() {
     stickBottom('auto');
   }, [messages.length, selectedDeviceId, stickBottom]);
 
-  // Live WS subscription keeps active thread & conversation list synchronized instantly.
+  const selectedDeviceIdRef = useRef(selectedDeviceId);
+  selectedDeviceIdRef.current = selectedDeviceId;
+
+  // Live WS subscription keeps active thread & conversation list synchronized without
+  // tearing down the socket whenever the user switches devices.
   useEffect(() => {
     if (!token) return;
     return openChatWS(token, (ev) => {
       if (ev.type === 'ready') return;
       void queryClient.invalidateQueries({ queryKey: ['ops-chat-conversations'] });
-      if (ev.deviceId && ev.deviceId === selectedDeviceId) {
-        void queryClient.invalidateQueries({ queryKey: ['ops-chat-messages', selectedDeviceId] });
+      if (ev.deviceId && ev.deviceId === selectedDeviceIdRef.current) {
+        void queryClient.invalidateQueries({ queryKey: ['ops-chat-messages', ev.deviceId] });
       }
     });
-  }, [queryClient, selectedDeviceId, token]);
+  }, [queryClient, token]);
+
+  // Guard against stuck drag overlays if drag is cancelled outside the chat pane.
+  useEffect(() => {
+    if (!dragging) return;
+    const reset = () => setDragging(false);
+    window.addEventListener('dragend', reset);
+    window.addEventListener('drop', reset);
+    return () => {
+      window.removeEventListener('dragend', reset);
+      window.removeEventListener('drop', reset);
+    };
+  }, [dragging]);
 
   const stageFile = useCallback((file: File | null) => {
     if (!file) return;
@@ -423,6 +439,7 @@ export function ChatWorkspacePage() {
       rail={
         <DeviceRail
           {...railGroups}
+          allowDrag={false}
           devices={devices}
           selectedId={activeConv ? String(selectedDeviceId) : ''}
           onSelect={selectDevice}

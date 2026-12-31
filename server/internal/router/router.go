@@ -90,6 +90,8 @@ func New(deps Dependencies) *gin.Engine {
 		clientAPI.POST("/diagnostics/logs", deps.EnrollH.ClientIngestDiagnostics)
 		if deps.InventoryH != nil {
 			clientAPI.POST("/inventory/snapshots", deps.InventoryH.ClientIngestSnapshot)
+			clientAPI.GET("/peripheral-policy", deps.InventoryH.ClientGetPeripheralPolicy)
+			clientAPI.POST("/peripheral-events", deps.InventoryH.ClientReportPeripheralEvent)
 		}
 		if deps.Tunnel != nil && deps.EnrollH.Service() != nil {
 			enrollSvc := deps.EnrollH.Service()
@@ -479,6 +481,17 @@ func New(deps Dependencies) *gin.Engine {
 					protected.GET("/opsAsset/items", deps.InventoryH.AdminObservedItems)
 					protected.GET("/opsAsset/snapshots", deps.InventoryH.AdminDeviceSnapshots)
 					protected.GET("/opsAsset/snapshotDiff", deps.InventoryH.AdminSnapshotDiff)
+					protected.GET("/opsAsset/peripheralControl/summary", deps.InventoryH.AdminPeripheralControlSummary)
+					protected.GET("/opsAsset/peripheralControl/policy", deps.InventoryH.AdminGetPeripheralPolicy)
+					protected.POST("/opsAsset/peripheralControl/policy", deps.InventoryH.AdminSavePeripheralPolicy)
+					protected.GET("/opsAsset/peripheralControl/effective", deps.InventoryH.AdminEffectivePeripheralPolicy)
+					protected.GET("/opsAsset/peripheralControl/whitelist", deps.InventoryH.AdminListPeripheralWhitelist)
+					protected.POST("/opsAsset/peripheralControl/whitelist", deps.InventoryH.AdminSavePeripheralWhitelist)
+					protected.POST("/opsAsset/peripheralControl/whitelist/delete", deps.InventoryH.AdminDeletePeripheralWhitelist)
+					protected.GET("/opsAsset/peripheralControl/tempAllow", deps.InventoryH.AdminListTempAllows)
+					protected.POST("/opsAsset/peripheralControl/tempAllow", deps.InventoryH.AdminGrantTempAllow)
+					protected.POST("/opsAsset/peripheralControl/tempAllow/revoke", deps.InventoryH.AdminRevokeTempAllow)
+					protected.GET("/opsAsset/peripheralControl/events", deps.InventoryH.AdminListPeripheralEvents)
 				}
 				protected.POST("/opsAsset/collect", deps.OpsH.BatchCollectInventory)
 

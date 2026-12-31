@@ -345,6 +345,9 @@ type ObservedItemRow struct {
 	LinkedAssetID         uint64 `json:"linkedAssetId,omitempty"`
 	LinkedAssetCode       string `json:"linkedAssetCode,omitempty"`
 	LinkedLifecycleStatus string `json:"linkedLifecycleStatus,omitempty"`
+	LinkedDeviceID        uint64 `json:"linkedDeviceId,omitempty"`
+	LinkedDeviceName      string `json:"linkedDeviceName,omitempty"`
+	OwnershipMismatch     bool   `json:"ownershipMismatch,omitempty"`
 }
 
 type SnapshotDiffItem struct {
@@ -376,10 +379,92 @@ type DeviceInventoryView struct {
 	ChangeBatches  []ChangeBatchDTO        `json:"changeBatches"`
 }
 
+// ---------- Peripheral Access Control Models ----------
+
+type PeripheralControlPolicy struct {
+	ID             uint64    `json:"id" gorm:"primaryKey;autoIncrement"`
+	ScopeType      string    `json:"scopeType" gorm:"column:scope_type;size:24;uniqueIndex:idx_periph_policy_scope;not null"`
+	ScopeID        uint64    `json:"scopeId" gorm:"column:scope_id;uniqueIndex:idx_periph_policy_scope;not null;default:0"`
+	Enabled        bool      `json:"enabled" gorm:"column:enabled;not null;default:true"`
+	PreferKylinKSC bool      `json:"preferKylinKsc" gorm:"column:prefer_kylin_ksc;not null;default:true"`
+	RulesJSON      string    `json:"-" gorm:"column:rules_json;type:text"`
+	UpdatedBy      string    `json:"updatedBy" gorm:"column:updated_by;size:64;default:''"`
+	UpdatedAt      time.Time `json:"updatedAt" gorm:"column:updated_at;not null"`
+}
+
+func (PeripheralControlPolicy) TableName() string { return "aurora_peripheral_policy" }
+
+type PeripheralWhitelistItem struct {
+	ID        uint64     `json:"id" gorm:"primaryKey;autoIncrement"`
+	Category  string     `json:"category" gorm:"column:category;size:32;index;not null"`
+	Label     string     `json:"label" gorm:"column:label;size:128;not null"`
+	VID       string     `json:"vid" gorm:"column:vid;size:16;default:''"`
+	PID       string     `json:"pid" gorm:"column:pid;size:16;default:''"`
+	SerialNo  string     `json:"serialNo" gorm:"column:serial_no;size:128;index;default:''"`
+	ScopeType string     `json:"scopeType" gorm:"column:scope_type;size:24;not null;default:'global'"`
+	ScopeID   uint64     `json:"scopeId" gorm:"column:scope_id;not null;default:0"`
+	Enabled   bool       `json:"enabled" gorm:"column:enabled;not null;default:true"`
+	ExpiresAt *time.Time `json:"expiresAt" gorm:"column:expires_at"`
+	Remark    string     `json:"remark" gorm:"column:remark;size:255;default:''"`
+	CreatedBy string     `json:"createdBy" gorm:"column:created_by;size:64;default:''"`
+	CreatedAt time.Time  `json:"createdAt" gorm:"column:created_at;not null"`
+	UpdatedAt time.Time  `json:"updatedAt" gorm:"column:updated_at;not null"`
+}
+
+func (PeripheralWhitelistItem) TableName() string { return "aurora_peripheral_whitelist" }
+
+type PeripheralTempAllow struct {
+	ID             uint64    `json:"id" gorm:"primaryKey;autoIncrement"`
+	DeviceID       uint64    `json:"deviceId" gorm:"column:device_id;index;not null"`
+	CategoriesJSON string    `json:"-" gorm:"column:categories_json;type:text"`
+	Reason         string    `json:"reason" gorm:"column:reason;size:255;default:''"`
+	ExpiresAt      time.Time `json:"expiresAt" gorm:"column:expires_at;index;not null"`
+	Revoked        bool      `json:"revoked" gorm:"column:revoked;not null;default:false"`
+	CreatedBy      string    `json:"createdBy" gorm:"column:created_by;size:64;default:''"`
+	CreatedAt      time.Time `json:"createdAt" gorm:"column:created_at;not null"`
+}
+
+func (PeripheralTempAllow) TableName() string { return "aurora_peripheral_temp_allow" }
+
+type PeripheralAuditEvent struct {
+	ID          uint64    `json:"id" gorm:"primaryKey;autoIncrement"`
+	DeviceID    uint64    `json:"deviceId" gorm:"column:device_id;index;not null"`
+	Action      string    `json:"action" gorm:"column:action;size:32;index;not null"`
+	Category    string    `json:"category" gorm:"column:category;size:32;index;not null"`
+	DisplayName string    `json:"displayName" gorm:"column:display_name;size:191;default:''"`
+	VID         string    `json:"vid" gorm:"column:vid;size:16;default:''"`
+	PID         string    `json:"pid" gorm:"column:pid;size:16;default:''"`
+	SerialNo    string    `json:"serialNo" gorm:"column:serial_no;size:128;default:''"`
+	PolicyMode  string    `json:"policyMode" gorm:"column:policy_mode;size:32;default:''"`
+	Engine      string    `json:"engine" gorm:"column:engine;size:32;default:''"`
+	Message     string    `json:"message" gorm:"column:message;size:255;default:''"`
+	OccurredAt  time.Time `json:"occurredAt" gorm:"column:occurred_at;index;not null"`
+	CreatedAt   time.Time `json:"createdAt" gorm:"column:created_at;not null"`
+}
+
+func (PeripheralAuditEvent) TableName() string { return "aurora_peripheral_event" }
+
+type PeripheralPolicyReceipt struct {
+	ID               uint64    `json:"id" gorm:"primaryKey;autoIncrement"`
+	DeviceID         uint64    `json:"deviceId" gorm:"column:device_id;uniqueIndex;not null"`
+	Engine           string    `json:"engine" gorm:"column:engine;size:32;default:''"`
+	KylinKSCStatus   string    `json:"kylinKscStatus" gorm:"column:kylin_ksc_status;size:128;default:''"`
+	AppliedRuleCount int       `json:"appliedRuleCount" gorm:"column:applied_rule_count;default:0"`
+	LastError        string    `json:"lastError" gorm:"column:last_error;size:255;default:''"`
+	AppliedAt        time.Time `json:"appliedAt" gorm:"column:applied_at;not null"`
+}
+
+func (PeripheralPolicyReceipt) TableName() string { return "aurora_peripheral_receipt" }
+
 func AutoMigrate(db *gorm.DB) error {
 	return db.AutoMigrate(
 		&InventorySnapshot{},
 		&InventoryObservedItem{},
 		&InventoryChangeEvent{},
+		&PeripheralControlPolicy{},
+		&PeripheralWhitelistItem{},
+		&PeripheralTempAllow{},
+		&PeripheralAuditEvent{},
+		&PeripheralPolicyReceipt{},
 	)
 }

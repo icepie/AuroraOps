@@ -70,6 +70,9 @@ export interface ObservedItemRow extends InventoryObservedItem {
   linkedAssetId?: number;
   linkedAssetCode?: string;
   linkedLifecycleStatus?: string;
+  linkedDeviceId?: number;
+  linkedDeviceName?: string;
+  ownershipMismatch?: boolean;
 }
 
 export interface InventoryManualAsset {
@@ -298,6 +301,9 @@ export const USB_SUBCATEGORY_LABELS: Record<string, string> = {
   printer: 'USB 打印机',
   optical: 'USB 光驱',
   smartcard: '智能卡 / UKey',
+  mtp_ptp: '手机 / MTP 传输',
+  usb_network: '便携网卡 / 共享热点',
+  bluetooth: '蓝牙外设',
   camera: '摄像头 / 影像',
   audio: '音频 / 耳麦',
   hid: '键鼠 / HID',
@@ -506,6 +512,18 @@ export function enrollDevicesToAssets(
   });
 }
 
+export interface EnrollObservedItemResult {
+  id: number;
+  assetCode: string;
+  created: boolean;
+  conflict?: boolean;
+  transferred?: boolean;
+  existingDeviceId?: number;
+  existingDeviceName?: string;
+  previousDeviceId?: number;
+  previousDeviceName?: string;
+}
+
 export function enrollObservedItemToAsset(
   token: string,
   payload: {
@@ -516,9 +534,10 @@ export function enrollObservedItemToAsset(
     custodian?: string;
     lifecycleStatus?: string;
     remark?: string;
+    transfer?: boolean;
   },
 ) {
-  return client()<{ id: number; assetCode: string; created: boolean }>('/opsAsset/enrollItem', {
+  return client()<EnrollObservedItemResult>('/opsAsset/enrollItem', {
     token,
     method: 'POST',
     body: payload,
@@ -615,5 +634,206 @@ export function setManualAssetStatus(token: string, id: number, status: 1 | 2) {
     token,
     method: 'POST',
     body: { id, status },
+  });
+}
+
+// ---------- Peripheral Access Control APIs ----------
+
+export type PeripheralControlMode = 'audit_only' | 'read_only' | 'whitelist_only' | 'block_all';
+
+export interface PeripheralControlRule {
+  category: string;
+  mode: PeripheralControlMode;
+}
+
+export interface PeripheralControlPolicy {
+  scopeType: 'global' | 'location' | 'department' | 'device';
+  scopeId: number;
+  inherited: boolean;
+  enabled: boolean;
+  preferKylinKsc: boolean;
+  rules: PeripheralControlRule[];
+  updatedBy?: string;
+  updatedAt?: string;
+}
+
+export interface PeripheralWhitelistItem {
+  id: number;
+  category: string;
+  label: string;
+  vid: string;
+  pid: string;
+  serialNo: string;
+  scopeType: 'global' | 'location' | 'department' | 'device';
+  scopeId: number;
+  enabled: boolean;
+  expiresAt?: string | null;
+  remark?: string;
+  createdBy?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface PeripheralTempAllow {
+  id: number;
+  deviceId: number;
+  deviceName?: string;
+  categories: string[];
+  reason: string;
+  expiresAt: string;
+  createdBy?: string;
+  createdAt?: string;
+}
+
+export interface PeripheralAuditEvent {
+  id: number;
+  deviceId: number;
+  deviceName: string;
+  hostname: string;
+  ip: string;
+  action: 'plugged' | 'unplugged' | 'blocked' | 'readonly' | 'allowed' | 'temp_allowed' | string;
+  category: string;
+  displayName: string;
+  vid: string;
+  pid: string;
+  serialNo: string;
+  policyMode: string;
+  engine: string;
+  message: string;
+  occurredAt: string;
+}
+
+export interface PeripheralControlSummary {
+  discoveredPeripherals: number;
+  mismatchCount: number;
+  whitelistCount: number;
+  blocked24hCount: number;
+  tempAllowActiveCount: number;
+  strictPolicyCount: number;
+}
+
+export function getPeripheralControlSummary(token: string, signal?: AbortSignal) {
+  return client()<PeripheralControlSummary>('/opsAsset/peripheralControl/summary', { token, signal });
+}
+
+export function getPeripheralControlPolicy(
+  token: string,
+  scopeType: 'global' | 'location' | 'department' | 'device',
+  scopeId = 0,
+  signal?: AbortSignal,
+) {
+  return client()<PeripheralControlPolicy>('/opsAsset/peripheralControl/policy', {
+    token,
+    signal,
+    query: { scopeType, scopeId: String(scopeId) },
+  });
+}
+
+export function savePeripheralControlPolicy(
+  token: string,
+  payload: {
+    scopeType: 'global' | 'location' | 'department' | 'device';
+    scopeId: number;
+    enabled: boolean;
+    preferKylinKsc: boolean;
+    rules: PeripheralControlRule[];
+    trialDeviceIds?: number[];
+  },
+) {
+  return client()<{ policy: PeripheralControlPolicy; affectedOnline: number; pushedCount: number }>(
+    '/opsAsset/peripheralControl/policy',
+    {
+      token,
+      method: 'POST',
+      body: payload,
+    },
+  );
+}
+
+export function listPeripheralWhitelist(
+  token: string,
+  opts: { category?: string; keyword?: string } = {},
+  signal?: AbortSignal,
+) {
+  return client()<{ list: PeripheralWhitelistItem[] }>('/opsAsset/peripheralControl/whitelist', {
+    token,
+    signal,
+    query: {
+      category: opts.category && opts.category !== 'all' ? opts.category : undefined,
+      keyword: opts.keyword?.trim() || undefined,
+    },
+  });
+}
+
+export function savePeripheralWhitelist(
+  token: string,
+  payload: Partial<PeripheralWhitelistItem> & { category: string; label: string },
+) {
+  return client()<PeripheralWhitelistItem>('/opsAsset/peripheralControl/whitelist', {
+    token,
+    method: 'POST',
+    body: payload,
+  });
+}
+
+export function deletePeripheralWhitelist(token: string, id: number) {
+  return client()<{ deleted: boolean }>('/opsAsset/peripheralControl/whitelist/delete', {
+    token,
+    method: 'POST',
+    body: { id },
+  });
+}
+
+export function listPeripheralTempAllows(token: string, signal?: AbortSignal) {
+  return client()<{ list: PeripheralTempAllow[] }>('/opsAsset/peripheralControl/tempAllow', {
+    token,
+    signal,
+  });
+}
+
+export function grantPeripheralTempAllow(
+  token: string,
+  payload: { deviceId: number; durationMinutes: number; categories?: string[]; reason?: string },
+) {
+  return client()<PeripheralTempAllow>('/opsAsset/peripheralControl/tempAllow', {
+    token,
+    method: 'POST',
+    body: payload,
+  });
+}
+
+export function revokePeripheralTempAllow(token: string, payload: { id?: number; deviceId?: number }) {
+  return client()<{ revoked: boolean }>('/opsAsset/peripheralControl/tempAllow/revoke', {
+    token,
+    method: 'POST',
+    body: payload,
+  });
+}
+
+export function listPeripheralEvents(
+  token: string,
+  opts: {
+    action?: string;
+    category?: string;
+    keyword?: string;
+    deviceId?: number;
+    locationId?: number;
+    departmentId?: number;
+    limit?: number;
+  } = {},
+  signal?: AbortSignal,
+) {
+  return client()<{ list: PeripheralAuditEvent[] }>('/opsAsset/peripheralControl/events', {
+    token,
+    signal,
+    query: {
+      action: opts.action && opts.action !== 'all' ? opts.action : undefined,
+      category: opts.category && opts.category !== 'all' ? opts.category : undefined,
+      keyword: opts.keyword?.trim() || undefined,
+      deviceId: opts.deviceId || undefined,
+      locationId: opts.locationId || undefined,
+      departmentId: opts.departmentId || undefined,
+      limit: opts.limit,
+    },
   });
 }

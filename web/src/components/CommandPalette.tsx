@@ -193,7 +193,7 @@ export function CommandPalette({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/55 px-3 pt-[8vh] backdrop-blur-[2px] sm:px-4 sm:pt-[12vh]"
+      className="fixed inset-0 z-50 flex items-start justify-center bg-black/55 px-3 pt-[8vh] sm:px-4 sm:pt-[12vh]"
       role="presentation"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onOpenChange(false);

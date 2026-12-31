@@ -864,8 +864,10 @@
 }
 
 .ao-split-workspace--fill {
-  height: calc(100dvh - var(--ao-topbar-height) - 18px);
-  min-height: 500px;
+  flex: 1 1 0%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .ao-split-rail {
@@ -902,7 +904,7 @@
 
   .ao-split-workspace--fill {
     height: auto;
-    min-height: calc(100dvh - var(--ao-topbar-height));
+    min-height: calc(100vh - var(--ao-topbar-height));
   }
 
   .ao-split-rail {

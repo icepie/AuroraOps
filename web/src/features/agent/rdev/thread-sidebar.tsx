@@ -842,7 +842,7 @@ export function AgentThreadSidebar({
                   </button>
                 </div>
               </div>
-              <div className="h-[min(52dvh,22rem)]">
+              <div className="h-[min(52vh,22rem)]">
                 <DeviceRail
                   devices={devices}
                   selectedIds={selectedDeviceIds}

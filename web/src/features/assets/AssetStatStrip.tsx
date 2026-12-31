@@ -78,7 +78,7 @@ export function AssetStatStrip({ items, className }: { items: AssetStatItem[]; c
                 {item.icon && <Icon name={item.icon} size={13} className="shrink-0 opacity-80" />}
                 <span className="truncate">{item.label}</span>
               </div>
-              <div className="mt-1 flex items-baseline gap-2">
+              <div className="mt-1 flex flex-col gap-0.5">
                 <span
                   className={cn(
                     'text-lg font-semibold leading-6 tracking-tight tabular-nums',
@@ -88,7 +88,9 @@ export function AssetStatStrip({ items, className }: { items: AssetStatItem[]; c
                   <RollingNumber value={item.value} syncKey={`asset-stat:${item.key}`} />
                 </span>
                 {item.hint && (
-                  <span className="truncate text-[11px] text-subtle-foreground">{item.hint}</span>
+                  <span className="truncate text-[11px] leading-4 text-subtle-foreground" title={item.hint}>
+                    {item.hint}
+                  </span>
                 )}
               </div>
             </div>

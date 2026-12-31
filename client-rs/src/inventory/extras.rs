@@ -156,13 +156,103 @@ pub fn classify_usb_class_hex(class_hex: &str) -> &'static str {
         "08" => "usb_storage",
         "07" => "printer",
         "0b" => "smartcard",
-        "0e" | "06" => "camera",
+        "06" => "mtp_ptp",
+        "02" | "0a" => "usb_network",
+        "0e" => "camera",
         "01" => "audio",
         "03" => "hid",
         "09" => "hub",
-        "e0" => "wireless",
+        "e0" => "bluetooth",
         _ => "other",
     }
+}
+
+#[cfg(target_os = "linux")]
+fn classify_usb_descriptor(
+    dev_class: &str,
+    iface_descriptors: &[(String, String, String, String)],
+    manufacturer: &str,
+    product: &str,
+    has_block_dev: bool,
+) -> (&'static str, String) {
+    if has_block_dev {
+        return ("usb_storage", "08".into());
+    }
+    let lower_text = format!("{manufacturer} {product}").to_ascii_lowercase();
+
+    // Check explicit interface class + subclass/protocol signals first for high precision.
+    for (cls, sub, proto, iface_name) in iface_descriptors {
+        let iface_lower = iface_name.to_ascii_lowercase();
+        if cls == "08" {
+            return ("usb_storage", "08".into());
+        }
+        if cls == "07" {
+            return ("printer", "07".into());
+        }
+        if cls == "0b" {
+            return ("smartcard", "0b".into());
+        }
+        // RNDIS / CDC-ECM / CDC-NCM / USB Ethernet / mobile tethering
+        if matches!(cls.as_str(), "02" | "0a")
+            || (cls == "e0" && sub == "01" && proto == "03")
+            || (cls == "ef" && sub == "04")
+            || iface_lower.contains("rndis")
+            || iface_lower.contains("ethernet")
+            || iface_lower.contains("ecm")
+            || iface_lower.contains("ncm")
+        {
+            return ("usb_network", cls.clone());
+        }
+        // MTP / PTP phones & media transfer
+        if cls == "06"
+            || iface_lower.contains("mtp")
+            || iface_lower.contains("ptp")
+            || (cls == "ff" && sub == "ff" && proto == "00" && iface_lower.contains("mtp"))
+            || (cls == "ff" && sub == "42" && proto == "01")
+        {
+            return ("mtp_ptp", cls.clone());
+        }
+        // Bluetooth radio (class E0, subclass 01, protocol 01)
+        if cls == "e0" && sub == "01" && proto == "01" {
+            return ("bluetooth", "e0".into());
+        }
+    }
+
+    // Priority fallback across standard USB device/interface classes
+    for preferred in ["08", "07", "0b", "06", "02", "0a", "0e", "01", "e0", "03", "09"] {
+        if iface_descriptors.iter().any(|(c, _, _, _)| c == preferred) || dev_class == preferred {
+            return (classify_usb_class_hex(preferred), preferred.into());
+        }
+    }
+
+    // Name heuristic for vendor-specific (0xFF) phones, modems, scanners, fingerprint/UKey
+    if ["mtp", "android", "iphone", "ipad", "huawei", "xiaomi", "oppo", "vivo", "honor"]
+        .iter()
+        .any(|kw| lower_text.contains(kw))
+    {
+        return ("mtp_ptp", dev_class.to_string());
+    }
+    if ["rndis", "ethernet", "lan", "wifi", "wi-fi", "802.11", "wlan", "4g", "5g"]
+        .iter()
+        .any(|kw| lower_text.contains(kw))
+    {
+        return ("usb_network", dev_class.to_string());
+    }
+    if lower_text.contains("bluetooth") {
+        return ("bluetooth", dev_class.to_string());
+    }
+    if lower_text.contains("camera") || lower_text.contains("webcam") {
+        return ("camera", dev_class.to_string());
+    }
+    if lower_text.contains("ukey")
+        || lower_text.contains("smart card")
+        || lower_text.contains("smartcard")
+        || lower_text.contains("token")
+    {
+        return ("smartcard", dev_class.to_string());
+    }
+
+    ("other", dev_class.to_string())
 }
 
 pub fn classify_windows_printer_connection(port_name: &str, driver_name: &str) -> (&'static str, bool) {
@@ -867,17 +957,33 @@ pub fn collect_linux_optical_drives(root: &Path, now: &str) -> Section<Vec<Optic
             "SCSI/ATAPI"
         }
         .to_string();
+        let udev = super::read_udev_props(root, 'b', &read_trimmed(&path.join("dev")));
+        let raw_serial = sanitize_firmware_string(
+            udev.get("ID_SERIAL_SHORT")
+                .map(String::as_str)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(&read_trimmed(&path.join("device/serial"))),
+        );
+        let drive_key = if !raw_serial.is_empty() {
+            format!("sr:serial:{}", raw_serial.to_ascii_lowercase().replace(' ', "_"))
+        } else {
+            format!("sr:{dev_name}")
+        };
         let media_types = cdrom_caps.get(&dev_name).cloned().unwrap_or_default();
         drives.push(OpticalDriveInfo {
-            drive_key: format!("sr:{dev_name}"),
+            drive_key,
             device_name: dev_name,
             vendor,
             model,
             firmware_rev: rev,
             bus_type,
             media_types,
-            serial_no: String::new(),
-            source: "linux:sysfs_sr".into(),
+            serial_no: raw_serial,
+            source: if udev.is_empty() {
+                "linux:sysfs_sr".into()
+            } else {
+                "linux:sysfs_sr+udev_db".into()
+            },
             quality: QUALITY_OBSERVED.into(),
         });
     }
@@ -969,39 +1075,74 @@ pub fn collect_linux_usb_devices(
         if vid == "1d6b" {
             continue;
         }
+        let udev = super::read_udev_props(root, 'c', &read_trimmed(&path.join("dev")));
         let manufacturer = sanitize_firmware_string(&read_trimmed(&path.join("manufacturer")));
+        let manufacturer = if manufacturer.is_empty() {
+            sanitize_firmware_string(
+                udev.get("ID_VENDOR_FROM_DATABASE")
+                    .or_else(|| udev.get("ID_VENDOR"))
+                    .map(String::as_str)
+                    .unwrap_or(""),
+            )
+        } else {
+            manufacturer
+        };
         let product = sanitize_firmware_string(&read_trimmed(&path.join("product")));
+        let product = if product.is_empty() {
+            sanitize_firmware_string(
+                udev.get("ID_MODEL_FROM_DATABASE")
+                    .or_else(|| udev.get("ID_MODEL"))
+                    .map(String::as_str)
+                    .unwrap_or(""),
+            )
+        } else {
+            product
+        };
         if dev_class == "09" && product.is_empty() && manufacturer.is_empty() {
             // Skip unnamed internal motherboard USB hub chips (e.g. Renesas 045b:0209/0210)
             continue;
         }
 
         // Determine effective class from interface descriptors when device class is 00 (per-interface)
-        let mut iface_classes = Vec::new();
+        let mut iface_descriptors = Vec::new();
         if let Ok(sub_entries) = fs::read_dir(&path) {
             for sub in sub_entries.flatten() {
                 let sname = sub.file_name().to_string_lossy().into_owned();
                 if sname.contains(':') {
                     let cls = read_trimmed(&sub.path().join("bInterfaceClass")).to_ascii_lowercase();
+                    let sub_cls = read_trimmed(&sub.path().join("bInterfaceSubClass")).to_ascii_lowercase();
+                    let proto = read_trimmed(&sub.path().join("bInterfaceProtocol")).to_ascii_lowercase();
+                    let iface_name = read_trimmed(&sub.path().join("interface"));
                     if !cls.is_empty() {
-                        iface_classes.push(cls);
+                        iface_descriptors.push((cls, sub_cls, proto, iface_name));
                     }
                 }
             }
         }
-        let mut sub_category = "other";
-        let mut primary_class = dev_class.clone();
-        // Priority order: usb_storage > printer > smartcard > camera > audio > wireless > hid > hub
-        for preferred in ["08", "07", "0b", "0e", "06", "01", "e0", "03", "09"] {
-            if iface_classes.iter().any(|c| c == preferred) || dev_class == preferred {
-                primary_class = preferred.into();
-                sub_category = classify_usb_class_hex(preferred);
-                break;
-            }
-        }
+
+        let (block_device, capacity_bytes) = usb_blocks
+            .get(&bus_path)
+            .cloned()
+            .unwrap_or_else(|| (String::new(), 0));
+        let (sub_category, primary_class) = classify_usb_descriptor(
+            &dev_class,
+            &iface_descriptors,
+            &manufacturer,
+            &product,
+            capacity_bytes > 0 || !block_device.is_empty(),
+        );
 
         let serial_no = if include_serials {
-            sanitize_firmware_string(&read_trimmed(&path.join("serial")))
+            let direct = sanitize_firmware_string(&read_trimmed(&path.join("serial")));
+            if !direct.is_empty() {
+                direct
+            } else {
+                sanitize_firmware_string(
+                    udev.get("ID_SERIAL_SHORT")
+                        .map(String::as_str)
+                        .unwrap_or(""),
+                )
+            }
         } else {
             String::new()
         };
@@ -1011,13 +1152,6 @@ pub fn collect_linux_usb_devices(
             .map(|v| v.round() as u32)
             .unwrap_or(0);
 
-        let (block_device, capacity_bytes) = usb_blocks
-            .get(&bus_path)
-            .cloned()
-            .unwrap_or_else(|| (String::new(), 0));
-        if capacity_bytes > 0 && sub_category == "other" {
-            sub_category = "usb_storage";
-        }
         let is_removable = sub_category == "usb_storage" || !block_device.is_empty();
 
         let name = if !product.is_empty() {
@@ -1103,7 +1237,16 @@ fn collect_linux_usb_block_map(root: &Path) -> BTreeMap<String, (String, u64)> {
             let s = comp.as_os_str().to_string_lossy();
             if let Some((bus_port, _)) = s.split_once(':') {
                 if bus_port.contains('-') {
-                    out.insert(bus_port.to_string(), (dev.clone(), sectors * 512));
+                    let bytes = sectors.saturating_mul(512);
+                    out.entry(bus_port.to_string())
+                        .and_modify(|(devs, total)| {
+                            if !devs.split(',').any(|d| d == dev) {
+                                devs.push(',');
+                                devs.push_str(&dev);
+                            }
+                            *total = total.saturating_add(bytes);
+                        })
+                        .or_insert_with(|| (dev.clone(), bytes));
                     break;
                 }
             }

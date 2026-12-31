@@ -81,6 +81,9 @@ export function AssetChangesPage() {
   const {
     effectiveLocationId,
     effectiveDepartmentId,
+    treeOpen,
+    toggleTree,
+    hasScopeSelection,
     hasScopeCapability: showSidebar,
   } = scopeFilter;
 
@@ -108,8 +111,18 @@ export function AssetChangesPage() {
       ),
   });
 
+  const isEventFiltered = catFilter !== 'all' || typeFilter !== 'all';
+
   const ackMutation = useMutation({
     mutationFn: ({ batches, note }: { batches: InventoryChangeBatch[]; note: string }) => {
+      // When client-side category/type filters are active, only acknowledge the visible event IDs
+      // so hidden hardware changes in the same snapshot are never silently marked acked.
+      if (isEventFiltered) {
+        const eventIds = batches
+          .flatMap((b) => b.events.filter((e) => e.ackStatus !== 'acked').map((e) => e.id))
+          .filter((id) => id > 0);
+        return ackInventoryChanges(session!.token, { eventIds, note });
+      }
       if (batches.length === 1) {
         const b = batches[0];
         return ackInventoryChanges(session!.token, {
@@ -140,11 +153,10 @@ export function AssetChangesPage() {
 
   const rawBatches = changesQ.data?.list ?? [];
   const batches = useMemo(() => {
-    if (catFilter === 'all' && typeFilter === 'all') return rawBatches;
+    if (!isEventFiltered) return rawBatches;
     return rawBatches
-      .map((b) => ({
-        ...b,
-        events: (b.events ?? []).filter((ev) => {
+      .map((b) => {
+        const filteredEvents = (b.events ?? []).filter((ev) => {
           const catMatch =
             catFilter === 'all' ||
             (catFilter === 'peripherals_only' && PERIPHERAL_CATEGORIES.has(ev.category)) ||
@@ -152,10 +164,28 @@ export function AssetChangesPage() {
             ev.category === catFilter;
           const typeMatch = typeFilter === 'all' || ev.changeType === typeFilter;
           return catMatch && typeMatch;
-        }),
-      }))
+        });
+        let added = 0;
+        let modified = 0;
+        let removed = 0;
+        let unacked = 0;
+        for (const ev of filteredEvents) {
+          if (ev.changeType === 'added') added++;
+          else if (ev.changeType === 'removed') removed++;
+          else modified++;
+          if (ev.ackStatus !== 'acked') unacked++;
+        }
+        return {
+          ...b,
+          events: filteredEvents,
+          addedCount: added,
+          modifiedCount: modified,
+          removedCount: removed,
+          unackedCount: unacked,
+        };
+      })
       .filter((b) => b.events.length > 0);
-  }, [rawBatches, catFilter, typeFilter]);
+  }, [rawBatches, isEventFiltered, catFilter, typeFilter]);
 
   const stats = useMemo(() => {
     let unackedBatches = 0;
@@ -319,22 +349,56 @@ export function AssetChangesPage() {
 
               <div className="min-w-0 flex-1">
                 <Card className="overflow-hidden">
-                  <CardHeader className="flex flex-wrap items-center justify-between gap-2 border-b border-border-seam">
-                    <div className="flex flex-wrap items-center gap-2">
-                      {canAck && unackedSelectableBatches.length > 0 && (
-                        <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
-                          <Checkbox
-                            checked={
-                              selectedBatches.length > 0 &&
-                              selectedBatches.length === unackedSelectableBatches.length
-                            }
-                            onCheckedChange={toggleAllUnacked}
-                          />
-                          <span>全选待核查</span>
-                        </label>
-                      )}
-                      <CardTitle className="text-sm">变更批次记录</CardTitle>
-                      <Badge pill tone="neutral">{batches.length} 批</Badge>
+                  <CardHeader className="flex flex-col gap-2.5 border-b border-border-seam">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        {showSidebar && !treeOpen && (
+                          <Button
+                            type="button"
+                            kind={hasScopeSelection ? 'secondary' : 'quiet'}
+                            size="standard"
+                            aria-label="展开位置与部门筛选器"
+                            aria-expanded={false}
+                            onClick={toggleTree}
+                            className="gap-1.5"
+                          >
+                            <Icon name="rows" size={13} />
+                            <span>范围筛选</span>
+                          </Button>
+                        )}
+                        {canAck && unackedSelectableBatches.length > 0 && (
+                          <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
+                            <Checkbox
+                              checked={
+                                selectedBatches.length > 0 &&
+                                selectedBatches.length === unackedSelectableBatches.length
+                              }
+                              onCheckedChange={toggleAllUnacked}
+                            />
+                            <span>全选待核查</span>
+                          </label>
+                        )}
+                        <CardTitle className="text-sm">变更批次记录</CardTitle>
+                        <Badge pill tone="neutral">{batches.length} 批</Badge>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <SegmentedControl<DiffViewMode>
+                          value={diffMode}
+                          onChange={setDiffMode}
+                          ariaLabel="差异视图模式"
+                          options={[
+                            { value: 'unified', label: 'Unified' },
+                            { value: 'split', label: 'Split' },
+                          ]}
+                        />
+                        <IconButton
+                          icon="refresh"
+                          label="刷新变更审计"
+                          onClick={() => void changesQ.refetch()}
+                          disabled={changesQ.isFetching}
+                          spinning={changesQ.isFetching}
+                        />
+                      </div>
                     </div>
                     <form
                       className="flex flex-wrap items-center gap-2"
@@ -385,22 +449,7 @@ export function AssetChangesPage() {
                         ]}
                         onSelect={setTypeFilter}
                       />
-                      <SegmentedControl<DiffViewMode>
-                        value={diffMode}
-                        onChange={setDiffMode}
-                        ariaLabel="差异视图模式"
-                        options={[
-                          { value: 'unified', label: 'Unified' },
-                          { value: 'split', label: 'Split' },
-                        ]}
-                      />
-                      <IconButton
-                        icon="refresh"
-                        label="刷新变更审计"
-                        onClick={() => void changesQ.refetch()}
-                        disabled={changesQ.isFetching}
-                        spinning={changesQ.isFetching}
-                      />
+                      <Button type="submit" kind="secondary">搜索</Button>
                     </form>
                   </CardHeader>
 

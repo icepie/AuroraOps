@@ -405,7 +405,7 @@ describe('attachment raster helpers', () => {
 });
 
 describe('createStreamBatch', () => {
-  it('coalesces adjacent text deltas within the 16ms window', () => {
+  it('coalesces adjacent text deltas within the batch window', () => {
     vi.useFakeTimers();
     try {
       const deliver = vi.fn();
@@ -413,11 +413,11 @@ describe('createStreamBatch', () => {
       batch.push({ type: 'text_delta', delta: '你' });
       batch.push({ type: 'text_delta', delta: '好' });
       expect(deliver).not.toHaveBeenCalled();
-      vi.advanceTimersByTime(16);
+      vi.advanceTimersByTime(64);
       expect(deliver).toHaveBeenNthCalledWith(1, { type: 'text_delta', delta: '你好' });
       // Switching frame type flushes the previous batch, then starts a new one.
       batch.push({ type: 'reasoning', delta: '想' });
-      vi.advanceTimersByTime(16);
+      vi.advanceTimersByTime(64);
       expect(deliver).toHaveBeenNthCalledWith(2, { type: 'reasoning', delta: '想' });
       batch.dispose();
     } finally {

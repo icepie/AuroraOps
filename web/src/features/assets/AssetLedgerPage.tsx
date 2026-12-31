@@ -1014,6 +1014,20 @@ export function AssetLedgerPage() {
                         setKeyword(searchInput.trim());
                       }}
                     >
+                      {showSidebar && !treeOpen && (
+                        <Button
+                          type="button"
+                          kind={effectiveLocationId > 0 || effectiveDepartmentId > 0 ? 'secondary' : 'quiet'}
+                          size="standard"
+                          aria-label="展开位置与部门筛选器"
+                          aria-expanded={false}
+                          onClick={() => setTreeOpen(true)}
+                          className="gap-1.5"
+                        >
+                          <Icon name="rows" size={13} />
+                          <span>范围筛选</span>
+                        </Button>
+                      )}
                       <SegmentedControl
                         ariaLabel="切换资产范围视图"
                         value={recordKind}

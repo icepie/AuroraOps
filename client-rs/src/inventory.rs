@@ -1276,6 +1276,11 @@ fn collect_linux_disks(root: &Path, now: &str, include_serials: bool) -> Section
                 .unwrap_or(&read_trimmed(&dev_path.join("device/serial"))),
         );
         let bus = detect_linux_bus(&dev, &dev_path, udev.get("ID_BUS").map(String::as_str));
+        // Removable USB storage is inventoried under sections.usb_devices (usb_storage)
+        // to match Windows behavior and prevent duplicate disk + usb_storage audit events.
+        if bus == "USB" {
+            continue;
+        }
         let media = if bus == "NVMe" {
             "NVMe"
         } else if udev.get("ID_SSD").is_some_and(|v| v == "1") {
@@ -1362,13 +1367,14 @@ fn is_ignored_block_dev(dev: &str) -> bool {
 }
 
 #[cfg(target_os = "linux")]
-fn read_udev_block_props(root: &Path, dev_path: &Path) -> BTreeMap<String, String> {
+pub(crate) fn read_udev_props(root: &Path, kind: char, dev_num: &str) -> BTreeMap<String, String> {
     let mut map = BTreeMap::new();
-    let dev_num = read_trimmed(&dev_path.join("dev"));
-    if !dev_num.contains(':') {
+    let trimmed = dev_num.trim();
+    if !trimmed.contains(':') {
         return map;
     }
-    let Ok(raw) = fs::read_to_string(root.join("run/udev/data").join(format!("b{dev_num}"))) else {
+    let Ok(raw) = fs::read_to_string(root.join("run/udev/data").join(format!("{kind}{trimmed}")))
+    else {
         return map;
     };
     for line in raw.lines() {
@@ -1379,6 +1385,12 @@ fn read_udev_block_props(root: &Path, dev_path: &Path) -> BTreeMap<String, Strin
         }
     }
     map
+}
+
+#[cfg(target_os = "linux")]
+fn read_udev_block_props(root: &Path, dev_path: &Path) -> BTreeMap<String, String> {
+    let dev_num = read_trimmed(&dev_path.join("dev"));
+    read_udev_props(root, 'b', &dev_num)
 }
 
 #[cfg(target_os = "linux")]
@@ -1771,6 +1783,7 @@ mod tests {
 }
 
 mod extras;
+pub mod hotplug;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(any(windows, test))]

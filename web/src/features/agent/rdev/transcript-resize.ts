@@ -40,10 +40,12 @@ export function observeTranscriptResize(
   let previous = measure();
   let attached = nearBottom(previous);
   let disposed = false;
-  let anchor = captureTranscriptAnchor(viewport);
+  let anchor = attached ? null : captureTranscriptAnchor(viewport);
+  let rafId = 0;
   onAttachment(attached);
 
-  const reconcile = () => {
+  const reconcileNow = () => {
+    rafId = 0;
     if (disposed || viewport.clientHeight === 0) return;
     const current = measure();
     const resized = current.height !== previous.height || current.viewport !== previous.viewport;
@@ -56,14 +58,26 @@ export function observeTranscriptResize(
       restoreTranscriptAnchor(viewport, anchor);
     }
     previous = measure();
-    attached = nearBottom(previous);
-    onAttachment(attached);
-    anchor = captureTranscriptAnchor(viewport);
+    const nextAttached = nearBottom(previous);
+    if (nextAttached !== attached) {
+      attached = nextAttached;
+      onAttachment(attached);
+    }
+    // Skip expensive querySelectorAll + getBoundingClientRect() layout thrashing while pinned to bottom.
+    anchor = attached ? null : captureTranscriptAnchor(viewport);
+  };
+  const reconcile = () => {
+    if (disposed || rafId !== 0) return;
+    if (typeof requestAnimationFrame === 'function') {
+      rafId = requestAnimationFrame(reconcileNow);
+    } else {
+      reconcileNow();
+    }
   };
   const anchored = () => {
     previous = measure();
     attached = nearBottom(previous);
-    anchor = captureTranscriptAnchor(viewport);
+    anchor = attached ? null : captureTranscriptAnchor(viewport);
     onAttachment(attached);
   };
 
@@ -74,6 +88,9 @@ export function observeTranscriptResize(
   observer?.observe(content);
   return () => {
     disposed = true;
+    if (rafId !== 0 && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(rafId);
+    }
     viewport.removeEventListener('scroll', reconcile);
     viewport.removeEventListener('transcript-anchor', anchored);
     observer?.disconnect();

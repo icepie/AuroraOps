@@ -456,8 +456,8 @@ export function HardwareDiffView({
       )}
     >
       {hunkSummary && (
-        <div className="flex items-center gap-2 border-b border-border-seam bg-info/10 px-3 py-1 text-[11px] text-muted-foreground">
-          <span className="shrink-0 select-none text-info-foreground/90">
+        <div className="flex items-center gap-2 border-b border-border-seam bg-surface-recessed px-3 py-1 text-[11px] text-muted-foreground">
+          <span className="shrink-0 select-none font-semibold text-primary">
             @@ -{oldCount > 0 ? `1,${oldCount}` : '0,0'} +{newCount > 0 ? `1,${newCount}` : '0,0'} @@
           </span>
           <span className="truncate font-sans text-foreground/85">{hunkSummary}</span>
@@ -560,7 +560,7 @@ export function HardwareDiffView({
           </tbody>
         </table>
       ) : (
-        <table className="w-full table-fixed border-collapse text-left">
+        <table className="w-full min-w-[780px] table-fixed border-collapse text-left">
           <colgroup>
             <col className="w-9" />
             <col className="w-6" />

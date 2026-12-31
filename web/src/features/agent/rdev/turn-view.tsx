@@ -2,7 +2,7 @@
  * work rows (per-kind ToolRow / collapsed BundleRow via the pure groupTools
  * projection), clickable file chips, and the bb hover-revealed action bar.
  * Ported from rdev/web/ui/components/agent/turn-view.tsx. */
-import { useMemo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import { Icon } from '../../../components/ui';
 import { Markdown } from './markdown';
 import { ThinkingBlock } from './thinking-block';
@@ -13,7 +13,7 @@ import { cn, copyText } from './compat';
 import { formatDuration, groupTools } from './transcript-rows';
 import type { Translator, TurnItem } from './types';
 
-export function TurnView({
+export const TurnView = memo(function TurnView({
   turn,
   active = false,
   dimmed = false,
@@ -156,4 +156,4 @@ export function TurnView({
       )}
     </div>
   );
-}
+});

@@ -82,7 +82,7 @@ func EnsureInventoryMenus(ctx context.Context, db *gorm.DB) error {
 				Name:        "assetPeripherals",
 				Path:        "peripherals",
 				Component:   "/assets/peripherals/index",
-				Permissions: "GET:/opsAsset/items,GET:/opsAsset/deviceInventory",
+				Permissions: "GET:/opsAsset/items,GET:/opsAsset/deviceInventory,GET:/opsAsset/peripheralControl/summary,GET:/opsAsset/peripheralControl/policy,GET:/opsAsset/peripheralControl/effective,GET:/opsAsset/peripheralControl/whitelist,GET:/opsAsset/peripheralControl/tempAllow,GET:/opsAsset/peripheralControl/events",
 				Sort:        30,
 			},
 			{
@@ -109,6 +109,17 @@ func EnsureInventoryMenus(ctx context.Context, db *gorm.DB) error {
 				Name:        "assetCollect",
 				Permissions: "POST:/opsAsset/collect",
 				Sort:        20,
+			},
+		}); err != nil {
+			return err
+		}
+
+		if err := ensureMenuButtonPermissions(tx, "assetPeripherals", []AdminMenu{
+			{
+				Title:       "外设管控策略与白名单",
+				Name:        "assetPeripheralControl",
+				Permissions: "POST:/opsAsset/peripheralControl/policy,POST:/opsAsset/peripheralControl/whitelist,POST:/opsAsset/peripheralControl/whitelist/delete,POST:/opsAsset/peripheralControl/tempAllow,POST:/opsAsset/peripheralControl/tempAllow/revoke",
+				Sort:        10,
 			},
 		}); err != nil {
 			return err

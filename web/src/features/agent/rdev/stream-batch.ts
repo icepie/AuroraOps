@@ -3,7 +3,7 @@
  * stream-batch.ts to AuroraOps' AgentStreamEvent (`type` + `delta`). */
 type Frame = Record<string, unknown>;
 
-const BATCH_MS = 16;
+const BATCH_MS = 64;
 const MAX_RETAINED_CHARS = 32 * 1024;
 
 function isTextFrame(frame: Frame): boolean {

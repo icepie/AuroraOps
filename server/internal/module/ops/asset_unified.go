@@ -864,6 +864,7 @@ type enrollItemReq struct {
 	Custodian       string `json:"custodian"`
 	LifecycleStatus string `json:"lifecycleStatus"`
 	Remark          string `json:"remark"`
+	Transfer        bool   `json:"transfer"`
 }
 
 // AssetEnrollObservedItem serves POST /opsAsset/enrollItem.
@@ -935,6 +936,82 @@ func (h *Handler) AssetEnrollObservedItem(c *gin.Context) {
 	brand := firstNonEmptyString(attrs, "manufacturer", "vendor", "boardVendor")
 	model := firstNonEmptyString(attrs, "model", "product", "driverName")
 	serial := firstNonEmptyString(attrs, "serialNo", "boardSerial")
+
+	// Cross-device ownership conflict check: prevent duplicate OpsAsset rows when
+	// the same physical peripheral (by serial or stable hardware key) is moved from another host.
+	var otherAsset OpsAsset
+	otherFound := false
+	if serial != "" {
+		if err := h.db.WithContext(ctx).
+			Where("device_id <> ? AND status = ? AND LOWER(serial_no) = ?", dev.ID, StatusEnabled, strings.ToLower(serial)).
+			First(&otherAsset).Error; err == nil {
+			otherFound = true
+		}
+	}
+	if !otherFound && isStablePeripheralKey(req.ItemKey, serial) {
+		if err := h.db.WithContext(ctx).
+			Where("device_id <> ? AND status = ? AND LOWER(observed_item_key) = ?", dev.ID, StatusEnabled, strings.ToLower(req.ItemKey)).
+			First(&otherAsset).Error; err == nil {
+			otherFound = true
+		}
+	}
+	if otherFound {
+		prevDevName := fmt.Sprintf("#%d", otherAsset.DeviceID)
+		if otherAsset.DeviceID > 0 {
+			var prevDev OpsDevice
+			if err := h.db.WithContext(ctx).Select("id, name, hostname").First(&prevDev, otherAsset.DeviceID).Error; err == nil {
+				if strings.TrimSpace(prevDev.Name) != "" {
+					prevDevName = strings.TrimSpace(prevDev.Name)
+				} else if strings.TrimSpace(prevDev.Hostname) != "" {
+					prevDevName = strings.TrimSpace(prevDev.Hostname)
+				}
+			}
+		}
+		if !req.Transfer {
+			response.OK(c, gin.H{
+				"id":                 otherAsset.ID,
+				"assetCode":          otherAsset.AssetCode,
+				"created":            false,
+				"conflict":           true,
+				"existingDeviceId":   otherAsset.DeviceID,
+				"existingDeviceName": prevDevName,
+			})
+			return
+		}
+		newDevName := strings.TrimSpace(dev.Name)
+		if newDevName == "" {
+			newDevName = strings.TrimSpace(dev.Hostname)
+		}
+		if newDevName == "" {
+			newDevName = fmt.Sprintf("#%d", dev.ID)
+		}
+		prevID := otherAsset.DeviceID
+		note := fmt.Sprintf("[%s 跨机过户] 原属 %s → %s", time.Now().Format("2006-01-02 15:04"), prevDevName, newDevName)
+		if strings.TrimSpace(otherAsset.Remark) != "" {
+			otherAsset.Remark = strings.TrimSpace(otherAsset.Remark) + "；" + note
+		} else {
+			otherAsset.Remark = note
+		}
+		otherAsset.DeviceID = dev.ID
+		otherAsset.DepartmentID = dev.DepartmentID
+		otherAsset.LocationID = dev.LocationID
+		otherAsset.ObservedItemKey = req.ItemKey
+		otherAsset.UniqueKey = fmt.Sprintf("item:%d:%s", dev.ID, req.ItemKey)
+		if err := h.db.WithContext(ctx).Save(&otherAsset).Error; err != nil {
+			response.Fail(c, response.CodeInternal, "跨机过户保存失败")
+			return
+		}
+		response.OK(c, gin.H{
+			"id":                 otherAsset.ID,
+			"assetCode":          otherAsset.AssetCode,
+			"created":            false,
+			"transferred":        true,
+			"previousDeviceId":   prevID,
+			"previousDeviceName": prevDevName,
+		})
+		return
+	}
+
 	code := strings.TrimSpace(req.AssetCode)
 	if code == "" {
 		code = fmt.Sprintf("PER-%d-%d", dev.ID, time.Now().Unix()%100000)
@@ -1063,4 +1140,16 @@ func (h *Handler) AssetBatchUpdate(c *gin.Context) {
 		return
 	}
 	response.OK(c, gin.H{"updated": res.RowsAffected})
+}
+
+func isStablePeripheralKey(itemKey, serialNo string) bool {
+	if strings.TrimSpace(serialNo) != "" {
+		return true
+	}
+	lk := strings.ToLower(strings.TrimSpace(itemKey))
+	return strings.HasPrefix(lk, "edid:") ||
+		strings.HasPrefix(lk, "sr:serial:") ||
+		strings.HasPrefix(lk, "wwn:") ||
+		strings.HasPrefix(lk, "serial:") ||
+		strings.HasPrefix(lk, "usbdisk:")
 }

@@ -85,4 +85,8 @@ const (
 
 	FrameCuaReq = "cua_req"
 	FrameCuaRes = "cua_res"
+
+	FramePeripheralPolicy    = "peripheral_policy"
+	FramePeripheralPolicyAck = "peripheral_policy_ack"
+	FramePeripheralEvent     = "peripheral_event"
 )
