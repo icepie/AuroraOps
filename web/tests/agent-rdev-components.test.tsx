@@ -48,6 +48,7 @@ import {
   useComposerTextDraft,
 } from '../src/features/agent/rdev/use-composer-text-draft';
 import { TodoCard } from '../src/features/agent/rdev/todo-card';
+import { CommandBatchCard } from '../src/features/agent/rdev/command-batch-card';
 import { ToolRow } from '../src/features/agent/rdev/tool-row';
 import { groupTools } from '../src/features/agent/rdev/transcript-rows';
 import { projectInlineThinking } from '../src/features/agent/rdev/inline-thinking';
@@ -1664,5 +1665,65 @@ describe('MessageActionBar timestamp', () => {
     } finally {
       view.unmount();
     }
+  });
+});
+
+describe('CommandBatchCard', () => {
+  it('collapses all-passed command batches by default and expands to inspect individual output', () => {
+    const cmds = [
+      tool({
+        id: 'c1',
+        name: 'exec_command',
+        args: JSON.stringify({ command: 'uname -a' }),
+        result: 'exit_code: 0\nstdout:\nLinux test\n',
+      }),
+      tool({
+        id: 'c2',
+        name: 'exec_command',
+        args: JSON.stringify({ command: 'free -h' }),
+        result: 'exit_code: 0\nstdout:\nMem: 16Gi\n',
+      }),
+      tool({
+        id: 'c3',
+        name: 'exec_command',
+        args: JSON.stringify({ command: 'df -h' }),
+        result: 'exit_code: 0\nstdout:\n/dev/sda1 40%\n',
+      }),
+    ];
+    const view = mount(<CommandBatchCard tools={cmds} defaultCollapsed />);
+    expect(view.host.textContent).toContain('已执行 3 条命令');
+    expect(view.host.textContent).toContain('全部通过');
+    const header = view.host.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!;
+    act(() => header.click());
+    expect(view.host.textContent).toContain('free -h');
+    const freeRow = [...view.host.querySelectorAll('button')].find((b) =>
+      b.textContent?.includes('free -h'),
+    )!;
+    act(() => freeRow.click());
+    expect(view.host.textContent).toContain('Mem: 16Gi');
+    view.unmount();
+  });
+
+  it('shows failure badge and exit code when a batch includes failed commands', () => {
+    const cmds = [
+      tool({
+        id: 'e1',
+        name: 'exec_command',
+        args: JSON.stringify({ command: 'nginx -t' }),
+        result: 'exit_code: 0\nstdout:\nsyntax is ok\n',
+      }),
+      tool({
+        id: 'e2',
+        name: 'exec_command',
+        args: JSON.stringify({ command: 'redis-cli ping' }),
+        result: 'exit_code: 1\nstderr:\nConnection refused\n',
+        isError: true,
+      }),
+    ];
+    const view = mount(<CommandBatchCard tools={cmds} defaultCollapsed={false} />);
+    expect(view.host.textContent).toContain('已执行 2 条命令');
+    expect(view.host.textContent).toContain('1 失败');
+    expect(view.host.textContent).toContain('exit 1');
+    view.unmount();
   });
 });

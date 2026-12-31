@@ -6,12 +6,64 @@ import { memo, useMemo, useState } from 'react';
 import { Icon } from '../../../components/ui';
 import { Markdown } from './markdown';
 import { ThinkingBlock } from './thinking-block';
+import { CommandBatchCard } from './command-batch-card';
+import { parseExecResult, unwrapDeviceTool } from './command-output';
 import { BundleRow, ToolRow } from './tool-row';
 import { MessageActionBar } from './message-action-bar';
 import { projectInlineThinking } from './inline-thinking';
 import { cn, copyText } from './compat';
-import { formatDuration, groupTools } from './transcript-rows';
-import type { Translator, TurnItem } from './types';
+import { formatDuration, groupTools, workKindOf, type ToolGroup } from './transcript-rows';
+import type { ToolItem, Translator, TurnItem } from './types';
+
+type RenderToolGroup =
+  | ToolGroup
+  | { type: 'command-batch'; tools: ToolItem[]; defaultCollapsed: boolean };
+
+function isCommandTool(originalTool: ToolItem): boolean {
+  const { tool } = unwrapDeviceTool(originalTool);
+  return workKindOf(tool.name) === 'command';
+}
+
+function isCommandFailed(originalTool: ToolItem): boolean {
+  const { tool } = unwrapDeviceTool(originalTool);
+  if (tool.isError) return true;
+  const parsed = parseExecResult(tool.result);
+  return parsed?.exitCode !== null && parsed?.exitCode !== undefined && parsed.exitCode !== 0;
+}
+
+function projectRenderGroups(groups: ToolGroup[], turnActive: boolean): RenderToolGroup[] {
+  const out: RenderToolGroup[] = [];
+  let cmdBuf: ToolItem[] = [];
+
+  const flushCommands = () => {
+    if (cmdBuf.length === 0) return;
+    if (cmdBuf.length === 1) {
+      out.push({ type: 'single', tool: cmdBuf[0] });
+    } else {
+      const allDone = cmdBuf.every((item) => item.done);
+      const anyFailed = cmdBuf.some((item) => isCommandFailed(item));
+      out.push({
+        type: 'command-batch',
+        tools: cmdBuf,
+        defaultCollapsed: !turnActive && allDone && !anyFailed && cmdBuf.length >= 3,
+      });
+    }
+    cmdBuf = [];
+  };
+
+  for (const g of groups) {
+    if (g.type === 'bundle' && g.bundle.kind === 'command') {
+      cmdBuf.push(...g.bundle.tools);
+    } else if (g.type === 'single' && isCommandTool(g.tool)) {
+      cmdBuf.push(g.tool);
+    } else {
+      flushCommands();
+      out.push(g);
+    }
+  }
+  flushCommands();
+  return out;
+}
 
 export const TurnView = memo(function TurnView({
   turn,
@@ -47,7 +99,12 @@ export const TurnView = memo(function TurnView({
   const reasoning = [turn.reasoning, projected.reasoning === turn.reasoning.trim() ? '' : projected.reasoning]
     .filter(Boolean)
     .join('\n\n');
-  const groups = groupTools(turn.tools, active);
+  const groups = useMemo(
+    () => projectRenderGroups(groupTools(turn.tools, active), active),
+    [turn.tools, active],
+  );
+  const onlyCommandBatches =
+    groups.length > 0 && groups.every((g) => g.type === 'command-batch');
   const workedMs =
     turn.time !== undefined && turn.endedAt !== undefined
       ? Math.max(0, turn.endedAt - turn.time)
@@ -101,9 +158,23 @@ export const TurnView = memo(function TurnView({
       ) : null}
 
       {groups.length > 0 && (
-        <div className="[--md-table-start-offset:0px] relative my-1 pl-3 pr-2 before:pointer-events-none before:absolute before:bottom-1 before:left-1.5 before:top-0 before:w-px before:bg-border-seam before:content-['']">
+        <div
+          className={cn(
+            '[--md-table-start-offset:0px] relative my-1 w-full',
+            onlyCommandBatches
+              ? 'px-2'
+              : "pl-3 pr-2 before:pointer-events-none before:absolute before:bottom-1 before:left-1.5 before:top-0 before:w-px before:bg-border-seam before:content-['']",
+          )}
+        >
           {groups.map((g, idx) =>
-            g.type === 'bundle' ? (
+            g.type === 'command-batch' ? (
+              <CommandBatchCard
+                key={`cb-${g.tools[0]?.id || idx}`}
+                tools={g.tools}
+                defaultCollapsed={g.defaultCollapsed}
+                dimmed={dimmed}
+              />
+            ) : g.type === 'bundle' ? (
               <BundleRow
                 key={`b-${idx}`}
                 bundle={g.bundle}

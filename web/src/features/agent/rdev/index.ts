@@ -9,6 +9,7 @@ export {
   type AgentSlashCommand,
 } from './chat-pane';
 export { CodeBlock } from './code-block';
+export { CommandBatchCard } from './command-batch-card';
 export { CommandOutputBody } from './command-output';
 export { ContextWindowIndicator } from './context-window-indicator';
 export { DisclosureBody } from './disclosure-body';

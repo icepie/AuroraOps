@@ -1,9 +1,16 @@
 /* bb per-kind work row: file paths open the shared right-panel preview;
  * file-change bodies still render their inline diff for quick inspection.
  * Ported from rdev/web/ui/components/agent/tool-row.tsx. */
-import { Fragment, useState } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 import { Icon } from '../../../components/ui';
-import { CommandOutputBody } from './command-output';
+import {
+  CommandOutputBody,
+  commandOf,
+  isLongOrMultilineCommand,
+  parseExecResult,
+  unwrapDeviceTool,
+} from './command-output';
+import { CommandBatchCard } from './command-batch-card';
 import { DisclosureBody } from './disclosure-body';
 import { ImagePreview } from './image-preview';
 import { PierreFileDiff } from './diff-view';
@@ -195,7 +202,15 @@ function ToolRowBody({
 }) {
   const kind = workKindOf(tool.name);
   const result = tool.result.trim();
-  if (kind === 'command') return <CommandOutputBody tool={tool} />;
+  if (kind === 'command') {
+    const cmd = commandOf(tool);
+    return (
+      <CommandOutputBody
+        tool={tool}
+        hideCommandHeader={Boolean(cmd) && !isLongOrMultilineCommand(cmd)}
+      />
+    );
+  }
   if (kind === 'question') return <QuestionRowBody tool={tool} t={t} />;
   /* Image read: the base64 tool result renders as an <img> (click opens the
    * full preview) instead of the raw blob. */
@@ -265,18 +280,7 @@ function ToolRowBody({
 export function ToolRow({ tool: originalTool, t, dimmed = false, onOpenFile }: RowProps) {
   // device_tool returns the inner tool's output unchanged. Use its schema for
   // presentation only; retain the original call ID, result, and device label.
-  const remote = originalTool.name === 'device_tool' ? parseArgs(originalTool.args) : null;
-  const remoteArgs = remote?.arguments;
-  const isRemote =
-    typeof remote?.device === 'string' &&
-    typeof remote?.tool === 'string' &&
-    remoteArgs !== null &&
-    typeof remoteArgs === 'object' &&
-    !Array.isArray(remoteArgs);
-  const tool = isRemote
-    ? { ...originalTool, name: remote.tool as string, args: JSON.stringify(remoteArgs) }
-    : originalTool;
-  const device = isRemote ? (remote.device as string) : null;
+  const { tool, device } = useMemo(() => unwrapDeviceTool(originalTool), [originalTool]);
 
   /* bb terminalFrontierRowIds: running command rows stay expanded and
    * collapse when settled; userOpen ?? auto makes a manual toggle stick. */
@@ -285,6 +289,12 @@ export function ToolRow({ tool: originalTool, t, dimmed = false, onOpenFile }: R
   const open = userOpen ?? (kind === 'command' && !tool.done);
   const stats = kind === 'file-change' && tool.diff ? diffStatsOf(tool.diff) : null;
   const durationMs = toolDurationMs(tool);
+  const parsedExec = useMemo(
+    () => (kind === 'command' ? parseExecResult(tool.result) : null),
+    [kind, tool.result],
+  );
+  const exitCode = parsedExec?.exitCode ?? null;
+  const isCommandRow = kind === 'command';
   const pathArg =
     kind === 'file-read' || kind === 'file-change' || kind === 'search' ? pathArgOf(tool) : null;
   /* File paths use the same right-panel preview regardless of whether the
@@ -297,6 +307,11 @@ export function ToolRow({ tool: originalTool, t, dimmed = false, onOpenFile }: R
       {device && (
         <span className="max-w-28 shrink truncate text-xs text-muted-foreground" title={device}>
           {device}
+        </span>
+      )}
+      {isCommandRow && exitCode !== null && exitCode !== 0 && (
+        <span className="shrink-0 rounded bg-destructive/10 px-1.5 py-0.5 font-mono text-[10px] font-medium tabular-nums text-destructive-text">
+          exit {exitCode}
         </span>
       )}
       {stats && (
@@ -361,6 +376,20 @@ export function ToolRow({ tool: originalTool, t, dimmed = false, onOpenFile }: R
             {trailing}
           </button>
         </div>
+      ) : isCommandRow ? (
+        <button
+          type="button"
+          onClick={() => setUserOpen(!open)}
+          aria-expanded={open}
+          className="group/toggle flex w-full max-w-full cursor-pointer items-center gap-1.5 overflow-hidden rounded-lg px-2 py-1 text-left text-sm leading-5 text-muted-foreground transition-colors hover:bg-surface-recessed/60 hover:text-foreground"
+        >
+          <ToolIcon name={tool.name} className="size-3.5 shrink-0 text-muted-foreground" />
+          <span className="shrink-0 select-none font-mono text-[11px] text-muted-foreground/70">$</span>
+          <span className="min-w-0 flex-1 truncate font-mono text-xs text-foreground/85">
+            {rowTarget(tool)}
+          </span>
+          {trailing}
+        </button>
       ) : (
         <button
           type="button"
@@ -400,6 +429,9 @@ export function BundleRow({
   onOpenFile?: (path: string) => void;
 }) {
   const [open, setOpen] = useState(false);
+  if (bundle.kind === 'command') {
+    return <CommandBatchCard tools={bundle.tools} defaultCollapsed dimmed={dimmed} />;
+  }
   return (
     <div className={cn('w-full', dimmed && !open && PAST_ROW_DIM_CLASS)}>
       <button
