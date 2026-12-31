@@ -24,6 +24,11 @@ import {
   Icon,
   IconButton,
   PendingRows,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
   appToast,
   cn,
 } from '../../components/ui';
@@ -493,30 +498,36 @@ export function HardwareObservedChangesSection({ locationId = 0, departmentId = 
           )}
           {allowed && rawBatches.length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5">
-              <select
-                aria-label="按硬件分类筛选变更"
-                value={changeCategoryFilter}
-                onChange={(e) => setChangeCategoryFilter(e.target.value)}
-                className="h-6 rounded border border-border-seam bg-background px-1.5 text-[11px] text-foreground"
-              >
-                <option value="all">全部分类</option>
-                {Object.entries(CATEGORY_LABELS).map(([k, v]) => (
-                  <option key={k} value={k}>
-                    {v}
-                  </option>
-                ))}
-              </select>
-              <select
-                aria-label="按变更类型筛选"
-                value={changeTypeFilter}
-                onChange={(e) => setChangeTypeFilter(e.target.value)}
-                className="h-6 rounded border border-border-seam bg-background px-1.5 text-[11px] text-foreground"
-              >
-                <option value="all">全部变更</option>
-                <option value="added">新增</option>
-                <option value="modified">变更</option>
-                <option value="removed">移除</option>
-              </select>
+              <Select value={changeCategoryFilter} onValueChange={setChangeCategoryFilter}>
+                <SelectTrigger
+                  aria-label="按硬件分类筛选变更"
+                  className="h-7 min-w-[96px] px-2 text-2xs"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">全部分类</SelectItem>
+                  {Object.entries(CATEGORY_LABELS).map(([k, v]) => (
+                    <SelectItem key={k} value={k}>
+                      {v}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Select value={changeTypeFilter} onValueChange={setChangeTypeFilter}>
+                <SelectTrigger
+                  aria-label="按变更类型筛选"
+                  className="h-7 min-w-[88px] px-2 text-2xs"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">全部变更</SelectItem>
+                  <SelectItem value="added">新增</SelectItem>
+                  <SelectItem value="modified">变更</SelectItem>
+                  <SelectItem value="removed">移除</SelectItem>
+                </SelectContent>
+              </Select>
             </div>
           )}
         </div>

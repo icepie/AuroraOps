@@ -520,17 +520,29 @@ export function DeviceNetworkPanel({
               </div>
               {interfaces.some((item) => item.wireless) ? (
                 <>
-                  <label className="block space-y-1 text-xs">
-                    <span className="font-medium text-muted-foreground">无线网卡</span>
-                    <select
-                      aria-label="无线网卡"
+                  <div className="space-y-1 text-xs">
+                    <span className="block font-medium text-muted-foreground">无线网卡</span>
+                    <Select
                       value={wifiIface}
-                      onChange={(event) => { setWifiIface(event.target.value); setWifiNetworks([]); }}
-                      className="h-9 w-full rounded-md border border-border-seam bg-background px-3 text-xs"
+                      onValueChange={(next) => {
+                        setWifiIface(next);
+                        setWifiNetworks([]);
+                      }}
                     >
-                      {interfaces.filter((item) => item.wireless).map((item) => <option key={item.name} value={item.name}>{item.name}</option>)}
-                    </select>
-                  </label>
+                      <SelectTrigger aria-label="无线网卡" className="h-9 w-full text-xs">
+                        <SelectValue placeholder="请选择无线网卡" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {interfaces
+                          .filter((item) => item.wireless)
+                          .map((item) => (
+                            <SelectItem key={item.name} value={item.name}>
+                              {item.name}
+                            </SelectItem>
+                          ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
                   <label className="block space-y-1 text-xs">
                     <span className="font-medium text-muted-foreground">Wi-Fi 密码</span>
                     <Input type="password" autoComplete="new-password" value={wifiPassword} onChange={(event) => setWifiPassword(event.target.value)} placeholder="开放网络可留空" />

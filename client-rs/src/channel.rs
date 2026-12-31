@@ -133,7 +133,7 @@ impl AgentChannel {
                     let _ = self.store.record_error("");
                 }
                 Err(err) => {
-                    let msg = format!("{err:#}");
+                    let msg = format_error_chain(&err);
                     if msg.contains("401") || msg.contains("403") {
                         auth_revoked = true;
                     }
@@ -162,6 +162,23 @@ impl AgentChannel {
 }
 
 static RUSTLS_INIT: std::sync::Once = std::sync::Once::new();
+
+fn format_error_chain(err: &anyhow::Error) -> String {
+    let mut out = String::new();
+    for cause in err.chain() {
+        let part = cause.to_string();
+        if part.is_empty() {
+            continue;
+        }
+        if out.is_empty() {
+            out.push_str(&part);
+        } else if !out.contains(&part) {
+            out.push_str(": ");
+            out.push_str(&part);
+        }
+    }
+    out
+}
 
 pub(crate) fn ensure_rustls_provider() {
     RUSTLS_INIT.call_once(|| {

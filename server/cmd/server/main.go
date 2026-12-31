@@ -504,6 +504,7 @@ func main() {
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 	<-quit
 	slog.Info("shutting down AuroraOps server...")
+	tunnelMgr.CloseAllAirhandQUIC()
 	cancelRun()
 
 	shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 10*time.Second)

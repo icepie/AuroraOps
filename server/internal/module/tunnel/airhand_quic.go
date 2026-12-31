@@ -660,6 +660,21 @@ func (m *Manager) getAirhandPeer(deviceID uint64, preferred string) airhandPeer 
 	return nil
 }
 
+// CloseAllAirhandQUIC gracefully closes every connected Airhand QUIC host so
+// clients immediately receive QUIC CONNECTION_CLOSE and reconnect quickly on restart.
+func (m *Manager) CloseAllAirhandQUIC() {
+	m.mu.Lock()
+	peers := make([]*airhandQUICPeer, 0, len(m.airhandQUIC))
+	for id, p := range m.airhandQUIC {
+		peers = append(peers, p)
+		delete(m.airhandQUIC, id)
+	}
+	m.mu.Unlock()
+	for _, p := range peers {
+		p.Close()
+	}
+}
+
 // ServeAirhandQUIC runs the independent UDP 4433 QUIC listener for Airhand remote desktop hosts.
 func (m *Manager) ServeAirhandQUIC(
 	ctx context.Context,
@@ -673,8 +688,8 @@ func (m *Manager) ServeAirhandQUIC(
 	}
 	quicCfg := &quic.Config{
 		EnableDatagrams:       true,
-		KeepAlivePeriod:       15 * time.Second,
-		MaxIdleTimeout:        60 * time.Second,
+		KeepAlivePeriod:       5 * time.Second,
+		MaxIdleTimeout:        15 * time.Second,
 		MaxIncomingUniStreams: 512,
 		MaxIncomingStreams:    64,
 	}
@@ -700,6 +715,7 @@ func (m *Manager) ServeAirhandQUIC(
 
 	go func() {
 		<-ctx.Done()
+		m.CloseAllAirhandQUIC()
 		_ = ln.Close()
 	}()
 

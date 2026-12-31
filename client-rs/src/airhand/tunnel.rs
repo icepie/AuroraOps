@@ -76,8 +76,8 @@ fn build_quic_client_config() -> Result<quinn::ClientConfig> {
     tls.alpn_protocols = vec![AIRHAND_ALPN.to_vec()];
 
     let mut transport = quinn::TransportConfig::default();
-    transport.keep_alive_interval(Some(Duration::from_secs(15)));
-    transport.max_idle_timeout(Some(Duration::from_secs(60).try_into()?));
+    transport.keep_alive_interval(Some(Duration::from_secs(5)));
+    transport.max_idle_timeout(Some(Duration::from_secs(15).try_into()?));
 
     let mut cfg = quinn::ClientConfig::new(Arc::new(QuicClientConfig::try_from(tls)?));
     cfg.transport_config(Arc::new(transport));

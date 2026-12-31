@@ -29,6 +29,11 @@ import {
   Input,
   PendingRows,
   SegmentedControl,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
   appToast,
 } from '../../components/ui';
 import { AdminDialog, FilterDropdown, FormActions, FormField, SearchField } from '../../components/patterns';
@@ -596,18 +601,18 @@ export function PeripheralWhitelistPanel({
             }}
           >
             <FormField label="外设类别" htmlFor="wl-cat">
-              <select
-                id="wl-cat"
-                className="h-8 w-full rounded-md border border-input bg-background px-2.5 text-xs text-foreground"
-                value={formCategory}
-                onChange={(e) => setFormCategory(e.target.value)}
-              >
-                {PERIPHERAL_CONTROL_CATEGORIES.map((c) => (
-                  <option key={c.category} value={c.category}>
-                    {c.label}
-                  </option>
-                ))}
-              </select>
+              <Select value={formCategory} onValueChange={setFormCategory}>
+                <SelectTrigger id="wl-cat" aria-label="外设类别" className="h-9 w-full text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {PERIPHERAL_CONTROL_CATEGORIES.map((c) => (
+                    <SelectItem key={c.category} value={c.category}>
+                      {c.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </FormField>
             <FormField label="备注名称" htmlFor="wl-label">
               <Input

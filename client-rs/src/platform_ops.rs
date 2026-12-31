@@ -292,6 +292,21 @@ const KYLIN_DEVICESEC_TARGETS: &[&str] = &[
     "ap",
 ];
 
+/// Interprets a D-Bus `GetStatus` / `GetUsbStatus` return value from `com.kylin.kysdk.devicesec`.
+///
+/// On Kylin V10 SP1, `wlan/wifi` and `wlan/ap` ship with empty policy files under
+/// `/etc/kysdk/kysdk-security/device/wlan/{wifi,ap}/status` until first configured,
+/// causing `GetStatus()` to return `-1` ("unset / default allow") rather than an error.
+/// Only an actual D-Bus failure (`None`) means the interface is unavailable on this host.
+pub fn interpret_kylin_devicesec_status(status: Option<i32>) -> (bool, Option<bool>) {
+    match status {
+        Some(1) => (true, Some(true)),
+        Some(0) => (true, Some(false)),
+        Some(-1) => (true, Some(true)),
+        _ => (false, None),
+    }
+}
+
 fn collect_kylin_devicesec_snapshot() -> KylinDeviceSecSnapshot {
     let ksc_whitelist = load_ksc_whitelist();
     let udev_rule_active = Path::new(UDEV_RULE_PATH).exists();
@@ -307,7 +322,7 @@ fn collect_kylin_devicesec_snapshot() -> KylinDeviceSecSnapshot {
             else {
                 continue;
             };
-            let enabled = conn.as_ref().and_then(|c| {
+            let raw_status = conn.as_ref().and_then(|c| {
                 let reply = c
                     .call_method(
                         Some("com.kylin.kysdk.devicesec"),
@@ -317,14 +332,10 @@ fn collect_kylin_devicesec_snapshot() -> KylinDeviceSecSnapshot {
                         &(),
                     )
                     .ok()?;
-                let val: i32 = reply.body().deserialize().ok()?;
-                if val == 0 || val == 1 {
-                    Some(val == 1)
-                } else {
-                    None
-                }
+                reply.body().deserialize::<i32>().ok()
             });
-            if enabled.is_some() {
+            let (supported, enabled) = interpret_kylin_devicesec_status(raw_status);
+            if supported {
                 any_ok = true;
             }
             items.push(KylinDeviceSecItem {
@@ -332,7 +343,7 @@ fn collect_kylin_devicesec_snapshot() -> KylinDeviceSecSnapshot {
                 label: label.into(),
                 description: desc.into(),
                 enabled,
-                supported: enabled.is_some(),
+                supported,
             });
         }
 
@@ -792,7 +803,13 @@ mod tests {
         assert!(kylin_devicesec_spec("phone").is_some());
         assert!(kylin_devicesec_spec("printer_usb").is_some());
         assert!(kylin_devicesec_spec("wifi").is_some());
+        assert!(kylin_devicesec_spec("ap").is_some());
         assert!(kylin_devicesec_spec("unknown_dev").is_none());
+
+        assert_eq!(interpret_kylin_devicesec_status(Some(1)), (true, Some(true)));
+        assert_eq!(interpret_kylin_devicesec_status(Some(0)), (true, Some(false)));
+        assert_eq!(interpret_kylin_devicesec_status(Some(-1)), (true, Some(true)));
+        assert_eq!(interpret_kylin_devicesec_status(None), (false, None));
 
         let reg_out = "HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\USBSTOR\n    Start    REG_DWORD    0x4\n";
         assert_eq!(parse_reg_dword_output(reg_out, "Start"), Some(4));

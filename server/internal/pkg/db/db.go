@@ -26,7 +26,7 @@ func Open(cfg config.DatabaseConfig) (*gorm.DB, error) {
 	case "postgres", "postgresql", "pgsql":
 		dialector = postgres.Open(cfg.DSN)
 	case "sqlite", "sqlite3":
-		dialector = sqlite.Open(cfg.DSN)
+		dialector = sqlite.Open(sqliteDSNWithPragmas(cfg.DSN))
 		isSQLite = true
 	default:
 		return nil, fmt.Errorf("unsupported database driver: %q", cfg.Driver)
@@ -68,8 +68,8 @@ func Open(cfg config.DatabaseConfig) (*gorm.DB, error) {
 	sqlDB.SetConnMaxIdleTime(5 * time.Minute)
 	sqlDB.SetConnMaxLifetime(30 * time.Minute)
 	if isSQLite {
-		// Enable WAL + busy_timeout so concurrent readers and short writes do not hit SQLITE_BUSY,
-		// while still allowing re-entrant pool connections (e.g. Casbin SavePolicy during transactions).
+		// Ensure WAL & connection-level pragmas are active on the initial connection too
+		// (file DSNs already carry per-connection _pragma query parameters via sqliteDSNWithPragmas).
 		for _, pragma := range []string{
 			"PRAGMA journal_mode=WAL;",
 			"PRAGMA busy_timeout=5000;",
@@ -92,6 +92,43 @@ func Open(cfg config.DatabaseConfig) (*gorm.DB, error) {
 		sqlDB.SetMaxOpenConns(maxOpen)
 	}
 	return gdb, nil
+}
+
+// sqliteDSNWithPragmas injects per-connection PRAGMA query parameters into file-backed
+// SQLite DSNs so every connection created by database/sql's pool automatically inherits
+// busy_timeout, synchronous, foreign_keys, cache_size, and temp_store (preventing
+// immediate SQLITE_BUSY errors on newly opened pooled connections).
+func sqliteDSNWithPragmas(dsn string) string {
+	trimmed := strings.TrimSpace(dsn)
+	if trimmed == "" || trimmed == ":memory:" || strings.HasPrefix(trimmed, "file::memory:") {
+		return dsn
+	}
+	lower := strings.ToLower(trimmed)
+	pragmas := []struct {
+		key   string
+		param string
+	}{
+		{"busy_timeout", "_pragma=busy_timeout(5000)"},
+		{"journal_mode", "_pragma=journal_mode(WAL)"},
+		{"synchronous", "_pragma=synchronous(NORMAL)"},
+		{"foreign_keys", "_pragma=foreign_keys(1)"},
+		{"cache_size", "_pragma=cache_size(-32768)"},
+		{"temp_store", "_pragma=temp_store(MEMORY)"},
+	}
+	var add []string
+	for _, p := range pragmas {
+		if !strings.Contains(lower, p.key) {
+			add = append(add, p.param)
+		}
+	}
+	if len(add) == 0 {
+		return trimmed
+	}
+	sep := "?"
+	if strings.Contains(trimmed, "?") {
+		sep = "&"
+	}
+	return trimmed + sep + strings.Join(add, "&")
 }
 
 func parseLogLevel(lvl string) logger.LogLevel {

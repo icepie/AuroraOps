@@ -75,7 +75,10 @@ impl AirhandH264Encoder {
                 .usage_type(UsageType::ScreenContentRealTime)
                 .bitrate(BitRate::from_bps(self.bitrate_kbps * 1000))
                 .max_frame_rate(FrameRate::from_hz(self.fps as f32))
-                .skip_frames(false);
+                .adaptive_quantization(false)
+                .background_detection(false)
+                .skip_frames(true)
+                .debug(false);
             let enc = Encoder::with_api_config(openh264::OpenH264API::from_source(), cfg)
                 .context("init OpenH264 encoder")?;
             self.encoder = Some(enc);
