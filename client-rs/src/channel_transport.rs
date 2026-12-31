@@ -336,6 +336,8 @@ fn kcp_channel_config() -> KcpConfig {
             nc: true,
         },
         wnd_size: (128, 128),
+        flush_write: true,
+        flush_acks_input: true,
         stream: true,
         ..Default::default()
     }
@@ -566,5 +568,24 @@ mod tests {
         let (kind, got) = read_wire_frame(&mut b).await.unwrap();
         assert_eq!(kind, WIRE_KIND_JSON);
         assert_eq!(got, msg);
+    }
+
+    #[tokio::test]
+    #[ignore = "requires live KCP endpoint in AURORAOPS_KCP_PROBE_URL"]
+    async fn live_kcp_endpoint_auth_roundtrip() {
+        let url = std::env::var("AURORAOPS_KCP_PROBE_URL")
+            .unwrap_or_else(|_| "kcp://127.0.0.1:8098".to_string());
+        let res = connect_channel_with_fallback(&url, "", "probe-rust", "probe-rust").await;
+        match res {
+            Ok(_) => panic!("expected invalid device credentials, got Ok"),
+            Err(err) => {
+                let msg = format!("{err:#}");
+                println!("RUST_KCP_LIVE_RESULT({url}): {msg}");
+                assert!(
+                    msg.contains("invalid device credentials"),
+                    "unexpected error from live KCP server: {msg}"
+                );
+            }
+        }
     }
 }

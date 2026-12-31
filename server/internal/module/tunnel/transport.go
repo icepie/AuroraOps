@@ -112,6 +112,11 @@ func (t *streamTransport) WriteFrame(frame agentproto.Frame) error {
 
 func (t *streamTransport) Close() error {
 	_ = t.writeRaw(agentproto.WireKindClose, nil)
+	if t.kind == "kcp" {
+		// kcp-go v5 UDPSession.Close() discards queued async sender packets immediately;
+		// allow a short drain window so final auth_res/close frames flush onto UDP.
+		time.Sleep(150 * time.Millisecond)
+	}
 	return t.conn.Close()
 }
 

@@ -210,6 +210,28 @@ func TestServeKCPAuthHandshake(t *testing.T) {
 	}()
 	time.Sleep(60 * time.Millisecond)
 
+	// 1. Invalid credentials must still receive auth_res before KCP session closes
+	badSess, err := kcp.DialWithOptions(addr, nil, 0, 0)
+	if err != nil {
+		t.Fatalf("dial kcp bad: %v", err)
+	}
+	badSess.SetStreamMode(true)
+	badSess.SetWriteDelay(false)
+	badSess.SetNoDelay(1, 10, 2, 1)
+	badSess.SetWindowSize(128, 128)
+	badSess.SetACKNoDelay(true)
+	badTr := &streamTransport{kind: "kcp", conn: badSess}
+	badPayload, _ := json.Marshal(map[string]string{"deviceUuid": "dev-uuid-1", "deviceCredential": "wrong"})
+	if err := badTr.WriteFrame(agentproto.Frame{Type: agentproto.FrameAuth, Payload: badPayload}); err != nil {
+		t.Fatalf("write kcp bad auth: %v", err)
+	}
+	badAck, err := badTr.ReadFrame(2 * time.Second)
+	_ = badTr.Close()
+	if err != nil || badAck.Type != agentproto.FrameAuthRes || badAck.Error == "" {
+		t.Fatalf("expected KCP auth error response, got frame=%+v err=%v", badAck, err)
+	}
+
+	// 2. Valid credentials connect over KCP
 	sess, err := kcp.DialWithOptions(addr, nil, 0, 0)
 	if err != nil {
 		t.Fatalf("dial kcp: %v", err)
