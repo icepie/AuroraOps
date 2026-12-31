@@ -43,7 +43,11 @@
   }
 }
 
-.code-highlight .sh__line {
+.code-highlight-numbered {
+  counter-reset: code-line;
+}
+
+.code-highlight-numbered .sh__line {
   display: block;
   min-height: 1.4em;
   counter-increment: code-line;
@@ -51,7 +55,7 @@
   padding-left: 3.5rem;
 }
 
-.code-highlight .sh__line::before {
+.code-highlight-numbered .sh__line::before {
   content: counter(code-line);
   position: absolute;
   left: 0;
@@ -61,8 +65,4 @@
   opacity: 0.82;
   user-select: none;
   font-variant-numeric: tabular-nums;
-}
-
-.code-highlight-numbered {
-  counter-reset: code-line;
 }

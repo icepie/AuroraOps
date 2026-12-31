@@ -33,6 +33,7 @@ import {
   type AgentQueueItem,
   type AgentStreamEvent,
   type AgentToolCall,
+  type AgentToolUIHint,
 } from '../../api/agent';
 import { getDevice, getDevices } from '../../api/operations';
 import { overlayDeviceStatuses } from '../../lib/device-status/status-stream';
@@ -85,6 +86,20 @@ import {
   applyUserMessageEvent,
   createLiveTurn,
   shouldTogglePanel,
+  invalidateAgentFilePreviewCache,
+  applyUIHintEvent,
+  createPanelLinkageState,
+  exitDesktopObserveOnly,
+  formatUIHintLabel,
+  getAutoFollowStatus,
+  isDesktopObserveActive,
+  loadAutoFollowPreference,
+  pauseAutoFollow,
+  resetTurnLinkage,
+  resumeAutoFollow,
+  saveAutoFollowPreference,
+  toggleAutoFollow,
+  type PanelLinkageState,
   composerDraftKey,
   discardComposerTextDraft,
   setComposerTextDraft,
@@ -315,6 +330,17 @@ export function AgentWorkspacePage() {
 
   // Right dockable panel (rdev style: Desktop / Terminal / Files / Telemetry + drag resize + full width)
   const [rightTab, setRightTab] = useState<RightPanelTab>(null);
+  const prevRightTabRef = useRef<RightPanelTab>(null);
+  useEffect(() => {
+    const wasOpen = prevRightTabRef.current !== null;
+    const isOpen = rightTab !== null;
+    prevRightTabRef.current = rightTab;
+    // Give the chat + live device panel room on standard desktop widths (< 1600px)
+    // by folding the Agent thread sidebar when the secondary panel opens.
+    if (!wasOpen && isOpen && typeof window !== 'undefined' && window.innerWidth < 1600) {
+      setSidebarOpen(false);
+    }
+  }, [rightTab]);
   const [fileTabState, setFileTabState] = useState<FileTabState>(EMPTY_FILE_TABS);
   const [panelDeviceId, setPanelDeviceId] = useState<number>(0);
   const [panelPickerOpen, setPanelPickerOpen] = useState(false);
@@ -371,11 +397,28 @@ export function AgentWorkspacePage() {
     const onKeyDown = (event: KeyboardEvent) => {
       if (!shouldTogglePanel(event)) return;
       event.preventDefault();
-      setRightTab((prev) => (prev ? null : 'files'));
+      setRightTab((prev) => {
+        if (prev && streamingRef.current) {
+          setLinkage((cur) => pauseAutoFollow(cur));
+        }
+        return prev ? null : 'files';
+      });
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
+
+  // Workspace panel linkage (Auto-Follow + CUA read-only observe mode + file refresh)
+  const [linkage, setLinkage] = useState<PanelLinkageState>(() =>
+    createPanelLinkageState(loadAutoFollowPreference()),
+  );
+  const linkageRef = useRef(linkage);
+  linkageRef.current = linkage;
+  const narrowRef = useRef(narrow);
+  narrowRef.current = narrow;
+  const streamingRef = useRef(false);
+  const [fileRefreshVersions, setFileRefreshVersions] = useState<Record<string, number>>({});
+  const hintTimerRef = useRef<number | null>(null);
 
   // Composer & live rdev TurnItem state
   const [input, setInput] = useComposerTextDraft(composerDraftKey(activeThreadId));
@@ -387,6 +430,7 @@ export function AgentWorkspacePage() {
   );
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [streaming, setStreaming] = useState(false);
+  streamingRef.current = streaming;
   const [reconnecting, setReconnecting] = useState(false);
   const [streamError, setStreamError] = useState<string | null>(null);
   const [scopeSaving, setScopeSaving] = useState(false);
@@ -479,6 +523,11 @@ export function AgentWorkspacePage() {
       setOlderMessages([]);
       setOlderHasMore(null);
       setHistoryLoading(false);
+      if (hintTimerRef.current !== null) {
+        window.clearTimeout(hintTimerRef.current);
+        hintTimerRef.current = null;
+      }
+      setLinkage((prev) => resetTurnLinkage(prev));
     }
     streamThreadRef.current = activeThreadId;
   }, [activeThreadId]);
@@ -509,6 +558,10 @@ export function AgentWorkspacePage() {
   useEffect(() => () => {
     abortRef.current?.abort();
     abortRef.current = null;
+    if (hintTimerRef.current !== null) {
+      window.clearTimeout(hintTimerRef.current);
+      hintTimerRef.current = null;
+    }
   }, []);
 
   const settleStream = useCallback(async (tid: number, controller: AbortController) => {
@@ -654,7 +707,11 @@ export function AgentWorkspacePage() {
   ]);
 
   const createMut = useMutation({
-    mutationFn: () => createAgentThread(token, { title: '新对话', deviceIds: selectedDeviceIds }),
+    mutationFn: (deviceIdsOverride?: number[]) =>
+      createAgentThread(token, {
+        title: '新对话',
+        deviceIds: deviceIdsOverride ?? selectedDeviceIds,
+      }),
     onSuccess: (thread) => {
       void qc.invalidateQueries({ queryKey: ['ops-agent-threads'] });
       setActiveThreadId(thread.id);
@@ -805,7 +862,7 @@ export function AgentWorkspacePage() {
         desc: '开始一个新的会话',
         icon: 'plus',
         run: () => {
-          createMut.mutate();
+          createMut.mutate(undefined);
           return true;
         },
       },
@@ -907,6 +964,54 @@ export function AgentWorkspacePage() {
     setInput((prev) => (prev ? `${prev}\n${snippet}\n` : `${snippet}\n`));
   };
 
+  const applyWorkspaceHint = useCallback(
+    (hint: AgentToolUIHint) => {
+      if (hint.deviceId) {
+        setPanelDeviceId(hint.deviceId);
+      }
+      if (hint.panel === 'file' && hint.path) {
+        setFileTabState((prev) => {
+          const base =
+            prev.threadId === activeThreadId
+              ? prev
+              : { threadId: activeThreadId, tabs: [], active: null };
+          const tabs = base.tabs.includes(hint.path!) ? base.tabs : [...base.tabs, hint.path!];
+          return { threadId: activeThreadId, tabs, active: hint.path! };
+        });
+        setRightTab('file');
+        return;
+      }
+      if (hint.panel !== 'file') {
+        setRightTab(hint.panel);
+      }
+    },
+    [activeThreadId],
+  );
+
+  const scheduleWorkspaceHint = useCallback(
+    (hint: AgentToolUIHint, immediate: boolean) => {
+      if (hintTimerRef.current !== null) {
+        window.clearTimeout(hintTimerRef.current);
+        hintTimerRef.current = null;
+      }
+      if (immediate) {
+        applyWorkspaceHint(hint);
+        return;
+      }
+      hintTimerRef.current = window.setTimeout(() => {
+        hintTimerRef.current = null;
+        applyWorkspaceHint(hint);
+      }, 200);
+    },
+    [applyWorkspaceHint],
+  );
+
+  const markManualPanelInteraction = useCallback(() => {
+    if (streamingRef.current) {
+      setLinkage((prev) => pauseAutoFollow(prev));
+    }
+  }, []);
+
   const applyAgentEvent = useCallback((ev: AgentStreamEvent) => {
     const now = Date.now();
     setTodos((prev) => applyTodosEvent(prev, ev));
@@ -916,10 +1021,26 @@ export function AgentWorkspacePage() {
     setQueue((prev) => applyQueueEvent(prev, ev));
     setSubagents((prev) => applySubagentEvent(prev, ev));
     setLiveTurn((prev) => applyTurnEvent(prev, ev, now));
+
+    const decision = applyUIHintEvent(linkageRef.current, ev, { narrow: narrowRef.current });
+    if (decision.next !== linkageRef.current) {
+      linkageRef.current = decision.next;
+      setLinkage(decision.next);
+    }
+    if (decision.invalidateFile) {
+      const { deviceId, path } = decision.invalidateFile;
+      invalidateAgentFilePreviewCache(deviceId, path);
+      const key = `${deviceId}:${path}`;
+      setFileRefreshVersions((prev) => ({ ...prev, [key]: (prev[key] ?? 0) + 1 }));
+    }
+    if (decision.applyHint) {
+      scheduleWorkspaceHint(decision.applyHint, ev.type === 'approval_request');
+    }
+
     if (ev.type === 'error') {
       appToast.error(ev.message || '智能体执行出错');
     }
-  }, []);
+  }, [scheduleWorkspaceHint]);
   applyAgentEventRef.current = applyAgentEvent;
 
   const queueAction = useCallback(
@@ -1021,6 +1142,7 @@ export function AgentWorkspacePage() {
     }
     setComposerError('');
     setStreamError(null);
+    setLinkage((prev) => resetTurnLinkage(prev));
 
     if (
       !overrideText &&
@@ -1256,17 +1378,74 @@ export function AgentWorkspacePage() {
     ? (devices.find((d) => d.id === effectivePanelDeviceId) ?? null)
     : null;
 
+  const followStatus = getAutoFollowStatus(linkage);
+  const desktopObserveOnly = isDesktopObserveActive(linkage, effectivePanelDeviceId || null);
+  const pendingHintDeviceName = linkage.pendingHint?.deviceId
+    ? devices.find((d) => d.id === linkage.pendingHint?.deviceId)?.name
+    : undefined;
+
+  const handleToggleAutoFollow = () => {
+    const res = toggleAutoFollow(linkageRef.current);
+    linkageRef.current = res.next;
+    setLinkage(res.next);
+    saveAutoFollowPreference(res.next.followEnabled);
+    if (res.applyHint) {
+      scheduleWorkspaceHint(res.applyHint, true);
+    }
+  };
+
+  const linkageBannerNode = linkage.pendingHint ? (
+    <div
+      data-agent-linkage-banner=""
+      className="flex shrink-0 items-center justify-between gap-2 border-b border-border-seam bg-primary/10 px-3.5 py-1.5 text-xs text-foreground"
+    >
+      <span className="inline-flex min-w-0 items-center gap-1.5 truncate">
+        <Icon name="eye" className="size-3.5 shrink-0 text-primary" />
+        <span className="truncate">
+          智能体正在操作 {formatUIHintLabel(linkage.pendingHint, pendingHintDeviceName)}
+        </span>
+      </span>
+      <Button
+        kind="secondary"
+        className="h-6 shrink-0 px-2 text-2xs"
+        onClick={() => {
+          const res = resumeAutoFollow(linkageRef.current);
+          linkageRef.current = res.next;
+          setLinkage(res.next);
+          saveAutoFollowPreference(true);
+          if (res.applyHint) {
+            scheduleWorkspaceHint(res.applyHint, true);
+          }
+        }}
+      >
+        立即查看
+      </Button>
+    </div>
+  ) : null;
+
   const rightPanelNode = rightTab ? (
           <AgentRightPanel
             tab={rightTab}
-            onTabChange={setRightTab}
+            onTabChange={(nextTab) => {
+              markManualPanelInteraction();
+              setRightTab(nextTab);
+            }}
             widthPct={panelWidthPct}
             dock={panelDock}
             onDockChange={setPanelDock}
             expanded={panelExpanded}
             fileTabs={fileTabs}
             filePath={rightFilePath}
+            fileRefreshVersions={fileRefreshVersions}
+            autoFollowStatus={followStatus}
+            onToggleAutoFollow={handleToggleAutoFollow}
+            desktopObserveOnly={desktopObserveOnly}
+            desktopObserveReason={linkage.observeReason}
+            onExitDesktopObserveOnly={() => {
+              setLinkage((prev) => exitDesktopObserveOnly(prev));
+            }}
             onSelectFile={(path) => {
+              markManualPanelInteraction();
               setFileTabState((prev) =>
                 prev.threadId === activeThreadId ? { ...prev, active: path } : prev,
               );
@@ -1299,6 +1478,7 @@ export function AgentWorkspacePage() {
             full={panelFull}
             onToggleFull={() => setPanelFull((v) => !v)}
             onClose={() => {
+              markManualPanelInteraction();
               setPanelFull(false);
               setRightTab(null);
             }}
@@ -1352,7 +1532,8 @@ export function AgentWorkspacePage() {
             void persistSelectedDevices(ids);
           }}
           onRefreshDevices={refreshDevices}
-          onNewThread={() => createMut.mutate()}
+          onNewThread={() => createMut.mutate(undefined)}
+          onNewThreadForDevice={(deviceId) => createMut.mutate([deviceId])}
           onSelectThread={(id) => {
             setActiveThreadId(id);
             setManagementError('');
@@ -1393,10 +1574,16 @@ export function AgentWorkspacePage() {
 
         {!panelExpanded && (
           <AgentChatPane
+            topBanner={linkageBannerNode}
             sidebarOpen={sidebarOpen}
             onToggleSidebar={() => setSidebarOpen((v) => !v)}
             rightPanelOpen={rightTab !== null}
-            onToggleRightPanel={() => setRightTab((prev) => (prev ? null : 'files'))}
+            onToggleRightPanel={() => {
+              setRightTab((prev) => {
+                if (prev) markManualPanelInteraction();
+                return prev ? null : 'files';
+              });
+            }}
             serviceEnabled={Boolean(st.enabled)}
             modelName={st.model || ''}
             models={modelsQuery.data?.models ?? []}
@@ -1588,6 +1775,7 @@ export function AgentWorkspacePage() {
                 selectedId={effectivePanelDeviceId ? String(effectivePanelDeviceId) : ''}
                 allowDrag={false}
                 onSelect={(id) => {
+                  markManualPanelInteraction();
                   setPanelDeviceId(Number(id));
                   setPanelPickerOpen(false);
                 }}

@@ -109,6 +109,13 @@ export interface DockableDevicePanelProps {
   renderFilePreview?: (path: string) => ReactNode;
   /** Optional slot to render the remote path browser dialog content. */
   renderPathBrowser?: (close: () => void) => ReactNode;
+  /** Optional Auto-Follow linkage toggle placed inside the panel actions menu. */
+  autoFollowStatus?: 'following' | 'paused' | 'disabled';
+  onToggleAutoFollow?: () => void;
+  /** Put the embedded DesktopWorkspace into read-only observe mode (e.g. during Agent CUA). */
+  desktopObserveOnly?: boolean;
+  desktopObserveReason?: string;
+  onExitDesktopObserveOnly?: () => void;
   full: boolean;
   onToggleFull: () => void;
   onClose: () => void;
@@ -138,6 +145,11 @@ export function DockableDevicePanel({
   onReorderFiles,
   renderFilePreview,
   renderPathBrowser,
+  autoFollowStatus,
+  onToggleAutoFollow,
+  desktopObserveOnly,
+  desktopObserveReason,
+  onExitDesktopObserveOnly,
   full,
   onToggleFull,
   onClose,
@@ -259,42 +271,72 @@ export function DockableDevicePanel({
           </div>
 
           <div className="flex min-w-0 shrink-0 items-center gap-0.5">
-            <Button
-              kind="quiet"
-              className="h-7 min-w-0 max-w-44 gap-1.5 px-2 text-xs"
-              onClick={onOpenDevicePicker}
-              aria-label="切换面板设备"
-              title={
-                deviceRow
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  kind="quiet"
+                  className="h-7 shrink-0 gap-1 px-1.5 text-xs"
+                  onClick={onOpenDevicePicker}
+                  aria-label="切换面板设备"
+                >
+                  {deviceRow ? (
+                    <OsIcon osName={deviceRow.osName} className="size-3.5 shrink-0" />
+                  ) : (
+                    <Icon name="device" className="size-3.5 shrink-0" />
+                  )}
+                  {deviceRow && (
+                    <StatusDot online={Boolean(deviceRow.online)} className="size-1.5 shrink-0" />
+                  )}
+                  <Icon name="down" className="size-3 shrink-0 text-muted-foreground" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>
+                {deviceRow
                   ? `切换面板设备：${deviceRow.name}（${deviceRow.online ? '在线' : '离线'}）`
-                  : '选择面板设备'
-              }
-            >
-              {deviceRow ? (
-                <OsIcon osName={deviceRow.osName} className="size-3.5 shrink-0" />
-              ) : (
-                <Icon name="device" className="size-3.5 shrink-0" />
-              )}
-              <span className="truncate">{deviceRow?.name ?? '选择设备'}</span>
-              {deviceRow && (
-                <StatusDot online={Boolean(deviceRow.online)} className="size-1.5 shrink-0" />
-              )}
-              <Icon name="down" className="size-3 shrink-0 text-muted-foreground" />
-            </Button>
+                  : '选择面板设备'}
+              </TooltipContent>
+            </Tooltip>
 
-            {(renderPathBrowser || onDockChange) && (
+            {(renderPathBrowser || onDockChange || onToggleAutoFollow) && (
               <DropdownMenu modal={false}>
                 <DropdownMenuTrigger asChild>
                   <Button
                     kind="quiet"
                     size="icon"
+                    data-agent-auto-follow={autoFollowStatus}
                     aria-label="面板操作"
                     title={`面板操作（当前${DOCK_LABELS[dock]}）`}
                   >
                     <Icon name="more" size={15} />
                   </Button>
                 </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="min-w-44">
+                <DropdownMenuContent align="end" className="min-w-48">
+                  {onToggleAutoFollow && (
+                    <>
+                      <DropdownMenuItem onSelect={onToggleAutoFollow}>
+                        <Icon
+                          name={autoFollowStatus === 'disabled' ? 'eyeOff' : 'eye'}
+                          className={cn(
+                            'size-4',
+                            autoFollowStatus === 'following'
+                              ? 'text-primary'
+                              : autoFollowStatus === 'paused'
+                                ? 'text-warning-text'
+                                : 'text-muted-foreground',
+                          )}
+                        />
+                        <span className="flex-1">
+                          {autoFollowStatus === 'paused'
+                            ? '恢复跟随智能体'
+                            : '跟随智能体自动切换'}
+                        </span>
+                        {autoFollowStatus === 'following' && (
+                          <Icon name="check" className="size-3.5 shrink-0 text-primary" />
+                        )}
+                      </DropdownMenuItem>
+                      {(renderPathBrowser || onDockChange) && <DropdownMenuSeparator />}
+                    </>
+                  )}
                   {renderPathBrowser && (
                     <DropdownMenuItem
                       disabled={!effectiveDeviceId}
@@ -370,33 +412,46 @@ export function DockableDevicePanel({
         {/* Panel content */}
         <div
           className={
-            tab === 'file'
-              ? 'flex min-h-0 flex-1 flex-col px-4 py-3'
-              : 'min-h-0 flex-1 overflow-auto px-4 py-3'
+            tab === 'desktop' || tab === 'terminal'
+              ? 'flex min-h-0 flex-1 flex-col overflow-hidden'
+              : tab === 'file'
+                ? 'flex min-h-0 flex-1 flex-col px-4 py-3'
+                : 'min-h-0 flex-1 overflow-auto px-4 py-3'
           }
         >
           {tab === 'file' && filePath && renderFilePreview ? (
             renderFilePreview(filePath)
           ) : !effectiveDeviceId ? (
-            <Feedback title="暂无可用设备">请先接入至少一台设备。</Feedback>
+            <div className="p-4">
+              <Feedback title="暂无可用设备">请先接入至少一台设备。</Feedback>
+            </div>
           ) : deviceDetailLoading ? (
-            <PanelLoadingSkeleton variant={skeletonVariant} compact label="正在加载设备工作区…" />
+            <div className="p-4">
+              <PanelLoadingSkeleton variant={skeletonVariant} compact label="正在加载设备工作区…" />
+            </div>
           ) : deviceDetail ? (
             <Suspense
-              fallback={<PanelLoadingSkeleton variant={skeletonVariant} compact label="正在加载模块…" />}
+              fallback={
+                <div className="p-4">
+                  <PanelLoadingSkeleton variant={skeletonVariant} compact label="正在加载模块…" />
+                </div>
+              }
             >
               {tab === 'desktop' ? (
                 <DesktopWorkspace
                   device={deviceDetail}
                   online={Boolean(deviceRow?.online)}
-                  immersive={false}
-                  onToggleImmersive={() => {}}
+                  embedded
+                  observeOnly={desktopObserveOnly}
+                  observeReason={desktopObserveReason}
+                  onExitObserveOnly={onExitDesktopObserveOnly}
                 />
               ) : tab === 'terminal' ? (
                 <TerminalWorkspace
                   device={deviceDetail}
                   online={Boolean(deviceRow?.online)}
                   devices={devices}
+                  embedded
                 />
               ) : tab === 'files' ? (
                 <FilesWorkspace device={deviceDetail} online={Boolean(deviceRow?.online)} compact />

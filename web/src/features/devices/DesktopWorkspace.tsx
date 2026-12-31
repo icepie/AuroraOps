@@ -84,12 +84,22 @@ export function DesktopWorkspace({
   device,
   online,
   immersive = false,
+  embedded = false,
   onToggleImmersive,
+  observeOnly = false,
+  observeReason,
+  onExitObserveOnly,
 }: {
   device: Device;
   online: boolean;
   immersive?: boolean;
+  /** Render edge-to-edge without outer Card chrome and with a compact single-row toolbar. */
+  embedded?: boolean;
   onToggleImmersive?: () => void;
+  /** External read-only observe mode (e.g. while Agent runs CUA operations). */
+  observeOnly?: boolean;
+  observeReason?: string;
+  onExitObserveOnly?: () => void;
 }) {
   const { session } = useSession();
   const token = session?.token ?? '';
@@ -249,11 +259,17 @@ export function DesktopWorkspace({
     }
   }, []);
 
+  const observeOnlyRef = useRef(observeOnly);
+  observeOnlyRef.current = observeOnly;
+  const effectiveControl = !observeOnly && settings.control;
+
   const controlling =
-    state === 'connected' && settings.control && (protocol !== 'mjpeg' || !meta?.viewOnly);
+    state === 'connected' && effectiveControl && (protocol !== 'mjpeg' || !meta?.viewOnly);
 
   const isInputAllowed = useCallback(() => {
-    if (stateRef.current !== 'connected' || !settingsRef.current.control) return false;
+    if (observeOnlyRef.current || stateRef.current !== 'connected' || !settingsRef.current.control) {
+      return false;
+    }
     if (protocolRef.current === 'mjpeg' && metaRef.current?.viewOnly) return false;
     return wsRef.current?.readyState === WebSocket.OPEN;
   }, []);
@@ -676,8 +692,8 @@ export function DesktopWorkspace({
   }, [sendRaw]);
 
   useEffect(() => {
-    if (!settings.control) releaseAllKeys();
-  }, [settings.control, releaseAllKeys]);
+    if (!effectiveControl) releaseAllKeys();
+  }, [effectiveControl, releaseAllKeys]);
 
   const sendSpecialKeyCombo = (combo: (typeof SPECIAL_KEYS)[number]) => {
     if (!controlling) return;
@@ -1920,11 +1936,15 @@ export function DesktopWorkspace({
   const gpuObjectFit =
     settings.fit === 'actual' ? 'none' : settings.gpuStretch ? 'fill' : 'contain';
 
+  const Shell = embedded ? 'div' : Card;
+
   return (
-    <Card
+    <Shell
       className={cn(
-        'flex min-h-[520px] flex-col overflow-hidden',
-        immersive ? 'h-[calc(100vh-5rem)]' : 'h-[calc(100vh-8.25rem)]',
+        'flex flex-col overflow-hidden',
+        embedded
+          ? 'h-full min-h-0 flex-1 bg-background'
+          : cn('min-h-[520px]', immersive ? 'h-[calc(100vh-5rem)]' : 'h-[calc(100vh-8.25rem)]'),
       )}
       data-desktop-workspace=""
       data-desktop-protocol={protocol}
@@ -1933,6 +1953,7 @@ export function DesktopWorkspace({
       <DesktopToolbar
         deviceName={device.name}
         immersive={immersive}
+        compact={embedded}
         online={online}
         isOfflineIdle={isOfflineIdle}
         state={state}
@@ -1986,6 +2007,36 @@ export function DesktopWorkspace({
           setConnectSeq((s) => s + 1);
         }}
       />
+
+      {/* CUA / Agent read-only observation banner */}
+      {observeOnly && (
+        <div
+          data-desktop-observe-banner=""
+          className="flex items-center justify-between gap-2 border-b border-border-seam bg-primary/10 px-3 py-1.5 text-xs text-foreground"
+        >
+          <span className="inline-flex min-w-0 flex-1 items-center gap-2">
+            <span className="inline-flex shrink-0 items-center gap-1 rounded bg-primary/15 px-1.5 py-0.5 font-medium text-primary">
+              <Icon name="eye" className="size-3.5" />
+              <span>观察模式 · 仅查看</span>
+            </span>
+            <span className="min-w-0 truncate text-muted-foreground">
+              {observeReason || '智能体正在操作桌面，键鼠输入已暂时锁定以避免误触'}
+            </span>
+          </span>
+          {onExitObserveOnly && (
+            <Button
+              kind="secondary"
+              className="h-6 shrink-0 px-2 text-2xs"
+              onClick={() => {
+                onExitObserveOnly();
+                if (!settings.control) updateSettings({ control: true });
+              }}
+            >
+              开启键鼠控制
+            </Button>
+          )}
+        </div>
+      )}
 
       {/* Row 2: Collapsible Display & Control Options Panel */}
       {settingsOpen && (
@@ -2143,7 +2194,14 @@ export function DesktopWorkspace({
           deviceName={device.name}
           frameLine={frameLine}
           controlling={controlling}
-          onToggleControl={() => updateSettings({ control: !settings.control })}
+          onToggleControl={() => {
+            if (observeOnly) {
+              onExitObserveOnly?.();
+              if (!settings.control) updateSettings({ control: true });
+              return;
+            }
+            updateSettings({ control: !settings.control });
+          }}
           scaleMode={scaleMode}
           onScaleModeChange={handleScaleModeChange}
           showAudio={protocol === 'airhand'}
@@ -2239,7 +2297,7 @@ export function DesktopWorkspace({
           <AirhandDesktopStage
             wsUrl={airhandWsUrl}
             token={token}
-            controlEnabled={settings.control && hasFrame}
+            controlEnabled={effectiveControl && hasFrame}
             fit={scaleMode}
             fullscreen={isFullscreen}
             quality={airhandQuality}
@@ -2318,6 +2376,6 @@ export function DesktopWorkspace({
           sendInput={sendInput}
         />
       </div>
-    </Card>
+    </Shell>
   );
 }

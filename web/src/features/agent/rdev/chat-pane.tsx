@@ -1,5 +1,5 @@
 /* Adapted from rdev/web/ui/components/agent/chat-pane.tsx (get-bb/bb ChatPaneView + ComposerBox). */
-import { Fragment, useEffect, useRef, useState, type RefObject } from 'react';
+import { Fragment, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Link } from 'react-router-dom';
 import type {
   AgentImageAttachment,
@@ -170,6 +170,8 @@ export interface AgentChatPaneProps {
   onRecoverHistory?: () => void;
   /* Persistent stream error shown above the transcript until cleared. */
   connectionError?: string | null;
+  /* Optional slim banner rendered directly below the header (keeps 3-pane header seam aligned). */
+  topBanner?: ReactNode;
   /* Clear the active thread's messages but keep the thread itself. */
   onResetThread?: () => void;
   /* Live delegated subagent runs for the active stream. */
@@ -284,6 +286,7 @@ export function AgentChatPane({
   onEditForkMessage,
   onRecoverHistory,
   connectionError,
+  topBanner,
   onResetThread,
   subagents = [],
   onCancelSubagent,
@@ -465,6 +468,7 @@ export function AgentChatPane({
         </div>
       </header>
 
+      {topBanner}
       {connectionError && <AgentConnectionError message={connectionError} t={agentT} />}
 
       {/* Transcript (bb ConversationTimeline) */}

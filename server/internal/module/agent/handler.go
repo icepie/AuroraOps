@@ -769,12 +769,16 @@ func (h *Handler) Chat(c *gin.Context) {
 	if permMode != "auto" {
 		approveFn = func(tc agent.ToolCall, args json.RawMessage) (bool, error) {
 			appID := newInteractionID()
-			ch := run.registerApproval(appID, gin.H{
+			payload := gin.H{
 				"id":      appID,
 				"name":    tc.Name,
 				"args":    string(args),
 				"summary": tc.Summary,
-			})
+			}
+			if hint := deriveToolUIHint(tc.Name, args, deps, uiHintPhaseApproval, false); hint != nil {
+				payload["uiHint"] = hint
+			}
+			ch := run.registerApproval(appID, payload)
 			if ch == nil {
 				return true, nil
 			}
@@ -856,6 +860,7 @@ func (h *Handler) Chat(c *gin.Context) {
 		}()
 
 		run.publish("user_message", gin.H{"text": prompt})
+		toolArgsByID := make(map[string]json.RawMessage)
 		_, runErr := sess.RunTurnWithSteering(runCtx, prompt, req.Images, effort, func(ev agent.Event) {
 			switch ev.Type {
 			case agent.EventAssistantStart:
@@ -867,20 +872,33 @@ func (h *Handler) Chat(c *gin.Context) {
 			case agent.EventTextDelta:
 				run.publish("text_delta", gin.H{"delta": ev.Text})
 			case agent.EventToolStart:
-				run.publish("tool_start", gin.H{
+				if ev.ToolID != "" {
+					toolArgsByID[ev.ToolID] = ev.ToolArgs
+				}
+				payload := gin.H{
 					"id":      ev.ToolID,
 					"name":    ev.ToolName,
 					"args":    string(ev.ToolArgs),
 					"summary": ev.Summary,
-				})
+				}
+				if hint := deriveToolUIHint(ev.ToolName, ev.ToolArgs, deps, uiHintPhaseToolStart, false); hint != nil {
+					payload["uiHint"] = hint
+				}
+				run.publish("tool_start", payload)
 			case agent.EventToolEnd:
-				run.publish("tool_end", gin.H{
+				rawArgs := toolArgsByID[ev.ToolID]
+				delete(toolArgsByID, ev.ToolID)
+				payload := gin.H{
 					"id":      ev.ToolID,
 					"name":    ev.ToolName,
 					"result":  ev.ToolResult,
 					"diff":    ev.Diff,
 					"isError": ev.IsError,
-				})
+				}
+				if hint := deriveToolUIHint(ev.ToolName, rawArgs, deps, uiHintPhaseToolEnd, ev.IsError); hint != nil {
+					payload["uiHint"] = hint
+				}
+				run.publish("tool_end", payload)
 			case agent.EventTodo:
 				run.publish("todo", gin.H{"todos": json.RawMessage(ev.ToolResult)})
 			case agent.EventDone:

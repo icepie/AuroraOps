@@ -46,6 +46,27 @@ export {
 } from './stream-transitions';
 export { removePath, reorderPaths } from './panel-tabs';
 export { shouldTogglePanel } from './panel-shortcut';
+export { invalidateAgentFilePreviewCache } from './agent-file-preview';
+export {
+  AUTO_FOLLOW_STORAGE_KEY,
+  applyUIHintEvent,
+  createPanelLinkageState,
+  exitDesktopObserveOnly,
+  extractUIHint,
+  formatCuaObserveReason,
+  formatUIHintLabel,
+  getAutoFollowStatus,
+  isDesktopObserveActive,
+  loadAutoFollowPreference,
+  pauseAutoFollow,
+  resetTurnLinkage,
+  resumeAutoFollow,
+  saveAutoFollowPreference,
+  toggleAutoFollow,
+  type AutoFollowStatus,
+  type LinkageDecision,
+  type PanelLinkageState,
+} from './panel-linkage';
 export { AgentConnectionError } from './connection-error';
 export {
   MAX_IMAGES,

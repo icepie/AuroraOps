@@ -103,16 +103,25 @@ export interface AgentImageAttachment {
   previewUrl?: string;
 }
 
+export interface AgentToolUIHint {
+  panel: 'desktop' | 'files' | 'file' | 'telemetry' | 'terminal';
+  deviceId?: number;
+  path?: string;
+  cuaTool?: string;
+  viewOnly?: boolean;
+  refresh?: boolean;
+}
+
 export type AgentStreamEvent =
   | { type: 'user_message'; text: string }
   | { type: 'assistant_start'; messageId: string }
   | { type: 'user_input'; messageId: string; text: string }
   | { type: 'reasoning'; delta: string }
   | { type: 'text_delta'; delta: string }
-  | { type: 'tool_start'; id: string; name: string; args: string; summary?: string }
-  | { type: 'tool_end'; id: string; name: string; result: string; diff?: string; isError?: boolean }
+  | { type: 'tool_start'; id: string; name: string; args: string; summary?: string; uiHint?: AgentToolUIHint }
+  | { type: 'tool_end'; id: string; name: string; result: string; diff?: string; isError?: boolean; uiHint?: AgentToolUIHint }
   | { type: 'todo'; todos: Array<{ content: string; status: string; blocker?: string }> }
-  | { type: 'approval_request'; id: string; name: string; args: string; summary?: string }
+  | { type: 'approval_request'; id: string; name: string; args: string; summary?: string; uiHint?: AgentToolUIHint }
   | { type: 'approval_resolved'; id: string; decision: string }
   | {
       type: 'ask_request';

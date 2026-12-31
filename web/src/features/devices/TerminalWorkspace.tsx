@@ -117,10 +117,13 @@ export function TerminalWorkspace({
   device,
   online,
   devices,
+  embedded = false,
 }: {
   device: Device;
   online: boolean;
   devices?: Device[];
+  /** Render edge-to-edge without outer Card chrome when embedded inside a secondary side panel. */
+  embedded?: boolean;
 }) {
   const { session } = useSession();
   const token = session?.token ?? '';
@@ -557,8 +560,16 @@ export function TerminalWorkspace({
     tab.term.focus();
   };
 
+  const Shell = embedded ? 'div' : Card;
+
   return (
-    <Card className="flex h-[calc(100vh-14.5rem)] min-h-[480px] flex-col overflow-hidden bg-sidebar">
+    <Shell
+      className={
+        embedded
+          ? 'flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-sidebar'
+          : 'flex h-[calc(100vh-14.5rem)] min-h-[480px] flex-col overflow-hidden bg-sidebar'
+      }
+    >
       <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
         <SplitContainer
           root={splitLayout.root}
@@ -841,6 +852,6 @@ export function TerminalWorkspace({
           </button>
         ))}
       </div>
-    </Card>
+    </Shell>
   );
 }

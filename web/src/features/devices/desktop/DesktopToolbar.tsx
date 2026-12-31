@@ -17,6 +17,8 @@ import type { DesktopState } from './desktop-helpers';
 export interface DesktopToolbarProps {
   deviceName: string;
   immersive: boolean;
+  /** Compact single-row mode when embedded inside a secondary side panel. */
+  compact?: boolean;
   online: boolean;
   isOfflineIdle: boolean;
   state: DesktopState;
@@ -55,6 +57,7 @@ export interface DesktopToolbarProps {
 export function DesktopToolbar({
   deviceName,
   immersive,
+  compact = false,
   online,
   isOfflineIdle,
   state,
@@ -90,8 +93,13 @@ export function DesktopToolbar({
   onReconnect,
 }: DesktopToolbarProps) {
   return (
-    <div className="flex min-h-[42px] flex-wrap items-center justify-between gap-x-2.5 gap-y-1.5 border-b border-border-seam bg-sidebar/95 px-3 py-1.5">
-      <div className="flex flex-wrap items-center gap-2 text-xs">
+    <div
+      className={cn(
+        'flex items-center justify-between gap-2 border-b border-border-seam bg-sidebar/95 px-3 py-1.5',
+        compact ? 'min-h-[38px] flex-nowrap overflow-x-auto no-scrollbar' : 'min-h-[42px] flex-wrap gap-x-2.5 gap-y-1.5',
+      )}
+    >
+      <div className={cn('flex items-center gap-2 text-xs', compact ? 'min-w-0 shrink-0 flex-nowrap' : 'flex-wrap')}>
         <Badge dot tone={statusTone}>
           {statusLabel}
         </Badge>
@@ -188,30 +196,34 @@ export function DesktopToolbar({
             </span>
           </Button>
         )}
-        <Tooltip label="将本地剪贴板文本发送到远程设备">
-          <Button
-            kind="quiet"
-            size="icon"
-            aria-label="发送剪贴板"
-            disabled={state !== 'connected'}
-            onClick={onClipboardPush}
-            className="size-7"
-          >
-            <Icon name="export" size={14} />
-          </Button>
-        </Tooltip>
-        <Tooltip label="读取远程设备剪贴板文本到本地">
-          <Button
-            kind="quiet"
-            size="icon"
-            aria-label="读取剪贴板"
-            disabled={state !== 'connected'}
-            onClick={onClipboardPull}
-            className="size-7"
-          >
-            <Icon name="copy" size={14} />
-          </Button>
-        </Tooltip>
+        {!compact && (
+          <>
+            <Tooltip label="将本地剪贴板文本发送到远程设备">
+              <Button
+                kind="quiet"
+                size="icon"
+                aria-label="发送剪贴板"
+                disabled={state !== 'connected'}
+                onClick={onClipboardPush}
+                className="size-7"
+              >
+                <Icon name="export" size={14} />
+              </Button>
+            </Tooltip>
+            <Tooltip label="读取远程设备剪贴板文本到本地">
+              <Button
+                kind="quiet"
+                size="icon"
+                aria-label="读取剪贴板"
+                disabled={state !== 'connected'}
+                onClick={onClipboardPull}
+                className="size-7"
+              >
+                <Icon name="copy" size={14} />
+              </Button>
+            </Tooltip>
+          </>
+        )}
         <Tooltip label="保存当前画面截图">
           <Button
             kind="quiet"
@@ -224,18 +236,26 @@ export function DesktopToolbar({
             <DesktopSvgIcon name="camera" size={14} />
           </Button>
         </Tooltip>
-        <span className="session-separator" aria-hidden="true" />
-        <DesktopScaleControl mode={scaleMode} onChange={onScaleModeChange} />
-        <Button
-          kind={settingsOpen ? 'secondary' : 'quiet'}
-          aria-expanded={settingsOpen}
-          onClick={onToggleSettings}
-          className="h-7 px-2 text-xs"
-        >
-          <Icon name="settings" size={13} />
-          <span>显示与控制</span>
-        </Button>
-        {onToggleImmersive && (
+        {!compact && (
+          <>
+            <span className="session-separator" aria-hidden="true" />
+            <DesktopScaleControl mode={scaleMode} onChange={onScaleModeChange} />
+          </>
+        )}
+        <Tooltip label="显示与控制设置">
+          <Button
+            kind={settingsOpen ? 'secondary' : 'quiet'}
+            size={compact ? 'icon' : 'standard'}
+            aria-label="显示与控制"
+            aria-expanded={settingsOpen}
+            onClick={onToggleSettings}
+            className={compact ? 'size-7' : 'h-7 px-2 text-xs'}
+          >
+            <Icon name="settings" size={13} />
+            {!compact && <span>显示与控制</span>}
+          </Button>
+        </Tooltip>
+        {!compact && onToggleImmersive && (
           <Tooltip label={immersive ? '退出沉浸视图，恢复设备列表' : '沉浸模式：扩大远程画面'}>
             <Button
               kind={immersive ? 'secondary' : 'quiet'}

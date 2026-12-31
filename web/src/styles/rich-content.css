@@ -1,4 +1,14 @@
-/* Shared rich-content styles (diff line accents & collapsible disclosure) used across Chat, Agent, and Preview views. */
+/* Shared rich-content styles (code highlight, diff line accents & collapsible disclosure) used across Chat, Agent, and Preview views. */
+
+.code-highlight {
+  font-family: var(--font-mono);
+  font-variant-ligatures: none;
+  tab-size: 2;
+}
+
+.code-highlight .sh__token--comment {
+  font-style: italic;
+}
 
 .code-highlight .sh__line--diff-add {
   background-color: color-mix(in oklab, #22c55e 14%, transparent);

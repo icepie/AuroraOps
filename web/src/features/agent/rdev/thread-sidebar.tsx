@@ -97,6 +97,20 @@ function threadTimestamp(value?: string): number {
   return Number.isFinite(ms) ? ms : 0;
 }
 
+function formatRelativeThreadTime(value?: string): string {
+  const ms = threadTimestamp(value);
+  if (!ms) return '';
+  const diffSec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
+  if (diffSec < 60) return '刚刚';
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m`;
+  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h`;
+  const days = Math.floor(diffSec / 86400);
+  if (days === 1) return '昨天';
+  if (days < 7) return `${days}天`;
+  const d = new Date(ms);
+  return `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
 export interface ThreadGroup {
   key: string;
   label: string;
@@ -136,6 +150,8 @@ export interface AgentThreadSidebarProps {
   onRefreshDevices: () => void;
 
   onNewThread: () => void;
+  /** Quick-create a thread scoped directly to one device from its group header. */
+  onNewThreadForDevice?: (deviceId: number) => void;
   onSelectThread: (threadId: number) => void;
   onRenameStart: (threadId: number) => void;
   onRenameCommit: (threadId: number, title: string) => boolean;
@@ -174,6 +190,7 @@ export function AgentThreadSidebar({
   onSelectDevices,
   onRefreshDevices,
   onNewThread,
+  onNewThreadForDevice,
   onSelectThread,
   onRenameStart,
   onRenameCommit,
@@ -205,6 +222,12 @@ export function AgentThreadSidebar({
     for (const d of devices) map.set(d.id, d);
     return map;
   }, [devices]);
+
+  const runningThreadCount = useMemo(
+    () =>
+      threads.filter((t) => (t.id === activeThreadId && streaming) || Boolean(t.running)).length,
+    [threads, activeThreadId, streaming],
+  );
 
   const filteredAndSortedThreads = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -367,9 +390,15 @@ export function AgentThreadSidebar({
         : [];
     const active = thread.id === activeThreadId;
     const scope =
-      ids.length === 0 ? '全部设备' : ids.length === 1 ? `#${ids[0]}` : `${ids.length} 台设备`;
+      ids.length === 0
+        ? '全部设备'
+        : ids.length === 1
+          ? (deviceMap.get(ids[0])?.name ?? `#${ids[0]}`)
+          : `${ids.length} 台设备`;
     const running = (active && streaming) || Boolean(thread.running);
     const isPinned = pinnedSet.has(String(thread.id)) || (thread.pinnedAt ?? 0) > 0;
+    const relTime = formatRelativeThreadTime(thread.updatedAt || thread.createdAt);
+    const showScopeSubline = sidebarView.organize === 'flat' || ids.length > 1;
 
     return (
       <div
@@ -378,7 +407,9 @@ export function AgentThreadSidebar({
         className={cn(
           'group/thread relative',
           SIDEBAR_ROW_CLASS,
-          active && 'bg-card font-medium text-foreground shadow-2xs ring-1 ring-inset ring-border-seam',
+          showScopeSubline && 'h-auto min-h-9 py-1.5',
+          active &&
+            'bg-primary/[0.08] font-medium text-foreground before:absolute before:inset-y-1.5 before:left-0 before:w-0.5 before:rounded-full before:bg-primary',
         )}
         onClick={() => {
           onSelectThread(thread.id);
@@ -396,25 +427,53 @@ export function AgentThreadSidebar({
           <button
             type="button"
             aria-pressed={active}
-            className="h-full min-w-0 flex-1 truncate text-left font-inherit focus-visible:outline focus-visible:outline-ring"
+            onDoubleClick={(e) => {
+              e.stopPropagation();
+              onRenameStart(thread.id);
+            }}
+            className="flex h-full min-w-0 flex-1 flex-col justify-center text-left font-inherit focus-visible:outline focus-visible:outline-ring"
           >
-            {thread.title || '新对话'}
+            <span className="flex min-w-0 items-center gap-1">
+              {isPinned && (
+                <Icon
+                  name="pin"
+                  className="size-3 shrink-0 text-muted-foreground/80"
+                  aria-hidden="true"
+                />
+              )}
+              <span className="min-w-0 flex-1 truncate">{thread.title || '新对话'}</span>
+            </span>
+            {showScopeSubline && (
+              <span className="mt-0.5 truncate text-[11px] font-normal text-subtle-foreground">
+                {scope}
+              </span>
+            )}
           </button>
         )}
         {!running && unreadThreads.has(thread.id) && (
           <span
             title="有新完成的消息"
             aria-label="未读"
-            className="size-2 shrink-0 rounded-full bg-timeline-accent"
+            className="size-1.5 shrink-0 rounded-full bg-timeline-accent"
           />
         )}
         {thread.waiting ? (
-          <span title="等待审批或回复" className="size-2 shrink-0 rounded-full bg-attention" />
+          <span
+            title="等待审批或回复"
+            className="inline-flex shrink-0 items-center gap-1 rounded bg-warning/15 px-1 py-0.5 text-[10px] font-medium text-warning-text"
+          >
+            <span className="size-1.5 animate-pulse rounded-full bg-warning" />
+            审批
+          </span>
         ) : running ? (
           <span
-            className="size-3.5 shrink-0 animate-spin rounded-full border-2 border-timeline-accent border-r-transparent"
+            className="size-3 shrink-0 animate-spin rounded-full border-2 border-timeline-accent border-r-transparent"
             aria-label="执行中"
           />
+        ) : relTime && renamingId !== thread.id ? (
+          <span className="shrink-0 font-mono text-[11px] tabular-nums text-subtle-foreground/80 group-hover/thread:hidden group-focus-within/thread:hidden">
+            {relTime}
+          </span>
         ) : null}
         {renamingId !== thread.id && (
           <DropdownMenu modal={false}>
@@ -422,11 +481,11 @@ export function AgentThreadSidebar({
               <button
                 type="button"
                 aria-label="会话操作"
-                className="flex size-7 shrink-0 items-center justify-center rounded-md text-subtle-foreground opacity-0 transition-opacity group-hover/thread:opacity-100 group-focus-within/thread:opacity-100 max-md:opacity-100 data-[state=open]:bg-state-active data-[state=open]:opacity-100 hover:bg-state-hover hover:text-muted-foreground"
+                className="hidden size-6 shrink-0 items-center justify-center rounded-md text-subtle-foreground transition-colors group-hover/thread:flex group-focus-within/thread:flex max-md:flex data-[state=open]:flex data-[state=open]:bg-state-active hover:bg-state-hover hover:text-muted-foreground"
                 onClick={(e) => e.stopPropagation()}
                 onPointerDown={(e) => e.stopPropagation()}
               >
-                <Icon name="more" className="size-4" />
+                <Icon name="more" className="size-3.5" />
               </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent side="right" align="start" sideOffset={8}>
@@ -663,6 +722,69 @@ export function AgentThreadSidebar({
           </p>
         )}
 
+        {/* Compact quick-filter & view strip below the flush h-12 header */}
+        <div className="flex shrink-0 items-center justify-between gap-1.5 border-b border-border-seam/70 px-2 py-1.5">
+          <div
+            role="group"
+            aria-label="会话筛选"
+            className="inline-flex items-center rounded-md bg-surface-recessed p-0.5 text-[11px]"
+          >
+            <button
+              type="button"
+              aria-pressed={sidebarView.showAll}
+              onClick={() => updateView({ showAll: true, showRunning: true })}
+              className={cn(
+                'cursor-pointer rounded px-2 py-0.5 font-medium transition-colors',
+                sidebarView.showAll
+                  ? 'bg-card text-foreground shadow-2xs'
+                  : 'text-muted-foreground hover:text-foreground',
+              )}
+            >
+              全部
+            </button>
+            <button
+              type="button"
+              aria-pressed={!sidebarView.showAll && sidebarView.showRunning}
+              onClick={() => updateView({ showAll: false, showRunning: true })}
+              className={cn(
+                'inline-flex cursor-pointer items-center gap-1 rounded px-2 py-0.5 font-medium transition-colors',
+                !sidebarView.showAll && sidebarView.showRunning
+                  ? 'bg-card text-foreground shadow-2xs'
+                  : 'text-muted-foreground hover:text-foreground',
+              )}
+            >
+              <span>运行中</span>
+              {runningThreadCount > 0 && (
+                <span className="rounded-full bg-timeline-accent/15 px-1 text-[10px] tabular-nums text-timeline-accent">
+                  {runningThreadCount}
+                </span>
+              )}
+            </button>
+          </div>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button
+                type="button"
+                aria-label={sidebarView.organize === 'device' ? '切换为平铺列表' : '切换为按设备分组'}
+                onClick={() =>
+                  updateView({
+                    organize: sidebarView.organize === 'device' ? 'flat' : 'device',
+                  })
+                }
+                className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground"
+              >
+                <Icon
+                  name={sidebarView.organize === 'device' ? 'layers' : 'rows2'}
+                  className="size-3.5"
+                />
+              </button>
+            </TooltipTrigger>
+            <TooltipContent>
+              {sidebarView.organize === 'device' ? '当前：按设备分组（点击切为平铺）' : '当前：平铺列表（点击按设备分组）'}
+            </TooltipContent>
+          </Tooltip>
+        </div>
+
         {/* Thread list body */}
         <div className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2 py-2">
           {pinnedThreads.length > 0 && (
@@ -721,6 +843,28 @@ export function AgentThreadSidebar({
                         )}
                       />
                     </button>
+                    {onNewThreadForDevice && group.key.startsWith('dev:') && (
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <button
+                            type="button"
+                            disabled={creating}
+                            aria-label={`在 ${group.label} 上新建对话`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              const devId = Number(group.key.slice(4));
+                              if (Number.isSafeInteger(devId) && devId > 0) {
+                                onNewThreadForDevice(devId);
+                              }
+                            }}
+                            className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-subtle-foreground opacity-0 transition-opacity group-hover/devhead:opacity-100 group-focus-within/devhead:opacity-100 hover:bg-state-hover hover:text-foreground disabled:opacity-40"
+                          >
+                            <Icon name="plus" className="size-3.5" />
+                          </button>
+                        </TooltipTrigger>
+                        <TooltipContent>在此设备上新建对话</TooltipContent>
+                      </Tooltip>
+                    )}
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
                         <button
@@ -789,8 +933,8 @@ export function AgentThreadSidebar({
           </div>
         )}
 
-        {/* Sidebar footer: Portal-backed device scope selector (never clipped by aside overflow-hidden) */}
-        <div className="flex shrink-0 items-center gap-1.5 border-t border-border-seam p-2 text-xs text-muted-foreground select-none">
+        {/* Sidebar footer: concise fleet status summary + Portal device scope picker */}
+        <div className="flex shrink-0 items-center gap-1.5 border-t border-border-seam px-2.5 py-2 text-xs text-muted-foreground select-none">
           <span
             className={cn(
               'size-1.5 shrink-0 rounded-full',
@@ -801,12 +945,13 @@ export function AgentThreadSidebar({
             <PopoverTrigger asChild>
               <button
                 type="button"
-                className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1 text-left transition-colors hover:bg-state-hover hover:text-foreground"
+                title={`当前范围：${selectedDeviceLabel}（点击调整设备范围）`}
+                className="flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-1.5 rounded-md px-1.5 py-1 text-left transition-colors hover:bg-state-hover hover:text-foreground"
               >
-                <span className="min-w-0 flex-1 truncate" title={selectedDeviceLabel}>
-                  {selectedDeviceLabel}
+                <span className="truncate text-[11px] tabular-nums">
+                  在线设备 {onlineCount}/{devices.length} · {serviceEnabled ? '就绪' : '未启用'}
                 </span>
-                <Icon name="down" className="size-3 shrink-0 opacity-75" />
+                <Icon name="down" className="size-3 shrink-0 opacity-70" />
               </button>
             </PopoverTrigger>
             <PopoverContent

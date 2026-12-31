@@ -16,12 +16,15 @@ export interface AgentRightPanelProps
   onOpenPath?: (path: string) => void;
   /** Quote text selected in a file preview into the chat composer. */
   onAddToChat?: (text: string) => void;
+  /** Per-file refresh version counters keyed by `${deviceId}:${path}`. */
+  fileRefreshVersions?: Record<string, number>;
 }
 
 /** Agent-configured DockableDevicePanel with remote path browser and file preview slots. */
 export function AgentRightPanel({
   onOpenPath,
   onAddToChat,
+  fileRefreshVersions,
   ...props
 }: AgentRightPanelProps) {
   return (
@@ -33,6 +36,7 @@ export function AgentRightPanel({
           deviceId={props.effectiveDeviceId}
           path={path}
           online={Boolean(props.deviceRow?.online)}
+          refreshVersion={fileRefreshVersions?.[`${props.effectiveDeviceId ?? 0}:${path}`] ?? 0}
           onAddToChat={onAddToChat}
         />
       )}

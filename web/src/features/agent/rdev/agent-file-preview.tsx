@@ -32,6 +32,12 @@ const request = () => createApiClient(window.location.href);
 /* Shared across preview tabs (module scope): keyed by device + path. */
 const readCache = createFileReadCache<ReadResp>();
 
+/** Invalidate one cached remote file read (used when Agent writes/edits a file). */
+export function invalidateAgentFilePreviewCache(deviceId: number, path: string): void {
+  if (!deviceId || !path) return;
+  readCache.delete(`${deviceId}:${path}`);
+}
+
 const IMAGE_MIME_BY_EXT: Record<string, string> = {
   png: 'image/png',
   jpg: 'image/jpeg',
@@ -123,11 +129,14 @@ export function AgentFilePreview({
   deviceId,
   path,
   online = true,
+  refreshVersion = 0,
   onAddToChat,
 }: {
   deviceId: number | null;
   path: string;
   online?: boolean;
+  /** External monotonic counter bumped when Agent edits/writes this file. */
+  refreshVersion?: number;
   onAddToChat?: (text: string) => void;
 }) {
   const { session } = useSession();
@@ -157,7 +166,7 @@ export function AgentFilePreview({
       return;
     }
     const cacheKey = `${deviceId}:${path}`;
-    if (reloadKey === 0) {
+    if (reloadKey === 0 && refreshVersion === 0) {
       const cached = readCache.get(cacheKey);
       if (cached) {
         setFile(cached);
@@ -200,7 +209,7 @@ export function AgentFilePreview({
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [token, deviceId, path, reloadKey]);
+  }, [token, deviceId, path, reloadKey, refreshVersion]);
 
   const imageMime = file ? imageMimeOf(file.name) : null;
   const baseName = path.split(/[\\/]/).filter(Boolean).pop() || path;
