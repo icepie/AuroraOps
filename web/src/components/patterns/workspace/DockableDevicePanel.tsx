@@ -217,9 +217,9 @@ export function DockableDevicePanel({
               : 'flex min-h-0 min-w-[360px] max-w-[75%] shrink-0 flex-col bg-sidebar'
         }
       >
-        {/* SecondaryPanelTabStrip */}
-        <div className="flex h-10 shrink-0 items-center justify-between gap-1.5 border-b border-border-seam bg-sidebar px-2.5 select-none">
-          <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto no-scrollbar">
+        {/* SecondaryPanelTabStrip: exact h-12 to align flush with thread sidebar & chat header */}
+        <div className="flex h-12 shrink-0 items-center justify-between gap-1.5 border-b border-border-seam bg-sidebar px-2.5 select-none">
+          <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto pr-1 no-scrollbar">
             {PANEL_TABS.map((item) => (
               <TabPill
                 key={item.id}
@@ -459,6 +459,7 @@ export function DockableDevicePanel({
                 <DeviceTelemetryMonitor
                   device={deviceDetail}
                   online={Boolean(deviceRow?.online)}
+                  embedded
                   onRefresh={onRefreshDeviceDetail}
                   refreshing={deviceDetailFetching}
                 />

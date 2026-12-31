@@ -102,6 +102,8 @@ function readModePref(): MonitorDisplayMode {
 export interface DeviceTelemetryMonitorProps {
   device: Device;
   online: boolean;
+  /** Compact mode when embedded inside a secondary side panel (hides redundant nav/back chrome). */
+  embedded?: boolean;
   onRefresh?: () => void;
   refreshing?: boolean;
 }
@@ -109,6 +111,7 @@ export interface DeviceTelemetryMonitorProps {
 export function DeviceTelemetryMonitor({
   device,
   online: initialOnline,
+  embedded = false,
   onRefresh,
   refreshing = false,
 }: DeviceTelemetryMonitorProps) {
@@ -574,47 +577,50 @@ export function DeviceTelemetryMonitor({
       />
     ) : null;
 
-  const gridClass = grid ? 'grid grid-cols-1 gap-3.5 xl:grid-cols-2' : 'grid grid-cols-1 gap-3.5';
+  const gridClass =
+    !embedded && grid ? 'grid grid-cols-1 gap-3.5 xl:grid-cols-2' : 'grid grid-cols-1 gap-3';
 
   return (
-    <div className="min-w-0 space-y-4">
+    <div className={embedded ? 'min-w-0 space-y-3' : 'min-w-0 space-y-4'}>
       {/* RDev-style MonitorInfoBar */}
       <Card className="min-w-0">
-        <div className="flex flex-col gap-2.5 px-4 py-3">
-          <div className="flex flex-wrap items-center justify-between gap-2.5">
-            <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <Tooltip label="返回设备目录">
-                <Link
-                  to="/devices"
-                  aria-label="返回设备目录"
-                  className="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground"
-                >
-                  <Icon name="left" size={16} />
-                </Link>
-              </Tooltip>
-              <StatusDot
-                online={streamOnline}
-                tone={streamOnline ? (paused ? 'warning' : 'success') : 'destructive'}
-                pulse={streamOnline && !paused}
-                className="size-2.5"
-              />
-              <h2 className="truncate text-base font-semibold tracking-tight text-foreground">
-                {device.name}
-              </h2>
-              <span className="font-mono text-xs text-muted-foreground">#{device.id}</span>
-              {device.clientVersion && (
-                <Badge pill tone="neutral">
-                  {device.clientVersion}
-                </Badge>
-              )}
-              {paused && (
-                <Badge pill tone="warning">
-                  已暂停
-                </Badge>
-              )}
-            </div>
+        <div className={embedded ? 'flex flex-col gap-2 px-3 py-2.5' : 'flex flex-col gap-2.5 px-4 py-3'}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            {!embedded && (
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                <Tooltip label="返回设备目录">
+                  <Link
+                    to="/devices"
+                    aria-label="返回设备目录"
+                    className="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground"
+                  >
+                    <Icon name="left" size={16} />
+                  </Link>
+                </Tooltip>
+                <StatusDot
+                  online={streamOnline}
+                  tone={streamOnline ? (paused ? 'warning' : 'success') : 'destructive'}
+                  pulse={streamOnline && !paused}
+                  className="size-2.5"
+                />
+                <h2 className="truncate text-base font-semibold tracking-tight text-foreground">
+                  {device.name}
+                </h2>
+                <span className="font-mono text-xs text-muted-foreground">#{device.id}</span>
+                {device.clientVersion && (
+                  <Badge pill tone="neutral">
+                    {device.clientVersion}
+                  </Badge>
+                )}
+                {paused && (
+                  <Badge pill tone="warning">
+                    已暂停
+                  </Badge>
+                )}
+              </div>
+            )}
 
-            <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
               <SegmentedControl<MonitorTimeRange>
                 value={timeRange}
                 onChange={setTimeRange}
@@ -655,15 +661,17 @@ export function DeviceTelemetryMonitor({
                 ]}
               />
 
-              <SegmentedControl<'2' | '1'>
-                value={grid ? '2' : '1'}
-                onChange={(v) => handleGridChange(v === '2')}
-                ariaLabel="图表列数"
-                options={[
-                  { value: '2', label: '2列' },
-                  { value: '1', label: '1列' },
-                ]}
-              />
+              {!embedded && (
+                <SegmentedControl<'2' | '1'>
+                  value={grid ? '2' : '1'}
+                  onChange={(v) => handleGridChange(v === '2')}
+                  ariaLabel="图表列数"
+                  options={[
+                    { value: '2', label: '2列' },
+                    { value: '1', label: '1列' },
+                  ]}
+                />
+              )}
 
               <Tooltip label="刷新硬件配置">
                 <Button
@@ -713,36 +721,38 @@ export function DeviceTelemetryMonitor({
               ))}
             </div>
 
-            <div className="flex flex-wrap items-center gap-1.5">
-              <Link
-                to={`/ops/desktop?deviceId=${device.id}`}
-                className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground no-underline transition-colors hover:bg-state-hover hover:text-foreground"
-              >
-                <Icon name="device" size={13} />
-                桌面
-              </Link>
-              <Link
-                to={`/ops/terminal?deviceId=${device.id}`}
-                className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground no-underline transition-colors hover:bg-state-hover hover:text-foreground"
-              >
-                <Icon name="terminal" size={13} />
-                终端
-              </Link>
-              <Link
-                to={`/ops/files?deviceId=${device.id}`}
-                className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground no-underline transition-colors hover:bg-state-hover hover:text-foreground"
-              >
-                <Icon name="folder" size={13} />
-                文件
-              </Link>
-              <Link
-                to={`/devices/${device.id}`}
-                className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground no-underline transition-colors hover:bg-state-hover hover:text-foreground"
-              >
-                <Icon name="info" size={13} />
-                详情
-              </Link>
-            </div>
+            {!embedded && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Link
+                  to={`/ops/desktop?deviceId=${device.id}`}
+                  className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground no-underline transition-colors hover:bg-state-hover hover:text-foreground"
+                >
+                  <Icon name="device" size={13} />
+                  桌面
+                </Link>
+                <Link
+                  to={`/ops/terminal?deviceId=${device.id}`}
+                  className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground no-underline transition-colors hover:bg-state-hover hover:text-foreground"
+                >
+                  <Icon name="terminal" size={13} />
+                  终端
+                </Link>
+                <Link
+                  to={`/ops/files?deviceId=${device.id}`}
+                  className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground no-underline transition-colors hover:bg-state-hover hover:text-foreground"
+                >
+                  <Icon name="folder" size={13} />
+                  文件
+                </Link>
+                <Link
+                  to={`/devices/${device.id}`}
+                  className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground no-underline transition-colors hover:bg-state-hover hover:text-foreground"
+                >
+                  <Icon name="info" size={13} />
+                  详情
+                </Link>
+              </div>
+            )}
           </div>
         </div>
       </Card>

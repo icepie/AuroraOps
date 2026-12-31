@@ -257,7 +257,7 @@ export function AgentFilePreview({
         t={agentT}
       />
 
-      {showSource && (
+      {showSource && lineCount > 20 && (
         <div className="mb-1.5 flex shrink-0 items-center gap-1.5 text-2xs text-muted-foreground">
           <span>跳转到行</span>
           <Input

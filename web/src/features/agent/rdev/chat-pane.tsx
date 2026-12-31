@@ -507,8 +507,8 @@ export function AgentChatPane({
               <h3 className="mt-3 text-base font-semibold tracking-tight text-foreground">
                 AuroraOps 运维智能体
               </h3>
-              <p className="mt-1 max-w-[400px] text-xs leading-relaxed text-muted-foreground">
-                选择目标受管终端后，输入排查或运维任务即可开始执行，也可以输入 / 调用快捷命令。
+              <p className="mt-1.5 max-w-[440px] text-balance text-xs leading-relaxed text-muted-foreground">
+                选择目标受管终端后即可开始排查或运维，输入 <code className="rounded border border-border-seam/70 bg-surface-recessed px-1 py-0.5 font-mono text-[11px] text-foreground">/</code> 调用快捷命令。
               </p>
               <div className="mt-5 grid w-full gap-2.5 sm:grid-cols-2">
                 {PROMPT_STARTERS.map((prompt) => (
@@ -769,12 +769,6 @@ export function AgentChatPane({
               </div>
             )}
 
-            {streaming && (
-              <div role="status" className="px-4 pt-2 text-xs text-muted-foreground">
-                智能体执行中，可直接输入内容并回车发送实时引导
-              </div>
-            )}
-
             <Textarea
               ref={composerRef}
               rows={1}
@@ -793,10 +787,10 @@ export function AgentChatPane({
               }
               placeholder={
                 streaming
-                  ? '输入引导内容，或输入 /stop 停止...'
+                  ? '智能体执行中，可直接输入实时引导或 /stop 停止…'
                   : '给 Agent 发消息...（Enter 发送，Shift+Enter 换行）'
               }
-              className="max-h-[max(68px,calc(50vh-3rem))] min-h-[68px] w-full resize-none border-0 bg-transparent px-4 pt-3 pb-1 pr-14 text-sm leading-relaxed shadow-none placeholder:font-light placeholder:text-subtle-foreground/70 focus-visible:outline-none focus-visible:ring-0"
+              className="max-h-[max(56px,calc(45vh-3rem))] min-h-[52px] w-full resize-none border-0 bg-transparent px-4 pt-2.5 pb-1 pr-14 text-sm leading-relaxed shadow-none placeholder:font-light placeholder:text-subtle-foreground/70 focus-visible:outline-none focus-visible:ring-0"
               onChange={(e) => onInputChange(e.target.value)}
               onPaste={(e) => {
                 if (e.clipboardData?.files?.length) {
