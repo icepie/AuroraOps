@@ -289,7 +289,7 @@ export function PeripheralPolicyPanel({
                       </div>
                       <p className="mt-0.5 text-xs text-muted-foreground">{item.description}</p>
                     </div>
-                    <div className={disabled ? 'pointer-events-none opacity-60' : ''}>
+                    <div className={disabled ? 'shrink-0 pointer-events-none opacity-60' : 'shrink-0'}>
                       <SegmentedControl<PeripheralControlMode>
                         ariaLabel={`${item.label}管控模式`}
                         value={mode}

@@ -1,12 +1,20 @@
 /* Platform-exclusive management & OS-adapted peripheral interception panel:
- * - Kylin (银河麒麟): license, native `com.kylin.kysdk.devicesec` toggles + `ksc_devctl.xml` whitelist, kysec mode, device-scoped fine policy, APT sources
- * - Windows: OS info, native registry `USBSTOR` / `WriteProtect` control, pending adapter roadmap, device-scoped fine policy
- * - UOS (统信 UOS): license, developer mode, UOS peripheral adapter slot + device-scoped policy, APT sources
- * - Linux (generic): distro/kernel info, udev/sysfs peripheral status + device-scoped policy, APT sources
+ * Unified clean row-list + segmented-control layout tailored per OS family:
+ * - Kylin (银河麒麟): native `com.kylin.kysdk.devicesec` rows (instant D-Bus toggle) + `udev/sysfs` fine rows (USB storage read-only/whitelist, camera/audio, other USB) + `ksc_devctl.xml` whitelist + kysec mode + APT sources
+ * - Windows: native `USBSTOR` / `WriteProtect` row + roadmap rows for upcoming Windows adapters
+ * - UOS (统信 UOS): license, developer mode, UOS peripheral policy list + APT sources
+ * - Linux (generic): distro/kernel info, udev/sysfs peripheral policy list + APT sources
  */
 import { useCallback, useEffect, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Device } from '../../../api/contracts';
 import { createApiClient } from '../../../api/client';
+import {
+  getPeripheralControlPolicy,
+  savePeripheralControlPolicy,
+  type PeripheralControlMode,
+  type PeripheralControlRule,
+} from '../../../api/inventory';
 import {
   AlertBanner,
   Badge,
@@ -19,6 +27,7 @@ import {
   Feedback,
   Icon,
   PendingRows,
+  SegmentedControl,
   Textarea,
   appToast,
   cn,
@@ -96,23 +105,73 @@ const KYSEC_MODES = [
   { value: 'off', label: '关闭保护 (off)', desc: '临时停用 kysec 安全管控' },
 ] as const;
 
-const WINDOWS_USB_MODES = [
+const KYLIN_UDEV_ROWS: ReadonlyArray<{
+  category: string;
+  label: string;
+  description: string;
+  supportsReadOnly?: boolean;
+}> = [
   {
-    value: 'allow',
-    label: '允许读写',
-    desc: 'USBSTOR Start=3 · WriteProtect=0，正常使用 U 盘与移动硬盘',
+    category: 'usb_storage',
+    label: 'U 盘 / 移动存储',
+    description: 'U 盘、移动硬盘、读卡器等大容量 USB 存储设备（自动合并安全中心白名单）',
+    supportsReadOnly: true,
   },
   {
-    value: 'read_only',
-    label: '仅限只读',
-    desc: 'StorageDevicePolicies WriteProtect=1，允许拷贝读入、禁止写入外泄',
+    category: 'usb_network',
+    label: '便携网络设备 / 手机 USB 共享网络',
+    description: '手机 USB 共享网络（RNDIS/CDC-ECM）、随身 Wi-Fi 与 USB 网卡',
   },
   {
-    value: 'block',
-    label: '禁止接入',
-    desc: 'USBSTOR Start=4，系统驱动层禁用全部 USB 大容量存储设备',
+    category: 'camera_audio',
+    label: '摄像头 / 录音设备',
+    description: '外接 UVC 摄像头、USB 麦克风与录音外设',
   },
-] as const;
+  {
+    category: 'usb_device',
+    label: '其他 USB 外设',
+    description: '扫码枪、USB 串口与其他未归类外设（键鼠 HID 与 UKey 自动豁免）',
+  },
+];
+
+const WINDOWS_PLANNED_ROWS: ReadonlyArray<{
+  key: string;
+  label: string;
+  description: string;
+}> = [
+  {
+    key: 'mtp_ptp',
+    label: '手机 / 便携设备 (WPD/MTP)',
+    description: 'Windows WPD 策略（Deny_Read / Deny_Write）待实机适配',
+  },
+  {
+    key: 'printer',
+    label: 'USB 本地打印机',
+    description: 'Windows 设备安装限制与打印队列管控待实机适配',
+  },
+  {
+    key: 'optical_drive',
+    label: '光驱 / 刻录机 (CD/DVD)',
+    description: 'Windows Cdrom / RemovableStorageDevices 策略待实机适配',
+  },
+  {
+    key: 'bluetooth',
+    label: '蓝牙外设',
+    description: 'Windows 蓝牙服务与文件传输通道管控待实机适配',
+  },
+  {
+    key: 'camera_audio',
+    label: '摄像头 / 录音设备',
+    description: 'Windows 隐私策略与音频/视频外设管控待实机适配',
+  },
+];
+
+const MODE_LABELS: Record<PeripheralControlMode, string> = {
+  audit_only: '仅审计',
+  read_only: '只读',
+  whitelist_only: '仅白名单',
+  block_all: '禁止接入',
+};
 
 const PLATFORM_TITLES: Record<ExclusivePlatform, string> = {
   kylin: '银河麒麟（Kylin）专属管控',
@@ -134,6 +193,7 @@ export function PlatformExclusivePanel({
   token: string;
   canManagePeripheral?: boolean;
 }) {
+  const queryClient = useQueryClient();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [kylinInfo, setKylinInfo] = useState<KylinInfo | null>(null);
@@ -150,6 +210,61 @@ export function PlatformExclusivePanel({
     enabled: boolean;
   } | null>(null);
   const [pendingWindowsUsbMode, setPendingWindowsUsbMode] = useState<string | null>(null);
+
+  // Device-level fine peripheral policy (used for Kylin udev/sysfs rows: USB storage, usb_network, camera_audio, usb_device)
+  const kylinPolicyQ = useQuery({
+    queryKey: ['peripheral-control-policy', 'device', device.id],
+    queryFn: ({ signal }) => getPeripheralControlPolicy(token, 'device', device.id, signal),
+    enabled: Boolean(token && platform === 'kylin'),
+  });
+  const [kylinUdevRules, setKylinUdevRules] = useState<Record<string, PeripheralControlMode>>({});
+  const [kylinUdevDirty, setKylinUdevDirty] = useState(false);
+
+  useEffect(() => {
+    const p = kylinPolicyQ.data;
+    if (!p) return;
+    const map: Record<string, PeripheralControlMode> = {};
+    for (const r of p.rules) {
+      map[r.category] = r.mode;
+    }
+    setKylinUdevRules(map);
+    setKylinUdevDirty(false);
+  }, [kylinPolicyQ.data]);
+
+  const saveKylinUdevMutation = useMutation({
+    mutationFn: () => {
+      const existing = kylinPolicyQ.data?.rules ?? [];
+      const merged = new Map<string, PeripheralControlMode>();
+      for (const r of existing) merged.set(r.category, r.mode);
+      for (const row of KYLIN_UDEV_ROWS) {
+        merged.set(row.category, kylinUdevRules[row.category] ?? 'audit_only');
+      }
+      const payloadRules: PeripheralControlRule[] = Array.from(merged.entries()).map(
+        ([category, mode]) => ({ category, mode }),
+      );
+      return savePeripheralControlPolicy(token, {
+        scopeType: 'device',
+        scopeId: device.id,
+        enabled: true,
+        preferKylinKsc: true,
+        rules: payloadRules,
+      });
+    },
+    onSuccess: (res) => {
+      setKylinUdevDirty(false);
+      void queryClient.invalidateQueries({
+        queryKey: ['peripheral-control-policy', 'device', device.id],
+      });
+      appToast.success(
+        res.pushedCount > 0
+          ? '银河麒麟精细外设规则已保存并实时下发到终端'
+          : '银河麒麟精细外设规则已保存（终端上线后自动生效）',
+      );
+      void loadInfo();
+    },
+    onError: (err) =>
+      appToast.error(err instanceof Error ? err.message : '保存银河麒麟精细外设规则失败'),
+  });
 
   const loadInfo = useCallback(async () => {
     if (!token || !device.id || !online) return;
@@ -300,6 +415,7 @@ export function PlatformExclusivePanel({
         : platform === 'windows'
           ? windowsInfo
           : linuxInfo;
+  const deviceLabel = device.name || device.hostname || `#${device.id}`;
 
   if (!online) {
     return (
@@ -316,7 +432,7 @@ export function PlatformExclusivePanel({
             canManage={canManagePeripheral}
             scopeType="device"
             scopeId={device.id}
-            scopeLabel={`本机专属（${device.name || device.hostname || `#${device.id}`}）`}
+            scopeLabel={`本机专属（${deviceLabel}）`}
           />
         )}
       </div>
@@ -338,8 +454,6 @@ export function PlatformExclusivePanel({
       </Feedback>
     );
   }
-
-  const deviceLabel = device.name || device.hostname || `#${device.id}`;
 
   return (
     <div className="space-y-4" data-platform-exclusive-panel={platform}>
@@ -364,27 +478,6 @@ export function PlatformExclusivePanel({
             {platform === 'uos' && uosInfo && (
               <Badge pill tone={uosInfo.developerMode ? 'info' : 'neutral'}>
                 {uosInfo.developerMode ? '开发者模式已开启' : '开发者模式未开启'}
-              </Badge>
-            )}
-            {platform === 'windows' && windowsInfo?.usbStorageMode && (
-              <Badge
-                pill
-                tone={
-                  windowsInfo.usbStorageMode === 'block'
-                    ? 'destructive'
-                    : windowsInfo.usbStorageMode === 'read_only'
-                      ? 'warning'
-                      : 'positive'
-                }
-              >
-                U 盘：
-                {windowsInfo.usbStorageMode === 'block'
-                  ? '已禁用'
-                  : windowsInfo.usbStorageMode === 'read_only'
-                    ? '仅只读'
-                    : windowsInfo.usbStorageMode === 'allow'
-                      ? '正常读写'
-                      : '未检测到'}
               </Badge>
             )}
           </div>
@@ -413,7 +506,7 @@ export function PlatformExclusivePanel({
                 <span className="font-mono text-foreground">
                   {kylinInfo?.deviceSec?.available
                     ? 'com.kylin.kysdk.devicesec + ksc_devctl + udev'
-                    : 'udev + sysfs（未检测到 kysdk-devicesec）'}
+                    : 'udev + sysfs'}
                 </span>
               </div>
             )}
@@ -441,78 +534,207 @@ export function PlatformExclusivePanel({
         </CardContent>
       </Card>
 
-      {/* 2A. Kylin Native Peripheral Interception (kysdk-devicesec + ksc_devctl.xml) */}
+      {/* 2A. Kylin Unified Exclusive Peripheral Interception List (Clean Row Layout) */}
       {platform === 'kylin' && (
         <Card className="overflow-hidden">
-          <CardHeader className="flex flex-row items-center justify-between border-b border-border-seam py-2.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <CardTitle className="text-xs font-semibold">
-                银河麒麟原生外设拦截（kysdk-devicesec）
-              </CardTitle>
-              <Badge tone={kylinInfo?.deviceSec?.available ? 'positive' : 'warning'}>
-                {kylinInfo?.deviceSec?.available ? 'D-Bus 已就绪' : '未检测到原生服务'}
-              </Badge>
-              {kylinInfo?.deviceSec?.udevRuleActive && (
-                <Badge tone="info">udev 精细规则生效中</Badge>
-              )}
-            </div>
-          </CardHeader>
-          <CardContent className="space-y-4 p-4">
-            <AlertBanner tone="info" icon={<Icon name="shield" size={14} />}>
-              直接调用银河麒麟官方系统服务 <code className="font-mono">com.kylin.kysdk.devicesec</code>{' '}
-              实时拦截或放行对应硬件子系统；U 盘只读与序列号白名单则通过下方「本机精细策略」与麒麟安全中心白名单协同执行。
-            </AlertBanner>
-
-            {kylinInfo?.deviceSec?.items && kylinInfo.deviceSec.items.length > 0 ? (
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
-                {kylinInfo.deviceSec.items.map((item) => {
-                  const isBusy = busyAction === `kylin_devsec:${item.target}`;
-                  const isAllowed = item.enabled === true;
-                  return (
-                    <div
-                      key={item.target}
-                      className="flex items-start justify-between gap-3 rounded-lg border border-border-seam bg-surface-recessed p-3"
-                    >
-                      <div className="min-w-0 space-y-1">
-                        <div className="flex items-center gap-1.5">
-                          <span className="text-xs font-medium text-foreground">{item.label}</span>
-                          {item.supported ? (
-                            <Badge pill tone={isAllowed ? 'positive' : 'destructive'}>
-                              {isAllowed ? '允许接入' : '已拦截'}
-                            </Badge>
-                          ) : (
-                            <Badge pill tone="neutral">
-                              本机不支持
-                            </Badge>
-                          )}
-                        </div>
-                        <p className="text-2xs leading-4 text-muted-foreground">
-                          {item.description}
-                        </p>
-                      </div>
-                      {item.supported && canManagePeripheral && (
-                        <Button
-                          kind={isAllowed ? 'secondary' : 'primary'}
-                          disabled={Boolean(busyAction)}
-                          onClick={() =>
-                            setPendingKylinDevSec({
-                              target: item.target,
-                              label: item.label,
-                              enabled: !isAllowed,
-                            })
-                          }
-                        >
-                          {isBusy ? '执行中…' : isAllowed ? '立即拦截' : '恢复允许'}
-                        </Button>
-                      )}
-                    </div>
-                  );
-                })}
+          <CardHeader className="flex flex-wrap items-center justify-between gap-2 border-b border-border-seam py-2.5">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <CardTitle className="text-sm font-semibold">银河麒麟外设接入管控</CardTitle>
+                <Badge pill tone={kylinInfo?.deviceSec?.available ? 'positive' : 'warning'}>
+                  {kylinInfo?.deviceSec?.available
+                    ? 'kysdk-devicesec 原生已就绪'
+                    : 'udev 兜底模式'}
+                </Badge>
+                {kylinInfo?.deviceSec?.udevRuleActive && (
+                  <Badge pill tone="info">
+                    udev 精细规则生效中
+                  </Badge>
+                )}
               </div>
-            ) : (
-              <p className="text-xs text-muted-foreground">
-                未从终端读取到 <code className="font-mono">kysdk-devicesec</code> 控制项（请确认终端客户端已升级至 0.2.8 及以上）。
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                原生项通过 <code className="font-mono">com.kylin.kysdk.devicesec</code>{' '}
+                实时读写立即生效；U 盘只读与序列号白名单通过 udev + 安全中心白名单协同执行（键鼠 HID / UKey 硬豁免）。
               </p>
+            </div>
+            {canManagePeripheral && kylinUdevDirty && (
+              <Button
+                kind="primary"
+                disabled={saveKylinUdevMutation.isPending}
+                onClick={() => saveKylinUdevMutation.mutate()}
+              >
+                <Icon name="check" size={14} />
+                <span>{saveKylinUdevMutation.isPending ? '保存下发中…' : '保存精细规则'}</span>
+              </Button>
+            )}
+          </CardHeader>
+
+          <CardContent className="space-y-4 p-4">
+            {/* Unified Row List: udev USB storage + Kylin native kysdk-devicesec + remaining udev categories */}
+            <div className="divide-y divide-border-seam overflow-hidden rounded-lg border border-border-seam">
+              {/* Row 1: U 盘 / 移动存储 (udev + ksc_devctl.xml whitelist) */}
+              {(() => {
+                const row = KYLIN_UDEV_ROWS[0];
+                const mode = kylinUdevRules[row.category] ?? 'audit_only';
+                return (
+                  <div className="flex flex-col gap-2.5 bg-card px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-medium text-foreground">{row.label}</span>
+                        <Badge tone="neutral">udev + 安全中心白名单</Badge>
+                        {mode !== 'audit_only' && (
+                          <Badge
+                            pill
+                            tone={
+                              mode === 'block_all'
+                                ? 'destructive'
+                                : mode === 'whitelist_only'
+                                  ? 'warning'
+                                  : 'info'
+                            }
+                          >
+                            {MODE_LABELS[mode]}
+                          </Badge>
+                        )}
+                      </div>
+                      <p className="mt-0.5 text-xs text-muted-foreground">{row.description}</p>
+                    </div>
+                    <div className={cn('shrink-0', !canManagePeripheral && 'pointer-events-none opacity-60')}>
+                      <SegmentedControl<PeripheralControlMode>
+                        ariaLabel={`${row.label}管控模式`}
+                        value={mode}
+                        onChange={(next) => {
+                          setKylinUdevRules((prev) => ({ ...prev, [row.category]: next }));
+                          setKylinUdevDirty(true);
+                        }}
+                        options={[
+                          { value: 'audit_only', label: '仅审计' },
+                          { value: 'read_only', label: '只读' },
+                          { value: 'whitelist_only', label: '仅白名单' },
+                          { value: 'block_all', label: '禁止接入' },
+                        ]}
+                      />
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* Rows 2-8: Kylin Native kysdk-devicesec D-Bus real-time controls */}
+              {(kylinInfo?.deviceSec?.items ?? []).map((item) => {
+                const isBusy = busyAction === `kylin_devsec:${item.target}`;
+                const val: 'allow' | 'block' = item.enabled === false ? 'block' : 'allow';
+                return (
+                  <div
+                    key={item.target}
+                    className="flex flex-col gap-2.5 bg-card px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-medium text-foreground">{item.label}</span>
+                        <Badge tone="info">麒麟原生</Badge>
+                        {item.supported ? (
+                          <Badge pill tone={val === 'allow' ? 'positive' : 'destructive'}>
+                            {val === 'allow' ? '允许接入' : '已拦截'}
+                          </Badge>
+                        ) : (
+                          <Badge pill tone="neutral">
+                            本机不支持
+                          </Badge>
+                        )}
+                      </div>
+                      <p className="mt-0.5 text-xs text-muted-foreground">{item.description}</p>
+                    </div>
+                    <div
+                      className={cn(
+                        'shrink-0',
+                        (!item.supported || !canManagePeripheral || Boolean(busyAction)) &&
+                          'pointer-events-none opacity-60',
+                      )}
+                    >
+                      <SegmentedControl<'allow' | 'block'>
+                        ariaLabel={`${item.label}原生拦截模式`}
+                        value={val}
+                        onChange={(next) => {
+                          if (next === val || isBusy) return;
+                          setPendingKylinDevSec({
+                            target: item.target,
+                            label: item.label,
+                            enabled: next === 'allow',
+                          });
+                        }}
+                        options={[
+                          { value: 'allow', label: '允许接入' },
+                          { value: 'block', label: '禁止接入' },
+                        ]}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+
+              {/* Remaining udev categories (usb_network, camera_audio, usb_device) */}
+              {KYLIN_UDEV_ROWS.slice(1).map((row) => {
+                const mode = kylinUdevRules[row.category] ?? 'audit_only';
+                return (
+                  <div
+                    key={row.category}
+                    className="flex flex-col gap-2.5 bg-card px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-medium text-foreground">{row.label}</span>
+                        <Badge tone="neutral">udev / sysfs</Badge>
+                        {mode !== 'audit_only' && (
+                          <Badge
+                            pill
+                            tone={mode === 'block_all' ? 'destructive' : 'warning'}
+                          >
+                            {MODE_LABELS[mode]}
+                          </Badge>
+                        )}
+                      </div>
+                      <p className="mt-0.5 text-xs text-muted-foreground">{row.description}</p>
+                    </div>
+                    <div className={cn('shrink-0', !canManagePeripheral && 'pointer-events-none opacity-60')}>
+                      <SegmentedControl<PeripheralControlMode>
+                        ariaLabel={`${row.label}管控模式`}
+                        value={mode}
+                        onChange={(next) => {
+                          setKylinUdevRules((prev) => ({ ...prev, [row.category]: next }));
+                          setKylinUdevDirty(true);
+                        }}
+                        options={[
+                          { value: 'audit_only', label: '仅审计' },
+                          { value: 'whitelist_only', label: '仅白名单' },
+                          { value: 'block_all', label: '禁止接入' },
+                        ]}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {canManagePeripheral && (
+              <div className="flex flex-wrap items-center justify-between gap-2 text-2xs text-muted-foreground">
+                <span>
+                  提示：标有「麒麟原生」的开关切换后立即生效；「udev」行修改后点击右侧按钮下发。
+                </span>
+                <Button
+                  kind={kylinUdevDirty ? 'primary' : 'secondary'}
+                  disabled={saveKylinUdevMutation.isPending || !kylinUdevDirty}
+                  onClick={() => saveKylinUdevMutation.mutate()}
+                >
+                  <Icon name="check" size={13} />
+                  <span>
+                    {saveKylinUdevMutation.isPending
+                      ? '下发中…'
+                      : kylinUdevDirty
+                        ? '保存并下发 udev 精细规则'
+                        : 'udev 精细规则已同步'}
+                  </span>
+                </Button>
+              </div>
             )}
 
             {/* Kylin Security Center existing XML whitelist */}
@@ -545,7 +767,7 @@ export function PlatformExclusivePanel({
                 </div>
               ) : (
                 <p className="text-2xs text-muted-foreground">
-                  当前终端安全中心白名单为空；AuroraOps 下发策略时会自动与安全中心已授权设备去重合并。
+                  当前终端安全中心白名单为空；下发白名单策略时将自动与安全中心已授权设备去重合并。
                 </p>
               )}
             </div>
@@ -553,88 +775,124 @@ export function PlatformExclusivePanel({
         </Card>
       )}
 
-      {/* 2B. Windows Native Peripheral Interception */}
+      {/* 2B. Windows Unified Exclusive Peripheral Interception List (Clean Row Layout) */}
       {platform === 'windows' && (
         <Card className="overflow-hidden">
-          <CardHeader className="flex flex-row items-center justify-between border-b border-border-seam py-2.5">
-            <div className="flex items-center gap-2">
-              <CardTitle className="text-xs font-semibold">
-                Windows 原生外设拦截（注册表策略）
-              </CardTitle>
-              <Badge tone="info">已适配：U 盘存储（USBSTOR / WriteProtect）</Badge>
+          <CardHeader className="flex flex-wrap items-center justify-between gap-2 border-b border-border-seam py-2.5">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <CardTitle className="text-sm font-semibold">Windows 专属外设接入管控</CardTitle>
+                <Badge pill tone="positive">
+                  已适配：U 盘存储（USBSTOR / WriteProtect）
+                </Badge>
+              </div>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                直接读写 Windows 系统注册表实时生效，其余外设类别按系统适配进度逐项开放。
+              </p>
             </div>
           </CardHeader>
           <CardContent className="space-y-3 p-4">
-            <AlertBanner tone="info" icon={<Icon name="info" size={14} />}>
-              直接读写系统注册表 <code className="font-mono">HKLM\SYSTEM\CurrentControlSet\Services\USBSTOR</code> 与{' '}
-              <code className="font-mono">StorageDevicePolicies\WriteProtect</code>；WPD 手机、蓝牙、光驱与打印机的 Windows 专属驱动拦截将按系统适配进度陆续补齐。
-            </AlertBanner>
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-              {WINDOWS_USB_MODES.map((m) => {
-                const active = windowsInfo?.usbStorageMode === m.value;
+            <div className="divide-y divide-border-seam overflow-hidden rounded-lg border border-border-seam">
+              {/* Row 1: USB Storage (Active Windows Adapter) */}
+              {(() => {
+                const cur: 'allow' | 'read_only' | 'block' =
+                  windowsInfo?.usbStorageMode === 'block'
+                    ? 'block'
+                    : windowsInfo?.usbStorageMode === 'read_only'
+                      ? 'read_only'
+                      : 'allow';
                 return (
-                  <button
-                    key={m.value}
-                    type="button"
-                    disabled={Boolean(busyAction) || !canManagePeripheral}
-                    onClick={() => setPendingWindowsUsbMode(m.value)}
-                    className={cn(
-                      'cursor-pointer rounded-lg border p-3 text-left transition-colors disabled:opacity-50',
-                      active
-                        ? 'border-primary bg-primary/10'
-                        : 'border-border-seam bg-surface-recessed hover:border-primary/50 hover:bg-state-hover',
-                    )}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-medium text-foreground">{m.label}</span>
-                      {active && (
-                        <Badge pill tone="positive">
-                          当前生效
+                  <div className="flex flex-col gap-2.5 bg-card px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-medium text-foreground">
+                          U 盘 / 移动存储
+                        </span>
+                        <Badge tone="info">Windows 原生注册表</Badge>
+                        <Badge
+                          pill
+                          tone={
+                            cur === 'block'
+                              ? 'destructive'
+                              : cur === 'read_only'
+                                ? 'warning'
+                                : 'positive'
+                          }
+                        >
+                          {cur === 'block'
+                            ? '禁止接入'
+                            : cur === 'read_only'
+                              ? '仅只读'
+                              : '允许读写'}
                         </Badge>
-                      )}
+                      </div>
+                      <p className="mt-0.5 text-xs text-muted-foreground">
+                        USBSTOR\Start = {windowsInfo?.usbstorStart ?? '—'} ·
+                        StorageDevicePolicies\WriteProtect = {windowsInfo?.writeProtect ?? '—'}
+                      </p>
                     </div>
-                    <div className="mt-1 text-2xs leading-4 text-muted-foreground">{m.desc}</div>
-                  </button>
+                    <div
+                      className={cn(
+                        'shrink-0',
+                        (!canManagePeripheral || Boolean(busyAction)) &&
+                          'pointer-events-none opacity-60',
+                      )}
+                    >
+                      <SegmentedControl<'allow' | 'read_only' | 'block'>
+                        ariaLabel="Windows U 盘存储管控模式"
+                        value={cur}
+                        onChange={(next) => {
+                          if (next === cur) return;
+                          setPendingWindowsUsbMode(next);
+                        }}
+                        options={[
+                          { value: 'allow', label: '允许读写' },
+                          { value: 'read_only', label: '只读' },
+                          { value: 'block', label: '禁止接入' },
+                        ]}
+                      />
+                    </div>
+                  </div>
                 );
-              })}
-            </div>
-            <div className="flex flex-wrap gap-4 text-2xs font-mono text-muted-foreground">
-              <span>USBSTOR\Start = {windowsInfo?.usbstorStart ?? '未设置'}</span>
-              <span>StorageDevicePolicies\WriteProtect = {windowsInfo?.writeProtect ?? '未设置'}</span>
+              })()}
+
+              {/* Upcoming Windows Adapter Rows */}
+              {WINDOWS_PLANNED_ROWS.map((row) => (
+                <div
+                  key={row.key}
+                  className="flex flex-col gap-2.5 bg-card/60 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-medium text-muted-foreground">{row.label}</span>
+                      <Badge tone="neutral">待适配</Badge>
+                    </div>
+                    <p className="mt-0.5 text-xs text-muted-foreground">{row.description}</p>
+                  </div>
+                  <div className="pointer-events-none shrink-0 opacity-45">
+                    <SegmentedControl<'audit_only'>
+                      ariaLabel={`${row.label}（待适配）`}
+                      value="audit_only"
+                      onChange={() => {}}
+                      options={[{ value: 'audit_only', label: '仅审计' }]}
+                    />
+                  </div>
+                </div>
+              ))}
             </div>
           </CardContent>
         </Card>
       )}
 
-      {/* 2C. UOS / Linux Adapter Notice */}
-      {(platform === 'uos' || platform === 'linux') && (
-        <Card className="overflow-hidden">
-          <CardHeader className="flex flex-row items-center justify-between border-b border-border-seam py-2.5">
-            <div className="flex items-center gap-2">
-              <CardTitle className="text-xs font-semibold">
-                {platform === 'uos' ? '统信 UOS 外设拦截适配' : 'Linux 外设拦截（udev / sysfs）'}
-              </CardTitle>
-              <Badge
-                tone={
-                  (platform === 'uos' ? uosInfo?.udevRuleActive : linuxInfo?.udevRuleActive)
-                    ? 'positive'
-                    : 'neutral'
-                }
-              >
-                {(platform === 'uos' ? uosInfo?.udevRuleActive : linuxInfo?.udevRuleActive)
-                  ? 'udev 规则生效中'
-                  : '当前仅审计'}
-              </Badge>
-            </div>
-          </CardHeader>
-          <CardContent className="p-4">
-            <AlertBanner tone="info" icon={<Icon name="info" size={14} />}>
-              {platform === 'uos'
-                ? '统信 UOS 当前通过 udev + sysfs 提供 U 盘只读、禁用与白名单拦截；后续接入 UOS 安全中心原生 D-Bus 开关后将在此专属区直接展示。'
-                : '通用 Linux 终端通过 /etc/udev/rules.d/90-auroraops-device-control.rules 与 sysfs authorized 执行精细外设管控。'}
-            </AlertBanner>
-          </CardContent>
-        </Card>
+      {/* 2C. UOS / Linux Peripheral Policy List */}
+      {(platform === 'uos' || platform === 'linux') && token && (
+        <PeripheralPolicyPanel
+          token={token}
+          canManage={canManagePeripheral}
+          scopeType="device"
+          scopeId={device.id}
+          scopeLabel={`${platform === 'uos' ? '统信 UOS' : 'Linux'} 专属（${deviceLabel}）`}
+        />
       )}
 
       {/* 3. Kylin kysec Security Center */}
@@ -670,18 +928,7 @@ export function PlatformExclusivePanel({
         </Card>
       )}
 
-      {/* 4. Per-device Fine-grained Peripheral Policy (U-disk read-only / whitelist / temp allow) */}
-      {token && (
-        <PeripheralPolicyPanel
-          token={token}
-          canManage={canManagePeripheral}
-          scopeType="device"
-          scopeId={device.id}
-          scopeLabel={`本机专属（${deviceLabel}）`}
-        />
-      )}
-
-      {/* 5. APT Sources Management (Kylin / UOS / Linux with sources.list) */}
+      {/* 4. APT Sources Management (Kylin / UOS / Linux with sources.list) */}
       {(platform === 'kylin' || platform === 'uos' || (platform === 'linux' && aptDraft)) && (
         <Card className="overflow-hidden">
           <CardHeader className="flex flex-row items-center justify-between border-b border-border-seam py-2.5">
@@ -746,11 +993,11 @@ export function PlatformExclusivePanel({
 
       <ConfirmDialog
         open={Boolean(pendingKylinDevSec)}
-        title={`${pendingKylinDevSec?.enabled ? '恢复允许' : '立即拦截'}「${pendingKylinDevSec?.label ?? ''}」`}
+        title={`${pendingKylinDevSec?.enabled ? '恢复允许' : '禁止接入'}「${pendingKylinDevSec?.label ?? ''}」`}
         description={`确认在银河麒麟终端「${deviceLabel}」通过原生 kysdk-devicesec ${
-          pendingKylinDevSec?.enabled ? '允许' : '拦截禁用'
+          pendingKylinDevSec?.enabled ? '允许接入' : '拦截禁用'
         }${pendingKylinDevSec?.label ?? ''}？该设置立即生效。`}
-        confirmText={pendingKylinDevSec?.enabled ? '确认允许' : '确认拦截'}
+        confirmText={pendingKylinDevSec?.enabled ? '确认允许' : '确认禁止'}
         destructive={pendingKylinDevSec ? !pendingKylinDevSec.enabled : false}
         onCancel={() => setPendingKylinDevSec(null)}
         onConfirm={() => {
@@ -763,7 +1010,11 @@ export function PlatformExclusivePanel({
       <ConfirmDialog
         open={Boolean(pendingWindowsUsbMode)}
         title={`切换 Windows U 盘管控为「${
-          WINDOWS_USB_MODES.find((m) => m.value === pendingWindowsUsbMode)?.label ?? ''
+          pendingWindowsUsbMode === 'block'
+            ? '禁止接入'
+            : pendingWindowsUsbMode === 'read_only'
+              ? '只读'
+              : '允许读写'
         }」`}
         description={`确认修改终端「${deviceLabel}」的 USBSTOR / StorageDevicePolicies 注册表项？`}
         confirmText="确认生效"
