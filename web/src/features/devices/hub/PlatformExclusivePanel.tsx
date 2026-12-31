@@ -99,10 +99,10 @@ interface LinuxInfo {
 }
 
 const KYSEC_MODES = [
-  { value: 'normal', label: '正常保护 (normal)', desc: '标准强制安全拦截模式' },
-  { value: 'softmode', label: '软模式 (softmode)', desc: '放行执行并记录安全审计日志' },
-  { value: 'warning', label: '警告模式 (warning)', desc: '拦截前弹窗提示用户确认' },
-  { value: 'off', label: '关闭保护 (off)', desc: '临时停用 kysec 安全管控' },
+  { value: 'normal', label: '正常保护 (enable)', desc: '标准强制安全拦截模式（由 disabled 恢复需重启）' },
+  { value: 'softmode', label: '软模式 (softmode)', desc: '放行执行并记录安全审计日志（由 disabled 恢复需重启）' },
+  { value: 'warning', label: '执行警告 (exectl warning)', desc: '仅将应用执行控制设为弹窗警告（需 KySec 已启用）' },
+  { value: 'off', label: '关闭保护 (disable)', desc: '立即卸载 kysec 保护（再次开启需重启终端）' },
 ] as const;
 
 const KYLIN_UDEV_ROWS: ReadonlyArray<{
@@ -307,12 +307,19 @@ export function PlatformExclusivePanel({
   async function runKysecChange(mode: string) {
     setBusyAction('kysec');
     try {
-      const res = await request()<{ message?: string }>('/opsDevice/platform/action', {
-        token,
-        method: 'POST',
-        body: { deviceId: device.id, action: 'kylin.kysec_set', mode },
-      });
-      appToast.success(res.message || `kysec 已切换为 ${mode}`);
+      const res = await request()<{ message?: string; rebootRequired?: boolean }>(
+        '/opsDevice/platform/action',
+        {
+          token,
+          method: 'POST',
+          body: { deviceId: device.id, action: 'kylin.kysec_set', mode },
+        },
+      );
+      if (res.rebootRequired) {
+        appToast.warning(res.message || '已写入 KySec 开机配置，重启终端后生效');
+      } else {
+        appToast.success(res.message || `kysec 已切换为 ${mode}`);
+      }
       setPendingKysecMode(null);
       void loadInfo();
     } catch (err) {
@@ -905,6 +912,11 @@ export function PlatformExclusivePanel({
             </div>
           </CardHeader>
           <CardContent className="space-y-3 p-4">
+            {kylinInfo?.kysecStatus?.toLowerCase().includes('disabled') && (
+              <AlertBanner tone="warning" icon={<Icon name="alert" size={14} />}>
+                当前终端 KySec 内核模块处于 <code className="font-mono">disabled</code> 状态。银河麒麟系统限制：从 disabled 重新切换为「正常保护」或「软模式」会写入开机配置，需<strong>重启终端</strong>后生效。
+              </AlertBanner>
+            )}
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
               {KYSEC_MODES.map((m) => (
                 <button
@@ -982,7 +994,13 @@ export function PlatformExclusivePanel({
       <ConfirmDialog
         open={Boolean(pendingKysecMode)}
         title={`切换麒麟安全中心 kysec 模式为 ${pendingKysecMode ?? ''}`}
-        description={`确认在终端「${deviceLabel}」执行 setstatus 切换安全策略？该高敏操作将即时生效。`}
+        description={
+          pendingKysecMode === 'off'
+            ? `确认在终端「${deviceLabel}」关闭 kysec 安全保护？关闭后会立即生效，但后续如需重新开启保护需要重启终端。`
+            : kylinInfo?.kysecStatus?.toLowerCase().includes('disabled')
+              ? `当前终端 KySec 处于 disabled 状态，切换到 ${pendingKysecMode ?? ''} 将写入开机配置，需重启终端后才会重新加载内核保护。`
+              : `确认在终端「${deviceLabel}」执行 setstatus 切换安全策略？该高敏操作将即时生效。`
+        }
         confirmText="确认切换"
         destructive={pendingKysecMode === 'off'}
         onCancel={() => setPendingKysecMode(null)}

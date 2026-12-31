@@ -97,8 +97,8 @@ pub fn handle_platform_rpc(payload: &Value) -> Result<Value> {
                 .and_then(Value::as_str)
                 .unwrap_or("")
                 .trim();
-            let msg = set_kylin_kysec_mode(mode)?;
-            Ok(json!({ "ok": true, "message": msg }))
+            let (msg, reboot_required) = set_kylin_kysec_mode(mode)?;
+            Ok(json!({ "ok": true, "message": msg, "rebootRequired": reboot_required }))
         }
         "kylin.devicesec_set" => {
             let target = payload
@@ -653,28 +653,65 @@ pub fn validate_kysec_mode(mode: &str) -> Result<&'static str> {
     }
 }
 
-fn set_kylin_kysec_mode(mode: &str) -> Result<String> {
+fn set_kylin_kysec_mode(mode: &str) -> Result<(String, bool)> {
     let valid = validate_kysec_mode(mode)?;
     #[cfg(target_os = "linux")]
     {
         use anyhow::Context;
-        let args: &[&str] = match valid {
-            "off" => &["disable"],
-            "softmode" => &["softmode"],
-            "warning" => &["warning"],
-            _ => &["enable"],
+        let is_disabled = run_cmd_capture("getstatus", &[])
+            .map(|(_, s)| s.to_ascii_lowercase().contains("kysec status: disabled"))
+            .unwrap_or(false);
+
+        let args: Vec<&str> = match valid {
+            "off" => vec!["disable"],
+            "softmode" => {
+                if is_disabled {
+                    vec!["softmode"]
+                } else {
+                    vec!["softmode", "-p"]
+                }
+            }
+            "warning" => {
+                if is_disabled {
+                    bail!("当前 KySec 处于 disabled 状态，无法直接设置 exectl warning；请先切换为 normal 并重启终端恢复 KySec");
+                }
+                vec!["-f", "exectl", "warning", "-p"]
+            }
+            _ => {
+                if is_disabled {
+                    vec!["enable"]
+                } else {
+                    vec!["enable", "-p"]
+                }
+            }
         };
+
         let out = Command::new("setstatus")
-            .args(args)
+            .args(&args)
             .output()
             .context("执行 setstatus 失败（请确认当前为银河麒麟系统且具备 root 权限）")?;
-        if !out.status.success() {
-            bail!(
-                "setstatus 执行失败: {}",
-                String::from_utf8_lossy(&out.stderr).trim()
-            );
+        let combined = format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&out.stdout).trim(),
+            String::from_utf8_lossy(&out.stderr).trim()
+        )
+        .trim()
+        .to_string();
+        let lower = combined.to_ascii_lowercase();
+        let needs_reboot = lower.contains("need to reboot") || lower.contains("reboot system");
+
+        if !out.status.success() && !needs_reboot {
+            bail!("setstatus 执行失败: {}", combined);
         }
-        Ok(format!("已将麒麟安全中心 kysec 切换为 {valid} 模式"))
+        if needs_reboot {
+            return Ok((
+                format!(
+                    "已写入 KySec 开机配置（{valid}）：因终端当前 KySec 为 disabled，内核保护需重启终端后生效"
+                ),
+                true,
+            ));
+        }
+        Ok((format!("已将麒麟安全中心 kysec 切换为 {valid} 模式"), false))
     }
     #[cfg(not(target_os = "linux"))]
     {
