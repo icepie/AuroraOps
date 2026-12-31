@@ -96,6 +96,14 @@ type ConcurrencySafeTool interface {
 	ReadOnly() bool
 }
 
+// CallConcurrencyChecker is an optional Tool interface for tools whose
+// concurrency safety depends on the call arguments (for example, a subagent
+// delegation restricted to read-only tools may fan out concurrently when no
+// interactive approval is required).
+type CallConcurrencyChecker interface {
+	CanRunConcurrently(args json.RawMessage) bool
+}
+
 // Summarizer is an optional Tool interface producing a one-line human
 // summary of a call (carried on EventToolStart.Summary).
 type Summarizer interface {

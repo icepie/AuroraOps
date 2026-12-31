@@ -63,7 +63,7 @@ func TestSubagentPublishesProgressAndResult(t *testing.T) {
 		t.Fatalf("start payload = %+v", start)
 	}
 	tools, _ := start["tools"].([]string)
-	if len(tools) != 7 {
+	if len(tools) != len(subagentDefaultTools) {
 		t.Fatalf("default delegated tools = %v", tools)
 	}
 	sawText := false
@@ -117,7 +117,7 @@ func TestSubagentPublishesPersistRecord(t *testing.T) {
 	if got == nil || !got.Ok || got.Task != "落库任务" || got.Result != "持久化结果" || got.Error != "" {
 		t.Fatalf("persist record = %+v", got)
 	}
-	if got.RunID == "" || len(got.Tools) != 7 || len(got.Messages) == 0 {
+	if got.RunID == "" || len(got.Tools) != len(subagentDefaultTools) || len(got.Messages) == 0 {
 		t.Fatalf("persist record missing fields: %+v", got)
 	}
 

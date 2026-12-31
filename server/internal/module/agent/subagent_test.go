@@ -25,7 +25,7 @@ func TestSelectSubagentTools(t *testing.T) {
 	if err != nil {
 		t.Fatalf("default select: %v", err)
 	}
-	wantDefault := []string{"glob", "grep", "list_devices", "list_files", "read_file", "web_fetch", "web_search"}
+	wantDefault := []string{"glob", "grep", "list_devices", "list_files", "read_artifact", "read_file", "web_fetch", "web_search"}
 	if got := namesOf(def); !equalStrings(got, wantDefault) {
 		t.Fatalf("default tools = %v, want %v", got, wantDefault)
 	}
@@ -61,6 +61,15 @@ func TestSubagentSchemaAndSummary(t *testing.T) {
 	tool := &subagentTool{}
 	if tool.Name() != "subagent" || !tool.Dangerous() {
 		t.Fatalf("unexpected tool identity: %s dangerous=%v", tool.Name(), tool.Dangerous())
+	}
+	if !tool.CanRunConcurrently(json.RawMessage(`{"task":"inspect"}`)) {
+		t.Fatal("default read-only subagent should be concurrency-safe")
+	}
+	if tool.CanRunConcurrently(json.RawMessage(`{"task":"run","tools":["exec_command"]}`)) {
+		t.Fatal("subagent granted exec_command must not run concurrently")
+	}
+	if !tool.CanRunConcurrently(json.RawMessage(`{"task":"check","tools":["read_artifact","list_devices"]}`)) {
+		t.Fatal("subagent granted only read-only tools should be concurrency-safe")
 	}
 	var schema map[string]any
 	if err := json.Unmarshal(tool.Schema(), &schema); err != nil {

@@ -122,3 +122,56 @@ func TestExecuteToolCallsSerializesWhenApproveAllEnabled(t *testing.T) {
 		t.Fatalf("expected serial execution under ApproveAll, maxActive=%d", maxActive.Load())
 	}
 }
+
+type argAwareStubTool struct {
+	parallelStubTool
+}
+
+func (t *argAwareStubTool) Schema() json.RawMessage {
+	return json.RawMessage(`{"type":"object","properties":{"mode":{"type":"string"}},"additionalProperties":false}`)
+}
+
+func (t *argAwareStubTool) CanRunConcurrently(args json.RawMessage) bool {
+	var in struct {
+		Mode string `json:"mode"`
+	}
+	_ = json.Unmarshal(args, &in)
+	return in.Mode == "readonly"
+}
+
+func TestExecuteToolCallsSupportsArgAwareSubagentFanout(t *testing.T) {
+	var active, maxActive atomic.Int32
+	sub := &argAwareStubTool{
+		parallelStubTool: parallelStubTool{
+			name:      "subagent",
+			dangerous: true,
+			delay:     60 * time.Millisecond,
+			active:    &active,
+			maxActive: &maxActive,
+		},
+	}
+	// In auto mode (Approve == nil), read-only subagents fan out concurrently.
+	sess := New(Config{Tools: []Tool{sub}})
+	calls := []ToolCall{
+		{ID: "s1", Name: "subagent", Arguments: `{"mode":"readonly"}`},
+		{ID: "s2", Name: "subagent", Arguments: `{"mode":"readonly"}`},
+	}
+	msgs := sess.executeToolCalls(context.Background(), calls, func(Event) {})
+	if len(msgs) != 2 || msgs[0].ToolCallID != "s1" || msgs[1].ToolCallID != "s2" {
+		t.Fatalf("unexpected tool messages: %+v", msgs)
+	}
+	if maxActive.Load() < 2 {
+		t.Fatalf("expected concurrent read-only subagent fanout, maxActive=%d", maxActive.Load())
+	}
+
+	// Mutating subagent arguments stay serial even in auto mode.
+	maxActive.Store(0)
+	writeCalls := []ToolCall{
+		{ID: "w1", Name: "subagent", Arguments: `{"mode":"write"}`},
+		{ID: "w2", Name: "subagent", Arguments: `{"mode":"write"}`},
+	}
+	sess.executeToolCalls(context.Background(), writeCalls, func(Event) {})
+	if maxActive.Load() != 1 {
+		t.Fatalf("expected serial execution for write subagents, maxActive=%d", maxActive.Load())
+	}
+}

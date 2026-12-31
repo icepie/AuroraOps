@@ -234,17 +234,28 @@ func (s *Session) findTool(name string) Tool {
 	return nil
 }
 
-func (s *Session) canRunConcurrently(tool Tool) bool {
+func (s *Session) canRunConcurrently(tool Tool, rawArgs string) bool {
 	if tool == nil {
 		return false
 	}
 	if _, isExec := tool.(ToolCallExecutor); isExec {
 		return false
 	}
-	if d, ok := tool.(DangerousTool); ok && d.Dangerous() {
+	needsApproval := false
+	if s.cfg.Approve != nil {
+		if s.cfg.ApproveAll != nil && s.cfg.ApproveAll() {
+			needsApproval = true
+		} else if d, ok := tool.(DangerousTool); ok && d.Dangerous() {
+			needsApproval = true
+		}
+	}
+	if needsApproval {
 		return false
 	}
-	if s.cfg.Approve != nil && s.cfg.ApproveAll != nil && s.cfg.ApproveAll() {
+	if checker, ok := tool.(CallConcurrencyChecker); ok {
+		return checker.CanRunConcurrently(toolArgs(rawArgs))
+	}
+	if d, ok := tool.(DangerousTool); ok && d.Dangerous() {
 		return false
 	}
 	cs, ok := tool.(ConcurrencySafeTool)
@@ -259,13 +270,13 @@ func (s *Session) executeToolCalls(ctx context.Context, calls []ToolCall, emit f
 	toolMsgs := make([]Message, 0, len(calls))
 	for i := 0; i < len(calls); {
 		firstTool := s.findTool(calls[i].Name)
-		if !s.canRunConcurrently(firstTool) {
+		if !s.canRunConcurrently(firstTool, calls[i].Arguments) {
 			toolMsgs = append(toolMsgs, s.runSingleToolCall(ctx, &calls[i], firstTool, emit))
 			i++
 			continue
 		}
 		end := i + 1
-		for end < len(calls) && s.canRunConcurrently(s.findTool(calls[end].Name)) {
+		for end < len(calls) && s.canRunConcurrently(s.findTool(calls[end].Name), calls[end].Arguments) {
 			end++
 		}
 		if end-i == 1 {

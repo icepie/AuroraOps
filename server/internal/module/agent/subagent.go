@@ -16,7 +16,7 @@ const (
 )
 
 var subagentDefaultTools = []string{
-	"list_devices", "list_files", "read_file", "grep", "glob", "web_fetch", "web_search",
+	"list_devices", "list_files", "read_file", "grep", "glob", "web_fetch", "web_search", "read_artifact",
 }
 
 // subagentTool delegates a self-contained task to a nested session with an
@@ -29,8 +29,35 @@ type subagentTool struct {
 
 func (*subagentTool) Name() string    { return subagentToolName }
 func (*subagentTool) Dangerous() bool { return true }
+func (t *subagentTool) CanRunConcurrently(raw json.RawMessage) bool {
+	var args struct {
+		Tools []string `json:"tools"`
+	}
+	if json.Unmarshal(raw, &args) != nil {
+		return false
+	}
+	deps := t.deps
+	if deps == nil {
+		deps = &toolDeps{}
+	}
+	available := buildTools(t.cfg, deps)
+	selected, err := selectSubagentTools(available, args.Tools)
+	if err != nil || len(selected) == 0 {
+		return false
+	}
+	for _, tool := range selected {
+		if d, ok := tool.(agent.DangerousTool); ok && d.Dangerous() {
+			return false
+		}
+		cs, ok := tool.(agent.ConcurrencySafeTool)
+		if !ok || !cs.ReadOnly() {
+			return false
+		}
+	}
+	return true
+}
 func (*subagentTool) Description() string {
-	return "将自包含的子任务委派给子代理执行并返回最终结果。子代理不继承父对话历史，不能继续创建子代理；默认只授予只读工具（list_devices、list_files、read_file、grep、glob、web_fetch、web_search），可通过 tools 显式指定允许的工具名。请写清任务所需上下文、约束与期望结果。"
+	return "将自包含的子任务委派给子代理执行并返回最终结果。子代理不继承父对话历史，不能继续创建子代理；默认只授予只读工具（list_devices、list_files、read_file、grep、glob、web_fetch、web_search、read_artifact），可通过 tools 显式指定允许的工具名。多个只读子任务在自动执行模式下可并发委派。请写清任务所需上下文、约束与期望结果。"
 }
 func (*subagentTool) Schema() json.RawMessage {
 	return json.RawMessage(`{"type":"object","required":["task"],"properties":{"task":{"type":"string","description":"自包含任务描述（上下文、约束、期望结果）"},"tools":{"type":"array","items":{"type":"string"},"description":"允许子代理使用的工具名子集；省略时使用默认只读工具集"}},"additionalProperties":false}`)
@@ -54,10 +81,12 @@ func (*subagentTool) Summary(raw json.RawMessage) string {
 }
 
 // selectSubagentTools resolves the child tool set: explicit names when given,
-// otherwise the read-only default. `subagent` itself is never delegable.
+// otherwise the available subset of the read-only defaults. `subagent` itself
+// is never delegable.
 func selectSubagentTools(all []agent.Tool, requested []string) ([]agent.Tool, error) {
+	isDefault := requested == nil
 	names := requested
-	if names == nil {
+	if isDefault {
 		names = subagentDefaultTools
 	}
 	byName := make(map[string]agent.Tool, len(all))
@@ -76,6 +105,9 @@ func selectSubagentTools(all []agent.Tool, requested []string) ([]agent.Tool, er
 		}
 		tool, ok := byName[name]
 		if !ok {
+			if isDefault {
+				continue
+			}
 			return nil, fmt.Errorf("tool %q is not available for delegation", name)
 		}
 		selected = append(selected, tool)
@@ -101,7 +133,15 @@ func (t *subagentTool) Execute(ctx context.Context, raw json.RawMessage) (string
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	available := buildTools(t.cfg, t.deps)
+	childDeps := t.deps
+	if childDeps == nil {
+		childDeps = &toolDeps{artifacts: newRunArtifactStore()}
+	} else if childDeps.artifacts == nil {
+		cloned := *childDeps
+		cloned.artifacts = newRunArtifactStore()
+		childDeps = &cloned
+	}
+	available := buildTools(t.cfg, childDeps)
 	selected, err := selectSubagentTools(available, args.Tools)
 	if err != nil {
 		return "", err
@@ -197,7 +237,7 @@ func (t *subagentTool) Execute(ctx context.Context, raw json.RawMessage) (string
 		return "", fmt.Errorf("子代理执行失败: %w", err)
 	}
 	publish("subagent_end", gin.H{"id": runID, "ok": true, "result": truncateRunes(result, 4000)})
-	return result, nil
+	return childDeps.budgetOutput("subagent "+runID, result, 16000), nil
 }
 
 // truncateRunes bounds emitted strings so a single frame cannot grow without limit.
