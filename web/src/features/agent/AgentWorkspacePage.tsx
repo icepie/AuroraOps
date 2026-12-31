@@ -21,6 +21,8 @@ import {
   listAgentThreads,
   steerAgentThread,
   cancelAgentSubagent,
+  pauseAgentThread,
+  resumeAgentThread,
   steerAgentSubagent,
   stopAgentThread,
   streamAgentChat,
@@ -431,6 +433,7 @@ export function AgentWorkspacePage() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [streaming, setStreaming] = useState(false);
   streamingRef.current = streaming;
+  const [paused, setPaused] = useState(false);
   const [reconnecting, setReconnecting] = useState(false);
   const [streamError, setStreamError] = useState<string | null>(null);
   const [scopeSaving, setScopeSaving] = useState(false);
@@ -512,6 +515,7 @@ export function AgentWorkspacePage() {
       liveAttachedRef.current = null;
       setStreaming(false);
       setReconnecting(false);
+      setPaused(false);
       setLiveUserMsg(null);
       setLiveTurn(null);
       setTodos([]);
@@ -788,10 +792,23 @@ export function AgentWorkspacePage() {
 
   const handleStop = () => {
     if (activeThreadId && token) {
+      setPaused(false);
       void stopAgentThread(token, activeThreadId).catch((err) => {
         appToast.error(err instanceof Error ? err.message : '停止执行失败');
       });
     }
+  };
+
+  const handleTogglePause = () => {
+    if (!activeThreadId || !token || !streaming) return;
+    const action = paused ? resumeAgentThread : pauseAgentThread;
+    void action(token, activeThreadId)
+      .then((res) => {
+        setPaused(Boolean(res.paused));
+      })
+      .catch((err) => {
+        appToast.error(err instanceof Error ? err.message : paused ? '恢复执行失败' : '暂停执行失败');
+      });
   };
 
   const handleCompact = async (instructions = '') => {
@@ -1037,6 +1054,11 @@ export function AgentWorkspacePage() {
       scheduleWorkspaceHint(decision.applyHint, ev.type === 'approval_request');
     }
 
+    if (ev.type === 'run_paused') {
+      setPaused(true);
+    } else if (ev.type === 'run_resumed' || ev.type === 'done' || ev.type === 'error') {
+      setPaused(false);
+    }
     if (ev.type === 'error') {
       appToast.error(ev.message || '智能体执行出错');
     }
@@ -1600,6 +1622,7 @@ export function AgentWorkspacePage() {
             }}
             activeThread={activeThread}
             streaming={streaming}
+            paused={paused}
             reconnecting={reconnecting}
             compacting={compacting}
             transcript={transcript}
@@ -1684,6 +1707,7 @@ export function AgentWorkspacePage() {
               void handleSend();
             }}
             onStop={handleStop}
+            onTogglePause={handleTogglePause}
             onRefreshThread={() => {
               void qc.invalidateQueries({ queryKey: ['ops-agent-thread', activeThreadId] });
             }}

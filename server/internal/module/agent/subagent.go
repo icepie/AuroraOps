@@ -155,18 +155,20 @@ func (t *subagentTool) Execute(ctx context.Context, raw json.RawMessage) (string
 		maxTurns = subagentDefaultMaxTurns
 	}
 	childCfg := agent.Config{
-		API:             t.cfg.API,
-		BaseURL:         t.cfg.BaseURL,
-		APIKey:          t.cfg.APIKey,
-		Model:           t.cfg.Model,
-		MaxOutputTokens: t.cfg.MaxOutputTokens,
-		MaxTurns:        maxTurns,
-		ReasoningEffort: t.cfg.ReasoningEffort,
+		API:               t.cfg.API,
+		BaseURL:           t.cfg.BaseURL,
+		APIKey:            t.cfg.APIKey,
+		Model:             t.cfg.Model,
+		MaxOutputTokens:   t.cfg.MaxOutputTokens,
+		MaxTurns:          maxTurns,
+		ReasoningEffort:   t.cfg.ReasoningEffort,
+		AutoCompactTokens: 96000,
+		WaitIfPaused:      childDeps.waitIfPaused,
 		SystemPrompt: t.cfg.SystemPrompt +
 			"\n你是被委派的子代理。只完成分配给你的子任务，使用被授予的工具；汇报结果、证据与未解决的问题，不要声称未经验证的结论。",
 		Tools:      selected,
-		Approve:    t.deps.approve,
-		ApproveAll: t.deps.approveAll,
+		Approve:    childDeps.approve,
+		ApproveAll: childDeps.approveAll,
 	}
 	child := agent.New(childCfg)
 	runID := newInteractionID()

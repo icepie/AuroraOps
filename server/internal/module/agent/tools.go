@@ -41,6 +41,8 @@ type toolDeps struct {
 	subagentPersist func(rec subagentPersistRecord)
 	/* Run-scoped store for oversized tool outputs (read via read_artifact). */
 	artifacts *RunArtifactStore
+	/* Shared pause gate inherited by delegated subagents. */
+	waitIfPaused func(ctx context.Context) error
 }
 
 func (d *toolDeps) budgetOutput(label, s string, maxBytes int) string {

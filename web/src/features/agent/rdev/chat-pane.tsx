@@ -96,6 +96,7 @@ export interface AgentChatPaneProps {
   onModelChange: (model: string) => void;
   activeThread: AgentThread | null;
   streaming: boolean;
+  paused?: boolean;
   reconnecting: boolean;
   compacting: boolean;
 
@@ -155,6 +156,7 @@ export interface AgentChatPaneProps {
 
   onSend: () => void;
   onStop: () => void;
+  onTogglePause?: () => void;
   onRefreshThread: () => void;
   onCompactThread: () => void;
   onRenameActiveThread: () => void;
@@ -182,12 +184,14 @@ export interface AgentChatPaneProps {
 
 function WorkingStatusLabel({
   streaming,
+  paused,
   compacting,
   reconnecting,
   currentTool,
   startedAt,
 }: {
   streaming: boolean;
+  paused?: boolean;
   compacting: boolean;
   reconnecting: boolean;
   currentTool: string | null;
@@ -207,11 +211,13 @@ function WorkingStatusLabel({
       : 0;
   const label = compacting
     ? '正在压缩上下文…'
-    : reconnecting
-      ? '正在恢复执行连接'
-      : currentTool
-        ? `正在使用 ${currentTool} 执行 · ${elapsedSeconds}s`
-        : `正在执行 · ${elapsedSeconds}s`;
+    : paused
+      ? '已暂停 · 点击继续恢复执行'
+      : reconnecting
+        ? '正在恢复执行连接'
+        : currentTool
+          ? `正在使用 ${currentTool} 执行 · ${elapsedSeconds}s`
+          : `正在执行 · ${elapsedSeconds}s`;
   return <>{label}</>;
 }
 
@@ -226,6 +232,7 @@ export function AgentChatPane({
   onModelChange,
   activeThread,
   streaming,
+  paused = false,
   reconnecting,
   compacting,
   transcript,
@@ -276,6 +283,7 @@ export function AgentChatPane({
   onOpenDevicePicker,
   onSend,
   onStop,
+  onTogglePause,
   onRefreshThread,
   onCompactThread,
   onRenameActiveThread,
@@ -361,6 +369,7 @@ export function AgentChatPane({
           <span className="shrink-0 truncate text-xs text-muted-foreground">
             <WorkingStatusLabel
               streaming={streaming}
+              paused={paused}
               compacting={compacting}
               reconnecting={reconnecting}
               currentTool={currentTool}
@@ -625,6 +634,7 @@ export function AgentChatPane({
                 <span>
                   <WorkingStatusLabel
                     streaming={streaming}
+                    paused={paused}
                     compacting={compacting}
                     reconnecting={reconnecting}
                     currentTool={currentTool}
@@ -942,14 +952,27 @@ export function AgentChatPane({
                   </Tooltip>
                 )}
                 {streaming ? (
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Button kind="secondary" size="icon" aria-label="停止" onClick={onStop}>
-                        <Icon name="square" size={13} />
+                  <>
+                    {onTogglePause && (
+                      <Button
+                        kind="secondary"
+                        className="h-7 px-2.5 text-xs"
+                        aria-label={paused ? '继续执行' : '暂停执行'}
+                        aria-pressed={paused}
+                        onClick={onTogglePause}
+                      >
+                        {paused ? '继续' : '暂停'}
                       </Button>
-                    </TooltipTrigger>
-                    <TooltipContent>停止 · Esc</TooltipContent>
-                  </Tooltip>
+                    )}
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Button kind="secondary" size="icon" aria-label="停止" onClick={onStop}>
+                          <Icon name="square" size={13} />
+                        </Button>
+                      </TooltipTrigger>
+                      <TooltipContent>停止 · Esc</TooltipContent>
+                    </Tooltip>
+                  </>
                 ) : (
                   <Tooltip>
                     <TooltipTrigger asChild>

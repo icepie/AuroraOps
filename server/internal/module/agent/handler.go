@@ -732,6 +732,7 @@ func (h *Handler) Chat(c *gin.Context) {
 		canAccess:         h.canAccess,
 		filterIDs:         h.filterIDs,
 		artifacts:         newRunArtifactStore(),
+		waitIfPaused:      run.waitIfPaused,
 		onTodos: func(raw json.RawMessage) {
 			run.publish("todo", gin.H{"todos": json.RawMessage(raw)})
 		},
